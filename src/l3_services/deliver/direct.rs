@@ -1,5 +1,5 @@
-//! Agent messages to a live Codex conversation. Only the pre-add phase may
-//! return to the pane path. A lost answer cannot authorize a second submit.
+//! One physical sender and live seat proof for both clients. A lost answer
+//! cannot authorize a second submission.
 
 use super::{DeliveryVerification, Request, Unverifiable, receipt};
 use crate::board;
@@ -12,6 +12,11 @@ use crate::transport::QueueServer;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+mod carrier;
+mod claude;
+pub(crate) use carrier::{prepare, supported};
+pub(crate) use claude::settle;
 
 struct Queue {
     server: QueueServer,
@@ -138,6 +143,7 @@ fn submission(row: &V) -> Option<(&str, &str)> {
 
 struct Target {
     entry: RosterEntry,
+    tool: ToolKind,
     binary: String,
     home: PathBuf,
     thread: String,
@@ -151,8 +157,8 @@ impl Target {
         let entry = meta.roster().iter().find(|row| row.slot == slot).cloned()?;
         let seat = crate::run::read_seat(dir, slot, None).ok()?;
         let thread = entry.harness_session.clone()?;
-        if seat.tool != ToolKind::queued()
-            || seat.recorded_tool != ToolKind::queued()
+        if ![ToolKind::queued(), ToolKind::carrier()].contains(&seat.tool)
+            || seat.recorded_tool != seat.tool
             || thread.is_empty()
             || seat.harness_session != thread
             || seat.launch_id.is_empty()
@@ -164,9 +170,14 @@ impl Target {
         else {
             return None;
         };
-        let command = crate::launch_cmd::lex_simple_command(seat.command.as_str()).ok()?;
-        let binary = crate::launch_cmd::launch_binary(&command).word.to_owned();
+        let binary = if seat.tool == ToolKind::queued() {
+            let command = crate::launch_cmd::lex_simple_command(seat.command.as_str()).ok()?;
+            crate::launch_cmd::launch_binary(&command).word.to_owned()
+        } else {
+            String::new()
+        };
         Some(Self {
+            tool: seat.tool,
             binary,
             home: home.clone(),
             entry,
@@ -187,7 +198,7 @@ impl Target {
     fn live(&self, seat: receipt::Seat<'_>) -> Option<receipt::SeatStart> {
         let start = receipt::look(seat).ok()?;
         let meta = crate::session::read_meta(seat.dir).ok()?;
-        (start.tool == ToolKind::queued()
+        (start.tool == self.tool
             && start.session_uuid == self.session_id
             && meta.launch_id(seat.slot)? == self.launch
             && meta.roster().iter().find(|row| row.slot == seat.slot)? == &self.entry)
@@ -195,7 +206,13 @@ impl Target {
     }
 }
 
-fn remember(dir: &Path, request: &Request<'_>, target: &Target, client: &str) -> Option<()> {
+fn remember(
+    dir: &Path,
+    request: &Request<'_>,
+    target: &Target,
+    client: &str,
+    sender: (&str, &str),
+) -> Option<()> {
     let mut fields = EventFields::new(
         crate::time::Timestamp::now(),
         request.actor,
@@ -205,10 +222,15 @@ fn remember(dir: &Path, request: &Request<'_>, target: &Target, client: &str) ->
         "",
         request.own_session,
         request.pane_slot,
-        request.target_session,
+        if request.target_session.is_empty() {
+            request.own_session
+        } else {
+            request.target_session
+        },
         &target.thread,
         "",
     );
+    (fields.actor_session_id, fields.actor_slot) = sender;
     fields.target_session_id = &target.session_id;
     let line = crate::tracked::event_line_with(
         &fields,
@@ -219,7 +241,10 @@ fn remember(dir: &Path, request: &Request<'_>, target: &Target, client: &str) ->
 }
 
 /// Once add can have reached the server, every exit returns a receipt.
-pub(super) fn attempt(request: &Request<'_>, framed: &str) -> Option<DeliveryVerification> {
+pub(super) fn attempt(
+    request: &Request<'_>,
+    framed: &str,
+) -> Option<Result<DeliveryVerification, ()>> {
     let dir = super::target_meta_dir(request);
     let global = crate::config::global_config_of(&dir)?;
     if !crate::features::on(&global, crate::features::Feature::Direct) {
@@ -255,12 +280,28 @@ pub(super) fn attempt(request: &Request<'_>, framed: &str) -> Option<DeliveryVer
         slot: request.pane_slot,
     };
     let target = Target::read(&dir, seat.slot)?;
-    let start = target.live(seat)?;
+    if target.tool == ToolKind::carrier() {
+        if !carrier::active(&dir, seat.slot) {
+            return None;
+        }
+        return claude::submit(seat, &target, request, framed, (&uuid, &agent.slot));
+    }
+    codex(seat, &target, request, framed, &target.live(seat)?).map(Ok)
+}
+
+fn codex(
+    seat: receipt::Seat<'_>,
+    target: &Target,
+    request: &Request<'_>,
+    framed: &str,
+    start: &receipt::SeatStart,
+) -> Option<DeliveryVerification> {
+    let dir = seat.dir;
     let cursor = board::launch_cursor(&target.entry, &target.launch)?;
     let (mut queue, _) = target.queue()?;
     let client = crate::launch::generate_uuid();
-    remember(&dir, request, &target, &client)?;
-    if target.live(seat)? != start {
+    remember(dir, request, target, &client, ("", ""))?;
+    if &target.live(seat)? != start {
         return None;
     }
     queue.until = Instant::now() + Duration::from_secs(5);
@@ -275,7 +316,7 @@ pub(super) fn attempt(request: &Request<'_>, framed: &str) -> Option<DeliveryVer
     while Instant::now() < until {
         if board::rollout_clients(&target.entry, &target.thread, Some(&cursor))
             .is_some_and(|ids| ids.contains(&client))
-            && target.live(seat).as_ref() == Some(&start)
+            && target.live(seat).as_ref() == Some(start)
         {
             return Some(DeliveryVerification::Verified);
         }
@@ -354,7 +395,14 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     let mut pending = drain
         .events
         .iter()
-        .filter(|row| row.action == "direct-pending" && row.target_slot.value() == Some(slot))
+        .filter(|row| {
+            row.action == "direct-pending"
+                && row.target_slot.value() == Some(slot)
+                && row
+                    .outcome
+                    .as_deref()
+                    .is_some_and(crate::archive::is_canonical_uuid)
+        })
         .peekable();
     if pending.peek().is_none() {
         return;
@@ -362,6 +410,9 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     let Some(target) = Target::read(dir, slot) else {
         return;
     };
+    if target.tool != ToolKind::queued() {
+        return;
+    }
     let mut owned = pending
         .filter(|row| {
             row.target_session_id.value() == Some(&target.session_id)

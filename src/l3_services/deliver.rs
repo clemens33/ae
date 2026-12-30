@@ -862,7 +862,7 @@ fn queue_candidate(
 ) -> bool {
     !policy.queued
         && direct(request)
-        && tool == Some(ToolKind::queued())
+        && (tool == Some(ToolKind::queued()) || tool == Some(ToolKind::carrier()))
         && matches!(mode, notice::Mode::Direct)
         && guard
             .and_then(crate::tracked::AddressGuard::steering)
@@ -902,8 +902,12 @@ fn deliver_with(
         Err(failure) => return Ok(Err(failure)),
     };
     if queue_candidate(request, policy, tool, &mode, guard)
-        && let Some(verification) = direct::attempt(request, &framed)
+        && let Some(result) = direct::attempt(request, &framed)
     {
+        let Ok(verification) = result else {
+            writeln!(err, "ae: not delivered: the conversation changed")?;
+            return Ok(Err(refused(&body_file, Stage::BeforeInput)));
+        };
         return Ok(Ok(Delivered {
             body_file,
             framed,

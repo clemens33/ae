@@ -5373,7 +5373,7 @@ pub(crate) fn record_told<D, F: FailedFault>(
     if landed && code == 0 && receipt == Receipt::Queued && matches!(action, "ask" | "review") {
         writeln!(
             err,
-            "ae: {action} {what} queued. Codex holds the message until the active turn ends. Do not send it again."
+            "ae: {action} {what} queued. The client may still deliver this message. Do not send it again."
         )?;
     }
     let quiet = !landed || (matches!(receipt, Receipt::Sent | Receipt::Queued) && code == 0);

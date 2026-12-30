@@ -593,6 +593,11 @@ updates and conversation capture can finish after the login job exits.
 at mode 0600. A refresh checks ownership again before `store::publish_private_with` replaces
 the file. No new process or environment read site is needed. ae never calls `launchctl`.
 
+`deliver/direct.rs` proves the physical sender and live seat for both clients.
+`deliver/direct/carrier.rs` publishes the embedded Claude Code mod and binds a fresh folder to each process start.
+`deliver/direct/claude.rs` publishes messages and settles claims on watchdog cycles and before a new launch.
+`board/claude.rs` checks the transcript and excludes plugin prompts from human turns.
+
 The Codex queue uses the transport process door. `QueueServer` runs the seat executable with
 the single argument `app-server` and its recorded `CODEX_HOME`. Only `deliver/direct.rs`
 opens the local duplex stream. It sends JSON lines under a deadline and drops the server

@@ -2772,6 +2772,12 @@ impl ToolKind {
         Self::Codex
     }
 
+    /// The client whose local plugin can submit a prompt.
+    #[must_use]
+    pub(crate) const fn carrier() -> Self {
+        Self::Claude
+    }
+
     /// Canonical diagnostic and metadata spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {

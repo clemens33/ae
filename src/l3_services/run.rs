@@ -722,6 +722,7 @@ pub fn run(
     // still starts fresh, and still says so.
     let recorded = record_resume(dir, slot, &plan, err)?;
     drop(claim);
+    crate::deliver::direct::settle(dir, Some(slot), &[]);
     plan.clear_queue_on_resume(dir, slot);
     if plan.fresh.is_some() && recorded.is_err() {
         // No meta row holds the fresh id, so the record names none.
@@ -2326,13 +2327,30 @@ fn record_version(
         && meta
             .as_deref()
             .is_some_and(|bytes| !matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
-    let seen = (probe.asks() || steers).then(|| {
+    let direct = plan.tool == ToolKind::carrier()
+        && global
+            .as_deref()
+            .is_some_and(|path| crate::features::on(path, crate::features::Feature::Direct))
+        && meta
+            .as_deref()
+            .is_some_and(|bytes| matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
+    let seen = (probe.asks() || steers || direct).then(|| {
         if restricted {
             crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
         } else {
             measure_version(plan)
         }
     });
+    if direct
+        && let Some(crate::toolversion::Seen::Release(release)) = &seen
+        && crate::deliver::direct::supported(release)
+        && let Some((plugin, folder)) =
+            crate::deliver::direct::prepare(dir, slot, &plan.context_stamp.launch_id)
+    {
+        plan.set.push(("AE_DIRECT_DIR".to_owned(), folder));
+        plan.argv.splice(1..1, ["--plugin-dir".to_owned(), plugin]);
+    }
+    let seen = seen.filter(|_| probe.asks() || steers);
     if seen.is_none() {
         let stale = meta.as_deref().is_some_and(|bytes| {
             crate::meta::tool_version(bytes, slot) != crate::meta::Rows::Absent

@@ -235,6 +235,18 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 
 ### How `send` delivers
 
+**Claude Code.** With `ae features direct on`, start a plain Claude Code seat on 2.1.333 or later.
+After the first typed turn, ae can deliver an agent’s `send`, `ask`, `review` or `reply` through a local mod.
+Only the direct copy carries a final line with the message id. The first turn, owner input, interrupts and composed seats stay typed.
+An unknown or older release, a changed mod or missing readiness proof also keeps delivery on the pane.
+
+ae reports `sent` after the conversation file shows the exact plugin message. After 15 seconds without proof ae reports `queued`.
+Do not repeat it. A prompt the client drops while the sender waits can take the pane path once in the same conversation.
+The watchdog records late losses in the sender’s journal. A proven loss closes the request as `not delivered`.
+A claimed message without proof at restart stays `uncertain` and the request stays open.
+If you use `/clear` or `/resume` during the last answer, Claude Code can move a queued message into the new conversation.
+ae then reports `uncertain` because it checks the original conversation. Linux and a real account on 2.1.333 remain unmeasured.
+
 **Codex queue.** With `ae features direct on`, agent `send`, `ask`, `review` and `reply` can reach a busy Codex window without touching its draft.
 ae checks the live process, launch marker and conversation. It lists the queue before it adds the framed message.
 If the proof or the protocol check fails before submission, the ordinary pane rules apply.

@@ -3172,6 +3172,9 @@ impl Cycle<'_> {
         if !carry.pending.reprove(err)? {
             return Ok(());
         }
+        if complete {
+            crate::deliver::direct::settle(self.meta_dir, None, &events);
+        }
         let suspended = crate::watchdog::Suspensions::read(&events);
         let now = wall();
         let step = self.knobs.awake_step_secs;

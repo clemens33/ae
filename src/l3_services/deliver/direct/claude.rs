@@ -1,0 +1,262 @@
+//! Only the sender holding the message lock can return to typing on a proved refusal.
+//! The watchdog and the next start take abandoned locks and never submit anything.
+use super::{
+    DeliveryVerification as Proof, EventFields, Request, Target, Unverifiable, V, carrier, json,
+    only, only_str, receipt,
+};
+use crate::events::Event;
+use crate::store::{self, SourceRead};
+use std::path::Path;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn read(dir: &Path, name: &str, limit: u64) -> Option<String> {
+    let SourceRead::Ready(bytes) = store::read_capped_in(dir, name, limit).ok()? else {
+        return None;
+    };
+    String::from_utf8(bytes).ok()
+}
+
+fn number(value: &V, key: &str) -> Option<i64> {
+    match only(value, key)? {
+        V::Num(n) if *n > 0 => Some(*n),
+        _ => None,
+    }
+}
+
+fn current(root: &Path, slot: &str, start: &str) -> Option<String> {
+    let record = read(root, slot, 256)?;
+    let (own, launch) = record.split_once('\n')?;
+    (own == start).then(|| launch.to_owned())
+}
+
+fn ready(door: &Path, target: &Target, start: &str) -> Option<i64> {
+    let value = json::parse(&read(door, "ready", 4096)?).ok()?;
+    let pid = u32::try_from(number(&value, "pid")?).ok()?;
+    (carrier::binding(&target.entry.slot, &target.launch, pid) == start
+        && only_str(&value, "session")? == target.thread
+        && carrier::supported(only_str(&value, "version")?))
+    .then(|| number(&value, "generation"))?
+}
+
+fn dropped(door: &Path, id: &str) -> bool {
+    read(&door.join("receipts"), id, 4096).is_some_and(|s| {
+        let line = s.trim_end();
+        line == "stale"
+            || line
+                .strip_prefix("drop ")
+                .is_some_and(|reason| !reason.is_empty() && !reason.contains('\n'))
+    })
+}
+
+pub(super) fn submit(
+    seat: receipt::Seat<'_>,
+    target: &Target,
+    request: &Request<'_>,
+    framed: &str,
+    sender: (&str, &str),
+) -> Option<Result<Proof, ()>> {
+    let root = seat.dir.join("direct");
+    let start = target.live(seat)?;
+    let launch = current(&root, seat.slot, &start.start)?;
+    let door = carrier::folder(&root, seat.slot, &launch)?;
+    store::prove_real_directory(&door).ok()?;
+    let generation = ready(&door, target, &start.start)?;
+    let offset = crate::board::claude::proof(&target.entry, 0, None)?;
+    let head = V::obj([
+        ("launch", V::str(&launch)),
+        ("conversation", V::str(&target.thread)),
+        ("generation", V::Num(generation)),
+    ]);
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_nanos();
+    let id = format!("{stamp:020}-{}", crate::launch::generate_uuid());
+    let text = format!("{framed}\n⟦ae:direct {id}⟧");
+    let _writer = store::lock(&door.join(format!("{id}.lock")), Duration::ZERO).ok()?;
+    let key = format!("{launch}:{id}:{offset}");
+    super::remember(seat.dir, request, target, &key, sender)?;
+    let finish = || store::publish_private_in(&door, &id, b"done").ok();
+    if ready(&door, target, &start.start) != Some(generation)
+        || target.live(seat).as_ref() != Some(&start)
+        || current(&root, seat.slot, &start.start).as_ref() != Some(&launch)
+    {
+        finish()?;
+        return Some(Err(()));
+    }
+    let file = format!("{id}.msg");
+    if store::publish_private_in(
+        &door.join("inbox"),
+        &file,
+        format!("{}\n{text}", head.render()).as_bytes(),
+    )
+    .is_err()
+    {
+        finish()?;
+        return None;
+    }
+    let until = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < until {
+        if crate::board::claude::proof(&target.entry, offset, Some(&text)).is_some() {
+            let _ = finish();
+            return Some(Ok(Proof::Verified));
+        }
+        if dropped(&door, &id)
+            && finish().is_some()
+            && std::fs::remove_file(door.join("receipts").join(&id)).is_ok()
+        {
+            if target.live(seat).as_ref() == Some(&start)
+                && current(&root, seat.slot, &start.start).as_ref() == Some(&launch)
+                && ready(&door, target, &start.start).is_some()
+            {
+                return None;
+            }
+            return Some(Err(()));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Some(Ok(Proof::Unverifiable(Unverifiable::Queued)))
+}
+
+pub(crate) fn settle(dir: &Path, closing: Option<&str>, events: &[Event]) {
+    let root = dir.join("direct");
+    if store::prove_real_directory(&root).is_err() {
+        return;
+    }
+    let snapshot;
+    let rows = if let Some(slot) = closing {
+        if !carrier::active(dir, slot) {
+            return;
+        }
+        if store::publish_private_in(&root, slot, b"closed").is_err() {
+            return;
+        }
+        let Ok(all) =
+            crate::events::EventLog::discover(dir).drain_all(crate::events::Cursor::default())
+        else {
+            return;
+        };
+        snapshot = all.events;
+        &snapshot
+    } else {
+        events
+    };
+    for row in rows {
+        if row.action == "direct-pending"
+            && closing.is_none_or(|slot| row.target_slot.value() == Some(slot))
+        {
+            let _ = resolve(dir, &root, row);
+        }
+    }
+}
+
+fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
+    let slot = row.target_slot.value()?;
+    let (launch, rest) = row.outcome.as_deref()?.split_once(':')?;
+    let (id, offset) = rest.split_once(':')?;
+    let (stamp, uuid) = id.split_once('-')?;
+    if stamp.len() != 20
+        || !stamp.bytes().all(|b| b.is_ascii_digit())
+        || !crate::archive::is_canonical_uuid(uuid)
+    {
+        return None;
+    }
+    let door = carrier::folder(root, slot, launch)?;
+    store::prove_real_directory(&door).ok()?;
+    let _writer = store::lock(&door.join(format!("{id}.lock")), Duration::ZERO).ok()?;
+    if !matches!(store::read_capped_in(&door, id, 8), Ok(SourceRead::Absent)) {
+        return None;
+    }
+    let meta = crate::session::read_meta(dir).ok()?;
+    if meta.session_id()? != row.target_session_id.value()? {
+        return None;
+    }
+    let record = read(root, slot, 256)?;
+    let gone = record == "closed" || record.split_once('\n')?.1 != launch;
+    let file = format!("{id}.msg");
+    let held = read(&door.join("held"), &file, 1 << 22);
+    if let Some((_, text)) = held.as_deref().and_then(|body| body.split_once('\n')) {
+        let mut entry = meta.roster().iter().find(|e| e.slot == slot)?.clone();
+        entry.harness_session = row.summary.clone();
+        if text.ends_with(&format!("⟦ae:direct {id}⟧"))
+            && crate::board::claude::proof(&entry, offset.parse().ok()?, Some(text)).is_some()
+        {
+            return store::publish_private_in(&door, id, b"done").ok();
+        }
+    }
+    let untouched = gone && read(&door.join("inbox"), &file, 1 << 22).is_some();
+    let lost = untouched || dropped(&door, id);
+    if gone || lost {
+        report(dir, row, id, lost)?;
+        store::publish_private_in(&door, id, b"done").ok()?;
+    }
+    Some(())
+}
+
+fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
+    let session = row
+        .actor_session
+        .value()
+        .filter(|s| crate::config::is_session_name(s))?;
+    let sender = dir.parent()?.join(session);
+    let meta = crate::session::read_meta(&sender).ok()?;
+    if meta.session_id()? != row.actor_session_id.value()? {
+        return None;
+    }
+    let agent = meta
+        .roster()
+        .iter()
+        .find(|e| Some(e.slot.as_str()) == row.actor_slot.value())?;
+    let result = if lost { "not delivered" } else { "uncertain" };
+    let reference = row.reference.as_deref().unwrap_or_default();
+    let summary = format!("{result}: {reference} {id}");
+    let mut fields = EventFields::new(
+        crate::time::Timestamp::now(),
+        "ae",
+        "direct-cleanup",
+        &agent.name,
+        reference,
+        "",
+        session,
+        &agent.slot,
+        session,
+        &summary,
+        "",
+    );
+    fields.target_session_id = meta.session_id()?;
+    let db = store::open(&sender);
+    let journal = db.hold_events().ok()?;
+    let SourceRead::Ready(bytes) = journal.read() else {
+        return None;
+    };
+    let prior =
+        crate::events::EventLog::parse_bytes(&bytes, crate::events::Cursor::default()).events;
+    if !prior
+        .iter()
+        .any(|e| e.action == "direct-cleanup" && e.summary.as_deref() == Some(&summary))
+    {
+        journal
+            .append_event(&crate::tracked::event_line(&fields))
+            .ok()?;
+    }
+    let key = crate::events::SessionKey::new(session, meta.session_id()?);
+    if lost
+        && !reference.is_empty()
+        && let Some(open) = crate::requests::ledger::open_requests(&prior, key)
+            .into_iter()
+            .find(|ask| {
+                ask.reference.as_deref() == Some(reference)
+                    && crate::requests::ledger::dropped_by_retire(ask, row)
+            })
+    {
+        fields.action = crate::events::RETIRE_REQUEST;
+        fields.target = open.target.as_deref()?;
+        fields.target_slot = open.target_slot.value()?;
+        fields.target_session = open.target_session.value().unwrap_or(session);
+        fields.target_session_id = open.target_session_id.value().unwrap_or_default();
+        journal
+            .append_event(&crate::tracked::event_line(&fields))
+            .ok()?;
+    }
+    Some(())
+}

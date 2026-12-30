@@ -107,6 +107,70 @@ pub fn read_stream(
     )
 }
 
+/// Before publication require a typed turn. Afterwards only the two observed
+/// plugin forms in the same transcript, past that byte boundary, can prove entry.
+pub(crate) fn proof(
+    entry: &crate::meta::RosterEntry,
+    offset: u64,
+    wanted: Option<&str>,
+) -> Option<u64> {
+    let tool = ToolKind::carrier();
+    let (path, meta) = super::locate_seat(super::stream_row(tool), tool, entry, None).ok()?;
+    let id = entry.harness_session.as_deref()?;
+    let mut found = false;
+    super::stream_transcript(&path, &meta, offset, super::FNV_BASIS, &mut |line| {
+        if let super::LineBody::Full(bytes) = line.body
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && let Ok(row) = crate::json::parse(text)
+            && direct_row(&row, id, wanted)
+        {
+            found = true;
+        }
+    })
+    .ok()?;
+    found.then_some(meta.len())
+}
+
+fn direct_row(row: &crate::json::Value, id: &str, wanted: Option<&str>) -> bool {
+    use crate::refresh_facts::{only, only_str};
+    if only_str(row, "sessionId") != Some(id) {
+        return false;
+    }
+    let kind = only_str(row, "type");
+    let Some(text) = wanted else {
+        return kind == Some("user")
+            && row.get("pluginPrompt").is_none()
+            && (only_str(row, "promptSource") == Some("typed")
+                || only(row, "origin").and_then(|o| only_str(o, "kind")) == Some("human"))
+            && only(row, "message").is_some_and(|msg| {
+                only_str(msg, "role") == Some("user")
+                    && only_str(msg, "content").is_some_and(|s| !s.is_empty())
+            });
+    };
+    let own = |value| {
+        only(value, "origin").is_some_and(|origin| {
+            only_str(origin, "kind") == Some("plugin") && only_str(origin, "name") == Some("ae")
+        })
+    };
+    match kind {
+        Some("user") => {
+            own(row)
+                && only_str(row, "promptSource") == Some("system")
+                && only(row, "message").and_then(|msg| only_str(msg, "role")) == Some("user")
+                && only(row, "pluginPrompt").is_some_and(|prompt| {
+                    only_str(prompt, "name") == Some("ae") && only_str(prompt, "text") == Some(text)
+                })
+        }
+        Some("attachment") => only(row, "attachment").is_some_and(|part| {
+            only_str(part, "type") == Some("queued_command")
+                && only_str(part, "commandMode") == Some("prompt")
+                && own(part)
+                && only_str(part, "prompt") == Some(text)
+        }),
+        _ => false,
+    }
+}
+
 /// [`read_stream`] as the door hands the lines over: each line lent once,
 /// in file order, then the stream's ending.
 #[must_use]
@@ -317,6 +381,14 @@ impl Sink<'_> {
     /// One `type == "user"` record: the human path, markers and plumbing
     /// filtered, reminders stripped, empties dropped.
     fn push_human(&mut self, value: &crate::json::Value, offset: u64) {
+        if value.get("pluginPrompt").is_some()
+            || value
+                .get("origin")
+                .and_then(|origin| origin.get_str("kind"))
+                == Some("plugin")
+        {
+            return;
+        }
         if value
             .get("isCompactSummary")
             .is_some_and(|flag| *flag == crate::json::Value::Bool(true))

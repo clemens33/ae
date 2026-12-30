@@ -118,7 +118,7 @@ impl Seen {
 }
 
 // A validated release has at most four parts, each with at most nine digits.
-fn release_parts(word: &str) -> [u32; 4] {
+pub(crate) fn release_parts(word: &str) -> [u32; 4] {
     let mut parts = [0; 4];
     let core = word.split(['-', '+']).next().unwrap_or_default();
     for (field, part) in parts.iter_mut().zip(core.split('.')) {

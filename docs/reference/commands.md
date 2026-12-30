@@ -2136,7 +2136,8 @@ Only `lean` defaults to `on`. Every other switch defaults to `off`.
 Each command reads the global config again.
 
 - `compose` lets `ae fleet run --using` accept a composed seat.
-- `direct` lets agents deliver `send`, `ask`, `reply` and `review` to a live Codex conversation through its queue.
+- `direct` lets agents deliver `send`, `ask`, `reply` and `review` to a live Codex queue or the Claude Code mod from 2.1.333.
+  Composed Claude seats stay typed.
   Run `ae features direct on` to enable it. See [delivery receipts](helpers.md#how-send-delivers).
 - `filestate` lets the watchdog compare the newest Claude or Codex turn with the pane each cycle.
   Run `ae features filestate on` to enable it globally. The watchdog counts a pair once after

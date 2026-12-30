@@ -90,7 +90,7 @@ pub(crate) fn outcome_line(
 ) {
     let pane = pane.map_or_else(String::new, |pane| format!(" (pane {pane})"));
     let advice = if outcome == crate::tracked::Receipt::Queued.word() {
-        " Codex holds the message in its queue until the active turn ends. Do not send it again."
+        " The client may still deliver this message. Do not send it again."
     } else {
         ""
     };

@@ -78,7 +78,7 @@ impl Feature {
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
-            Self::Direct => "Queue agent messages in a live Codex conversation",
+            Self::Direct => "Deliver agent messages directly to Codex or Claude Code",
             Self::Filestate => {
                 "Compare Claude and Codex session files with the screen in ae doctor"
             }
