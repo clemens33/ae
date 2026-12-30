@@ -2,6 +2,68 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.149] - 2026-12-30
+Release proof: hp whole receipt of 63e2ad2030c19f39633462f58044a02dbce5cf1e; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
+- Pin that a fleet run goes on in its folder when items were only appended
+- Pin which seats get an appended item
+- Keep finished fleet answers when new items follow the original list
+- Pin that a plain line goes to the only waiting seat, then to the seat that answered last
+- Route plain app lines to a sole waiting seat or a recent answerer
+- Document how the app routes a plain line after an answer
+- Pin that a wide table wraps its cells or becomes a list
+- Pin the wrap of whole words, the drawn row limit and clicks on a cut path
+- Pin the source line of a short table row
+- Wrap wide Markdown tables in the reader and chat lane
+- Pin words of retire, requests, gc and spawn that a person can act on
+- Name the shared bench helpers of the tree tests in the Mac subset
+- Pin exact cleanup commands, odd branch names and places that are taken
+- Name one more shared bench helper in the Mac subset
+- Pin whole lines after a takeover of a worktree
+- Show how to inspect, resume and clean up worker worktrees
+- Pin whose folder question ae answers in a linked worktree, and the name of the import question
+- Keep the checkouts of the folder tests outside the home of ae, and pin that a new layout or a shorter list of Git stops the answer
+- Pin the folder question of Codex with the blanks that the capture of the watchdog keeps behind its rows
+- Pin that a worker of a session behind a link is trusted too
+- Verify both worktree paths before answering trust and protect import prompts
+- Explain when a worker can trust the main checkout
+- Initialize OwedSeat fields in declaration order
+- Pin that umlauts and dashes keep the borders of a table in line
+- Pin the cell budget, the list measure and the Japanese marks
+- Pin a written line break and a sign wider than its column
+- Pin that a wide sign after a space is cut and not lost
+- Measure Markdown table columns and wraps in screen cells
+- Pin that a request through the helper of a third session can be answered and checked
+- Pin the reply path of a checkout core too
+- Point replies and request checks to the sessions that recorded the request
+- Pin that the end of a tool soon after a start is told at the next look
+- Report an ended tool at the next watchdog check during launch grace
+- Explain when a seat can report a death during launch grace
+- Pin that a late digit or letter never answers a changed question in silence
+- Pin the first visible choice after Settings and an empty draft
+- Pin that a choice read before a warning counts for the frame it was made on
+- Ask before sending a bare choice when the question changed or was hidden
+- Expect a space for a line feed in Markdown text that no block splits
+- Explain when ae app asks you to confirm a short reply
+- Name the folder-trust modal in the config table again
+- Pin that one question tells one story in every view
+- Give the long answer the byte count that ae writes in its pointer
+- Keep one question standing through relays and show journal-proven answers on the board
+- Test that one tap in Telegram answers a decision and that the log names a refused tap
+- Keep the fixture chat and token out of the onetap failure messages and check each option number
+- Send Telegram decision choices in one tap and report the delivery outcome
+- Pin that ae next says the last stated words of the seat it names
+- Pin that a direct message from the owner ends the question in ae next
+- Show the last stated words of the seat ae next names
+- Explain which words ae next shows after the agent name
+- Expect the Codex reader to hand a console ask to the central filter
+- Keep a visible decision tied to its seat, words and second
+- Expect lean on by default and pin the old texts with lean off
+- Turn on lean by default and keep the global opt-out
+- Explain the lean default and how to keep the earlier rules
+- Name the board's journal read in the read inventory
+- Let a relay end the wait for a ruling again
+- Pin that a relay ends a wait on an agent and no question to the human
+
 ## [v2026.12.148] - 2026-12-30
 Release proof: hp whole receipt of 7e705b7908adcf264e635b0a407b38d17f3715d5; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
 - Pin that text in the input box hides no running turn
