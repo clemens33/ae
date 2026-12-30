@@ -311,11 +311,14 @@ impl Bench {
         bench
     }
 
-    /// Start `session`, or resume it after a stop.
+    /// Start `session`, or resume it after a stop. The panes take the place of the config, and so the
+    /// switch, from the environment of the command that starts the server.
     #[track_caller]
     fn start(&self, session: &str) {
-        let (code, out, err) = self.rig.launch(&["--local", session]);
-        assert_eq!(code, Some(0), "the session starts: {out}\n{err}");
+        let (sock, words) = (self.rig.sock.display().to_string(), ["--local", session]);
+        let launch = self.rig.launch_command_with_server("socket", &sock, &words);
+        let said = Said::of(self.outside(launch, &[]).output());
+        assert_eq!(said.code, Some(0), "the session starts: {said:?}");
     }
 
     #[track_caller]
@@ -1205,10 +1208,8 @@ fn a_resume_says_one_time_what_became_of_each_message() {
         for name in [".msg", "a\nb.msg", "$(x).msg", long.as_str()] {
             assert!(fs::write(old.join(at).join(name), "ok\n").is_ok(), "SETUP");
         }
-        assert!(
-            fs::create_dir(old.join(at).join("dir.msg")).is_ok(),
-            "SETUP"
-        );
+        let made = fs::create_dir(old.join(at).join("dir.msg"));
+        assert!(made.is_ok(), "SETUP");
     }
     for resumes in 2..=3 {
         bench.stop();
@@ -1275,10 +1276,8 @@ fn a_refresh_settles_the_messages_of_the_old_client() {
     settled("cdoorrefresh", |bench| {
         let config = fs::read_to_string(&bench.rig.config).unwrap_or_default();
         let config = format!("{config}\n[prompt]\ninstructions = \"A new rule.\"\n");
-        assert!(
-            fs::write(&bench.rig.config, config).is_ok(),
-            "SETUP: a rule"
-        );
+        let written = fs::write(&bench.rig.config, config);
+        assert!(written.is_ok(), "SETUP: a rule");
         let mut command = bench.outside(ae(), &["refresh", bench.session, PEER]);
         let quiet = command.stdout(Stdio::null()).stderr(Stdio::null());
         let refresh = quiet.spawn();
