@@ -197,7 +197,7 @@ fn status_in(view: &str, id: &str) -> Option<String> {
     row.split_whitespace().next().map(ToOwned::to_owned)
 }
 
-// Kills: a reply command of the session that has no record, in the short form too; a refused ask;
+// Kills: a reply command of the session that has no record, as `ae @…` or as a path; a refused ask;
 // a third record in `b`; a repair for `ask` alone.
 #[test]
 fn the_printed_reply_reaches_the_asker_and_closes_the_request() {
@@ -220,6 +220,17 @@ fn the_printed_reply_reaches_the_asker_and_closes_the_request() {
         let wanted = format!("ae @c reply --as \"@c:lead\" \"{id}\" \"{placeholder}\"");
         assert_eq!(line, wanted, "{verb}");
     }
+    // The core of a checkout prints the path of the helper instead of the short form.
+    let words = [ACROSS, "@c:lead", QUESTION];
+    let (code, out, err) = w.rig.helper("b", "ask", &words, Some(&w.asker));
+    assert_eq!(code, Some(0), "SETUP checkout: {out}{err}");
+    let id = out.trim();
+    let reply = w.rig.dir("c").join("reply");
+    let wanted = format!(
+        "{} --as \"@c:lead\" \"{id}\" \"<your reply>\"",
+        reply.display()
+    );
+    assert_eq!(w.printed(id), wanted, "checkout");
 }
 
 // Kills: a check that lists nothing, so that the asker sends the same request again.
