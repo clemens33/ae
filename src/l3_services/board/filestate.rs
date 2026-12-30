@@ -125,8 +125,6 @@ impl Seen {
         let count = rows.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         let text = std::str::from_utf8(&rows[..count]).ok()?;
         let mut clean = true;
-        // Consecutive identical records repeat the same transition.
-        let mut prev = "";
         let mut pos = until - rows.len() as u64;
         for row in text.split_terminator('\n') {
             let row_at = pos;
@@ -135,10 +133,9 @@ impl Seen {
                 clean = false;
             } else if row_at == 0 && tool == ToolKind::steered() {
                 clean &= codex::conversation_id(row.as_bytes()).as_deref() == Some(id);
-            } else if row != prev && (row_at >= tail || row.contains("AE_CODEX_LAUNCH_ID=")) {
+            } else if row_at >= tail || row.contains("AE_CODEX_LAUNCH_ID=") {
                 clean &= self.consume(row, tool, launch, id, &mut proved).is_some();
             }
-            prev = row;
         }
         let torn = count != rows.len();
         if clean && (proved || !torn && until > 256 * 1024) {
