@@ -7,8 +7,9 @@ name is columns by rows. `tests/it/stockclaude_spec.rs` reads every `.txt`, and
 
 A `.txt` is what the watchdog reads: `capture-pane -p -J -S -40 -E -`, plain text with the rows that
 scrolled away. The frames with `status`, `odd`, `plan` and `question` in their name show the screen
-alone. An `.esc` is the visible screen with its colors. Blanks at the end of a row are cut, the
-no-break space after `❯` stays. The project path reads `~/work` and the plan reads `Claude Pro`.
+alone. An `.esc` is the visible screen with its colors. Blanks at the end of a row are cut. The
+no-break space after `❯` stays, except in `hook-long`, `hook-wide` and `stopped-tool-45x23`. The
+project path reads `~/work` and the plan reads `Claude Pro`.
 
 | Frames | Screen |
 |---|---|
