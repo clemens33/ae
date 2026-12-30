@@ -453,9 +453,57 @@ fn code_of(card: &str) -> String {
     code.trim_end().to_owned()
 }
 
-/// The show, the send and the explain command of D33 for option 2 under `code`.
+/// The tap, the send command of an older message and the explain command of D33 for option 2
+/// under `code`.
 fn commands(code: &str) -> [String; 3] {
     ["d33_2", "send_d33_2", "d33_explain"].map(|command| format!("/{command}_{code}"))
+}
+
+/// Whether a clause of `text` says that something was sent.
+fn claims_sent(text: &str) -> bool {
+    let text = text.to_lowercase();
+    text.split(['.', ',', ':', ';', '\n']).any(|clause| {
+        let has = |word: &str| {
+            clause
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == word)
+        };
+        has("sent") && !["not", "nothing", "never", "cannot"].into_iter().any(has)
+    })
+}
+
+/// The one reply of `heard`, which is short and offers no second step.
+#[track_caller]
+fn reply(heard: &Heard) -> &str {
+    let [said] = heard.said.as_slice() else {
+        panic!("one reply for one command: {heard:?}");
+    };
+    assert!(!said.contains("/send_"), "no second step: {said}");
+    said
+}
+
+/// The seat got `words`, which are `D33 2` or alike, and the one reply names the decision, the
+/// option in words, that it was sent and how to change it.
+#[track_caller]
+fn assert_sent(heard: &Heard, words: &str, option: &str) {
+    assert_eq!(heard.asked.as_deref(), Some(words), "{heard:?}");
+    let said = reply(heard);
+    let (id, _) = words.split_once(' ').expect("a decision and a number");
+    assert!(said.contains(id) && said.contains(option), "{said}");
+    assert!(claims_sent(said), "it was sent: {said}");
+    let change = format!("{id} <other number>");
+    assert!(said.contains(&change), "how to change it: {said}");
+    assert!(said.chars().count() <= 240, "short: {said}");
+}
+
+/// The seat got nothing, and the one reply names the proven choice of D33 and how to change it.
+#[track_caller]
+fn assert_answered(heard: &Heard, choice: &str) {
+    assert_eq!(heard.asked, None, "{heard:?}");
+    let said = reply(heard);
+    assert!(said.contains("D33"), "{said}");
+    assert!(said.contains(&format!("answered: {choice}")), "{said}");
+    assert!(said.contains("D33 <other number>"), "{said}");
 }
 
 /// Behaviour 1. Wrong implementations caught: a message without its links or its recommendation,
@@ -500,24 +548,28 @@ fn decidebuttons_a_decision_is_one_message_with_a_command_for_each_answer() {
     assert_eq!(heard, phone.went("D7 the short one"));
 }
 
-/// Behaviours 2 and 3. Wrong implementations caught: a first tap that answers, an answer in other
-/// words, an answer to the session of `/use` or to the other lead seat, and a way past the guard
-/// that watches a typed question.
+/// Behaviours 2 and 3, changed by contract 1 to 3 of `onetap.md`. Wrong implementations caught: a
+/// tap that only offers a second step, an answer in other words, an answer to the session of `/use`
+/// or to the other lead seat, a send command of an older message that does nothing, and a way past
+/// the guard that watches a typed question.
 #[test]
-fn decidebuttons_only_the_second_command_answers_and_it_counts_as_typed() {
-    let mut phone = Phone::new("answer");
-    phone.board(&[LINE]);
-    let [show, send, _] = commands(&code_of(&phone.card()));
-    phone.select_second();
-
-    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
-    assert_eq!(phone.sends(&show), Heard::only(&offer));
-
-    let heard = phone.sends(&send);
-    assert_eq!(heard, phone.went("D33 2"));
-    let guard = fs::read_to_string(phone.state().join("bridgeguard.json")).expect("the guard");
-    let watched = guard.contains(&ask_id(phone.update));
-    assert!(watched, "the guard watches the answer: {guard}");
+fn decidebuttons_a_tap_and_an_older_send_command_answer_and_count_as_typed() {
+    for old in [false, true] {
+        let mut phone = Phone::new("answer");
+        phone.board(&[LINE]);
+        let [tap, send, _] = commands(&code_of(&phone.card()));
+        phone.select_second();
+        if old {
+            let heard = phone.sends(&send);
+            assert_eq!(heard.asked.as_deref(), Some("D33 2"), "{heard:?}");
+            reply(&heard);
+        } else {
+            assert_sent(&phone.sends(&tap), "D33 2", "hold until Monday");
+        }
+        let guard = fs::read_to_string(phone.state().join("bridgeguard.json")).expect("the guard");
+        let watched = guard.contains(&ask_id(phone.update));
+        assert!(watched, "the guard watches the answer: {guard}");
+    }
 }
 
 /// Behaviour 4: the explain command asks at once, also when the decision is answered.
@@ -536,15 +588,14 @@ fn decidebuttons_explain_asks_at_once_and_also_after_the_answer() {
 fn decidebuttons_an_answered_decision_takes_no_second_answer_until_it_changes() {
     let mut phone = Phone::new("answered");
     phone.board(&[LINE]);
-    let [show, send, _] = commands(&code_of(&phone.card()));
+    let [tap, send, _] = commands(&code_of(&phone.card()));
     assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
-    let truth = Heard::only("Nothing was sent. D33 is answered: 1) deploy.");
-    assert_eq!(phone.sends(&show), truth);
-    assert_eq!(phone.sends(&send), truth);
+    assert_answered(&phone.sends(&tap), "1) deploy");
+    assert_answered(&phone.sends(&send), "1) deploy");
 
     phone.board(&[SWAPPED]);
-    let [_, send, _] = commands(&code_of(&phone.card()));
-    assert_eq!(phone.sends(&send).asked.as_deref(), Some("D33 2"));
+    let [tap, ..] = commands(&code_of(&phone.card()));
+    assert_sent(&phone.sends(&tap), "D33 2", "deploy");
 }
 
 /// Ruling 18 e, a journal that proves nothing: the open item on the board decides, as for a typed
@@ -554,7 +605,7 @@ fn decidebuttons_a_journal_without_a_proof_does_not_stop_the_answer() {
     for lost in ["the opening", "the words"] {
         let mut phone = Phone::new("unproven");
         phone.board(&[LINE]);
-        let [_, send, _] = commands(&code_of(&phone.card()));
+        let [tap, ..] = commands(&code_of(&phone.card()));
         assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
         if lost == "the words" {
             let body = phone.body_file(&ask_id(phone.update));
@@ -567,7 +618,7 @@ fn decidebuttons_a_journal_without_a_proof_does_not_stop_the_answer() {
             let rows = whole.split_inclusive('\n').filter(|row| !opening(row));
             fs::write(&journal, rows.collect::<String>()).expect("the trimmed journal");
         }
-        let heard = phone.sends(&send);
+        let heard = phone.sends(&tap);
         assert_eq!(heard.asked.as_deref(), Some("D33 2"), "{lost}: {heard:?}");
     }
 }
@@ -653,27 +704,27 @@ fn decidebuttons_only_the_exact_command_of_the_owner_counts() {
     let of = |item: &str| cards.iter().find(|card| card.contains(item)).cloned();
     let code = code_of(&of("Decision D33").expect("the message of D33"));
     let other = code_of(&of("Decision D34").expect("the message of D34"));
-    let [show, send, _] = commands(&code);
-    for wrong in [
-        format!("{send} now"),
-        format!("{send}0"),
-        format!("/send_d33_2_{}", &code[..9]),
-        format!("/send_d33_2_{other}"),
-        format!("/send_d33_02_{code}"),
-        format!("/send_d033_2_{code}"),
-        "/send_d33_2".to_owned(),
-    ] {
-        let heard = phone.sends(&wrong);
-        assert!(
-            heard.asked.is_none() && heard.said.len() == 1,
-            "{wrong}: {heard:?}"
-        );
+    let [tap, send, _] = commands(&code);
+    for start in ["/send_d", "/d"] {
+        for wrong in [
+            format!("{start}33_2_{code} now"),
+            format!("{start}33_2_{code}0"),
+            format!("{start}33_2_{}", &code[..9]),
+            format!("{start}33_2_{other}"),
+            format!("{start}33_02_{code}"),
+            format!("{start}033_2_{code}"),
+            format!("{start}33_2"),
+        ] {
+            let heard = phone.sends(&wrong);
+            assert!(
+                heard.asked.is_none() && heard.said.len() == 1,
+                "{wrong}: {heard:?}"
+            );
+        }
+        let seventh = phone.sends(&format!("{start}33_7_{code}"));
+        let truth = Heard::only("Nothing was sent. D33 has no option 7.");
+        assert_eq!(seventh, truth, "{start}");
     }
-    let seventh = phone.sends(&format!("/send_d33_7_{code}"));
-    assert_eq!(
-        seventh,
-        Heard::only("Nothing was sent. D33 has no option 7.")
-    );
 
     let nothing = Heard {
         asked: None,
@@ -684,26 +735,20 @@ fn decidebuttons_only_the_exact_command_of_the_owner_counts() {
         (OWNER, "group"),
         (OWNER, "supergroup"),
     ] {
-        assert_eq!(
-            phone.message(from, kind, &send, ""),
-            nothing,
-            "{from} {kind}"
-        );
+        for command in [&tap, &send] {
+            let heard = phone.message(from, kind, command, "");
+            assert_eq!(heard, nothing, "{from} {kind} {command}");
+        }
     }
     phone.stale_before = START + 1;
-    assert_eq!(
-        phone.sends(&send).asked,
-        None,
-        "a message before the cutoff"
-    );
+    for command in [&tap, &send] {
+        let asked = phone.sends(command).asked;
+        assert_eq!(asked, None, "{command}, a message before the cutoff");
+    }
     phone.stale_before = i64::MIN;
 
-    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
-    assert_eq!(
-        phone.sends(&format!("  {show}@ae_bot \n")),
-        Heard::only(&offer)
-    );
-    assert_eq!(phone.sends(&send).asked.as_deref(), Some("D33 2"));
+    let heard = phone.sends(&format!("  {tap}@ae_bot \n"));
+    assert_sent(&heard, "D33 2", "hold until Monday");
 }
 
 /// One message for each question, also after a restart and under a successor (ruling 18 a), and
@@ -733,9 +778,9 @@ fn decidebuttons_each_question_is_told_once_to_each_chat() {
     phone.hold(SECOND);
     phone.board(&[LINE, open]);
     phone.quiet("a successor with the same board");
-    let [_, send, _] = commands(&code_of(&first));
-    let heard = phone.sends(&send);
-    assert_eq!(heard, phone.went("D33 2"), "the successor gets it");
+    let [tap, ..] = commands(&code_of(&first));
+    // The pane that takes the paste is the one of the successor.
+    assert_sent(&phone.sends(&tap), "D33 2", "hold until Monday");
 
     phone.api = phone.fake.api_to("-1009876543210");
     phone.restart();
@@ -799,23 +844,25 @@ fn decidebuttons_a_refused_or_damaged_record_causes_no_flood() {
 /// number can mean another option. The owner is told, also when Telegram takes the reply late.
 #[test]
 fn decidebuttons_an_answer_that_waits_is_dropped_when_the_decision_changes() {
-    let mut phone = Phone::new("busy");
-    phone.board(&[LINE]);
-    let [_, send, _] = commands(&code_of(&phone.card()));
-    phone.update += 1;
-    let update = update(phone.update, OWNER, "private", &send, "");
-    let busy = Busy::default();
-    let owed = |cycle: Cycle| matches!(cycle.failure, Some(CycleFailure::Undelivered(_)));
-    assert!(owed(phone.poll(&update, &busy)));
-    assert_eq!(busy.0.get(), 1, "the seat was asked and is busy");
+    for old in [0, 1] {
+        let mut phone = Phone::new("busy");
+        phone.board(&[LINE]);
+        let command = &commands(&code_of(&phone.card()))[old];
+        phone.update += 1;
+        let update = update(phone.update, OWNER, "private", command, "");
+        let busy = Busy::default();
+        let owed = |cycle: Cycle| matches!(cycle.failure, Some(CycleFailure::Undelivered(_)));
+        assert!(owed(phone.poll(&update, &busy)), "{command}");
+        assert_eq!(busy.0.get(), 1, "the seat was asked and is busy");
 
-    phone.board(&[SWAPPED]);
-    let truth = format!("Nothing was sent. D33 changed.\n{}", phone.card());
-    phone.takes.set(false);
-    assert!(owed(phone.poll(&update, &busy)), "the reply is still owed");
-    assert_eq!(busy.0.get(), 1, "the changed question is not asked");
-    phone.takes.set(true);
-    assert_eq!(phone.hears(phone.update, &update), Heard::only(&truth));
+        phone.board(&[SWAPPED]);
+        let truth = format!("Nothing was sent. D33 changed.\n{}", phone.card());
+        phone.takes.set(false);
+        assert!(owed(phone.poll(&update, &busy)), "the reply is still owed");
+        assert_eq!(busy.0.get(), 1, "the changed question is not asked");
+        phone.takes.set(true);
+        assert_eq!(phone.hears(phone.update, &update), Heard::only(&truth));
+    }
 }
 
 /// Without a proven orchestrator the refusal is the one of a typed answer.
@@ -826,7 +873,9 @@ fn decidebuttons_without_an_orchestrator_a_tap_is_refused_like_a_typed_answer() 
         phone.seat = seat;
         let typed = phone.sends("D33 2");
         assert_eq!(typed.asked, None);
-        assert_eq!(phone.sends("/send_d33_2_a7f3c10b2e"), typed);
+        for command in ["/d33_2_a7f3c10b2e", "/send_d33_2_a7f3c10b2e"] {
+            assert_eq!(phone.sends(command), typed, "{command}");
+        }
     }
 }
 
@@ -849,6 +898,7 @@ fn decidebuttons_an_orchestrator_that_takes_no_ask_sends_no_message() {
 fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer() {
     for (sent, words) in [
         ("D33 2", "D33 2"),
+        ("/d33_2_", "D33 2"),
         ("/send_d33_2_", "D33 2"),
         ("/d33_explain_", "D33 explain?"),
     ] {
@@ -880,12 +930,15 @@ fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer
             let marker = provenance::peer(tracked::CONSOLE_DISPLAY);
             fs::write(stored, provenance::first_line(&marker, &body)).expect("the stored body");
             assert_eq!(cycle.failure.is_some(), blocked, "{case}: {cycle:?}");
-            let receipt = if blocked {
-                Vec::new()
+            let choice = sent.contains("_2_");
+            let said = phone.said.take();
+            if blocked {
+                assert!(said.is_empty(), "{case}: {said:?}");
+            } else if choice {
+                assert_eq!(said.len(), 1, "{case}: {said:?}");
             } else {
-                phone.went(words).said
-            };
-            assert_eq!(phone.said.take(), receipt, "{case}");
+                assert_eq!(said, phone.went(words).said, "{case}");
+            }
 
             if blocked {
                 fs::remove_dir(&guard).expect("the guard takes records again");
@@ -895,12 +948,17 @@ fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer
             if closed {
                 phone.board(&[]);
             }
-            let again = format!("→ already asked lead in orchestrator ({id})");
-            assert_eq!(
-                phone.hears(phone.update, &update),
-                Heard::only(&again),
-                "{case}"
-            );
+            let heard = phone.hears(phone.update, &update);
+            if choice {
+                // The record of an ask does not prove that it was submitted.
+                assert_eq!(heard.asked, None, "{case}");
+                let said = reply(&heard);
+                assert!(said.contains("already"), "{case}: {said}");
+                assert!(!claims_sent(said), "{case}: {said}");
+            } else {
+                let again = format!("→ already asked lead in orchestrator ({id})");
+                assert_eq!(heard, Heard::only(&again), "{case}");
+            }
             let watched = fs::read_to_string(&guard).expect("the guard");
             assert!(watched.contains(&id), "{case}: {watched}");
         }
@@ -909,6 +967,8 @@ fn decidebuttons_an_update_that_comes_again_is_already_asked_like_a_typed_answer
 
 #[path = "boardtap_spec.rs"]
 mod boardtap_spec;
+#[path = "onetap_spec.rs"]
+mod onetap_spec;
 
 /// The seat sees the question of the card, and `D33 2` is still the whole answer for the board.
 #[test]
@@ -916,12 +976,11 @@ fn phoneswipe_a_swipe_on_a_card_shows_the_question_and_still_answers_it() {
     let mut phone = Phone::new("swipe-card");
     phone.board(&[LINE]);
     let card = phone.card();
-    let [show, ..] = commands(&code_of(&card));
+    let [tap, ..] = commands(&code_of(&card));
     phone.select_second();
     let heard = phone.message(OWNER, "private", "D33 2", &swipe(&card));
     assert_eq!(heard, phone.went("D33 2"));
-    let truth = "Nothing was sent. D33 is answered: 2) hold until Monday.";
-    assert_eq!(phone.sends(&show), Heard::only(truth));
+    assert_answered(&phone.sends(&tap), "2) hold until Monday");
 
     let (line, rest) = phone.quote("D33 2");
     for part in ["Deploy the fix now?", "1) deploy", "2) hold until Monday"] {
@@ -976,19 +1035,19 @@ fn phoneswipe_the_excerpt_is_bounded_and_the_answer_is_not() {
     }
 }
 
-/// Green before the code as well: the proof of an order, the summary and the board see no quote.
+/// The proof of an order, the summary and the board see no quote.
 #[test]
 fn phoneswipe_a_quote_never_authorizes_anything() {
     let mut phone = Phone::new("swipe-authority");
     phone.board(&[LINE]);
-    let [show, send, _] = commands(&code_of(&phone.card()));
+    let [tap, ..] = commands(&code_of(&phone.card()));
     let heard = phone.message(OWNER, "private", "no", &swipe(HOSTILE));
     assert_eq!(heard, phone.went("no"));
     let journal = fs::read_to_string(phone.dir(ORCH.0).join(store::EVENTS)).expect("the journal");
     assert_eq!(journal.matches(r#""action":"ask""#).count(), 1, "{journal}");
     assert!(journal.contains(r#""summary":"no""#), "{journal}");
-    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
-    assert_eq!(phone.sends(&show), Heard::only(&offer), "still open");
+    // The decision is still open.
+    assert_sent(&phone.sends(&tap), "D33 2", "hold until Monday");
 }
 
 /// Green before the code as well: the owner can paste all that ae writes, and keeps each word.
@@ -1010,23 +1069,27 @@ fn phoneswipe_a_typed_quote_line_stays_in_the_words_of_the_owner() {
     }
 }
 
-/// Green before the code as well. Only a routed swipe carries a quote.
+/// Only a routed swipe carries a quote.
 #[test]
 fn phoneswipe_no_other_message_carries_a_quote() {
     let mut phone = Phone::new("swipe-others");
     phone.board(&[LINE]);
-    let [_, send, _] = commands(&code_of(&phone.card()));
+    let [tap, ..] = commands(&code_of(&phone.card()));
     let quote = swipe(HOSTILE);
     let by_bot = format!(r#"{quote},"via_bot":{{"id":99,"is_bot":true}}"#);
     let marked = format!("{}\n> hold", tracked::FORWARDED);
     for (text, extra, words) in [
         ("hold", String::new(), "hold"),
         ("/session orchestrator ask lead hold", quote.clone(), "hold"),
-        (send.as_str(), quote.clone(), "D33 2"),
+        (tap.as_str(), quote.clone(), "D33 2"),
         ("hold", by_bot, marked.as_str()),
     ] {
         let heard = phone.message(OWNER, "private", text, &extra);
-        assert_eq!(heard.said, phone.went(words).said, "{text}{extra}");
+        if text == tap {
+            assert_sent(&heard, words, "hold until Monday");
+        } else {
+            assert_eq!(heard.said, phone.went(words).said, "{text}{extra}");
+        }
         let (id, sender) = (ask_id(phone.update), tracked::CONSOLE_DISPLAY);
         let prefix = format!("REQUEST {id} from {sender}: {words}\n\nReply only with: ");
         let body = phone.pasted.borrow();

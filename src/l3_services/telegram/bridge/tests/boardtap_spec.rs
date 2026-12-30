@@ -13,8 +13,8 @@ use std::sync::mpsc;
 use super::super::super::{Word, say};
 use super::{
     Accepted, Busy, CHAT, Chat, Fake, Heard, Inbox, Knobs, LINE, ORCH, OWNER, Phone, Policy, Reply,
-    STRANGER, SWAPPED, Timestamp, Value, ask_id, commands, desk, deskstore, fs, json, store,
-    update,
+    STRANGER, SWAPPED, Timestamp, Value, ask_id, assert_answered, assert_sent, commands, desk,
+    deskstore, fs, json, store, update,
 };
 use crate::desk::{Section, backlog};
 use crate::telegram::scope::Scope;
@@ -274,8 +274,8 @@ fn boardtap_without_a_proof_in_the_journal_the_commands_stay() {
 
 /// Ruling 2. No pass of the board runs before the tap, so no decision message was sent and none is
 /// recorded. Red before the code: the page has no command. Wrong implementations caught: a command
-/// that works only after the decision message, a first tap that answers, a send command on the
-/// page, a second answer, and an old page that answers a changed or closed question.
+/// that works only after the decision message, a tap that only offers a second step, a send command
+/// on the page, a second answer, and an old page that answers a changed or closed question.
 #[test]
 fn boardtap_a_command_of_the_page_is_valid_at_once_and_is_no_second_way_to_answer() {
     let mut phone = Phone::new("tap");
@@ -284,26 +284,22 @@ fn boardtap_a_command_of_the_page_is_valid_at_once_and_is_no_second_way_to_answe
     assert_eq!(offers(item(&page, "D33")), LINE_OFFERS, "{page}");
     assert!(!page.contains("/send_"), "{page}");
 
-    let [show, send, _] = commands(CODE);
-    let offer = format!("D33: 2) hold until Monday\nSend it: {send}");
-    assert_eq!(phone.sends(&show), Heard::only(&offer));
-    let heard = phone.sends(&send);
-    assert_eq!(heard, phone.went("D33 2"));
+    let [tap, send, _] = commands(CODE);
+    assert_sent(&phone.sends(&tap), "D33 2", "hold until Monday");
 
     let page = phone.page();
     let answered = item(&page, "D33").join("\n");
     assert!(!names_a_command(&answered), "{page}");
-    let truth = Heard::only("Nothing was sent. D33 is answered: 2) hold until Monday.");
-    for command in [&show, &send] {
-        assert_eq!(phone.sends(command), truth, "{command}");
+    for command in [&tap, &send] {
+        assert_answered(&phone.sends(command), "2) hold until Monday");
     }
 
     phone.board(&[SWAPPED]);
     let changed = format!("Nothing was sent. D33 changed.\n{}", phone.card());
-    assert_eq!(phone.sends(&show), Heard::only(&changed));
+    assert_eq!(phone.sends(&tap), Heard::only(&changed));
     phone.board(&[]);
     let closed = Heard::only("Nothing was sent. D33 is closed.");
-    assert_eq!(phone.sends(&show), closed);
+    assert_eq!(phone.sends(&tap), closed);
 }
 
 /// Ruling 4. Red before the code: without the commands this board is one message. The limit falls at
