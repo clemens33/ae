@@ -824,12 +824,16 @@ macro_rules! stock {
     };
 }
 
+/// The window for a pane of 40 columns and 23 rows, the size of the narrow frames: the border of ae
+/// takes the first row.
+const PHONE: (u16, u16) = (40, 24);
+
 /// nidle: a Claude without the status line of the owner in a pane as narrow as a phone. The
 /// overview follows it: at rest before its first turn, at work from the first second of a turn,
 /// and at rest again.
 #[test]
 fn nidle_the_overview_follows_a_stock_claude_through_its_first_turn() {
-    let mut seat = Seat::on("claude", "nidle-turn", (40, 23), stock!("first-40x23"));
+    let mut seat = Seat::on("claude", "nidle-turn", PHONE, stock!("first-40x23"));
     seat.watchdog();
     for (frame, word) in [
         (stock!("first-40x23"), "idle"),
