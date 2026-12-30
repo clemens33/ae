@@ -374,8 +374,8 @@ fn a_declared_reason_stays_in_front_of_the_question() {
     let pair = Pair::new("declared-user", &[port, asked(120, TRUST)]);
     assert_eq!(
         pair.next_line().as_deref(),
-        Some("demo  attn:waiting-user  rank:4  colead\n"),
-        "control: the seat's own question to you leads"
+        Some("demo  attn:waiting-user  rank:4  colead  Which port?\n"),
+        "the seat's own question to you leads"
     );
     let seat = pair.seat_row();
     assert!(
@@ -384,15 +384,151 @@ fn a_declared_reason_stays_in_front_of_the_question() {
     );
 }
 
-/// Control: `next` picks the seat as today and never borrows another seat's question.
+/// `next` picks the seat as today, says its own words and never borrows another seat's question.
+///
+/// RED on `222b7bb77`: the line ends after `lead`.
 #[test]
 fn next_says_no_question_for_a_seat_that_has_none() {
     let blocked = declared(720, LEAD, "blocked", "Needs the test login");
     let pair = Pair::new("other-seat", &[blocked, asked(120, TRUST)]);
     assert_eq!(
         pair.next_line().as_deref(),
-        Some("demo  attn:blocked  rank:3  lead\n")
+        Some("demo  attn:blocked  rank:3  lead  Needs the test login\n")
     );
+}
+
+/// The first seat with the highest reason, in the session that was active last, and its words.
+///
+/// RED on `222b7bb77`: each line ends after the seat.
+/// Kills: the words of the newest declaration, of another seat or of another session.
+#[test]
+fn next_says_the_words_of_the_seat_that_it_names() {
+    let port = declared(720, LEAD, "waiting-user", "Which port?");
+    let name = declared(60, COLEAD, "waiting-user", "Which name?");
+    let file = declared(30, LEAD, "blocked", "The file data/orders.csv is missing");
+    let first = Pair::new("first-seat", &[port, name.replace("name", "file")]);
+    let higher = Pair::new("higher-reason", &[name, file.clone()]);
+    let missing = Pair::new("missing-file", &[file]);
+    let [mut before, mut last] = [&first, &higher].map(Pair::entry);
+    (before.last_active_epoch, last.last_active_epoch) = (Some(NOW - 60), Some(NOW));
+    last.name = "other".to_owned();
+    let both = ae::next::choose(&World::new(now(), vec![before, last]));
+    let [first, higher, missing] = [first, higher, missing].map(|pair| pair.next_line());
+    let said = [first, higher, missing, both.map(|choice| choice.line())];
+    let want = [
+        "demo  attn:waiting-user  rank:4  lead  Which port?\n",
+        "demo  attn:waiting-user  rank:4  colead  Which name?\n",
+        "demo  attn:blocked  rank:3  lead  The file data/orders.csv is missing\n",
+        "other  attn:waiting-user  rank:4  colead  Which name?\n",
+    ];
+    assert_eq!(said, want.map(|line| Some(line.to_owned())));
+}
+
+/// A row of `actor` for the colead, under `reference`.
+fn told(age: i64, actor: &str, action: &str, reference: &str, summary: &str) -> String {
+    let row = episode(age, action, summary).replace(EPISODE, reference);
+    row.replace("watchdog", actor)
+}
+
+fn colead_asks(words: &str) -> String {
+    format!("demo  attn:waiting-user  rank:4  colead  {words}\n")
+}
+
+/// Each call reads the journal again. Your own ask ends no question, and a row without its line
+/// end is not written yet.
+///
+/// RED on `222b7bb77`: the lines with words end after `colead`.
+/// Kills: words of an older declaration, and a wait that an ask or half a row takes away.
+#[test]
+fn next_says_the_last_stated_words_until_the_seat_declares_again() {
+    let port = declared(720, COLEAD, "waiting-user", "Which port?");
+    let ask_id = "ae-20261229T235900Z-0000abcd";
+    let ask = told(60, "console:local", "ask", ask_id, "Any news?");
+    let working = declared(30, COLEAD, "working", "Takes port 8080");
+    let name = declared(10, COLEAD, "waiting-user", "Which name?");
+    let pair = Pair::new("again", &[]);
+    let mut journal = String::new();
+    let rows: [&str; 5] = [&port, &ask, working.trim_end(), "\n", &name];
+    let said = rows.map(|row| {
+        journal.push_str(row);
+        let written = std::fs::write(pair.dir.join("events.jsonl"), &journal);
+        assert!(written.is_ok(), "setup: {written:?}");
+        pair.next_line()
+    });
+    let first = "Which port?";
+    let want = [first, first, first, "", "Which name?"];
+    let want = want.map(|words| (!words.is_empty()).then(|| colead_asks(words)));
+    assert_eq!(said, want);
+}
+
+/// 600 characters are the longest reason that `ae state` writes. Only a longer one is cut.
+///
+/// RED on `222b7bb77`: no line has words.
+/// Kills: a cut by screen cells, a second line, and a control that reaches the terminal.
+#[test]
+fn next_says_a_whole_reason_on_one_clean_line() {
+    let [latin, wide] = ["x", "港"].map(|sign| sign.repeat(600));
+    let (long, cut) = ("é".repeat(601), "é".repeat(599) + "…");
+    let cases: [(&str, &str); 5] = [
+        (&latin, &latin),
+        (&wide, &wide),
+        (&long, &cut),
+        ("Take A  or B?", "Take A  or B?"),
+        ("Which\tport?\n\u{1b}Now\u{9b}?", "Which port? Now\u{fffd}?"),
+    ];
+    let said = cases.map(|(reason, _)| {
+        Pair::new("whole", &[declared(720, COLEAD, "waiting-user", reason)]).next_line()
+    });
+    assert_eq!(said, cases.map(|(_, words)| Some(colead_asks(words))));
+}
+
+/// Controls: declared words never explain what ae saw itself, and never stand for a record that ae
+/// cannot read whole.
+///
+/// Kills: words beside a login, a lost seat, a limit, a dead seat or an old wait.
+#[test]
+fn next_says_no_declared_words_for_another_reason_or_a_damaged_record() {
+    let port = declared(720, COLEAD, "waiting-user", "Which port?");
+    let blocked = declared(720, COLEAD, "blocked", "Needs the test login");
+    let blank = declared(720, COLEAD, "waiting-user", " \t ");
+    let old = declared(7_200, LEAD, "waiting-agent", "Waits for the colead");
+    let seen = |action, reference: &str, words| told(120, "watchdog", action, reference, words);
+    let login = seen("login-suspected", "login:start:1", "may have expired");
+    let start = format!("worker.0:{LAUNCH}:123");
+    let id = format!("{start} - pending");
+    let new = told(900, "watchdog", "conversation-new", &id, "");
+    let lost = seen("alert", &start, "seat unreachable — 3 refused deliveries");
+    let limit = seen("limit", "", "vendor usage limit reached");
+    let [held, asks] = ["blocked  rank:3  colead", "waiting-user  rank:4  colead"];
+    // The journal, a fact that the entry must show, and what `next` says.
+    let cases: [(&[&str], &str, &str); 6] = [
+        (&[&blocked, &login], "login: true", held),
+        (&[&new, &blocked, &lost], "seat_unreachable: true", held),
+        (&[&port, "{\"ts\": torn\n"], "degraded: true", asks),
+        (&[&blank], "WaitingUser", asks),
+        (&[&port, &limit], "Which port?", "limit  rank:3  colead"),
+        (&[&old, &blocked], "ceiling: true", "blocked  rank:3  lead"),
+    ];
+    for (journal, fact, line) in cases {
+        let mut pair = Pair::new("bare", &[journal.concat()]);
+        let entry = format!("{:?}", pair.entry());
+        assert!(entry.contains(fact), "setup: {fact}: {entry}");
+        let line = Some(format!("demo  attn:{line}\n"));
+        assert_eq!(pair.next_line(), line, "{fact}");
+        pair.runtime.agents[1].alert = Some(Reason::Dead);
+        let dead = pair.next_line();
+        assert_eq!(dead.as_deref(), Some("demo  attn:dead  rank:6  colead\n"));
+        pair.runtime.agents[1].alert = None;
+        // The same journal beside a damaged list of seats, then a sound question beside it.
+        let meta = pair.dir.join("meta");
+        let text = std::fs::read_to_string(&meta).unwrap_or_default();
+        let written = std::fs::write(&meta, text + "a damaged line\n");
+        assert!(written.is_ok() && pair.entry().degraded, "setup");
+        assert_eq!(pair.next_line(), line, "{fact}, a damaged list");
+        let written = std::fs::write(pair.dir.join("events.jsonl"), &port);
+        assert!(written.is_ok(), "setup: {written:?}");
+        assert_eq!(pair.next_line(), Some(format!("demo  attn:{asks}\n")));
+    }
 }
 
 /// Control: a dead seat and a stopped session have no question on a screen.
