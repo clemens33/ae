@@ -25,8 +25,8 @@ pub const USAGE: &str = "\
 Usage: ae next [--attach]   Name the top running session needing attention.
        ae jump [--attach]   Alias for ae next.
 
-Read-only by default: prints \"<session>  attn:<reason>  rank:<n>  <agent>\" and
-exits 0, or a message on stderr and non-zero when nothing needs attention.
+Read-only by default: prints \"<session>  attn:<reason>  rank:<n>  <agent>[  <question>]\"
+and exits 0, or a message on stderr and non-zero when nothing needs attention.
 --attach (alias --switch) uses its recorded server: switch-client on that server,
 attach-session outside tmux, or an attach command from another tmux server.
 ";
@@ -101,7 +101,7 @@ pub struct Choice {
     pub name: String,
     /// Its attention rollup — the reason and, via [`Reason::rank`], the number.
     pub reason: Reason,
-    /// The agent that raised it, or empty when no agent owns the reason.
+    /// The agent that raised it with any question, or empty when no agent owns the reason.
     pub agent: String,
 }
 
@@ -186,7 +186,15 @@ fn raiser(session: &SessionEntry, reason: Reason) -> String {
         .agents
         .iter()
         .find(|agent| agent.reason == Some(reason))
-        .map(|agent| agent.reference.clone())
+        .map(|agent| {
+            if reason == Reason::Blocked
+                && let Some(words) = agent.pane_question()
+            {
+                format!("{}  {words}", agent.reference)
+            } else {
+                agent.reference.clone()
+            }
+        })
         .unwrap_or_default()
 }
 

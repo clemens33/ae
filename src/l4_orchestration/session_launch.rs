@@ -1818,8 +1818,8 @@ fn build(
     // Rollback is unreachable past this point.
     let recover = matches!(caller.who, LaunchCaller::Automatic { .. });
     let chat = open_views(at, env, shape, (&main_pane, starts), recover, err)?;
-    watch_trust(at, shape, &launching, &pending, err);
-    deliver_and_settle(at, shape, pending, err)?;
+    let mut tried = watch_trust(at, shape, &launching, &pending, err);
+    deliver_and_settle(at, shape, pending, &mut tried, err)?;
 
     // ---- post-launch capture ----
     // AFTER the deliveries, as before: the capture children poll the tools'
@@ -1847,7 +1847,7 @@ fn build(
         let _ = transport::run_tmux_op(&argv(&server, &Op::SelectWindow { pane: chat }));
     }
     crate::autoupgrade::schedule();
-    let reported = report_startup_dialogs(at.server, &shape.name, &launching, out)?;
+    let reported = report_startup_dialogs(at, &shape.name, &launching, tried, out, err)?;
     // The autostart's child carries the measured report as its status, so the
     // invocation that asked names it instead of reading the words back. A seat
     // held at the account-consent dialog is never reported as started.
@@ -2542,11 +2542,15 @@ struct Reported {
 }
 
 fn report_startup_dialogs(
-    server: &ServerId,
+    at: Building<'_>,
     session: &str,
     launching: &[Launching],
+    mut tried: Vec<String>,
     out: &mut impl Write,
+    err: &mut impl Write,
 ) -> io::Result<Reported> {
+    let server = at.server;
+    let watched = watchdog_enabled_for_session(at.dir);
     let mut reported = Reported::default();
     let mut waiting: Vec<_> = launching
         .iter()
@@ -2559,8 +2563,21 @@ fn report_startup_dialogs(
         let mut drawing = Vec::new();
         for agent in waiting {
             let input = agent.tool.adapter().input;
-            let (capture, read) =
-                deliver::prompt_hold(server, &agent.pane, input.model, Some(agent.tool));
+            let read_screen =
+                || deliver::prompt_hold(server, &agent.pane, input.model, Some(agent.tool));
+            let (mut capture, mut read) = read_screen();
+            // The tool can replace a ready composer with a trust block. Use
+            // the same proof and send lock as the wait, at most once per seat.
+            if matches!(&read, deliver::PromptRead::Drawn(prompt) if prompt.trust.is_some())
+                && !tried.contains(&agent.slot)
+            {
+                let answer =
+                    crate::autotrust::in_wait(at.dir, server, &agent.slot, &agent.pane, err);
+                tried.push(agent.slot.clone());
+                if answer != crate::autotrust::InWait::Stop {
+                    (capture, read) = read_screen();
+                }
+            }
             if let deliver::PromptRead::Drawn(prompt) = read {
                 if prompt.kind == crate::watchdog::DialogKind::AccountSession {
                     // A resume ae made onto another login holds: named by the
@@ -2588,6 +2605,17 @@ fn report_startup_dialogs(
                         agent.name, agent.slot
                     )?;
                     reported.prompts += 1;
+                } else {
+                    continue;
+                }
+                if watched {
+                    crate::watchdog_daemon::record_startup_prompt(
+                        at.dir,
+                        session,
+                        (&agent.name, &agent.slot),
+                        &prompt,
+                        err,
+                    );
                 }
             } else if !capture.as_deref().is_some_and(|frame| {
                 deliver::region::composer_drawn(frame, input.model, input.composed)
@@ -2654,7 +2682,8 @@ fn watch_trust(
     launching: &[Launching],
     pending: &[(&Launching, String)],
     err: &mut impl Write,
-) {
+) -> Vec<String> {
+    let mut tried = Vec::new();
     let answering = crate::autotrust::on(at.dir);
     let start = Instant::now();
     let budget = TrustBudget::start(start);
@@ -2668,7 +2697,7 @@ fn watch_trust(
         )
     }) {
         let input = agent.tool.adapter().input;
-        watched(
+        let result = watched(
             || {
                 if !reported && start.elapsed() >= TRUST_PROGRESS {
                     let _ = writeln!(
@@ -2695,7 +2724,11 @@ fn watch_trust(
             },
             || budget.open(Instant::now()),
         );
+        if matches!(result, Watched::Trusted | Watched::Stopped) {
+            tried.push(agent.slot.clone());
+        }
     }
+    tried
 }
 
 /// Whether a launch watches one seat: a FRESH launch with `auto_trust` on
@@ -2805,6 +2838,7 @@ fn deliver_and_settle(
     at: Building<'_>,
     shape: &Session,
     pending: Vec<(&Launching, String)>,
+    tried: &mut Vec<String>,
     err: &mut impl Write,
 ) -> io::Result<()> {
     // Past the monitors and past the lock: a vanished directory or pane takes
@@ -2815,16 +2849,19 @@ fn deliver_and_settle(
         // The outcome is DELIBERATELY dropped here: a launch answers for the
         // whole roster and each turn already failed durably on its own. Only a
         // single-slot caller maps it onto an exit code.
-        let _ = deliver_launch_turn(
-            at.dir,
-            at.server,
-            &agent.slot,
-            &agent.pane,
+        let mut answer = crate::autotrust::InWait::Again;
+        let _ = ready::launch_turn(
+            (at.dir, at.server),
+            (&agent.slot, &agent.pane),
             agent.tool,
             &prompt,
             OnHumanPrompt::Wait,
+            &mut answer,
             err,
         )?;
+        if answer != crate::autotrust::InWait::Again {
+            tried.push(agent.slot.clone());
+        }
     }
 
     // ---- the resume has settled ----

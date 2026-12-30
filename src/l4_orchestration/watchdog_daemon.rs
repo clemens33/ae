@@ -2089,6 +2089,24 @@ struct Journal<'a> {
     session: &'a str,
 }
 
+/// Name a question before attach. The ordinary watchdog clear and notice
+/// still run on their own readings of the pane.
+pub(crate) fn record_startup_prompt(
+    meta_dir: &Path,
+    session: &str,
+    seat: (&str, &str),
+    prompt: &crate::watchdog::HumanPrompt,
+    err: &mut impl Write,
+) {
+    let _ = Journal { meta_dir, session }.record_routed(
+        "human-prompt",
+        seat,
+        "",
+        &accounting::prompt_summary(prompt),
+        err,
+    );
+}
+
 /// A detached check has no terminal. Leave the reason where the
 /// watchdog that started the check logs its other observations.
 pub(crate) fn record_idle_skip(meta_dir: &Path, session: &str, why: &str, err: &mut impl Write) {

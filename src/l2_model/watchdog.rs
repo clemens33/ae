@@ -1063,6 +1063,9 @@ fn folder_above(
         }
         return Ok((row.to_owned(), None));
     }
+    if spec.heading == "Folder access" && startup::narrow_folder(window, question, spec.heading) {
+        return Err(startup::NARROW_FOLDER.to_owned());
+    }
     let split = format!("the folder row is not one row under \"{}\"", spec.heading);
     let Some(folder) = wrapped_block(window, question, spec) else {
         return Err(split);

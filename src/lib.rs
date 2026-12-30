@@ -1552,6 +1552,15 @@ fn enrich_table_and_brief(
             starts.as_ref(),
             world_now,
         );
+        for (seat, fact) in &mut entry.instructions {
+            if entry
+                .agents
+                .iter()
+                .any(|agent| agent.name == *seat && agent.pane_question().is_some())
+            {
+                fact.answer_first();
+            }
+        }
     }
 }
 

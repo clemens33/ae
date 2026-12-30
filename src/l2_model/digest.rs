@@ -261,6 +261,10 @@ pub enum Declaration {
     },
 }
 
+fn printable_line(text: &str) -> String {
+    crate::board::terminal_text(&crate::goal::printable(text))
+}
+
 impl Declaration {
     /// The seat's declared words, cleaned for any surface: the reason as the
     /// declaration made it, whole, with no placeholder. `None` where nothing was
@@ -272,7 +276,7 @@ impl Declaration {
         let Self::Made { reason, .. } = self else {
             return None;
         };
-        let clean = crate::board::terminal_text(&crate::goal::printable(reason));
+        let clean = printable_line(reason);
         let words = clean.trim();
         (!words.is_empty()).then(|| words.to_owned())
     }
@@ -315,6 +319,26 @@ pub(crate) type TypedWait<'a> = (
 );
 
 impl AgentEntry {
+    /// The standing question in the winning observation. A seat can also
+    /// have a higher-ranked declaration, which keeps its own words.
+    pub(crate) fn pane_question(&self) -> Option<String> {
+        let observed = self.observed_attention.as_ref()?;
+        let record = observed.record.as_ref()?;
+        if observed.reason != Reason::Blocked {
+            return None;
+        }
+        match record.action.as_str() {
+            crate::dialog::OPEN_ACTION => Some(record.summary.clone()),
+            "human-prompt" => {
+                let question = record.summary.split(" — press: ").next()?;
+                let clean = printable_line(question);
+                let text = crate::event_text::clip_head(clean.trim(), 60);
+                (!text.is_empty()).then(|| format!("waits at a question: {text}"))
+            }
+            _ => None,
+        }
+    }
+
     /// A CURRENT typed wait: its target, whether the world proved it absent,
     /// past the ceiling it is exempt from, how long it is overdue, and where it
     /// moved.
@@ -838,6 +862,20 @@ fn owed_tail(age: crate::policy::Age, sent: bool, recover: Option<&str>) -> Stri
 }
 
 impl StaleInstructions {
+    /// A pane question takes precedence over any command for the same debt.
+    pub(crate) fn answer_first(&mut self) {
+        let advice = "answer the question in its pane first";
+        match self {
+            Self::Stale { recover }
+            | Self::Unrecorded { recover }
+            | Self::Unavailable { recover, .. } => {
+                advice.clone_into(recover);
+            }
+            Self::Owed { recover, .. } => *recover = Some(advice.to_owned()),
+            Self::Pointer => {}
+        }
+    }
+
     /// The debt this fact tells once it is old, with its way back: `None` for every other fact.
     #[must_use]
     pub(crate) fn told(&self) -> Option<(crate::policy::Class, Option<&str>)> {

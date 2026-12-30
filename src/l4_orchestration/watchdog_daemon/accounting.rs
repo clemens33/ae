@@ -505,7 +505,7 @@ fn named(summary: &str) -> [Effect; 2] {
     ]
 }
 
-fn prompt_summary(prompt: &crate::watchdog::HumanPrompt) -> String {
+pub(super) fn prompt_summary(prompt: &crate::watchdog::HumanPrompt) -> String {
     let mut summary = format!("{} — press: {}", prompt.question, prompt.keys);
     if let Some(notice) = prompt.startup_notice() {
         summary.push_str(" — ");

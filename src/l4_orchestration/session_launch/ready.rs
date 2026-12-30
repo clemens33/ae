@@ -462,13 +462,32 @@ pub(crate) fn deliver_launch_turn(
     on_prompt: OnHumanPrompt,
     err: &mut impl Write,
 ) -> io::Result<TurnOutcome> {
-    // `auto_trust` answers a trust block inside this wait until an answer is
-    // tried that is not a "not yet".
     let mut tried = crate::autotrust::InWait::Again;
+    launch_turn(
+        (dir, server),
+        (slot, pane),
+        tool,
+        prompt,
+        on_prompt,
+        &mut tried,
+        err,
+    )
+}
+
+/// Carry a settled trust decision forward to the launch's final screen read.
+pub(super) fn launch_turn(
+    (dir, server): (&Path, &ServerId),
+    (slot, pane): (&str, &str),
+    tool: ToolKind,
+    prompt: &str,
+    on_prompt: OnHumanPrompt,
+    tried: &mut crate::autotrust::InWait,
+    err: &mut impl Write,
+) -> io::Result<TurnOutcome> {
     let trusted = || {
-        if tried == crate::autotrust::InWait::Again {
-            tried = crate::autotrust::in_wait(dir, server, slot, pane, &mut *err);
-            return tried == crate::autotrust::InWait::Trusted;
+        if *tried == crate::autotrust::InWait::Again {
+            *tried = crate::autotrust::in_wait(dir, server, slot, pane, &mut *err);
+            return *tried == crate::autotrust::InWait::Trusted;
         }
         false
     };

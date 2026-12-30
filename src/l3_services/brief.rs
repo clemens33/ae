@@ -983,12 +983,12 @@ fn card_from(
     // quiet read, and rendering an unreadable memory as an empty one is the
     // one thing `store.rs` says a human read must not do.
     let memo = store.memo_bytes();
-    let needs = needs(
-        &agents,
-        &container,
-        SessionKey::new(&entry.name, &crate::meta::session_id_in(dir)),
-        now,
-    );
+    let session_id = crate::meta::session_id_in(dir);
+    let session = SessionKey::new(&entry.name, &session_id);
+    let mut needs = needs(&agents, &container, session, now);
+    if entry.status != Status::Running {
+        needs.extend(dialog_needs(&container, session, now));
+    }
     build_card(
         entry,
         home,
@@ -1256,7 +1256,6 @@ fn needs(
     now: Timestamp,
 ) -> Vec<Need> {
     let mut needs = seat_needs(agents, now);
-    needs.extend(dialog_needs(container, session, now));
     for request in requests::states_in(container, session) {
         if request.status != RequestStatus::Pending {
             continue;
@@ -1275,10 +1274,8 @@ fn needs(
     needs
 }
 
-/// One need per open dialog-stuck episode of the session: a seat whose screen
-/// ae cannot read waits on the owner, `dialog stuck: <agent> (<cause>,
-/// episode <id>)`, aged from its open row. Only the episode's own metadata is
-/// shown, never the screen.
+/// Stopped cards retain the last open question. Running seats already
+/// carry it in their observed attention.
 fn dialog_needs(container: &[u8], session: SessionKey<'_>, now: Timestamp) -> Vec<Need> {
     let events: Vec<crate::events::Event> = crate::event_text::read_lines(container)
         .into_iter()
@@ -1287,12 +1284,7 @@ fn dialog_needs(container: &[u8], session: SessionKey<'_>, now: Timestamp) -> Ve
     crate::dialog::open_episodes(&events, session)
         .into_iter()
         .map(|(_, episode)| Need::Seat {
-            detail: format!(
-                "dialog stuck: {} ({}, episode {})",
-                episode.agent,
-                episode.cause.word(),
-                episode.id
-            ),
+            detail: crate::session::dialog_words(&episode.pane),
             age_secs: events
                 .get(episode.at)
                 .map(|opened| opened.ts.seconds_until(now)),
@@ -1659,7 +1651,9 @@ pub fn full_card_for(
     }
     let agents = agent_lines_from_world(entry, now);
     let mut needs = seat_needs(&agents, now);
-    if let Some(uuid) = world_uuid {
+    if entry.status != Status::Running
+        && let Some(uuid) = world_uuid
+    {
         let session = SessionKey::new(&entry.name, uuid);
         needs.extend(dialog_needs(&journal, session, now));
     }

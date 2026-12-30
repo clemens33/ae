@@ -280,6 +280,31 @@ fn attribute(
         let action = events[at].action.clone();
         return Found::record(events, at, Source::Alert { action });
     }
+    // The seat fold chose between an open unreadable screen and any later
+    // prompt. Do not copy the raw screen metadata out of the journal.
+    if reason == Reason::Blocked
+        && let Some(record) = inputs
+            .entry
+            .agents
+            .iter()
+            .find(|agent| agent.reference == reference)
+            .and_then(|agent| agent.observed_attention.as_ref())
+            .and_then(|attention| attention.record.as_ref())
+            .filter(|record| record.action == crate::dialog::OPEN_ACTION)
+    {
+        return Found {
+            source: Source::Alert {
+                action: record.action.clone(),
+            },
+            since_micros: Some(micros(record.at.epoch())),
+            detail: record.summary.clone(),
+            record: events.iter().rposition(|event| {
+                event.action == record.action
+                    && event.ts == record.at
+                    && event.target_slot.value() == Some(seat.slot.as_str())
+            }),
+        };
+    }
     let raised = crate::session::alert_record_since_in(
         events,
         session,

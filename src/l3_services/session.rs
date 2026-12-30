@@ -703,20 +703,27 @@ fn observed_attention(
     lead: bool,
     login: Option<crate::watchdog::login::Standing<'_>>,
     reach: Option<usize>,
+    dialog: Option<(&crate::dialog::Episode, &Event)>,
 ) -> Option<ObservedAttention> {
     // A standing F9 row claims the human: it ranks as the needs-you projection
     // does, so it beats a `stale` reading and keeps every higher reason.
-    let claims = |reason: &Reason| reach.is_none() || reason.needs_you();
-    let journal = events.and_then(|events| {
-        let (at, reason) = alerts
-            .winner()
-            .into_iter()
-            .chain(login.map(|login| (login.at, Reason::Blocked)))
-            .chain(reach.map(|at| (at, Reason::Blocked)))
-            .filter(|(_, reason)| claims(reason))
-            .max_by_key(|&(at, reason)| (reason, at))?;
-        Some((reason, at, events.get(at)?))
-    });
+    let claims = |reason: &Reason| (reach.is_none() && dialog.is_none()) || reason.needs_you();
+    // An open episode survives an unrelated unreadable row, as it does in
+    // the brief. Other observations still require a complete journal.
+    let journal = events
+        .and_then(|events| {
+            let (at, reason) = alerts
+                .winner()
+                .into_iter()
+                .chain(login.map(|login| (login.at, Reason::Blocked)))
+                .chain(reach.map(|at| (at, Reason::Blocked)))
+                .filter(|(_, reason)| claims(reason))
+                .max_by_key(|&(at, reason)| (reason, at))?;
+            Some((reason, at, events.get(at)?))
+        })
+        .into_iter()
+        .chain(dialog.map(|(open, event)| (Reason::Blocked, open.at, event)))
+        .max_by_key(|&(reason, at, _)| (reason, at));
     // On partial records, only the runtime's positive proof of death is exact.
     let runtime = runtime.filter(|reason| events.is_some() || reason.is_severity_maximum());
     let reason = Reason::rollup(
@@ -729,12 +736,20 @@ fn observed_attention(
         .filter(|(record_reason, _, _)| *record_reason == reason)
         .map(|(_, at, event)| ObservedAttentionRecord {
             action: event.action.clone(),
-            summary: event.summary.clone().unwrap_or_default(),
+            summary: match dialog {
+                Some((open, _)) if open.at == at => dialog_words(&open.pane),
+                _ => event.summary.clone().unwrap_or_default(),
+            },
             at: event.ts,
             seat_unreachable: reach == Some(at),
             unreachable_lead: lead && alerts.failure == Some(at),
         });
     Some(ObservedAttention { reason, record })
+}
+
+/// An unreadable screen proves neither the cause nor the keys to press.
+pub(crate) fn dialog_words(pane: &str) -> String {
+    format!("may wait at a question on its screen; look at the pane {pane}")
 }
 
 /// The position of the seat's standing seat-level unreachable row (F9), read
@@ -1329,6 +1344,17 @@ fn agent_entries(
             });
             let reach =
                 read.and_then(|read| reach_record(&read.events, key, &slot.slot, &reference, meta));
+            let dialog = read
+                .filter(|_| {
+                    runtime.status == Status::Running
+                        && agent_liveness(runtime, runtime_agent) != Some(false)
+                })
+                .and_then(|read| {
+                    let open = crate::dialog::open_episode(&read.events, key, &slot.slot)?;
+                    let event = read.events.get(open.at)?;
+                    (open.start.launch_of(&slot.slot) == meta.launch_id(&slot.slot))
+                        .then_some((open, event))
+                });
             // Model drift: only the two harnesses whose live model ae can read
             // are ever marked with an observation; every other tool's model is
             // UNKNOWN, never silently implied preserved.
@@ -1461,7 +1487,7 @@ fn agent_entries(
                     // The human projection of a standing seat-level
                     // unreachable row (F9): a stale or quiet seat reads
                     // `blocked`, and a rank above it keeps its own reason.
-                    if reach.is_some() {
+                    if reach.is_some() || dialog.is_some() {
                         Reason::needs_you_rollup(reason.into_iter().chain([Reason::Blocked]))
                     } else {
                         reason
@@ -1474,6 +1500,7 @@ fn agent_entries(
                     crate::roster::in_lead_pair(&slot.slot, meta.layout() == Some("lead-pair")),
                     login,
                     reach,
+                    dialog.as_ref().map(|(open, event)| (open, *event)),
                 ),
                 // A seat that is gone is waiting for nothing: its open requests
                 // are somebody else's problem now, and the line would only be

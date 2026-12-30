@@ -490,10 +490,47 @@ fn trust_warnings(
     })
 }
 
+pub(super) const NARROW_FOLDER: &str = "the pane is too narrow for the folder path, widen it";
+
+/// Codex cuts two cells before the edge or drops a space before a word
+/// that would not fit. Both drawings can hide a space. Explain the wrap
+/// without ever joining rows for an answer.
+pub(super) fn narrow_folder(window: &[&str], question: usize, heading: &str) -> bool {
+    let above = &window[..question];
+    let Some(title) = above.iter().rposition(|row| row.trim() == heading) else {
+        return false;
+    };
+    let rows = &above[title + 1..];
+    let Some(last) = rows.iter().rposition(|row| !row.trim().is_empty()) else {
+        return false;
+    };
+    let rows = &rows[..=last];
+    if rows.len() < 2 || !rows[0].starts_with("  /") {
+        return false;
+    }
+    let edge = window
+        .iter()
+        .map(|row| observed_columns(row))
+        .max()
+        .unwrap_or(0);
+    let limit = edge.saturating_sub(2);
+    rows.iter().all(|row| {
+        row.starts_with("  ")
+            && !row.starts_with("   ")
+            && row.bytes().all(|c| c == b' ' || c.is_ascii_graphic())
+    }) && rows.windows(2).all(|pair| {
+        let next = pair[1].trim_start().split(' ').next().unwrap_or_default();
+        pair[0].len() + 1 + next.len() > limit
+    })
+}
+
 /// The loud reason a trust block that is not measured is named with: the
 /// measured version, then `why` clipped to the notice. Both trust readers
 /// build it here, beside the menu-text cutter's other named caller.
 pub(super) fn differs(measured: &str, why: &str) -> String {
+    if why == NARROW_FOLDER {
+        return why.to_owned();
+    }
     let why = crate::event_text::clip_head(why, NOTICE_CELLS);
     format!("dialog differs from the measured one ({measured}): {why}")
 }

@@ -474,7 +474,7 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     if agent.background_task {
         out.push_str(" +task");
     }
-    push_declaration(out, agent, session.agent_state_is_exact(), now);
+    push_seat_reason(out, session, agent, now);
     out.push_str(" · observed:");
     out.push_str(agent.observed.human());
     if let Some(counter) = &agent.auto_compact {
@@ -690,6 +690,26 @@ fn tier_cell(tier: Option<crate::digest::TierCell>, out: &mut String) {
 
 /// The most characters of a declared reason the table carries.
 const REASON_MAX: usize = 60;
+
+/// A question replaces the missing reason, or follows the seat's own words.
+fn push_seat_reason(out: &mut String, session: &SessionEntry, agent: &AgentEntry, now: Timestamp) {
+    let question = (session.status == Status::Running)
+        .then(|| agent.pane_question())
+        .flatten();
+    if question.is_none()
+        || agent
+            .declaration
+            .as_ref()
+            .and_then(crate::digest::Declaration::task)
+            .is_some()
+    {
+        push_declaration(out, agent, session.agent_state_is_exact(), now);
+    }
+    if let Some(words) = question {
+        out.push_str(" · ");
+        out.push_str(&words);
+    }
+}
 
 /// The seat's own words and their age beside the state they caption.
 ///

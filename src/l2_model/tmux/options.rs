@@ -137,6 +137,10 @@ pub fn new_session_identity_args(name: &str, work_dir: &str) -> Vec<String> {
     [
         "new-session",
         "-d",
+        "-x",
+        "200",
+        "-y",
+        "50",
         "-s",
         name,
         "-c",
