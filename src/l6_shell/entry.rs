@@ -199,6 +199,8 @@ Usage:
                          that holds no record
   ae fleet run --items FILE --using SEATS --out DIR [--jobs N] [--each]
                [--prompt FILE] [--timeout SECONDS]
+                         Give --items one item per line. In --prompt FILE, write
+                         {item} where the line belongs
   ae fleet status DIR    Show counts and unfinished items
   ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]
                          [--burn] [--pair <role> [--strong] | --against <seat>]

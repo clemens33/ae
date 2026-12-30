@@ -61,8 +61,22 @@ pub(crate) fn handoff(args: &[String]) -> io::Result<u8> {
             .exec();
         return Err(io::Error::other(format!("{program}: {why}")));
     }
+    // The coordinator sends process groups as signed numbers. Its other records
+    // are the latest counts and an explicit end. EOF alone means it died.
     let mut groups = BTreeSet::new();
+    let mut progress = None;
     for line in io::BufReader::new(pipe).lines().map_while(Result::ok) {
+        if line == "done" {
+            progress = None;
+            break;
+        }
+        if line.starts_with("ok ")
+            && line.len() < 256
+            && line.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+        {
+            progress = Some(line);
+            continue;
+        }
         let Ok(id) = line.parse::<i32>() else { break };
         if id > 1 {
             groups.insert(id.unsigned_abs());
@@ -71,6 +85,15 @@ pub(crate) fn handoff(args: &[String]) -> io::Result<u8> {
         }
     }
     stop(groups, None);
+    if let Some(counts) = progress {
+        // A pipe with no reader must never keep the directory locked.
+        let (sent, received) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let _ = writeln!(io::stderr(), "ae fleet: stopped. {counts}");
+            let _ = sent.send(());
+        });
+        let _ = received.recv_timeout(Duration::from_millis(250));
+    }
     Ok(0)
 }
 
@@ -90,7 +113,7 @@ impl Guard {
             .stdin(Stdio::piped())
             // Keep DIR locked through cleanup even after a hard kill of the coordinator.
             .stdout(Stdio::from(lock.try_clone()?))
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .process_group(0)
             .spawn()?;
         let ready = child
@@ -117,17 +140,22 @@ impl Guard {
     }
 
     fn register(&self, id: u32, sign: &str) -> io::Result<()> {
+        self.send(format!("{sign}{id}\n").as_bytes())
+    }
+
+    pub(crate) fn send(&self, record: &[u8]) -> io::Result<()> {
         let mut lock = self
             .pipe
             .lock()
             .map_err(|_| io::Error::other("guard pipe unavailable"))?;
         let pipe = lock.as_mut().ok_or_else(io::Error::last_os_error)?;
-        pipe.write_all(format!("{sign}{id}\n").as_bytes())
+        pipe.write_all(record)
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        let _ = self.send(b"done\n");
         drop(
             self.pipe
                 .get_mut()

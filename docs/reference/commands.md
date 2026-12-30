@@ -225,9 +225,9 @@ Antigravity jobs disable slash commands and run without a shared server.
   pairs or [composed seats](#seat-composition). A job uses the account of the
   selected seat. The runner clears a different configured client directory
   inherited from the caller before it applies the seat settings.
-- Supply 1 to 4096 non-empty lines. Each line goes to the next seat in rotation.
-  `--each` sends each line to every seat. `--prompt FILE` replaces every
-  `{item}` in the template with the line. If any seat uses Claude or Grok,
+- Write one item per line. Supply 1 to 4096 non-empty lines. Seats take turns.
+  `--each` sends each line to every seat. With `--prompt FILE`, the file must
+  contain `{item}`. ae replaces every `{item}` with the line. If any seat uses Claude or Grok,
   the runner refuses the entire run before any job starts when the first non-blank
   character of any prompt is `/`. Put words before `{item}` to treat the line as
   text. The runner sends the prompt on stdin.
@@ -243,9 +243,19 @@ Use a new or empty output directory. The private directory holds the manifest,
 `index.tsv` and the final answers `n-k.md` or failure reports `n-k.err`.
 Numbers start at 1 for the item and the seat in the list. The index records
 item number, seat, status, seconds and client label. Each stream has a 1 MiB cap.
-The runner refuses a busy directory or a change to the items, prompt or seats.
-Repeat the same command to keep successful answers and retry unfinished work.
-A run reports `ok`, `failed`, `timeout`, `limit`, `skipped` and exits zero when every job succeeded.
+ae creates only the last folder. A second run needs to wait until the first ends.
+If you change items, prompt or seats, use a new `--out`. To add questions, put only
+the new ones in a second file and use a new output folder.
+
+`run` prints the job count, concurrency, time limit and work folder on stderr.
+Each failed job names the reason and the report file. The summary on stdout
+counts `ok`, `failed`, `timeout`, `limit` and `skipped`. Exit zero means every job succeeded.
+After Ctrl-C, the guard stops the jobs and reports the last counts on stderr.
+Repeat the same command to keep finished answers and retry unfinished jobs.
+
+`status` prints counts and unfinished items. Indented lines show each failure,
+time limit, usage limit or skipped job. With several reports for one item, check
+`n-*.err` for the reasons. A job with no result yet can be waiting, running or interrupted.
 
 ## `ae chat`
 

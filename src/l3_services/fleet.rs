@@ -19,7 +19,7 @@ const MANIFEST: &str = "manifest";
 type Result<T> = io::Result<T>;
 
 enum Outcome {
-    Recorded(&'static str),
+    Recorded(&'static str, String),
     Stop(io::Error),
 }
 
@@ -154,6 +154,12 @@ impl<'a> Run<'a> {
         let template = flags
             .get("--prompt")
             .map_or_else(|| Ok("{item}".to_owned()), |s| read(Path::new(s)))?;
+        if !template.contains("{item}") {
+            let path = crate::terminal::inert(required("--prompt")?);
+            return Err(io::Error::other(format!(
+                "{path} has no {{item}}, so every job would get the same text. Write {{item}} where the line belongs"
+            )));
+        }
         let seats = required("--using")?
             .split(',')
             .map(|word| Seat::new(word, global))
@@ -202,21 +208,58 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    fn manifest(&self) -> String {
+    fn copies(&self) -> usize {
+        if self.each { self.seats.len() } else { 1 }
+    }
+
+    fn jobs(&self) -> usize {
+        self.items.len() * self.copies()
+    }
+
+    fn header(&self, items: &[impl std::fmt::Debug]) -> String {
         let words: Vec<_> = self
             .seats
             .iter()
             .map(|s| (&s.name, &s.account, &s.request, &s.plan.env))
             .collect();
         let hash = install::sha256_hex(
-            format!(
-                "{} {words:?} {:?} {:?}",
-                self.each, self.template, self.items
-            )
-            .as_bytes(),
+            format!("{} {words:?} {:?} {:?}", self.each, self.template, items).as_bytes(),
         );
-        let copies = if self.each { self.seats.len() } else { 1 };
-        format!("{hash}\t{copies}\n{}", self.items.join("\n"))
+        format!("{hash}\t{}", self.copies())
+    }
+
+    fn check_manifest(&self, previous: &str) -> Result<()> {
+        let header = self.header(&self.items);
+        let (old, body) = previous
+            .split_once('\n')
+            .ok_or_else(|| io::Error::other("invalid manifest"))?;
+        if old == header && body == self.items.join("\n") {
+            return Ok(());
+        }
+        let before: Vec<_> = body.split('\n').collect();
+        let same = before
+            .iter()
+            .zip(&self.items)
+            .take_while(|(a, b)| **a == b.as_str())
+            .count();
+        let mut why = String::new();
+        if same != before.len() || same != self.items.len() {
+            why = format!(
+                "the items changed from item {} on ({} before, {} now)",
+                same + 1,
+                before.len(),
+                self.items.len()
+            );
+            if old == self.header(&before) {
+                return Err(io::Error::other(format!(
+                    "{why}. Take a new --out, or a file with only the new items"
+                )));
+            }
+            why.push_str(" and ");
+        }
+        Err(io::Error::other(format!(
+            "{why}the prompt or the seats changed. Take a new --out"
+        )))
     }
 
     fn resume(&self) -> Result<BTreeSet<(usize, usize)>> {
@@ -251,20 +294,76 @@ impl<'a> Run<'a> {
         if let Err(e) = create
             && e.kind() != io::ErrorKind::AlreadyExists
         {
+            if e.kind() == io::ErrorKind::NotFound
+                && let Some(parent) = self.dir.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                return Err(io::Error::other(format!(
+                    "the folder {} does not exist. ae creates only the last folder",
+                    crate::terminal::inert(&parent.to_string_lossy())
+                )));
+            }
             return Err(e);
         }
         store::prove_real_directory(self.dir)?;
         let lock = OpenOptions::new().read(true).open(self.dir)?;
-        lock.try_lock()
-            .map_err(|why| io::Error::other(format!("cannot lock directory: {why}")))?;
-        let manifest = self.manifest();
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(io::Error::other(format!(
+                    "a run is still active in this folder. See ae fleet status {}",
+                    crate::terminal::inert(&self.dir.to_string_lossy())
+                )));
+            }
+            Err(fs::TryLockError::Error(why)) => return Err(why),
+        }
         if archive::read_entries(self.dir)?.is_empty() {
+            let manifest = format!("{}\n{}", self.header(&self.items), self.items.join("\n"));
             lock.set_permissions(fs::Permissions::from_mode(0o700))?;
             store::publish_private_in(self.dir, MANIFEST, manifest.as_bytes())?;
-        } else if read(&self.dir.join(MANIFEST))? != manifest {
-            return Err(io::Error::other("different items, prompt or seats"));
+        } else {
+            self.check_manifest(&read(&self.dir.join(MANIFEST))?)?;
         }
         Ok(lock)
+    }
+
+    fn introduce(&self, err: &mut impl Write, kept: usize) {
+        if self.width > std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+        {
+            let _ = writeln!(
+                err,
+                "ae fleet: more jobs than cores, about 250 MiB per agent"
+            );
+        }
+        let items = self.items.len();
+        let seats = self.seats.len();
+        let jobs = self.jobs();
+        let item = if items == 1 { "item" } else { "items" };
+        let seat = if seats == 1 { "seat" } else { "seats" };
+        let job = if jobs == 1 { "job" } else { "jobs" };
+        let size = if self.each || seats == 1 {
+            format!("{items} {item} x {seats} {seat} = {jobs} {job}")
+        } else {
+            format!("{items} {item} = {jobs} {job}, shared by {seats} seats")
+        };
+        let seconds = self.timeout.as_secs();
+        let limit = if seconds.is_multiple_of(60) {
+            format!("{} min", seconds / 60)
+        } else {
+            format!("{seconds} s")
+        };
+        let folder = crate::terminal::inert(&self.dir.join("work").to_string_lossy());
+        let again = if kept == 0 {
+            String::new()
+        } else {
+            let answers = if kept == 1 { "answer" } else { "answers" };
+            format!("; {kept} finished {answers} kept, {} to do", jobs - kept)
+        };
+        let _ = writeln!(
+            err,
+            "ae fleet: {size}, up to {} at a time, limit {limit} per try, each in its own empty folder below {folder}{again}",
+            self.width
+        );
     }
 
     fn execute(&self, err: &mut impl Write) -> Result<Counts> {
@@ -278,11 +377,13 @@ impl<'a> Run<'a> {
             .create(&work)?;
         store::prove_real_directory(&work)?;
         let guard = Guard::start(&lock)?;
-        let copies = if self.each { self.seats.len() } else { 1 };
+        let copies = self.copies();
+        let mut counts = Counts([done.len(), 0, 0, 0, 0]);
+        counts.report(&guard, self.jobs())?;
+        self.introduce(err, done.len());
         let mut queue = (0..self.items.len())
             .flat_map(|i| (0..copies).map(move |k| (i, k)))
             .filter(|job| !done.contains(job));
-        let mut counts = Counts([done.len(), 0, 0, 0, 0]);
         let mut parked = BTreeSet::new();
         std::thread::scope(|scope| {
             let (send, recv) = std::sync::mpsc::channel::<((usize, usize), Outcome, u64)>();
@@ -309,7 +410,7 @@ impl<'a> Run<'a> {
                         let result = if available.is_some() {
                             self.item(guard, i, k)
                         } else {
-                            Outcome::Recorded("skipped")
+                            Outcome::Recorded("skipped", String::new())
                         };
                         let _ = tx.send(((i, k), result, start.elapsed().as_secs()));
                     });
@@ -324,8 +425,8 @@ impl<'a> Run<'a> {
                 }
                 let ((i, k), result, seconds) = recv.recv().map_err(io::Error::other)?;
                 active -= 1;
-                let status = match result {
-                    Outcome::Recorded(status) => status,
+                let (status, detail) = match result {
+                    Outcome::Recorded(status, detail) => (status, detail),
                     Outcome::Stop(why) => {
                         abort = Some(why);
                         continue;
@@ -341,8 +442,22 @@ impl<'a> Run<'a> {
                     seat.name, seat.account.1
                 );
                 index.write_all(record.as_bytes())?;
-                let _ = writeln!(err, "{n} {} {status} {seconds}s", seat.name);
                 counts.add(status);
+                counts.report(&guard, self.jobs())?;
+                let row = format!("{n} {} {status} {seconds}s", seat.name);
+                match status {
+                    "ok" => {
+                        let _ = writeln!(err, "{row}");
+                    }
+                    "skipped" => {
+                        let _ = writeln!(err, "{row}: {SKIPPED}");
+                    }
+                    _ => {
+                        let path = self.dir.join(format!("{n}-{}.err", k + 1));
+                        let file = crate::terminal::inert(&path.to_string_lossy());
+                        let _ = writeln!(err, "{row}: {detail} ({file})");
+                    }
+                }
             }
             if let Some(why) = abort {
                 return Err(io::Error::other(format!(
@@ -362,7 +477,7 @@ impl<'a> Run<'a> {
                 &format!("{}-{}.err", i + 1, k + 1),
                 reason.as_bytes(),
             );
-            Outcome::Recorded("failed")
+            Outcome::Recorded("failed", reason_line(&reason))
         })
     }
 
@@ -437,7 +552,12 @@ impl<'a> Run<'a> {
             let name = format!("{stem}.{ext}");
             store::publish_private_in(self.dir, &name, body.as_bytes())
                 .map_err(|e| at(&self.dir.join(name), e))?;
-            return Ok(Outcome::Recorded(status));
+            let detail = match status {
+                "ok" => String::new(),
+                "timeout" => "time limit reached".to_owned(),
+                _ => reason_line(&body),
+            };
+            return Ok(Outcome::Recorded(status, detail));
         }
     }
 }
@@ -487,10 +607,49 @@ fn answer(seat: &Seat, raw: &crate::transport::fleet::Capture) -> (&'static str,
     ("retry", why)
 }
 
+const SKIPPED: &str = "not started, usage limit";
+
+/// Use the same redacted report for both the live row and a later status.
+fn reason_line(report: &str) -> String {
+    let mut last = "no error output";
+    let mut error = None;
+    for (i, line) in report.lines().map(str::trim).enumerate() {
+        if i == 0 && line == "stream exceeds 1 MiB"
+            || line.starts_with("Background tasks still running")
+        {
+            return crate::fleetfeed::clean(line, 200);
+        }
+        if !line.contains(char::is_alphanumeric) {
+            continue;
+        }
+        last = line;
+        if let Some(prefix) = line.get(..5)
+            && prefix.eq_ignore_ascii_case("error")
+            && line[5..].starts_with(|ch: char| ch == ':' || ch.is_whitespace())
+        {
+            let words = line[5..].trim_start_matches(':').trim();
+            if words.contains(char::is_alphanumeric) {
+                error = Some(words);
+            }
+        }
+    }
+    crate::fleetfeed::clean(error.unwrap_or(last), 200)
+}
+
 #[derive(Default)]
 struct Counts([usize; 5]);
 
+const REPEAT: &str = "Repeat the same command to go on: finished answers are kept";
+
 impl Counts {
+    fn report(&self, guard: &Guard, jobs: usize) -> Result<()> {
+        let mut line = Vec::new();
+        self.show(&mut line)?;
+        let left = jobs - self.0.iter().sum::<usize>();
+        writeln!(line, "unfinished {left}. {REPEAT}")?;
+        guard.send(&line)
+    }
+
     fn add(&mut self, status: &str) {
         if let Some(pos) = STATES.iter().position(|&s| s == status) {
             self.0[pos] += 1;
@@ -504,6 +663,52 @@ impl Counts {
     }
 }
 
+/// The index records seat names, not slot numbers. Never guess which of
+/// several reports belongs to a particular seat.
+fn reports(dir: &Path) -> Result<BTreeMap<usize, Vec<usize>>> {
+    let mut files: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for path in archive::read_entries(dir)? {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if let Some((item, seat)) = name.strip_suffix(".err").and_then(|s| s.split_once('-'))
+            && let (Ok(n), Ok(k)) = (item.parse::<usize>(), seat.parse::<usize>())
+            && n > 0
+            && k > 0
+            && name == format!("{n}-{k}.err")
+            && store::source_presence(&path) == store::SourcePresence::Regular
+        {
+            files.entry(n).or_default().push(k);
+        }
+    }
+    Ok(files)
+}
+
+fn detail(dir: &Path, n: usize, state: &str, slots: &[usize]) -> String {
+    if state == "skipped" {
+        return SKIPPED.to_owned();
+    }
+    let label = match state {
+        "timeout" => "time limit",
+        "limit" => "usage limit",
+        _ => state,
+    };
+    let folder = crate::terminal::inert(&dir.to_string_lossy());
+    let [k] = slots else {
+        return format!("{label} ({folder}/{n}-*.err)");
+    };
+    let name = format!("{n}-{k}.err");
+    let file = crate::terminal::inert(&dir.join(&name).to_string_lossy());
+    if state != "timeout"
+        && let Ok(store::SourceRead::Ready(bytes)) = store::read_capped_in(dir, &name, 8 << 20)
+        && let Ok(text) = std::str::from_utf8(&bytes)
+    {
+        let why = reason_line(text);
+        return format!("{label}: {why} ({file})");
+    }
+    format!("{label} ({file})")
+}
+
 fn status(dir: &Path, out: &mut impl Write) -> Result<u8> {
     store::prove_real_directory(dir)?;
     let manifest = read(&dir.join(MANIFEST))?;
@@ -512,21 +717,44 @@ fn status(dir: &Path, out: &mut impl Write) -> Result<u8> {
         .next()
         .and_then(copies)
         .ok_or_else(|| io::Error::other("invalid manifest"))?;
-    let mut done = BTreeMap::new();
+    let index = read(&dir.join(INDEX))?;
+    let mut jobs: BTreeMap<usize, Vec<_>> = BTreeMap::new();
     let mut counts = Counts::default();
-    for line in read(&dir.join(INDEX))?.lines() {
-        if let Some((n, _, state)) = row(line) {
-            counts.add(state);
-            if state == "ok" {
-                *done.entry(n).or_insert(0usize) += 1;
-            }
-        }
+    for (n, seat, state) in index.lines().filter_map(row) {
+        counts.add(state);
+        jobs.entry(n).or_default().push((seat, state));
     }
     counts.show(out)?;
     writeln!(out, "{}", dir.display())?;
+    let files = reports(dir)?;
     for (n, item) in (1..).zip(lines) {
-        if done.get(&n) != Some(&copies) {
-            writeln!(out, "{n} {}", crate::terminal::inert(item))?;
+        let rows = jobs.get(&n).map_or(&[][..], Vec::as_slice);
+        if rows.len() == copies && rows.iter().all(|&(_, state)| state == "ok") {
+            continue;
+        }
+        writeln!(out, "{n} {}", crate::terminal::inert(item))?;
+        let needs_report = rows
+            .iter()
+            .filter(|&&(_, s)| s != "ok" && s != "skipped")
+            .count();
+        let slots = files
+            .get(&n)
+            .filter(|_| needs_report == 1)
+            .map_or(&[][..], Vec::as_slice);
+        for &(seat, state) in rows {
+            if state != "ok" {
+                let name = crate::terminal::inert(seat);
+                writeln!(out, "  {name} {}", detail(dir, n, state, slots))?;
+            }
+        }
+        let left = copies.saturating_sub(rows.len());
+        if left > 0 {
+            let number = if copies > 1 {
+                format!("{left} ")
+            } else {
+                String::new()
+            };
+            writeln!(out, "  {number}no result yet")?;
         }
     }
     Ok(0)
@@ -543,14 +771,6 @@ pub(crate) fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -
         [verb, tail @ ..] if verb == "run" => {
             let run = Run::parse(tail, &global)
                 .map_err(|why| io::Error::new(io::ErrorKind::InvalidInput, why))?;
-            if run.width
-                > std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
-            {
-                writeln!(
-                    err,
-                    "ae fleet: more jobs than cores, about 250 MiB per agent"
-                )?;
-            }
             let start = Instant::now();
             let counts = run
                 .execute(err)
@@ -562,9 +782,17 @@ pub(crate) fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -
                 start.elapsed().as_secs(),
                 run.dir.display()
             )?;
-            Ok(u8::from(
-                counts.0[0] != run.items.len() * if run.each { run.seats.len() } else { 1 },
-            ))
+            let jobs = run.jobs();
+            let missing = jobs - counts.0[0];
+            if missing > 0 {
+                let noun = if jobs == 1 { "job" } else { "jobs" };
+                let verb = if missing == 1 { "has" } else { "have" };
+                let _ = writeln!(
+                    err,
+                    "ae fleet: {missing} of {jobs} {noun} {verb} no answer. {REPEAT}"
+                );
+            }
+            Ok(u8::from(missing > 0))
         }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
