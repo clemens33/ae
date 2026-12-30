@@ -426,6 +426,16 @@ fn own_server_reads(tag: &str, line: &str) -> [String; 3] {
         && fs::copy(f.bin.join("tmux"), f.bin.join("tmux-r4")).is_ok()
         && fs::write(f.bin.join("tmux"), SAYS).is_ok();
     assert!(ready, "SETUP: a stale {own} and the scripted line");
+    // Private whatever the umask. Three tags name the one thing here that is not ae's own.
+    let folder = own.trim_end_matches("/ae");
+    let chmod = |bits| fs::set_permissions(folder, fs::Permissions::from_mode(bits));
+    let placed = chmod(0o700).and_then(|()| match tag {
+        "n5file" => fs::remove_file(&own).and_then(|()| fs::write(&own, "")),
+        "n5gone" => fs::remove_file(&own),
+        "n5open" => chmod(0o770),
+        _ => Ok(()),
+    });
+    assert!(placed.is_ok(), "SETUP: {tag}: {placed:?}");
     f.record("by-name", "name", "ae", "");
     f.record("by-path", "socket", &own, "");
     f.record("other", "socket", "/r4/dead", "");
@@ -451,5 +461,14 @@ fn n5_any_other_tmux_line_leaves_ae_s_own_server_unknown() {
         ("n5deny", "error connecting to OWN (Permission denied)"),
     ] {
         assert_eq!(own_server_reads(tag, line), ["unknown"; 3], "{line}");
+    }
+}
+
+#[test]
+fn n5_ae_s_own_line_counts_only_over_ae_s_own_private_socket() {
+    // Neutral. Mutations: accept any node, no node, or a folder that the group can write.
+    for tag in ["n5file", "n5gone", "n5open"] {
+        let read = own_server_reads(tag, "no server running on OWN");
+        assert_eq!(read, ["unknown"; 3], "{tag}");
     }
 }

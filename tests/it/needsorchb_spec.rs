@@ -1402,6 +1402,56 @@ fn t16_lost_journal_carries_told_wait_and_ended_session_retires_it_silently() {
     );
 }
 
+// N5: the watchdog keeps the strict read. Two peers with a told wait stop. The server of peer-b
+// answers without it. peer-a was on ae's own server, and the stale socket there is proof for
+// `ae list` only, so its wait stays told.
+#[test]
+fn n5_a_stale_own_socket_retires_no_told_wait_while_the_list_reads_stopped() {
+    let fx = Fixture::new("nsob-n5");
+    let peers = ["peer-a", "peer-b"];
+    let metas = peers.map(|name| {
+        let peer = fx.add_peer(name, "lead", "layout=vertical\n");
+        let wait = ("waiting-agent", Some("@orchestrator"), "Q");
+        fx.state_row(&peer, (name, "main", "lead"), -120, wait);
+        peer.dir.join("meta")
+    });
+    let told = || peers.map(|name| fx.pulse_surfaced().iter().any(|key| key.contains(name)));
+    drop(fx.start("nsob-n5-told"));
+    assert_eq!(told(), [true, true], "SETUP: both waits are told");
+
+    for name in peers {
+        let gone = fx.world().tmux("kill-session -t", &[name]).0;
+        assert!(gone, "SETUP: {name} stops");
+    }
+    let root = fs::metadata(&fx.rig.root).expect("private root");
+    let uid = std::os::unix::fs::MetadataExt::uid(&root);
+    let folder = fx.rig.root.join(format!("tmux-{uid}"));
+    fs::create_dir_all(&folder).expect("socket folder");
+    fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+        .expect("private socket folder");
+    let own = folder.join("ae");
+    drop(std::os::unix::net::UnixListener::bind(&own).expect("own socket"));
+    let ask = ["-S", &own.to_string_lossy(), "list-sessions"].map(str::to_owned);
+    let said = super::phase2::capture_tmux(&ask, &fx.rig.root).stderr;
+    let line = format!("no server running on {}\n", own.display());
+    assert_eq!(said, line, "SETUP: tmux's own words for a stale own socket");
+    let there = format!("_kind=socket\ntmux_server={}\n", fx.rig.socket.display());
+    let before = fs::read_to_string(&metas[0]).expect("peer-a meta");
+    let after = before.replace(&there, "_kind=name\ntmux_server=ae\n");
+    assert_ne!(after, before, "SETUP: peer-a moves to ae's own server");
+    fs::write(&metas[0], after).expect("peer-a meta");
+
+    fx.age_overview_spacing();
+    let (_wd, mut steps) = fx.start("nsob-n5-end");
+    steps.step();
+    assert_eq!(told(), [true, false], "only an answer ends a wait");
+    let (_, stopped, _) = fx.run_cli(&["list", "--stopped"]);
+    let listed = peers.map(|name| stopped.contains(name));
+    assert_eq!(listed, [true, true], "stopped in the list: {stopped}");
+    let (_, plain, _) = fx.run_cli(&["list"]);
+    assert!(!plain.contains("resumes it"), "no stopped row: {plain}");
+}
+
 // Test 17a: a running version-12 orchestrator seat gets one CHARTER UPDATE
 // turn, stamps charter 14, and gets no second update turn.
 #[test]
