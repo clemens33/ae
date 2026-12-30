@@ -328,16 +328,19 @@ fn r4_world_clock_read_positions_and_observation_order_stay_explicit() {
             source
                 .text
                 .match_indices(declaration)
-                .map(|(start, _)| (&source.path, &source.text[start..]))
+                .map(move |(start, _)| (source, start))
         });
-        let (file, rest) = definitions
+        let (source, start) = definitions
             .next()
             .unwrap_or_else(|| panic!("missing production definition: {declaration}"));
         assert!(
             definitions.next().is_none(),
             "multiple production definitions: {declaration}"
         );
-        let blank = source_view::blank_literals(file, rest).expect("valid source");
+        // A cut inside an impl leaves its closing brace unmatched. Lex the whole file first.
+        let blank = source_view::blank_literals(&source.path, &source.text).expect("valid source");
+        let blank = &blank[start..];
+        let rest = &source.text[start..];
         let open = blank.find('{').expect("function body");
         let mut depth = 0;
         let mut end = None;
