@@ -23,6 +23,7 @@
 )]
 
 mod refresh_spec;
+mod seatwait_spec;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};

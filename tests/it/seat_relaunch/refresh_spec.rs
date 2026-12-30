@@ -1607,5 +1607,7 @@ fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
 
 #[path = "left_refresh_spec.rs"]
 mod left_refresh_spec;
+#[path = "seatwait_refresh_spec.rs"]
+mod seatwait_refresh_spec;
 #[path = "slim_refresh_spec.rs"]
 mod slim_refresh_spec;

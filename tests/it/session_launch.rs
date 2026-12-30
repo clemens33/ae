@@ -73,6 +73,9 @@ mod seatwt_spec;
 #[path = "heldlaunch_spec.rs"]
 mod heldlaunch_spec;
 
+#[path = "seatwait_launch_spec.rs"]
+mod seatwait_launch_spec;
+
 /// A TUI-shaped fake agent: it records its argv, then sits there drawing the
 /// ornament the input sensor reads.
 const FAKE_AGENT: &str = r#"#!/usr/bin/perl

@@ -353,6 +353,7 @@ mod trustcompact_frames;
 mod trustcompact_spec;
 mod trustmiss_spec;
 mod trustwrap_spec;
+mod typed;
 mod upgcut_spec;
 mod usage;
 mod vendorblock_spec;

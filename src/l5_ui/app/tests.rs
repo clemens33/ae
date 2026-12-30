@@ -3970,10 +3970,20 @@ fn settings_gear_cell_beside_the_version_opens_settings() {
 }
 
 /// Below the floor in either dimension an open overlay keeps the
-/// closed fallback: the literal row, blank rest, no panel, no targets.
+/// closed fallback: the literal rows, blank rest, no panel, no targets.
 #[test]
 fn settings_below_floor_either_dimension_keeps_fallback() {
-    for (width, height) in [(39u16, 19u16), (89u16, 7u16)] {
+    for (width, height, expected) in [
+        (
+            39u16,
+            19u16,
+            [
+                "ae app needs at least 40x8 (now 39x19);",
+                "use ae chat here",
+            ],
+        ),
+        (89u16, 7u16, ["ae app needs at least 40x8 (now 89x7)", ""]),
+    ] {
         let root = Root::new("settings-floor");
         let (mut app, _reader) = housed(&root);
         app.fleet = one_row(Some("api"));
@@ -3982,17 +3992,13 @@ fn settings_below_floor_either_dimension_keeps_fallback() {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
         app.frame(&mut buf);
         let shown = text(&buf);
-        let expected = format!("ae app needs at least 40x8 (now {width}x{height})");
-        let mut rows = shown.lines();
+        let mut rows = shown.lines().map(str::trim_end);
         assert_eq!(
-            rows.next().expect("fallback row").trim_end(),
-            expected,
+            [rows.next(), rows.next()],
+            expected.map(Some),
             "{width}x{height} literal"
         );
-        assert!(
-            rows.all(|row| row.trim().is_empty()),
-            "{width}x{height} rest blank"
-        );
+        assert!(rows.all(str::is_empty), "{width}x{height} rest blank");
         for tab in ["Settings", "Quota", "Config", "About"] {
             assert!(!shown.contains(tab), "{width}x{height} no {tab}");
         }

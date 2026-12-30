@@ -398,7 +398,8 @@ fn a_tight_line_keeps_its_age_and_clips_the_text() {
 }
 
 /// Below the floor the app says what it needs on the rows it has: the
-/// line wraps by word, so the pane's own size stays legible.
+/// line wraps by word, so the pane's own size stays legible. A pane that is
+/// too narrow also gets the way out, one that is only too low does not.
 #[test]
 fn a_pane_below_the_floor_still_reads_its_own_size() {
     let (overview, lane) = sweep_body();
@@ -435,11 +436,23 @@ fn a_pane_below_the_floor_still_reads_its_own_size() {
     };
     assert_eq!(
         rows(30, 6)[..3],
-        ["ae app needs at least 40x8", "(now 30x6)", ""]
+        [
+            "ae app needs at least 40x8",
+            "(now 30x6); use ae chat here",
+            ""
+        ]
     );
     assert_eq!(
         rows(39, 7)[..2],
-        ["ae app needs at least 40x8 (now 39x7)", ""]
+        ["ae app needs at least 40x8 (now 39x7);", "use ae chat here"]
+    );
+    assert_eq!(
+        rows(40, 7)[..2],
+        ["ae app needs at least 40x8 (now 40x7)", ""]
+    );
+    assert_eq!(
+        rows(89, 7)[..2],
+        ["ae app needs at least 40x8 (now 89x7)", ""]
     );
 }
 
