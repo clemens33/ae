@@ -823,7 +823,7 @@ fn handover_body(dir: &Path, req: &requests::Request) -> Option<Vec<u8>> {
     if stem.as_bytes() != req.id && (pinned || crate::tracked::is_request_id(stem)) {
         return None;
     }
-    match store::read_capped_in(&dir, "meta", 1 << 20).ok()? {
+    match store::read_capped_in(&dir, store::META, 1 << 20).ok()? {
         SourceRead::Ready(bytes) if meta::session_id_of(&bytes) == uuid => {}
         SourceRead::Absent if !pinned && compact.is_some() => {}
         _ => return None,
