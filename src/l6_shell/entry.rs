@@ -224,6 +224,7 @@ Usage:
                          after a confirmation; an agent seat is refused
   ae usage [name…] [--hourly] [--json]
                          Show API-equivalent list-price usage for live sessions
+                         ae fleet run jobs are not counted here.
   ae worktree gc [--idle <days>] [--residue | --remove <token>]
                          List this repo's linked worktrees and which may go: clean,
                          merged, idle and owned by no session. A dry run by default.

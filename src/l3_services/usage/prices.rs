@@ -1,5 +1,5 @@
 //! API-equivalent list prices (the catalog snapshot, overlaid by `[prices]`) and fixed-point price
-//! arithmetic. Base service tier and context, five-minute cache writes.
+//! arithmetic. Base service tier and context. Claude one-hour writes cost twice the input rate.
 
 use crate::catalog::{Join, Request};
 use crate::usage::Tokens;
@@ -265,9 +265,12 @@ fn decimal_rate(text: &str) -> Result<u64, ParseError> {
 /// Price tokens in whole micro-USD, rounding half a micro-dollar upward.
 #[must_use]
 pub fn cost(tokens: Tokens, price: Price) -> Option<u64> {
+    let hour = u128::from(tokens.cache_write_1h);
+    let short = u128::from(tokens.cache_write).checked_sub(hour)?;
     let total = u128::from(tokens.input)
         .checked_mul(u128::from(price.input))?
-        .checked_add(u128::from(tokens.cache_write).checked_mul(u128::from(price.cache_write))?)?
+        .checked_add(short.checked_mul(u128::from(price.cache_write))?)?
+        .checked_add(hour.checked_mul(2 * u128::from(price.input))?)?
         .checked_add(u128::from(tokens.cache_read).checked_mul(u128::from(price.cache_read))?)?
         .checked_add(u128::from(tokens.output).checked_mul(u128::from(price.output))?)?;
     u64::try_from(total.checked_add(500_000)? / 1_000_000).ok()

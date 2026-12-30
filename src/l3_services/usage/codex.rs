@@ -152,6 +152,7 @@ fn parse_tail(bytes: &[u8], starts_at_boundary: bool) -> Parsed {
                     cache_read: cached,
                     // reasoning_output_tokens is reported as a subset of output_tokens.
                     output,
+                    ..Tokens::default()
                 };
                 if next.total() < parsed.tokens.total() {
                     parsed.approximate = true;

@@ -22,7 +22,7 @@ use std::rc::Rc;
 pub const RETAINED_MAX_BYTES: usize = 128 * 1024 * 1024;
 /// What one kept record costs beyond its key text: its slot, its chain entry
 /// and its place in the reduction, counted high on purpose.
-const SLOT_OVERHEAD: usize = 192;
+const SLOT_OVERHEAD: usize = 224;
 /// What one kept model name costs beyond its text: its place in the list and
 /// in the lookup, and the row the reduction builds for it.
 const MODEL_OVERHEAD: usize = 256;
@@ -469,6 +469,10 @@ fn entry(value: &Value) -> Option<Entry> {
         return None;
     }
     let usage = message.get("usage")?;
+    let cache_write = count(usage.get("cache_creation_input_tokens"));
+    let creation = usage.get("cache_creation");
+    let five = count(creation.and_then(|parts| parts.get("ephemeral_5m_input_tokens")));
+    let hour = count(creation.and_then(|parts| parts.get("ephemeral_1h_input_tokens")));
     Some(Entry {
         message_id: message
             .get_str("id")
@@ -481,7 +485,9 @@ fn entry(value: &Value) -> Option<Entry> {
         model: model.to_owned(),
         tokens: Tokens {
             input: count(usage.get("input_tokens")),
-            cache_write: count(usage.get("cache_creation_input_tokens")),
+            cache_write,
+            cache_write_1h: hour.min(cache_write),
+            estimated_write_price: five.checked_add(hour) != Some(cache_write),
             cache_read: count(usage.get("cache_read_input_tokens")),
             output: count(usage.get("output_tokens")),
         },

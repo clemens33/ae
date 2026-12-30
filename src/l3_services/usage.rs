@@ -45,6 +45,10 @@ const MODEL_MAX_BYTES: usize = 256;
 pub struct Tokens {
     pub input: u64,
     pub cache_write: u64,
+    /// The one-hour subset of Claude cache writes, already in `cache_write`.
+    pub cache_write_1h: u64,
+    /// At least one Claude request lacked a split that matched its write count.
+    pub estimated_write_price: bool,
     pub cache_read: u64,
     pub output: u64,
 }
@@ -54,6 +58,8 @@ impl Tokens {
         Self {
             input: self.input.saturating_add(other.input),
             cache_write: self.cache_write.saturating_add(other.cache_write),
+            cache_write_1h: self.cache_write_1h.saturating_add(other.cache_write_1h),
+            estimated_write_price: self.estimated_write_price || other.estimated_write_price,
             cache_read: self.cache_read.saturating_add(other.cache_read),
             output: self.output.saturating_add(other.output),
         }
@@ -727,7 +733,7 @@ fn observe_claude(
                     tool,
                     observed_at: read.observed_at,
                     retired,
-                    approximate: false,
+                    approximate: model.tokens.estimated_write_price,
                 },
                 inputs.prices,
                 unpriced,

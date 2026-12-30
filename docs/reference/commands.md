@@ -3013,10 +3013,15 @@ are included, predecessors excluded and named. Conflicting ownership yields unkn
 Codex internal subagents are not scanned; Claude parent replays outside the parent tail
 remain an unmeasured limit. These are recorded-token observations, not quota capacity.
 
-The table has one row per seat and model, session totals, then a fleet total. JSON carries the
-same raw token counters, micro-USD cost, coverage, observation time, retirement and approximation
-facts. Supported unreadable or unlocated sources show `?`, a source read in part shows the tokens it
-read marked `~`, and both make known token and cost totals `(partial)`. Unsupported harnesses show
+The table has one row per seat and model, session totals, then a fleet total.
+The fleet total covers the selected sessions. ae excludes `ae fleet run` jobs because
+it keeps no list of runs and starts Claude and Codex without a saved conversation.
+When the `fleet` feature is on, only the standard `ae usage` table ends with a reminder.
+
+JSON carries the same raw token counters, micro-USD cost, coverage, observation time,
+retirement and approximation facts. Supported unreadable or unlocated sources show `?`.
+For a source read in part, ae marks the tokens it read with `~`.
+Both cases make known token and cost totals `(partial)`. Unsupported harnesses show
 `n/a`. A live seat with recorded predecessors also makes both totals partial, even if its current
 source reads cleanly or its harness is unsupported. A Codex rollout whose read head or tail
 applied the priority service tier (codex Fast mode, `ae reseat … --fast`) keeps every token but
@@ -3081,7 +3086,14 @@ Build, Antigravity, OpenCode and Gemini have no adapter in this slice.
 Prices answer one narrow question: what the same tokens would cost at API list price. A subscription
 seat pays nothing extra, and ae neither meters nor bills it. Bundled rates come from a dated
 models.dev catalog snapshot: reference prices for the base service tier, base context window and
-five-minute cache writes. Long-context surcharges and priority or flex tiers are not modelled. Only
+five-minute cache writes. For Claude, ae prices one-hour writes at twice the input rate.
+The write count includes both durations. If the parts do not add up to the count,
+ae uses the reported one-hour part up to that count and the five-minute rate for the rest.
+Older records with only a count use the five-minute rate. In both cases, a `~` before
+the model and `"approximate":true` in JSON mark the estimate. The totals include every write.
+See [Anthropic prompt caching prices](https://platform.claude.com/docs/en/about-claude/pricing).
+
+Long-context surcharges and priority or flex tiers are not modelled. Only
 an exact model id with all four rates matches (one named alias: the dated transcript id
 `claude-fable-5-1-20260901` counts as `claude-fable-5-1`); every other model, any other dated release
 the catalog does not list included, keeps its tokens and shows `?` cost. `[prices]` aliases can

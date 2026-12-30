@@ -343,7 +343,8 @@ An override wins over the bundled exact model row. Bundled rows come from a date
 snapshot and match an exact model id only, with one named exception: the dated transcript id
 `claude-fable-5-1-20260901` counts as `claude-fable-5-1`. Any other dated release the catalog does not
 list needs an override. These are API-equivalent reference prices for the
-base service tier, base context window and five-minute cache writes. Long-context surcharges and
+base service tier and base context window. For Claude, `cache_write` prices five-minute writes.
+One-hour writes cost twice the `input` rate, including when you override it. Long-context surcharges and
 priority or flex tiers are not modelled. Subscription access incurs no additional charge from an
 `ae usage` report: ae reads local transcripts offline and is not a billing system.
 

@@ -992,7 +992,7 @@ fn run_public_usage(
         }
     };
     let home = doors::home();
-    usage::run(
+    let code = usage::run(
         &usage::Inputs {
             home: home.as_deref(),
             sessions: &sessions,
@@ -1001,7 +1001,11 @@ fn run_public_usage(
         },
         parsed.json,
         out,
-    )
+    )?;
+    if !parsed.json && features::on(&global, features::Feature::Fleet) {
+        writeln!(out, "ae fleet run jobs are not counted here.")?;
+    }
+    Ok(code)
 }
 
 /// The structural install gate — the ONE place every effectful invocation
