@@ -8643,7 +8643,11 @@ mod tests {
         );
         no_limit(&running, "a turn is running above the box");
         no_limit(&rows[7..].join("\n"), "footer words alone without any box");
-        let foreign = frame.replace("  🧠", "  agent output rather than model row 🧠");
+        // The mode row proves the footer. Every row above it can be a person's own status line.
+        let own = frame.replace("  🧠", "  a status line of the person 🧠");
+        assert_ne!(own, frame);
+        assert_eq!(throttle_class(&own, "claude"), Some(Throttle::LimitReached));
+        let foreign = frame.replace("  ⏵⏵", "  agent output rather than mode row ⏵⏵");
         assert_ne!(foreign, frame);
         no_limit(&foreign, "no positively recognized footer");
     }
