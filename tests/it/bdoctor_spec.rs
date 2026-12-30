@@ -959,6 +959,45 @@ fn the_requests_table_names_the_damaged_line_once() {
     }
 }
 
+/// Red: `src/l2_model/requests/text.rs:208` of the base `6716a91fa` says only that it knows no such
+/// request. The damaged line can be that request, so the command names the line too. It is silent if
+/// the table still has the request, and if no line is damaged.
+#[test]
+fn a_request_that_the_table_does_not_have_names_the_damaged_line() {
+    let rig = Rig::new("show");
+    rig.sessions("events.jsonl", &RECORDS);
+    rig.session("park");
+    let [asked, absent] = [2, 9].map(|n| format!("ae-20261230T00000{n}Z-0000000{n}"));
+    for (session, id, found) in [
+        ("brace", &asked, false),
+        ("key", &asked, false),
+        ("stamp", &asked, true),
+        ("bytes", &asked, true),
+        ("stamp", &absent, false),
+        ("park", &asked, true),
+        ("park", &absent, false),
+    ] {
+        let ran = rig.run(&[&format!("@{session}"), "requests", "--show", id]);
+        let mut expected = Vec::new();
+        if !found {
+            expected.push(format!("ae: unknown request {id}"));
+            expected.extend(
+                RECORDS
+                    .iter()
+                    .filter(|one| one.session == session)
+                    .map(|one| rig.warning(session, "events.jsonl", one.line, USED)),
+            );
+        }
+        let mut said: Vec<&str> = ran.stderr.lines().collect();
+        said.sort_unstable();
+        assert_eq!(said, expected, "{session} {id}");
+        assert_eq!(ran.code, Some(i32::from(!found)), "{session} {id}");
+        let first = ran.stdout.lines().next().unwrap_or_default();
+        let head = format!("request {id}: ask from lead to bob, pending");
+        assert_eq!(first, if found { head.as_str() } else { "" }, "{session}");
+    }
+}
+
 /// Red: a brief leaves the lines out and says at most `unknown`. It reads some files more than once.
 /// It does not judge a session that it does not show.
 #[test]
