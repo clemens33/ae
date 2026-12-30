@@ -319,7 +319,23 @@ attempt and the paste is pasted next cycle, not this one.
 - The latest `reply` or authorized `cancel` event per `ref` → terminal row.
 - The ledger's forward closure reading → whether an otherwise-pending valid row is `retired`. A `retire` closes by seat and a `retire-request` closes by request ID and target route. A reasoned closure displays the reason in the summary cell.
 
-A request is `replied` only when the reply's `actor` equals the request's `target` AND the reply's `target` equals the request's `actor`. Stray reply events (wrong actor / wrong target) leave the request `pending`. An authorized withdrawal is `cancelled`; a request closed by either party's seat retirement is `retired`, not `replied`. Without the reply check a misrouted or manual reply could falsely close a request. A close whose opening is missing hides the row: a journal a past trim cut shows neither. `relay --status` of a claim that is missing says so (`no relay-attempt record names it`), and names the resume trim as the likely cause only when the journal holds at least 1000 parsed records. The printed table is bounded — every pending row plus the newest 10 closed (`--limit N` overrides, `0` shows all) — with one footer line naming the hidden count and the full command when rows are hidden.
+A request is `replied` only when the reply's `actor` equals the request's `target` AND the reply's `target` equals the request's `actor`. Stray reply events (wrong actor / wrong target) leave the request `pending`. An authorized withdrawal is `cancelled`; a request closed by either party's seat retirement is `retired`, not `replied`. Without the reply check a misrouted or manual reply could falsely close a request. A close whose opening is missing hides the row: a journal a past trim cut shows neither. `relay --status` of a claim that is missing says so (`no relay-attempt record names it`), and names the resume trim as the likely cause only when the journal holds at least 1000 parsed records.
+
+`requests mine` and `requests inbox` use the last valid `retire` of the reader's slot in the local journal.
+A retirement can carry just the slot. If it names a session, the session must match the journal's session.
+The newest opening of each request id decides which seat sent or received it, in append order.
+A rename, reseat or resume keeps the seat's history.
+A foreign journal or a trim that removed the retirement leaves the rows visible as before.
+
+Both views keep every pending row with its recorded names and mark work from an earlier seat in the summary.
+They omit closed rows of earlier seats before counting the newest 10 closed rows of the current seat.
+The footer counts each group of hidden rows and gives the command for the full history.
+`--limit N` changes the closed count. `--limit 0` shows every row and marks earlier seats even on closed rows.
+`requests all` uses the session history with the same default limit and no seat markers.
+
+The memory pack omits closed requests of earlier seats and marks their pending requests on the heading line.
+The compaction checkpoint lists pending ids after the same retirement checks.
+Session totals in `ae list` and `ae brief` still cover the whole journal.
 
 The core's request lookup returns the matched request as a tab-separated row. When the event carries routing-key fields the row is seven columns — `action  actor  target  actor_slot  actor_session  target_slot  target_session` — and `reply` verifies the responder's live slot against `target_slot` + `target_session` before delivering, so identity survives a name change. An event without those fields yields a three-column row (`action  actor  target`) and pairing falls back to the display name. The sensor also carries the opening `target_server` / `target_pane` / `target_session_uuid` when present (`Request::recorded_target`); those members are not printed on the seven-column table.
 

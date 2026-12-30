@@ -350,7 +350,7 @@ fn run_seat(
     cancel_own_pending(&storage, actor, &entry.slot, key)?;
     let goal = storage.goal()?.unwrap_or_default();
     let memo = storage.memo_bytes_or_empty();
-    let states = crate::requests::states(&storage.complete_records());
+    let states = crate::requests::states_in(&storage.complete_records(), key);
     let refs = open_refs(&states, &entry.slot, key);
     let prepared =
         match crate::sanitize::prepare_body(&goal, latest_decision(&memo), &entry.name, &refs) {

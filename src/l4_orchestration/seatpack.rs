@@ -47,7 +47,7 @@ use std::path::Path;
 
 use crate::brief::{AgentLine, TopicLine};
 use crate::events::Event;
-use crate::requests::{Mode, Status as RequestStatus, Viewer};
+use crate::requests::{Mode, SeatRow, Status as RequestStatus, Viewer};
 use crate::time::Timestamp;
 
 /// The size a pack aims for: two screens of paste, not a transcript.
@@ -828,13 +828,6 @@ fn session_key(inputs: &Inputs) -> crate::events::SessionKey<'_> {
     crate::events::SessionKey::new(&inputs.session, &inputs.session_id)
 }
 
-/// One line per request closed within the last 24 h, newest first.
-///
-/// The STATUS is [`crate::requests::states_in`]'s; only the age is
-/// [`closed_ages`]'s, falling back to the opening stamp when no parseable
-/// record closed the row. That fallback is why a long-open request retired
-/// minutes ago is absent here: a `retire` closes by seat and carries no `ref`,
-/// so nothing supplies a closing moment and the row keeps its opening age.
 /// The ledger as the pack may QUOTE it, with the count of what it would not.
 ///
 /// A ledger line is agent-written, and ae mints every request id it owns
@@ -844,25 +837,33 @@ fn session_key(inputs: &Inputs) -> crate::events::SessionKey<'_> {
 /// a silent drop reads as a shorter ledger. What makes it a gate and not
 /// hygiene: the reply command below quotes an id without escaping it, and this
 /// document is PASTED, so a paste terminator in one turns the rest into keys.
-fn minted_requests(inputs: &Inputs) -> (Vec<crate::requests::Request>, usize) {
-    let read = crate::requests::states_in(&inputs.container, session_key(inputs));
+fn minted_requests(inputs: &Inputs) -> (Vec<SeatRow>, usize) {
+    let viewer = viewer(inputs);
+    let read = crate::requests::seat_rows(&inputs.container, session_key(inputs), &viewer);
     let before = read.len();
-    let kept: Vec<crate::requests::Request> = read
-        .into_iter()
-        .filter(|request| crate::tracked::is_request_id(&text(&request.id)))
+    let kept: Vec<SeatRow> = read
+        .filter(|row| crate::tracked::is_request_id(&text(&row.request.id)))
         .collect();
     let dropped = before - kept.len();
     (kept, dropped)
 }
 
+/// One line per request of this seat closed in the last 24 h, newest first.
+///
+/// The STATUS is [`crate::requests::states_in`]'s; only the age is
+/// [`closed_ages`]'s, falling back to the opening stamp when no parseable
+/// record closed the row. That fallback is why a long-open request retired
+/// minutes ago is absent here: a `retire` closes by seat and carries no `ref`,
+/// so nothing supplies a closing moment and the row keeps its opening age.
 fn closed_rows(inputs: &Inputs) -> Vec<String> {
     if inputs.journal == Journal::Damaged {
         return Vec::new();
     }
     let viewer = viewer(inputs);
     let mut rows: Vec<(i64, String)> = Vec::new();
-    for request in minted_requests(inputs).0 {
-        if request.status == RequestStatus::Pending {
+    for row in minted_requests(inputs).0 {
+        let request = row.request;
+        if row.earlier || request.status == RequestStatus::Pending {
             continue;
         }
         if !request.shown_to(Mode::Inbox, &viewer) && !request.shown_to(Mode::Mine, &viewer) {
@@ -1160,21 +1161,21 @@ fn push_memos(out: &mut String, inputs: &Inputs, rows: &[TopicRow], parking: Opt
     }
 }
 
-/// The pending requests this seat owes (`true`) or sent, each half in ledger
+/// The pending requests this seat owes or sent, each half in ledger
 /// order; none when the journal is damaged.
-fn pending(inputs: &Inputs) -> Vec<(bool, crate::requests::Request)> {
+fn pending(inputs: &Inputs) -> Vec<(Mode, SeatRow)> {
     if inputs.journal == Journal::Damaged {
         return Vec::new();
     }
     let viewer = viewer(inputs);
     let all = minted_requests(inputs).0;
-    [(true, Mode::Inbox), (false, Mode::Mine)]
+    [Mode::Inbox, Mode::Mine]
         .into_iter()
-        .flat_map(|(owed, mode)| {
+        .flat_map(|mode| {
             all.iter()
-                .filter(|request| request.status == RequestStatus::Pending)
-                .filter(|request| request.shown_to(mode, &viewer))
-                .map(move |request| (owed, request.clone()))
+                .filter(|row| row.request.status == RequestStatus::Pending)
+                .filter(|row| row.request.shown_to(mode, &viewer))
+                .map(move |row| (mode, row.clone()))
                 .collect::<Vec<_>>()
         })
         .collect()
@@ -1185,7 +1186,7 @@ fn pending(inputs: &Inputs) -> Vec<(bool, crate::requests::Request)> {
 pub fn open_request_files(inputs: &Inputs) -> Vec<crate::requests::Request> {
     pending(inputs)
         .into_iter()
-        .map(|(_, request)| request)
+        .map(|(_, row)| row.request)
         .filter(|request| !request.body_file.is_empty())
         .collect()
 }
@@ -1289,7 +1290,10 @@ fn request_texts(summary: String, stored: Option<&StoredBody>) -> [String; 3] {
 fn open_rows(inputs: &Inputs, gathered: &Gathered) -> Vec<OpenRow> {
     let mut rows: Vec<OpenRow> = pending(inputs)
         .into_iter()
-        .map(|(owed, request)| {
+        .map(|(mode, row)| {
+            let owed = mode == Mode::Inbox;
+            let note = row.note(mode);
+            let request = row.request;
             let id = text(&request.id);
             let age = crate::brief::age(
                 Timestamp::parse(&text(&request.at)).map(|sent| sent.seconds_until(inputs.now)),
@@ -1300,10 +1304,11 @@ fn open_rows(inputs: &Inputs, gathered: &Gathered) -> Vec<OpenRow> {
                 ("to", &request.to)
             };
             let stored = gathered.bodies.iter().find(|(held, _)| *held == id);
+            let gap = if note.is_empty() { "" } else { "  " };
             OpenRow {
                 owed,
                 head: format!(
-                    "  {id}  {}  {word} {}  {age}\n",
+                    "  {id}  {}  {word} {}  {age}{gap}{note}\n",
                     text(&request.kind),
                     neutralise(&text(other))
                 ),

@@ -426,7 +426,11 @@ impl Request {
 
     /// The table line for this row at `now`, `\n` included. The identity cells
     /// render through the ONE display mapping; the row keeps the stored bytes.
-    fn write_line(&self, out: &mut Vec<u8>, now: Timestamp) {
+    fn write_line(&self, out: &mut Vec<u8>, now: Timestamp, note: &str) {
+        let mut summary = clip_summary(&self.summary);
+        if !note.is_empty() {
+            summary = [note.as_bytes(), b" ", &summary].concat();
+        }
         write_row(
             out,
             [
@@ -437,7 +441,7 @@ impl Request {
                 &self.sender_cell(),
                 displayed(&self.to),
             ],
-            &clip_summary(&self.summary),
+            &summary,
         );
     }
 }
@@ -522,9 +526,14 @@ pub fn header() -> Vec<u8> {
 }
 
 /// The one footer: hidden count plus the runnable command showing it.
-fn footer(dir: &Path, hidden: usize, mode: Mode) -> Vec<u8> {
+fn footer(dir: &Path, hidden: usize, earlier: usize, mode: Mode) -> Vec<u8> {
+    let extra = if earlier == 0 {
+        String::new()
+    } else {
+        format!(", and {earlier} of earlier seats in this slot")
+    };
     format!(
-        "{hidden} older closed requests hidden; all of them: {} {} --limit 0\n",
+        "{hidden} older closed requests hidden{extra}; all of them: {} {} --limit 0\n",
         crate::words::shell_quote(&dir.join("requests").display().to_string()),
         mode.token(),
     )
@@ -615,27 +624,35 @@ fn table_in(
     limit: Option<usize>,
     now: Timestamp,
 ) -> Vec<u8> {
-    let shown: Vec<Request> = states_in(container, session)
-        .into_iter()
-        .filter(|request| request.shown_to(mode, viewer))
-        .collect();
-    let budget = match limit.unwrap_or(DEFAULT_CLOSED_LIMIT) {
-        0 => usize::MAX,
-        n => n,
-    };
-    let closed = shown.iter().filter(|r| r.status != Status::Pending).count();
-    let hidden = closed.saturating_sub(budget);
-    let mut out = header();
-    let mut skipped = 0;
-    for request in &shown {
-        if request.status != Status::Pending && skipped < hidden {
-            skipped += 1;
+    let budget = limit.unwrap_or(DEFAULT_CLOSED_LIMIT);
+    let mut earlier = 0;
+    let mut closed = 0_usize;
+    let mut shown = Vec::new();
+    for row in seat_rows(container, session, viewer) {
+        if !row.request.shown_to(mode, viewer) {
             continue;
         }
-        request.write_line(&mut out, now);
+        if budget > 0 && row.request.status != Status::Pending {
+            if row.earlier && mode != Mode::All {
+                earlier += 1;
+                continue;
+            }
+            closed += 1;
+        }
+        shown.push(row);
     }
-    if let Some(dir) = dir.filter(|_| hidden > 0) {
-        out.extend_from_slice(&footer(dir, hidden, mode));
+    let hidden = closed.saturating_sub(budget);
+    let mut out = header();
+    let mut left = hidden;
+    for row in shown {
+        if row.request.status != Status::Pending && left > 0 {
+            left -= 1;
+            continue;
+        }
+        row.request.write_line(&mut out, now, row.note(mode));
+    }
+    if let Some(dir) = dir.filter(|_| hidden > 0 || earlier > 0) {
+        out.extend_from_slice(&footer(dir, hidden, earlier, mode));
     }
     out
 }
@@ -750,7 +767,50 @@ fn retired_summary(opening: &Opening, end: &Event) -> Vec<u8> {
 /// THE request sensor for a known session.
 #[must_use]
 pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Request> {
-    let ledger = ledger_events(container);
+    history(container, session, None).0
+}
+
+/// A request in a personal view. The audience check still decides which end
+/// the viewer holds. Only the history of that end changes on slot reuse.
+#[derive(Clone)]
+pub(crate) struct SeatRow {
+    pub(crate) request: Request,
+    pub(crate) earlier: bool,
+}
+
+impl SeatRow {
+    /// The table and the memory pack give the same warning on inherited work.
+    pub(crate) fn note(&self, mode: Mode) -> &'static str {
+        match (self.earlier, mode) {
+            (true, Mode::Mine) => "[sent by an earlier seat of this slot]",
+            (true, Mode::Inbox) => "[sent to an earlier seat of this slot]",
+            _ => "",
+        }
+    }
+}
+
+/// A foreign journal cannot prove that the reader's seat retired.
+pub(crate) fn seat_rows(
+    container: &[u8],
+    session: SessionKey<'_>,
+    viewer: &Viewer,
+) -> impl ExactSizeIterator<Item = SeatRow> {
+    let slot = session
+        .holds(viewer.identity())
+        .then_some(viewer.slot.as_str());
+    let (rows, earlier) = history(container, session, slot);
+    rows.into_iter()
+        .enumerate()
+        .map(move |(at, request)| SeatRow {
+            request,
+            earlier: at < earlier,
+        })
+}
+
+/// Return the rows and the length of the prefix opened before the last local
+/// retirement. Count the newest opening of each id, even an opaque one.
+fn history(container: &[u8], session: SessionKey<'_>, slot: Option<&str>) -> (Vec<Request>, usize) {
+    let (ledger, cut) = session_ledger(container, session, slot);
     let ended = latest_endings(&ledger, session);
     let stream = reversed(container);
     // Every retained record carries its SCAN ORDINAL — its position in the
@@ -764,7 +824,11 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
     let mut refs: Vec<Vec<u8>> = Vec::new();
     let mut scan = 0_usize;
 
-    for line in read_lines(&stream) {
+    let mut current = None;
+    for (position, line) in read_lines(&stream).into_iter().enumerate() {
+        if Some(position) == cut {
+            current = Some(refs.len());
+        }
         let Some(line) = event_line(line) else {
             continue;
         };
@@ -801,7 +865,9 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
 
     // Reversing the newest-first encounter order gives chronological output.
     refs.reverse();
-    refs.into_iter()
+    let earlier = current.map_or(0, |count| refs.len() - count);
+    let rows = refs
+        .into_iter()
         .filter_map(|reference| {
             let (opened_at, opening) = opened.remove(&reference)?;
             let no_candidates = Vec::new();
@@ -845,7 +911,8 @@ pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Reques
                 ledger_valid: opening.ledger_valid,
             })
         })
-        .collect()
+        .collect();
+    (rows, earlier)
 }
 
 /// Prove one unique, byte-equivalent opening in both participant ledgers.
@@ -1179,11 +1246,45 @@ impl Opening {
 /// The parsed ledger records the session reader judges. Invalid or partial
 /// lines stay outside the ledger, exactly as they do in [`crate::session`].
 fn ledger_events(container: &[u8]) -> Vec<Event> {
-    read_lines(container)
-        .into_iter()
-        .filter_map(|line| std::str::from_utf8(line).ok())
-        .filter_map(|line| Event::parse_line(line).ok())
-        .collect()
+    session_ledger(container, SessionKey::default(), None).0
+}
+
+/// A local retire normally carries only the slot. A recorded route must
+/// identify this session, even when another session has reused its name.
+fn retires_slot(event: &Event, session: SessionKey<'_>, slot: &str) -> bool {
+    let bare = !event.target_session.is_present() && !event.target_session_id.is_present();
+    event.action == "retire"
+        && event.target_slot.value() == Some(slot)
+        && (bare
+            || event
+                .target_identity()
+                .is_some_and(|target| session.holds(target)))
+}
+
+/// Keep the reverse line number of the latest retirement alongside the strict
+/// ledger. A retire needs no request id. Count all lines to agree with the
+/// table scan even where the strict reader has skipped a damaged record.
+fn session_ledger(
+    container: &[u8],
+    session: SessionKey<'_>,
+    slot: Option<&str>,
+) -> (Vec<Event>, Option<usize>) {
+    let lines = read_lines(container);
+    let mut cut = None;
+    let mut ledger = Vec::new();
+    for (at, line) in lines.iter().enumerate() {
+        let Some(event) = std::str::from_utf8(line)
+            .ok()
+            .and_then(|text| Event::parse_line(text).ok())
+        else {
+            continue;
+        };
+        if slot.is_some_and(|slot| retires_slot(&event, session, slot)) {
+            cut = Some(lines.len() - at - 1);
+        }
+        ledger.push(event);
+    }
+    (ledger, cut)
 }
 
 impl Closing {
