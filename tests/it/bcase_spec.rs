@@ -194,8 +194,29 @@ fn bcase_another_spelling_of_a_running_session_changes_nothing() {
 /// `park` appears after the start of `PARK` looked and before it owns the name.
 #[test]
 fn bcase_a_create_that_waited_refuses_the_other_spelling() {
-    let rig = base("bcase-waited");
-    made(&rig, "park");
+    waited("bcase-waited", "--local");
+}
+
+/// The working copy is an effect too. One left at the other spelling would also stop the next
+/// start of the stopped `park`, because ae would take it for a copy of `park`.
+#[test]
+fn bcase_a_copy_that_waited_leaves_nothing_behind() {
+    waited("bcase-late-copy", "--copy");
+}
+
+/// A start of `PARK` that sees no session before its lock, and `park` once it has the lock.
+fn waited(tag: &str, mode: &str) {
+    let rig = base(tag);
+    let copies = mode == "--copy";
+    let (mut from, mut uuid) = (rig.scratch.to_path_buf(), ID.to_owned());
+    if copies {
+        uuid = started(&rig, "park");
+        rig.stop_tmux("park");
+        from.push("project");
+        fs::create_dir(&from).unwrap_or_else(|why| panic!("the project: {why}"));
+    } else {
+        made(&rig, "park");
+    }
     let folded = folds(&rig);
     let aside = rig.root.join("park-aside");
     fs::rename(rig.dir("park"), &aside).unwrap_or_else(|why| panic!("park goes: {why}"));
@@ -210,17 +231,17 @@ fn bcase_a_create_that_waited_refuses_the_other_spelling() {
 
     let mut command = rig.command(None);
     command
-        .current_dir(&rig.scratch)
+        .current_dir(&from)
         .args([ae::cli::LAUNCH, "--home"])
         .arg(&rig.root)
         .arg("--cwd")
-        .arg(rig.scratch.path())
+        .arg(&from)
         .arg("--global")
         .arg(&rig.config)
         .args(["--server-kind", "socket", "--server"])
         .arg(&rig.socket)
         .args(["--no-attach", "--test-pre-lock-marker", "--"])
-        .args(["--local", "PARK"])
+        .args([mode, "PARK"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -234,6 +255,14 @@ fn bcase_a_create_that_waited_refuses_the_other_spelling() {
         assert!(Instant::now() < deadline, "the start never got to its lock");
         std::thread::sleep(Duration::from_millis(10));
     }
+    // The lock comes before the copy, so none may show while the start cannot have the lock.
+    // A product that copies first shows it in this time. A right one never does.
+    let stands = || fs::symlink_metadata(rig.root.join("worktrees/PARK")).is_ok();
+    let watched = Instant::now() + Duration::from_secs(3);
+    while copies && !stands() && Instant::now() < watched {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!stands(), "a copy before the lock");
     assert!(matches!(child.try_wait(), Ok(None)), "the start waits");
     fs::rename(&aside, rig.dir("park")).unwrap_or_else(|why| panic!("park is back: {why}"));
     let before = seen(&rig);
@@ -251,10 +280,16 @@ fn bcase_a_create_that_waited_refuses_the_other_spelling() {
     if folded {
         want(&got, 2, &["'park'", "ae park"], "the start that waited");
         assert_eq!(seen(&rig), before, "the start that waited changed nothing");
+        assert!(!got.1.contains("Creating full copy"), "it began: {got:?}");
     } else {
         want(&got, 0, &[], "a separate PARK");
-        assert_ne!(rig.session_of("PARK"), ID, "PARK has its own uuid");
+        assert_ne!(rig.session_of("PARK"), uuid, "PARK has its own uuid");
         assert_eq!(text(&rig, "park", "meta"), meta, "park keeps its record");
+        assert_eq!(got.1.contains("Creating full copy"), copies, "{got:?}");
+    }
+    if copies {
+        want(&said(&rig, &["park", "--no-attach"]), 0, &[], "park starts");
+        assert_eq!(rig.session_of("park"), uuid, "park is the same session");
     }
 }
 

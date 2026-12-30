@@ -311,6 +311,35 @@ fn a_rename_alias_of_the_callers_session_is_a_distinct_create_target() {
     assert_eq!(rig.meta(SOURCE), before);
 }
 
+/// The same guard over a real rename: ae can prove the successor here, and tells the owner.
+#[test]
+fn a_proved_rename_gives_an_agent_seat_its_own_refusal_and_row() {
+    const LATER: &str = "sg-later";
+    let (rig, caller) = fixture("sg-proved");
+    succeeds(&run(&rig, None, &[FRESH, "--local", "--no-attach"]));
+    succeeds(&run(&rig, None, &["rename", FRESH, LATER]));
+    let link = fs::read_link(rig.dir(FRESH)).expect("the live rename left its link");
+    let meta = rig.meta(LATER);
+
+    let out = run(&rig, Some(&caller.pane), &[FRESH, "--no-attach"]);
+    refuses_cross(&out, FRESH);
+    assert!(!out.2.contains(LATER), "no successor: {}", words(&out));
+    let rows = events(&caller.dir);
+    let refused = |row: &&Event| row.action == "launch-refused";
+    let rows = rows.iter().filter(refused).collect::<Vec<_>>();
+    assert!(
+        matches!(rows[..], [row] if row.target.as_deref() == Some(FRESH)),
+        "one refusal in the calling session: {rows:?}"
+    );
+
+    let out = run(&rig, None, &[FRESH, "--no-attach"]);
+    let now = format!("a session named '{FRESH}' was renamed; that session is now '{LATER}'");
+    assert_eq!(out.0, Some(2), "the owner: {}", words(&out));
+    assert!(out.2.contains(&now), "the owner: {}", words(&out));
+    assert_eq!(fs::read_link(rig.dir(FRESH)).ok(), Some(link));
+    assert_eq!(rig.meta(LATER), meta, "the successor kept its record");
+}
+
 #[test]
 fn an_ordinary_seat_can_reattach_its_own_session_only() {
     let (rig, caller) = fixture("sg-live");
