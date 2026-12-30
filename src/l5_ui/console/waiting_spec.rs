@@ -95,6 +95,23 @@ fn failure(wait: Option<WaitClass>, refused: Option<Refused>) -> Failed {
     }
 }
 
+/// A line for a seat whose tool is gone says what it waits for, in every row
+/// of that seat; any other wait says nothing of a relaunch.
+#[test]
+fn a_line_for_a_dead_seat_says_that_it_waits_for_its_relaunch() {
+    let now = Instant::now();
+    let mut waiting = Waiting::new();
+    let first = queue(&mut waiting, send("A", SEAT), now);
+    queue(&mut waiting, send("B", SEAT), now);
+    waiting.hold(&first, WaitClass::NotRunning, now);
+    for (id, ahead) in [("A", 0), ("B", 1)] {
+        let want = format!("queued ({ahead} ahead, waiting: not-running) — waits for relaunch");
+        assert_eq!(row(&waiting, id), want);
+    }
+    waiting.hold(&first, WaitClass::Busy, now);
+    assert_eq!(row(&waiting, "A"), "queued (0 ahead, waiting: busy)");
+}
+
 #[test]
 fn a_typed_pre_input_cause_is_required_to_rearm_or_fail_without_a_row() {
     fn decide(admission: Admission, before: Option<&str>, failed: Option<&Failed>) -> Settled {

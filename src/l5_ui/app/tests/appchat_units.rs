@@ -384,6 +384,36 @@ fn the_floor_frame_names_the_topic_and_the_way_out() {
     assert!(text(&small).contains("no turns tagged"), "{}", text(&small));
 }
 
+/// The topic keeps its way out beside the sign of an agent that needs the
+/// human in another session: the sign gives up its long form where both do not
+/// fit.
+#[test]
+fn the_topic_and_the_sign_of_a_needy_agent_share_the_rule() {
+    use crate::console::needs::{Row as Need, Section, Source, Verdict};
+    let (_root, mut app) = rig("appchat-needy", &["release"], &BODIES);
+    pick_first(&mut app);
+    let need = Need {
+        seat: seat_ref("main", "lead"),
+        lead_pair: true,
+        verdict: Verdict::Reason(Reason::WaitingUser),
+        source: Source::Declaration,
+        stale: None,
+        since_micros: None,
+        detail: "Which licence?".to_owned(),
+        record: None,
+    };
+    app.needs
+        .insert("api".to_owned(), Section { rows: vec![need] });
+    let row = app.fleet.rows.iter_mut().find(|row| row.name == "api");
+    row.expect("the home row").needy = true;
+    let small = row_text(&paint(&mut app, 40, 8), 1);
+    assert!(small.contains("⚠ 1 · !"), "{small}");
+    assert!(small.contains("· a shows all"), "{small}");
+    let large = shown(&mut app);
+    assert!(large.contains("⚠ 1 needs you · ! goes there"), "{large}");
+    assert!(large.contains("only #release · a shows all"), "{large}");
+}
+
 #[test]
 fn while_a_draft_is_written_the_rule_names_esc_first_and_a_is_text() {
     let (_root, mut app) = rig("appchat-writing", &["release"], &BODIES);

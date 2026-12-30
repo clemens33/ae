@@ -223,14 +223,14 @@ fn paste_composes_under_a_live_writer_lease_and_send_waits() {
 }
 
 #[test]
-fn stopped_hint_offers_the_resume_command_without_prefix_h() {
+fn stopped_hint_offers_the_start_key_without_prefix_h() {
     let (rig, pane) = open("typehint");
     selected_stopped(&rig, &pane);
     let shown = rig.wait(
         &pane,
         FRAME,
         "R4(a) stopped hint names true recovery",
-        |s| s.contains("ae zzzstopped resumes it"),
+        |s| s.contains("zzzstopped is stopped; s starts it"),
     );
     assert!(
         !shown.contains("prefix h"),

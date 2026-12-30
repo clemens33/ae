@@ -917,20 +917,29 @@ fn a_long_header_stays_inside_the_chat_column() {
     );
 }
 
-/// A stopped session's header says so, as its sidebar row does (frame
-/// many r18 `stopped 2d`), never `active`.
+/// A stopped session's header says so since the moment its sidebar row counts
+/// from (frame many r18 `stopped 2d`), whatever its last activity. Without a
+/// proven stop it names that activity as what it is.
 #[test]
 fn a_stopped_session_header_says_stopped() {
-    let mut shot = Shot::new();
-    shot.entry = SessionEntry::new("api", Status::Stopped);
-    shot.entry.last_active_epoch = Some(PIN_NOW - 172_800);
-    let buf = shot.draw(160, 45, READ_ONLY);
-    let header = line(&buf, 0).concat();
-    assert!(
-        header.trim_end().ends_with("stopped 2d  X zoom"),
-        "{header:?}"
-    );
-    assert!(!header.contains("active"), "{header:?}");
+    for (stopped_secs, want) in [
+        (Some(172_800), "+ colead  stopped 2d  X zoom"),
+        (None, "+ colead  stopped · active 1d  X zoom"),
+    ] {
+        let mut shot = Shot::new();
+        shot.fleet.rows[0].counts = Counts::Stopped;
+        shot.fleet.rows[0].line2 = Line2::NotRunning {
+            seats: 2,
+            stopped_secs,
+        };
+        shot.entry = SessionEntry::new("api", Status::Stopped);
+        shot.entry.last_active_epoch = Some(PIN_NOW - 86_400);
+        let buf = shot.draw(160, 45, READ_ONLY);
+        let header = line(&buf, 0).concat();
+        let words = (header.split("  ").map(str::trim)).filter(|word| !word.is_empty());
+        let words: Vec<&str> = words.collect();
+        assert!(words.join("  ").ends_with(want), "{header:?}");
+    }
 }
 
 /// Frame calm r1 draws `feat/auth-v2  ·  active 1m` when it fits after
@@ -1946,9 +1955,10 @@ fn the_floor_size_keeps_every_chat_row_whole() {
     let (buf, _) = shot.laid(40, 8, browsing(""));
     assert_eq!(spot(&buf, "to api"), Some((5, 2)));
     assert_eq!(spot(&buf, "Enter writes"), Some((7, 2)));
-    // The sidebar warning rides the header rule's left; the rule stands
-    // past it, and the composer's own rule stands over the address.
-    assert_eq!(buf[(35, 1)].symbol(), "─", "the header rule");
+    // The clock's name rides the header rule's right, no zone being known; the
+    // rule stands past it, and the composer's own rule stands over the address.
+    assert!(line(&buf, 1).concat().contains(" UTC "), "the clock's name");
+    assert_eq!(buf[(37, 1)].symbol(), "─", "the header rule");
     assert_eq!(buf[(2, 4)].symbol(), "─", "the composer's rule");
     assert!(line(&buf, 0).concat().contains("api"), "the header");
     // One turn starts below the one drawn row; the 20-cell words are
@@ -3125,6 +3135,7 @@ fn honestwords_keys_tab_explains_every_mark_in_both_glyph_vocabularies() {
             ("◔", "~", "waiting on an agent"),
             ("✓", "+", "finished"),
             ("·", "-", "no current status"),
+            ("■", "#", "stopped — s starts it"),
         ] {
             let glyph = if icons { unicode } else { ascii };
             assert!(
@@ -4031,8 +4042,8 @@ fn declutter_long_names_leave_the_stopped_age_and_right_edge_intact() {
         assert_eq!(layout.list.width, 44);
         let expected = match (stopped, long) {
             (false, _) => format!("  ● {}… no agents  │", "n".repeat(27)),
-            (true, 60) => format!("  ● {}… stopped  │", "n".repeat(29)),
-            _ => format!("  ● {}   stopped 3m  │", "n".repeat(25)),
+            (true, 60) => format!("  ■ {}… stopped  │", "n".repeat(29)),
+            _ => format!("  ■ {}   stopped 3m  │", "n".repeat(25)),
         };
         assert_eq!(
             line(&buf, 2)[..45].concat(),

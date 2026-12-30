@@ -2747,8 +2747,8 @@ mod tests {
     }
 
     /// #9-13, #37-39: the fold over one read. Seat facts for every session
-    /// still running, a last sign of life for every stopped one (its own
-    /// launch row), needs only for a running session that asks for
+    /// still running, no stop time for a stopped one that has only its own
+    /// launch row, needs only for a running session that asks for
     /// attention, each session's recorded identity, and the home pair.
     #[test]
     fn one_read_folds_facts_life_and_needs_by_status() {
@@ -2780,11 +2780,11 @@ mod tests {
             matches!(
                 stopped.map(|row| &row.line2),
                 Some(Line2::NotRunning {
-                    stopped_secs: Some(_),
+                    stopped_secs: None,
                     ..
                 })
             ),
-            "the stopped row ages from its own launch row"
+            "a launch row is no evidence of a stop"
         );
         let rows = &read.needs["run"].rows;
         let seats: Vec<&str> = rows.iter().map(|row| row.seat.name.as_str()).collect();

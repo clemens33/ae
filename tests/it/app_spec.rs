@@ -1119,7 +1119,7 @@ fn app_draw_home_160x43() {
             draft: "check the scopes",
         },
         look: Some(darcula()),
-        zone: None,
+        zone: Some("+0000"),
         now: now(),
     };
     let mut buf = Buffer::empty(Rect::new(0, 0, 160, 43));

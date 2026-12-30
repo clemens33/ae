@@ -35,6 +35,7 @@ use crate::theme::Mark;
 use crate::time::Timestamp;
 use crate::tmux;
 mod appchat_units;
+mod appneeds_spec;
 mod apporch_spec;
 mod apporch_units;
 mod apporch_web_spec;
@@ -1970,10 +1971,10 @@ fn a_paste_while_held_is_refused_on_the_hint_row_fragment_by_fragment() {
 #[test]
 fn a_refused_browse_paste_names_the_sessions_real_reason() {
     let mut app = self::app(Some("api"));
-    app.read_line = "api is stopped; ae api resumes it".to_owned();
+    app.read_line = "api is stopped; s starts it".to_owned();
     let pasted = vec![(Key::Pasted(b"x".to_vec()), Instant::now())];
     assert_eq!(take_keys(&mut app, pasted), Some(true));
-    let line = "paste not taken: read-only · api is stopped; ae api resumes it";
+    let line = "paste not taken: read-only · api is stopped; s starts it";
     assert_eq!(app.note().as_deref(), Some(line));
 }
 
