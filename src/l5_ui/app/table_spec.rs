@@ -1011,6 +1011,39 @@ fn a_wrap_never_parts_a_sign_from_what_is_joined_to_it() {
 }
 
 #[test]
+fn a_line_break_written_as_a_reference_is_a_space() {
+    let source = format!(
+        "x&#10;y\n\n| Name | Text |\n|:---|:---|\n| a&#10;{} | b&#xA;ü |\n",
+        "ä".repeat(20)
+    );
+    for width in 8..=60 {
+        let r = markdown::render(&source, width);
+        let all = texts(&r).concat();
+        assert!(!all.contains(char::is_control), "at {width}: {all:?}");
+        assert_eq!(all.matches('ä').count(), 20, "at {width}\n{}", dump(&r));
+        assert_eq!(texts(&r)[0], "x y");
+    }
+}
+
+#[test]
+fn a_sign_wider_than_its_column_is_cut_and_not_lost() {
+    // Ten leading Korean letters are one sign for the screen, 20 cells wide.
+    let sign = "\u{1100}".repeat(10);
+    let source = format!("| Zeichen | Bedeutung |\n|:---|:---|\n| {sign} | ein Zeichen |\n");
+    for width in 19..=37 {
+        let r = markdown::render(&source, width);
+        let count = dump(&r).matches('\u{1100}').count();
+        assert_eq!(count, 10, "at {width}\n{}", dump(&r));
+        let b = panel(&r, u16::try_from(width).unwrap_or(u16::MAX));
+        let first = borders(&b, 1);
+        assert_eq!(first.len(), 3, "at {width}\n{}", dump(&r));
+        for (y, text) in (1..b.area.height).zip(texts(&r)) {
+            assert!(is_line(text) || borders(&b, y) == first, "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn the_chat_lane_draws_the_same_borders_in_line() {
     for width in [100, 80, 60] {
         let mut a = app(vec![said(&source_of(&SIGNS, ":---"))]);
