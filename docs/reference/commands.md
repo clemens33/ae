@@ -646,6 +646,12 @@ labels the declaration `declared:` so the words never read as the limit's. `obse
 the task, so `finished · observed:input ready` is normal. `ae list --json` keeps the
 protocol words (`done`, `idle`, `waiting-agent`, ...) unchanged.
 
+For each damaged `meta` or `events.jsonl`, ae prints one warning on stderr.
+ae checks every session in the selected group, even when a filter such as `--needs-attn`
+hides a session. If the warning says that states are unknown, ae cannot show the seat states
+until you correct the damage. With `--json`, stdout stays one JSON document.
+Run [`ae doctor`](#ae-doctor) to see the first damaged line and its cause.
+
 With the watchdog enabled, ae records the questions it reports at launch or resume.
 You can see the seat at once in `ae list --needs-attn` and `ae brief`.
 The seat line shows the question after the seat's own reason or in place of `no reason given`.
@@ -982,6 +988,9 @@ read one roster fact per running session and reuse the fleet pane listing.
 The reading half of the session's own memory. `ae list` names sessions and marks the ones
 needing attention; a brief says **why**, without opening a single pane.
 
+A brief warns once on stderr for each damaged `meta`, `memo.tsv` or `events.jsonl` in the
+sessions it shows. This includes `--full` and `--seat`. Run [`ae doctor`](#ae-doctor) for the reason.
+
 ```bash
 ae brief              # the session this pane is in, else the whole fleet
 ae brief my-app       # one session by name, running or not
@@ -1240,7 +1249,10 @@ the bounded last-check record without triggering a check.
 The attention navigator — the action half of `ae list`. Names the single
 **top-ranked running session needing attention**, using the *same* rollup and
 severity ranking as `ae list`, over the reasons that need you (`dead >
-waiting-user > blocked = limit > throttled`; `stale` and request debt never qualify):
+waiting-user > blocked = limit > throttled`; `stale` and request debt never qualify).
+
+A damaged journal can hide a session that needs attention. Check stderr for warnings about
+`meta` and `events.jsonl` in running sessions and sessions whose status is unknown.
 
 ```text
 $ ae next
@@ -1902,6 +1914,16 @@ the state root's sessions are coherent, and whether each session's recorded core
 the binary answering right now. Its read-only `auto-upgrade` and `upgrade-check` rows report
 global policy plus missing, stale, failed or malformed check state, and a superseded note when
 the installed version moved past what the check saw; they never schedule work.
+
+Each damaged session file gets one `FAIL` row with its path, first damaged line and reason.
+The row gives the total when several lines fail. Doctor checks `meta`, `memo.tsv` and
+`events.jsonl` in every session, including stopped sessions. It also reports files it cannot read.
+For an invalid session id, doctor shows the id from the last recorded start if the journal
+has a readable start for that session and no damaged line follows it.
+
+With `--refresh`, doctor skips all writes to sessions with damaged metadata.
+Damage confined to memos or events still permits a refresh. See
+[How to correct a damaged line](../troubleshooting.md#how-to-correct-a-damaged-line).
 
 The report is the core's. Its bash-version row is fed through a `--bash-major` flag rather
 than the core probing `bash --version` itself, which would report whatever is first on

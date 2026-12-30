@@ -52,6 +52,22 @@ The installed ae server refuses `kill-server`, because it would end every sessio
 
 Make sure `~/.local/bin` is on `PATH`. `ae doctor` warns explicitly when it isn't.
 
+## How to correct a damaged line
+
+1. Run `ae doctor`. Each `damaged:` row gives the file, the first affected line and the reason.
+2. If you can, stop the session. Keep a copy of the file before you edit it.
+3. Correct the line in an editor. In `memo.tsv` or `events.jsonl`, you can also delete the affected line.
+   Deletion loses that memo or event. The tool keeps the conversation in its own files.
+4. Run `ae doctor` again. If another line fails, correct that line too.
+5. If you stopped the session, restart it with `ae <name>`.
+
+For an invalid `session_id`, check the UUID that doctor reports from the last start.
+If doctor shows no UUID, correct damaged lines in `events.jsonl` first and run `ae doctor` again.
+You can also check `actor_session_id` in records whose `actor_session` names this session.
+Verify that the records belong to this session before you use that UUID.
+
+Doctor can miss a typo that leaves a valid line, such as a changed letter in a path.
+
 ## Session won't resume cleanly
 
 ```bash

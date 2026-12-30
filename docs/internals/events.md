@@ -55,7 +55,10 @@ A writer holds `<events.jsonl>.lock` and appends whole LF-terminated lines. A re
 - **A strict reader whose refusal is the safe answer** keeps it: console admission, stored owner words, relay verification, the auto-trust and dismissal proofs, and the desk check.
 - **Under the journal lock** no ae writer can be inside a line, so an unterminated one there is crash residue, and nothing about it changes. The append checks that refuse it still do (close, the relay claim, the auto-trust reservation, send recovery). A plain append still writes at the end of the file and can join the next line onto it. Only the writes that already end a torn line before they add one repair it (the effort episode's end record, the fleet journal's bounded append).
 - **Unchanged without the lock:** reply admission still reads the journal as it is, and so does a first `accept` with the asker's journal of another session. Neither treats an unterminated journal as unknown. Their retirement check parses complete lines only, so a `retire` in an unterminated last line does not refuse. The readers that already skipped an unterminated line without turning that into a permission keep doing so (the End, rename and restore session reads, the watchdog's fact readers).
-- **A damaged line in the middle** keeps each reader's own handling.
+- **A damaged complete line** makes the session's seat states unknown. `list`, `next` and
+  `brief` warn once per journal on stderr. The `requests` table warns and uses the other
+  records. `ae doctor` gives the first physical line number and the parser's reason.
+  Blank lines still count toward line numbers. Other readers keep their own rules.
 - **A followed journal** (`events::Cursor`, `events::Held`) stops before the tail.
 - **Copies keep bytes.** Archive publication copies the journal as it is. The statistics store counts the unterminated last line of an ended archive, which no writer can finish.
 
@@ -339,6 +342,9 @@ It looks for each file by its request id, action and six hex digits in this sess
 and in the two sessions on that record. It ignores the recorded directory and refuses links.
 If ae cannot read a stored text, it prints the journal summary and a note.
 For a file above 65,536 bytes, it prints the summary and a `cat` command for the file.
+If the table has no row for that id, `--show` exits 1 with empty stdout.
+A damaged journal can hide a request. In that case the error on stderr includes
+the same warning as the table. A successful lookup stays quiet about other lines.
 
 The memory pack omits closed requests of earlier seats and marks their pending requests on the heading line.
 The compaction checkpoint lists pending ids after the same retirement checks.
