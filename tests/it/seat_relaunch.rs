@@ -1508,3 +1508,376 @@ fn a_read_that_ends_inside_a_line_keeps_only_the_whole_lines_before_it() {
     assert_eq!(whole_lines(b"{\"no newline\":".to_vec()), "");
     assert_eq!(whole_lines(Vec::new()), "");
 }
+
+// ---- a refusal names the command that helps, or none (B7) ------------------
+
+const B7_HOME: &str = "0199c0de-b701-4890-abcd-ef0123456789";
+const B7_KEEP: &str = "0199c0de-b702-4890-abcd-ef0123456789";
+const B7_VERBS: [&[&str]; 4] = [
+    &["_send", "w1", "hello"],
+    &["_peek", "w1"],
+    &["_interrupt", "w1", "hello"],
+    &["_relaunch", "w1"],
+];
+/// The real tmux, but each listing that worked is empty, or torn after its last row.
+const B7_SHIM: &str = r#"#!/bin/sh
+case " $* " in
+*" list-panes "*|*" list-sessions "*) ;;
+*) exec "$B7_TMUX" "$@" ;;
+esac
+out=$("$B7_TMUX" "$@"); code=$?
+[ "$code" -eq 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exit "$code"; }
+printf '%s\n' "$B7_MODE" >>"$B7_LOG"
+[ "$B7_MODE" = empty ] || printf '%s\n%%' "$out"
+"#;
+
+impl Rig {
+    /// Two sessions of one home and server, each with one uuid in its record and on tmux, as a
+    /// launch leaves them. The second, `keep`, ends with the first.
+    fn b7(tag: &str) -> (Self, std::mem::ManuallyDrop<Self>) {
+        let rig = Self::new(tag);
+        let new = ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "keep"];
+        let (made, pane) = rig.tmux(&[&new[..], &["exec /bin/sh"]].concat());
+        let keep = std::mem::ManuallyDrop::new(Self {
+            scratch: rig.scratch.clone(),
+            sock: rig.sock.clone(),
+            dir: rig.scratch.join("sessions").join("keep"),
+            session: "keep".to_owned(),
+            main_pane: pane.trim().to_owned(),
+        });
+        assert!(made && std::fs::create_dir_all(&keep.dir).is_ok(), "SETUP");
+        for (option, value) in [("@ae_slot", "main"), ("@ae_agent", "lead")] {
+            let set = ["set-option", "-p", "-t", &keep.main_pane, option, value];
+            assert!(rig.tmux(&set).0, "SETUP: {option} in keep");
+        }
+        let named = format!("session={}\n", rig.session);
+        let meta = rig.meta().replace(&rig.main_pane, &keep.main_pane);
+        let meta = meta.replace(&named, "session=keep\n");
+        keep.b7_record(&format!("{meta}session_id={B7_KEEP}\n"));
+        keep.b7_stamp("keep", B7_KEEP);
+        rig.b7_record(&format!("{}session_id={B7_HOME}\n", rig.meta()));
+        rig.b7_stamp(&rig.session, B7_HOME);
+        (rig, keep)
+    }
+
+    fn b7_record(&self, meta: &str) {
+        let made = std::fs::write(self.dir.join("meta"), meta);
+        assert!(made.is_ok(), "SETUP: the record of {}", self.session);
+    }
+
+    fn b7_stamp(&self, session: &str, uuid: &str) {
+        let set = ["set-option", "-t", session, "@ae_session_uuid", uuid];
+        assert!(self.tmux(&set).0, "SETUP: the uuid of {session}");
+        let shown = self.tmux(&["show-options", "-v", "-t", session, "@ae_session_uuid"]);
+        assert_eq!(shown, (true, format!("{uuid}\n")), "SETUP: {session}");
+    }
+
+    /// What a helper of this session says when it refuses, run in the pane `reader` or by a person
+    /// outside tmux. It refuses with exit 1 before it stores a body.
+    #[track_caller]
+    fn b7_refused(&self, reader: Option<&str>, words: &[&str], env: &[(&str, String)]) -> String {
+        let mut run = ae();
+        run.env("AE_HOME", &self.scratch)
+            .env_remove("AE_SENDER_OVERRIDE");
+        if let Some(pane) = reader {
+            run.env("TMUX", format!("{},0,0", self.sock.display()));
+            run.env("TMUX_PANE", pane);
+        }
+        for (key, value) in env {
+            run.env(key, value);
+        }
+        let out = run.arg(words[0]).arg(&self.dir).args(&words[1..]).output();
+        let out = out.unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
+        let refused = out.status.code() == Some(1) && out.stdout.is_empty();
+        let stored = self.dir.join("messages").exists();
+        assert!(refused && !stored, "CONTROL: {words:?}: {stored} {out:?}");
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    /// Whether `said` names the relaunch helper of exactly this session by its full path, bare or quoted.
+    fn b7_names_helper(&self, said: &str) -> bool {
+        let bare = ("/relaunch w1", &[' ', '`', '\n'][..]);
+        let quoted = ("/relaunch' w1", &['\''][..]);
+        [bare, quoted].into_iter().any(|(end, before)| {
+            let (head, _) = said.split_once(end).unwrap_or_default();
+            let path = Path::new(head.rsplit(before).next().unwrap_or_default());
+            path.is_absolute() && path.canonicalize().ok() == self.dir.canonicalize().ok()
+        })
+    }
+
+    /// `peek` and `send` to `w1` say `line` as before, `send` with `roster`: what else they say.
+    fn b7_changed(&self, line: &str, roster: &str, env: &[(&str, String)]) -> Vec<String> {
+        let sent = format!("{line}{roster}\nae: Nothing pasted. ae queued nothing.\n");
+        let mut wrong = Vec::new();
+        for (words, old) in [(B7_VERBS[1], format!("{line}\n")), (B7_VERBS[0], sent)] {
+            let said = self.b7_refused(None, words, env);
+            if said != old {
+                wrong.push(format!("{}: {said}", words[0]));
+            }
+        }
+        wrong
+    }
+}
+
+/// Row 7, red before the product. A person gets the short form, a proven seat the helper of the
+/// TARGET session. No key is typed and nothing is recorded.
+#[test]
+fn b7_a_dead_seat_names_its_relaunch() {
+    let (rig, keep) = Rig::b7("b7dead");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    rig.kill_tools(&pane);
+    let before = rig.events();
+    let mut wrong = Vec::new();
+    for reader in [None, Some(&rig.main_pane), Some(&keep.main_pane)] {
+        for verb in ["_send", "_interrupt"] {
+            let words = [verb, "--cross-session", "w1", "would execute"];
+            let said = rig.b7_refused(reader.map(String::as_str), &words, &[]);
+            let shell = said.contains("REFUSED — target pane is a shell");
+            assert!(shell, "CONTROL: {reader:?}, {verb}: {said}");
+            let typed = rig.capture(&pane).contains("would");
+            assert!(!typed && rig.events() == before, "CONTROL: {verb}");
+            let named = said.contains("ae @rlb7dead relaunch w1");
+            if (named, rig.b7_names_helper(&said)) != (reader.is_none(), reader.is_some()) {
+                wrong.push(format!("{reader:?}, {verb}: {said}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+/// Row 7, red before the product. The stop costs every tool, so this comes first. The live sibling
+/// with the same slot and name is no reason for silence.
+#[test]
+fn b7_a_closed_pane_names_the_way_back() {
+    let (rig, keep) = Rig::b7("b7shut");
+    let sibling = keep.seat("worker.1", "w1", "opencode");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    assert!(rig.tmux(&["kill-pane", "-t", &pane]).0, "SETUP: it closes");
+    let stamps = "#{session_name}|#{pane_id}|#{@ae_slot}|#{@ae_agent}";
+    let (_, panes) = rig.tmux(&["list-panes", "-a", "-F", stamps]);
+    let left = panes.lines().filter(|row| row.ends_with("|worker.1|w1"));
+    let want = format!("keep|{sibling}|worker.1|w1");
+    assert_eq!(left.collect::<Vec<_>>(), [want], "SETUP: only the sibling");
+    let mut wrong = Vec::new();
+    for words in B7_VERBS {
+        let said = rig.b7_refused(None, words, &[]);
+        let at = ["ends every tool", "ae stop rlb7shut", "ae rlb7shut"].map(|word| said.find(word));
+        let ordered = at[0].is_some() && at[0] < at[1] && at[1] < at[2];
+        if !ordered || !said.contains("closed") {
+            wrong.push(format!("{}: {said}", words[0]));
+        }
+    }
+    assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+/// Row 10, red before the product: while another session keeps the server, then after its end, as
+/// in the report. A retry does not help, and there is nothing to stop.
+#[test]
+fn b7_a_stopped_session_names_its_start() {
+    use std::os::unix::fs::FileTypeExt as _;
+    let (rig, keep) = Rig::b7("b7stop");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    assert!(rig.tmux(&["kill-session", "-t", "=rlb7stop"]).0, "SETUP");
+    let listing = ["list-sessions", "-F", "#{session_name}"];
+    assert_eq!(rig.tmux(&listing), (true, "keep\n".to_owned()), "SETUP");
+    let mut wrong = Vec::new();
+    let mut judge = |from: &Rig, calls: &[&[&str]]| {
+        for words in calls {
+            let said = from.b7_refused(None, words, &[]);
+            let helps = said.contains("stopped") && said.contains("ae rlb7stop");
+            if !helps || said.contains("retry") || said.contains("ae stop") {
+                wrong.push(format!("{words:?}: {said}"));
+            }
+        }
+    };
+    judge(&rig, &B7_VERBS);
+    let send = ["_send", "--cross-session", "@rlb7stop:w1", "hello"];
+    judge(&keep, &[&["_peek", "@rlb7stop:w1"], &send]);
+    assert!(rig.tmux(&["kill-server"]).0, "SETUP: the server ends");
+    let gone = format!("no server running on {}\n", rig.sock.display());
+    let ask = ["-S", &rig.sock.display().to_string(), "list-sessions"].map(str::to_owned);
+    super::support::evidence("a server that is gone", || {
+        let read = super::phase2::capture_tmux(&ask, &rig.scratch);
+        let said = !read.succeeded && read.stdout.is_empty() && read.stderr == gone;
+        said.then_some(()).ok_or_else(|| format!("{read:?}"))
+    });
+    let node = std::fs::symlink_metadata(&rig.sock);
+    assert!(node.is_ok_and(|node| node.file_type().is_socket()), "SETUP");
+    judge(&rig, &B7_VERBS);
+    assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+/// Green before and after: a missing proof changes no byte. A boot time alone proves nothing: the
+/// server behind the unlinked socket still runs.
+#[test]
+fn b7_an_unproved_state_names_no_command() {
+    let (mut rig, _keep) = Rig::b7("b7none");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    let closed = "Error: agent 'w1' not found in session 'rlb7none'";
+    let unread = "Error: agent roster unreadable in session 'rlb7none' — retry";
+    let lead = "; its roster is lead";
+    for (target, line) in [
+        ("wx", "Error: agent 'wx' not found in session 'rlb7none'\n"),
+        ("@nosuch:w1", "Error: session 'nosuch' not found\n"),
+        ("%987", "Error: could not capture pane %987 of '%987'\n"),
+    ] {
+        assert_eq!(rig.b7_refused(None, &["_peek", target], &[]), line);
+    }
+    rig.b7_stamp("rlb7none", &B7_HOME.replace("b701", "b703"));
+    let mut wrong = rig.b7_changed(closed, lead, &[]);
+    let unset = ["set-option", "-u", "-t", &rig.session, "@ae_session_uuid"];
+    assert!(rig.tmux(&unset).0, "SETUP: no uuid");
+    wrong.extend(rig.b7_changed(closed, lead, &[]));
+    rig.b7_stamp(&rig.session, B7_HOME);
+    let whole = rig.meta() + "launch_time.main=1700000000\n";
+    rig.b7_record(&format!("{whole}session_id={B7_HOME}\n"));
+    wrong.extend(rig.b7_changed(closed, lead, &[]));
+    rig.b7_record(&whole);
+    let boot = [("AE_TEST_BOOT_TIME", "1700003600".to_owned())];
+    let (home, away) = (rig.sock.clone(), rig.scratch.join("away"));
+    assert!(std::fs::rename(&home, &away).is_ok(), "SETUP: unlinked");
+    // The rig ends its server here if a check panics. The helper reads the record, not this.
+    rig.sock.clone_from(&away);
+    let unlinked = rig.b7_changed(unread, "", &boot);
+    assert!(std::fs::rename(&away, &home).is_ok(), "SETUP: back");
+    rig.sock = home;
+    let old = ["has-session", "-t", "=rlb7none"];
+    assert!(rig.tmux(&old).0, "SETUP: the server ran all the time");
+    wrong.extend(unlinked);
+    let rename = ["rename-session", "-t", "=rlb7none", "elsewhere"];
+    assert!(rig.tmux(&rename).0, "SETUP: renamed");
+    assert!(!rig.tmux(&old).0, "SETUP: the old name is gone");
+    let now = rig.pane_fact(&rig.main_pane, "#{session_name}|#{@ae_session_uuid}");
+    assert_eq!(now, format!("elsewhere|{B7_HOME}"), "SETUP");
+    wrong.extend(rig.b7_changed(unread, "", &[]));
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
+
+/// Green before and after: the tool of `w1` runs all the time, wherever its pane stands and
+/// whichever stamp it lost, so no stop may be named.
+#[test]
+fn b7_a_seat_that_may_live_elsewhere_names_no_stop() {
+    let (rig, _keep) = Rig::b7("b7else");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    let tool = rig.tool_pid(&pane, "opencode");
+    let stamps = "#{session_name}|#{@ae_slot}|#{@ae_agent}";
+    let clear = ["set-option", "-p", "-u", "-t", &pane, "@ae_agent"];
+    let label = ["set-option", "-p", "-t", &pane, "@ae_agent", "w1"];
+    let away = ["move-window", "-d", "-s", &pane, "-t", "=keep:"];
+    let mut wrong = Vec::new();
+    for (steps, stands) in [
+        (vec![&clear[..]], "rlb7else|worker.1|"),
+        (vec![&label[..], &away[..]], "keep|worker.1|w1"),
+        (vec![&clear[..]], "keep|worker.1|"),
+    ] {
+        let done = steps.into_iter().all(|step| rig.tmux(step).0);
+        let shown = rig.pane_fact(&pane, stamps);
+        assert_eq!((done, shown.as_str()), (true, stands), "SETUP");
+        let closed = "Error: agent 'w1' not found in session 'rlb7else'";
+        wrong.extend(rig.b7_changed(closed, "; its roster is lead", &[]));
+        let runs = tool.is_some() && rig.tool_pid(&pane, "opencode") == tool;
+        assert!(runs, "SETUP: the tool runs on: {stands}");
+    }
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
+
+/// Green before and after: the session is gone, but a view of the app still holds its windows, so
+/// the tool of `w1` runs. A start would open its conversation a second time.
+#[test]
+fn b7_a_leftover_view_names_no_command() {
+    let (rig, keep) = Rig::b7("b7view");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    let tool = rig.tool_pid(&pane, "opencode");
+    let id = rig.pane_fact(&pane, "#{session_id}");
+    let view = "=_aeview-1-1:";
+    for step in [
+        &["new-session", "-d", "-s", "_aeview-1-1", "-t", "=rlb7view"][..],
+        &["set-option", "-t", view, "@ae_view_of", &id],
+        &["set-option", "-t", view, "@ae_view_uuid", B7_HOME],
+        &["kill-session", "-t", "=rlb7view"],
+    ] {
+        assert!(rig.tmux(step).0, "SETUP: {step:?}");
+    }
+    let row = "#{session_name}|#{@ae_agent}|#{@ae_session_uuid}|#{@ae_view_uuid}";
+    let held = format!("_aeview-1-1|w1||{B7_HOME}");
+    assert_eq!(rig.pane_fact(&pane, row), held, "SETUP: only the view");
+    let gone = !rig.tmux(&["has-session", "-t", "=rlb7view"]).0;
+    let unread = "Error: agent roster unreadable in session 'rlb7view' — retry";
+    let mut wrong = rig.b7_changed(unread, "", &[]);
+    let said = keep.b7_refused(None, &["_peek", "@rlb7view:w1"], &[]);
+    let same = said == "Error: session 'rlb7view' not found\n";
+    wrong.extend((!same).then_some(said));
+    let runs = tool.is_some() && rig.tool_pid(&pane, "opencode") == tool;
+    assert!(gone && runs, "SETUP: gone {gone}, the tool runs {runs}");
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
+
+/// Green before and after: an empty or torn listing proves neither a closed pane nor a stopped
+/// session, though both are true here.
+#[test]
+fn b7_a_damaged_listing_names_no_command() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (rig, _keep) = Rig::b7("b7torn");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    let path = super::cli::shadowed_path();
+    let real = std::env::split_paths(&path).find_map(|dir| dir.join("tmux").canonicalize().ok());
+    let real = real.unwrap_or_else(|| panic!("SETUP: no tmux on {path}"));
+    let bin = rig.scratch.join("shim");
+    let shim = bin.join("tmux");
+    let made = std::fs::create_dir_all(&bin)
+        .and_then(|()| std::fs::write(&shim, B7_SHIM))
+        .and_then(|()| std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)));
+    assert!(made.is_ok(), "SETUP: the shim: {made:?}");
+    crate::warm::script(&shim);
+    let mut wrong = Vec::new();
+    let closed = "Error: agent 'w1' not found in session 'rlb7torn'\n";
+    let unread = "Error: agent roster unreadable in session 'rlb7torn' — retry\n";
+    let log = rig.scratch.join("shim.log");
+    for line in [closed, unread] {
+        if line == unread {
+            assert!(rig.tmux(&["kill-session", "-t", "=rlb7torn"]).0, "SETUP");
+        }
+        for mode in ["empty", "torn"] {
+            let _ = std::fs::remove_file(&log);
+            let env = [
+                ("PATH", format!("{}:{path}", bin.display())),
+                ("B7_TMUX", real.display().to_string()),
+                ("B7_MODE", mode.to_owned()),
+                ("B7_LOG", log.display().to_string()),
+            ];
+            let said = rig.b7_refused(None, B7_VERBS[1], &env);
+            // The old reader of a stopped session gets no listing that works, so no damaged one.
+            let damaged = log.exists();
+            println!("{mode}, damaged: {damaged}, {said}");
+            assert!(damaged || line == unread, "SETUP: {mode}");
+            if said != line {
+                wrong.push(said);
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
+}
+
+/// Green before and after: both spellings that a refusal may name bring the seat back.
+#[test]
+fn b7_the_named_relaunch_works() {
+    let (rig, _keep) = Rig::b7("b7back");
+    let pane = rig.seat("worker.1", "w1", "opencode");
+    let link = rig.dir.join("relaunch");
+    let made = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), &link);
+    assert!(made.is_ok(), "SETUP: the helper link: {made:?}");
+    rig.kill_tools(&pane);
+    let short = rig.run_top(&rig.main_pane, &["@rlb7back", "relaunch", "w1"]);
+    assert_eq!(short.0, Some(0), "the short form: {short:?}");
+    assert!(rig.tool_pid(&pane, "opencode").is_some(), "in its own pane");
+    assert_eq!(rig.run("_relaunch", &["w1"]).0, Some(1), "a live tool");
+    rig.kill_tools(&pane);
+    let path = super::cli::helper(&link)
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.main_pane)
+        .env("AE_HOME", &rig.scratch)
+        .arg("w1")
+        .output();
+    assert!(path.is_ok_and(|out| out.status.success()), "the full path");
+    assert!(rig.tool_pid(&pane, "opencode").is_some(), "in its own pane");
+}
