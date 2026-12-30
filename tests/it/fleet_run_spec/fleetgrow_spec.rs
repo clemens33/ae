@@ -68,6 +68,7 @@ fn appended_items_go_on_in_the_same_folder() {
 #[test]
 fn with_each_every_seat_gets_only_the_appended_item() {
     let rig = Rig::new("fg2");
+    let dir = rig.path("project/o");
     let more = ["--each"];
     let items = rig.list("items", &["topic-1", "topic-2"]);
     let first = into(&rig, "o", &items, "opus,sol", &more);
@@ -77,7 +78,14 @@ fn with_each_every_seat_gets_only_the_appended_item() {
     assert_eq!(ended.code, Some(0), "{ended:?}");
     assert!(openings(&ended.err)[0].ends_with(&left(4, 2)), "{ended:?}");
     let starts = [1, 2, 3].map(|item| rig.started(item));
-    assert_eq!(starts, [2, 2, 2], "one start per item and seat");
+    assert_eq!(starts, [2, 2, 2], "two starts per item");
+    let mut seats: Vec<String> = rows(&dir)
+        .into_iter()
+        .filter(|row| row.item == 3)
+        .map(|row| row.seat)
+        .collect();
+    seats.sort();
+    assert_eq!(seats, ["opus", "sol"], "each seat once");
 }
 
 /// Kills: a folder that no list fits after a stop, because only one of its files has grown.
