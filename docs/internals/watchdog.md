@@ -1104,7 +1104,14 @@ that draw after the launch's eight samples. A delivery to a seat at trust or log
 at its guarded pane check before typing. Claude's warning summaries carry the vendor
 warning text and permission count. Grok's browser code stays in its pane.
 
-By default, on an ordinary seat ae names the same question at its second consecutive successful read, also when it replaces another
+With `auto_trust` on, the last check at launch or resume can answer a measured trust question
+unless ae already tried to answer it for that seat. With the watchdog enabled, ae records
+each question it reports as a `human-prompt` before it attaches or returns. If the write
+fails, ae names the seat on stderr and continues. The first clear read ends the mark.
+The 300 s below start at the first record. The watchdog still sends its own notice.
+
+By default, the watchdog names a question on an ordinary seat at its second consecutive
+successful read, also when it replaces another
 without a clear read; an unread capture keeps the count. A naming is a `human-prompt` record with its `Notify`
 line. `auto_trust` may answer a trust question at first read; it is named only if no answer lands. A question seen
 by only one successful read is not named. Until a successful clear read, in the same watchdog run and tool start,
@@ -1212,6 +1219,10 @@ home-folder Yes lasts one claude session, so every new or reseated seat in `HOME
 again. Residual, accepted by the owner: a seat on another config home (a second Claude
 Code login) that is answered in `HOME` loads `~/.claude/settings.json` and its hooks as
 project settings for that session. `auto_trust = off` names every block and answers none.
+
+In a wrapped Codex folder path, a line break can hide a space. If each break matches the
+available width, ae says `the pane is too narrow for the folder path, widen it`.
+ae leaves that question to the owner.
 
 **A differing block is named with its reason.** When a prompt has a tool's folder-trust shape but
 is not one measured block, the detector sets `HumanPrompt.differs` and the `human-prompt` event and

@@ -203,7 +203,7 @@ ae end <name> --keep-history                      # archive the session
   (`auto-dismiss-failed`) spends that episode, so press Esc (dismiss) or k (keep) in the pane.
   An unmeasured body is only named. Optional: `--no-daemon` in a codex profile (codex >= 0.156.1;
   older codex refuses the flag) removes the startup warning behind the footer, not the panel.
-- **`<verb> to <target> REFUSED — target needs a human`**. Attach to the named seat and respond to the dialog. A launch or resume prints the same dialog kind and action, and the watchdog marks the seat as needing you. A delivery refuses before it types. If the prompt appears after an interrupt's Escape, ae reports `Escape sent, message withheld`.
+- **`<verb> to <target> REFUSED — target needs a human`**. Attach to the named seat and respond to the dialog. A launch or resume prints the same dialog kind and action and, with the watchdog enabled, marks the seat at once. The watchdog marks a question that comes later. A delivery refuses before it types. If the prompt appears after an interrupt's Escape, ae reports `Escape sent, message withheld`.
   - If ae already stored the message, the refusal gives its path under `messages/`. Read the file before you send the message again.
   - Answer permission requests and model questions in the OpenCode or Grok pane. If ae already pasted the text, check the draft after your answer.
   - Folder trust coverage includes the measured Claude, Codex, Agy, Muse and Grok frames. Answer Grok's folder question in the pane even with `auto_trust` on. Claude's settings variant reports the warnings for pre-approved tool permissions, hooks and MCP servers when present. Review the project's settings before deciding.

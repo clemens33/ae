@@ -544,6 +544,10 @@ With no checkout override, every new session starts on ae's isolated named serve
 tmux -L ae attach -t "=my-feature"
 ```
 
+ae starts a new or resumed session at 200 columns by 50 rows. Attach to use your terminal size.
+If Codex wraps the folder path, widen the pane and check the path before you answer.
+A line break can hide a space, so ae leaves that question to you.
+
 Outside tmux, bare `ae` first resumes the sessions a crashed server held (`restore` in the config
 guide); the orchestrator seat is not among them and comes back only through the orchestrator
 autostart (see Autostart under `ae orchestrator`). Then, with a terminal on both stdin and stdout and at least one recorded session, running
@@ -641,6 +645,13 @@ could not be read. A seat on its usage limit keeps `needs you (usage limit)` and
 labels the declaration `declared:` so the words never read as the limit's. `observed:input ready` is an empty input box and says nothing about
 the task, so `finished · observed:input ready` is normal. `ae list --json` keeps the
 protocol words (`done`, `idle`, `waiting-agent`, ...) unchanged.
+
+With the watchdog enabled, ae records the questions it reports at launch or resume.
+You can see the seat at once in `ae list --needs-attn` and `ae brief`.
+The seat line shows the question after the seat's own reason or in place of `no reason given`.
+The watchdog clears the mark when the question disappears.
+If ae cannot read the screen, check the pane that ae names.
+
 A running seat's `conv:` cell says what its current tool start did with its
 conversation: `new`, `unproven`, `lost(<cause>)`, `unrecorded` (no record of this
 start) or `unknown`; no cell is a proven current resume. The id column reads `pending`
@@ -753,6 +764,7 @@ was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 `<way>` for a `stale` or `not proved` Claude Code or Codex seat usually names
 [`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid).
 If ae sees a draft, check it and clear the input box before the refresh.
+While the seat waits at a question, ae says `recover: answer the question in its pane first`.
 
 Before it recommends a refresh, ae checks the seat's records in this order.
 
@@ -1002,7 +1014,7 @@ my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · start
 | `goal:` | the session's [`goal`](helpers.md), in full, or `none` |
 | `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below |
 | `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions <state>: <agent> · <age> · recover: <way>` line per running seat whose instructions [`ae list`](#ae-list) marks, then one line that names every seat marked for 30 minutes or longer: `2 seats hold instructions that are not proved current: lead, colead` |
-| `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
+| `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the question on screen or the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
 | `needs the orchestrator:` | one row per agent whose current declaration is `waiting-agent --on @orchestrator`: the agent, its age and the whole question. It is left out when there is none. A fresh one is not in `needs you:`; past its `waiting-agent` ceiling the agent is there too, as `blocked` |
 | `reports to the orchestrator:` | the reports a seat of the lead pair sent with `send ae/orchestrator '<text>'` in the last 24 hours, newest first, at most five: per report its seat, age and id, then its whole text (at most 65536 bytes) read only from the body file its row names in the session's own `messages/`, or why it cannot be shown. `and <n> older` counts the rest of the 24 hours. It is left out when there is none, it is never a need, and the watchdog's overview never reads it |
 
@@ -1232,8 +1244,10 @@ waiting-user > blocked = limit > throttled`; `stale` and request debt never qual
 
 ```text
 $ ae next
-my-feature  attn:blocked  rank:3  codex:coworker
+my-feature  attn:blocked  rank:3  codex:coworker  waits at a question: Trust this folder?
 ```
+
+If the seat waits at a question, `ae next` adds the question after the agent name.
 
 Read-only by default (it does not change tmux focus). Exits **non-zero** with a
 message when nothing needs attention, so it composes in scripts and is a clean

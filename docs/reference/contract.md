@@ -328,6 +328,11 @@ mirror, and the watchdog of every other session tells its own lead pair once
 (`dialog-stuck-notice`). When the role census cannot prove the one seat, that notice says
 `the orchestrator seat is not proved` and asks the lead to relay it to the owner with `say`.
 
+An open `dialog-stuck` episode counts as `blocked` for a running seat.
+When it leads, `ae list --needs-attn`, `ae next` and `ae brief` name the pane to check.
+The seat's messages leave the mark in place. The watchdog can close the episode.
+A new tool start or retirement also ends it.
+
 From the orchestrator seat's proved main pane (`relay::seat_class` = `Dispatcher`), `send`, `ask`,
 `review` and `interrupt` reach `<session>:<agent>` in another session without `--cross-session`,
 rendered from `ae/orchestrator`. Each delivery to a pane address writes a `dispatch-request` row
@@ -436,10 +441,13 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   `auto_trust` on (the default), ae answers each measured modal for the seat's OWN recorded folder
   (a claude folder wrapped over rows only while claude provably stands in it),
   once per tool start: inside a spawn brief or launch-turn wait, inside a FRESH launch's watch of
-  its turnless seats, else by the watchdog from its first sight. If the question remains, a reseat
-  reports the blocked seed and the next step, then exits 1. Codex gets the 30 s wait above.
+  its turnless seats, at the last screen check on launch or resume, else by the watchdog from its first sight.
+  If the question remains, a reseat reports the blocked seed and the next step, then exits 1.
+  Codex gets the 30 s wait above. If the Codex folder path wraps, ae leaves the question to you.
+  A line break can hide a space. Widen the pane to check the folder before you answer.
 - **A measured folder-trust or login dialog holds its seat.** Launch and resume name the seat,
-  dialog kind, action and warnings before returning success or attaching. The watchdog uses its
+  dialog kind, action and warnings before returning success or attaching. With the watchdog
+  enabled, ae records the question at that point. The watchdog uses its
   existing human-prompt verdict. Guarded delivery refuses before typing. The extra Claude settings
   warnings and the captured Codex, Agy and Grok login dialogs authorize no keys. Only a person
   answers the Muse and Grok trust questions, even with `auto_trust` on.
