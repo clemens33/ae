@@ -247,8 +247,8 @@ impl Cycle<'_> {
         };
         let alert = &events[at];
         let reference = alert.reference.as_deref().unwrap_or_default();
-        // Before the first turn the frame is unknown. The delivery check can
-        // still prove the box is empty, but a running turn vetoes that proof.
+        // The delivery check can prove the box empty even on an unknown
+        // frame. A running turn vetoes that proof.
         if (!reference.is_empty() && sight.start.is_some_and(|start| start != reference))
             || sight.frame.is_busy()
             || last_attempt(events, sight, at) != Attempt::Refused

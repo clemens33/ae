@@ -348,11 +348,14 @@ It also persists `done_confirmations` (default 2, range 0–9); zero in either r
 `done_confirmations` counts answers to delivered challenges and observations of an unchanged
 seat with completed requests (see *Unchanged proofs* below).
 This clock starts when the current Claude Code or Codex frame is positively
-recognized as an empty input box. A Claude Code frame qualifies only when the
-input box is framed by both borders and is followed by the status line (`🧠`)
-and permission-mode footer (`⏵`). Other Claude setups, including default
-permission mode or a missing status line, stay Unknown and keep the legacy
-motion rule. An ambiguous frame pauses the idle verdict but preserves the
+recognized as an empty input box. For Claude Code, ae reads both borders and
+the mode row (`⏵⏵` or `⏸`). The status line between them is optional.
+Above the box, a spinner proves a turn even before its timer appears.
+A finished turn, an interruption notice, a compaction notice or the startup
+banner can prove idle. A running tool can lose its spinner as you press Esc.
+ae waits for the interruption notice before it calls that turn idle.
+An offer to interrupt, even clipped, rules out idle.
+An ambiguous frame pauses the idle verdict but preserves the
 episode; only Busy, a declaration, or a human draft resets it. Pane hashes,
 cursor animation, and redraws cannot re-arm its budget. The clock and delivery
 counters ride in the watchdog-owned `@ae_observed` pane option, guarded by the
@@ -587,8 +590,8 @@ After the per-pane pass:
    After a refusal before a paste, the watchdog checks the input box on each cycle.
    Two consecutive readings of the same tool start must show an empty box and no
    dialog or running turn. Two unknown starts count as the same start. A known start
-   and an unknown one cannot pair. The delivery check can prove the box empty even
-   before the first turn, when the frame still reads `Unknown`. The watchdog then
+   and an unknown one cannot pair. The delivery check can prove the box empty
+   even when the frame reads `Unknown`. The watchdog then
    records “the box is free again” and resets the failed nudge count.
    An unconfirmed paste still needs proof of a later delivery.
 
@@ -1070,7 +1073,7 @@ adapter supplies the dialog evidence. Unknown binary names have no measured sign
 
 | Harness | Measured hold |
 |---|---|
-| Claude | Autocompact question and folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
+| Claude | Bypass Permissions consent, Autocompact question and folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
 | Codex | Folder trust, login method chooser and Warnings panel |
 | Agy | Folder trust and login method chooser |
 | Muse | Workspace trust |
@@ -1087,8 +1090,9 @@ The watchdog reads the whole screen for the question followed by both choice row
 A visible input box identifies quoted text. Only a person answers, even with `auto_trust` on.
 
 The Autocompact capture in `tests/fixtures/claude-autocompact-question/` shows Claude Code
-2.1.358 at 80 columns. Other widths are unmeasured. If this question replaces folder trust
-after Enter, ae records the trust answer and leaves the new question to the owner.
+2.1.358 at 80 columns. Other widths are unmeasured. The Bypass Permissions captures in
+`tests/fixtures/claude-bypass-consent/` cover 39 to 120 columns. If either question replaces
+folder trust after Enter, ae records the trust answer and leaves the new question to the owner.
 
 The other startup fixtures and their provenance live in `tests/fixtures/dialogseat/`. The
 Claude settings signature requires the ruled title, the stable trust paragraphs, the

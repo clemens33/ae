@@ -390,6 +390,10 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   With both visible, ae reads only the main thread when the divider and the rules around its live box agree.
   A missing boundary, a side chat with focus or a dialog in place of the box blocks delivery.
   An open side chat also blocks a restart, even behind the main thread.
+- **Claude Code needs no custom status line.** ae reads the input box and the mode row below it
+  even at 40 columns. A spinner marks a running turn before the timer appears.
+  An empty box below a finished turn or the startup banner can start the idle clock.
+  The status line can still supply the model and effort when ae recognizes its format.
 - **Ordinary sends wait for an empty composer under the seat lock.** An existing chip blocks even a resend.
   On Claude, Codex and Muse, ae checks the visible draft before the first Enter and every retry.
   A full box must match the entire paste or show its lone counted chip. A prefix alone blocks Enter.
@@ -468,6 +472,8 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   existing human-prompt verdict. Guarded delivery refuses before typing. The extra Claude settings
   warnings and the captured Codex, Agy and Grok login dialogs authorize no keys. Only a person
   answers the Muse and Grok trust questions, even with `auto_trust` on.
+- **Only a person can accept Bypass Permissions in Claude Code.** ae marks the seat `needs you`.
+  Attach to review the warning and answer in the pane. Even with `auto_trust` on, ae sends no key.
 - **Only the owner chooses the Autocompact setting in Claude Code.** When ae sees the
   question, it names it and waits. Enter confirms your choice. The screen says `esc to close`.
   The effect of Esc on the setting is unknown.
