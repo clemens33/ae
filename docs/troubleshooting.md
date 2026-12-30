@@ -309,8 +309,10 @@ stays pending across several cycles means codex never wrote an id worth finding;
 falls back to a fresh conversation. That start's context tells the seat so, in a line starting
 `CONVERSATION:`. The line says why the resume failed and tells the seat to run
 `ae brief <session> --seat <agent>` before any other work. The handover shows notes,
-open requests and completed work. If `relaunch` reports a lost brief, it prints the same command.
-The orchestrator's main seat must first read `ae list` and `ae brief --all` and tell the owner.
+open requests and completed work. The orchestrator's main seat must first read `ae list`
+and `ae brief --all` and tell the owner. In a checkout session the agent gets
+the full path of its own core for these commands.
+The `relaunch` report for you uses the short command.
 
 ## Pane shows `(null)` agent label
 

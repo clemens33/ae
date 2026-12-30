@@ -18,8 +18,11 @@ The link names its directory, and stays valid everywhere:
 ~/.ae/sessions/my-feature/send lead "review ready"
 ```
 
-Both run the same helper, from the same `ae` core you invoked, against the same
-session. `@` is attached to the session name — `ae @ send` is not the short
+The path selects the session directory. The short form looks for that name
+under the state root of the `ae` you invoked. If an installed `ae` ignores an
+inherited `AE_HOME` that points elsewhere, it warns on stderr before the lookup.
+For a checkout session, use its full helper path or the core path in the
+seat's start text with `@<session>`. `@` is attached to the session name — `ae @ send` is not the short
 form, and neither is `ae send`, which is still a word for the ordinary route.
 
 **The short form takes canonical session names only.** The marker asks the

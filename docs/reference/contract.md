@@ -228,6 +228,17 @@ for every other consumer, by the migration rule in docs/history.md §"Session na
 reachable by its link alone. That is deliberate: the marker may not be the one place a
 pre-grammar name is normalised, and the refusal prints the path spelling that works.
 
+For a valid short form the installed core warns on stderr before the session lookup if
+it ignores an inherited `AE_HOME` that names a different place. It prints the public
+command's single line with all the ignored settings. A helper link selects its directory
+directly.
+
+In a checkout, the full start text names the core path as one shell word outside
+the instruction fingerprint. The slim text omits this line. Both kinds of seat
+get the path in the handover after a lost conversation, in a checkpoint,
+after guided compaction and after a reseat. An installed core with its public
+command link uses `ae` in those commands.
+
 | Helper | Purpose |
 |---|---|
 | `send [--cross-session] <agent> <msg>` | Deliver to the same session; another session needs `--cross-session`, except from the orchestrator seat (below). Refuses an unread caller before any record or delivery; a vacant pane or outside caller keeps human attribution. Refuses a dead pane, defers on busy/human input, verifies the submit. A plain send that exits 0 prints exactly one stdout line: `send to <agent> (pane %N): outcome: sent` for a proved submit, `outcome: uncertain` when ae could not prove it (an unmodelled or unreadable composer, or a submit recorded as unconfirmed, whose advice is on stderr), and `send to <sink>: outcome: recorded` for an event-only external sink. The words are `relay`'s (`tracked::Receipt`); there is no request id. Every non-zero exit keeps its own stderr text and prints no receipt, and a call that names another action in `_AE_EVENT_ACTION` (watchdog, compact and cancel turns) prints none. `send ae/orchestrator <text>` is the REPORT, spelled exactly: a result for the orchestrator that needs no decision. Only the lead pair of the session the helper serves sends it, through the ONE caller check of `state waiting-agent --on @orchestrator` (`lib.rs::admit_role_caller`, `state::role_refusal`): any other proven caller exits 2, no identity, an unread caller, no holder or a holder proved stopped exit 1, and an unknown liveness or a damaged claim records the report with ONE `ae: warning: send to ae/orchestrator: …` line. It refuses any `AE_SENDER_OVERRIDE` and `--cross-session` (exit 2) and a blank or longer than 65536-byte text (exit 1) before anything is written, ignores every `_AE_EVENT_*` member, pastes nothing and writes one body file and one `send` row with a fresh `report-` id to its own journal; the receipt is `send to ae/orchestrator: outcome: recorded`. It is no external sink and no human sink. Every other `ae/` target, and `ask`, `review` and `interrupt` to any `ae/` target, are refused with both spellings (`tracked::orchestrator_target_refusal`)
