@@ -160,8 +160,8 @@ pub struct SeatUsage {
     pub retired: bool,
     pub coverage: Coverage,
     pub approximate: bool,
-    /// Why the coverage is not a clean read, from the code that decided it.
-    /// `None` for a clean read and for an unsupported tool.
+    /// The first model names any unread predecessors before the current read's
+    /// own reason. Coverage describes the current conversation alone.
     pub reason: Option<String>,
 }
 
@@ -198,6 +198,12 @@ pub struct Observation {
     pub now: i64,
 }
 
+const PRIOR_PREFIX: &str = "predecessors not read (";
+
+fn predecessor_gap(prior: usize) -> String {
+    format!("{PRIOR_PREFIX}{prior})")
+}
+
 /// Observe only the roots and live sessions handed in by the command boundary.
 #[must_use]
 pub fn observe(inputs: &Inputs<'_>) -> Observation {
@@ -205,19 +211,28 @@ pub fn observe(inputs: &Inputs<'_>) -> Observation {
     let mut sessions = Vec::new();
     for input in inputs.sessions {
         let mut meta_budget = Budget::new();
+        let mut missing_history = false;
         let (mut seats, meta_scan_failure) = match read_meta(&input.path, &mut meta_budget) {
             Ok(meta) => {
                 let mut seats = Vec::new();
                 for entry in meta.roster() {
                     let mut seat_budget = Budget::new();
-                    seats.extend(observe_entry(
-                        entry,
-                        inputs,
-                        &mut seat_budget,
-                        &mut unpriced,
-                        false,
-                        None,
-                    ));
+                    let mut rows =
+                        observe_entry(entry, inputs, &mut seat_budget, &mut unpriced, false, None);
+                    let prior = meta.harness_session_prior(&entry.slot).len();
+                    if prior > 0 {
+                        missing_history = true;
+                        if let Some(first) = rows.first_mut() {
+                            let mut gap = predecessor_gap(prior);
+                            let cause = seat_reason(first);
+                            if !cause.is_empty() {
+                                gap.push_str("; ");
+                                gap.push_str(&cause);
+                            }
+                            first.reason = Some(gap);
+                        }
+                    }
+                    seats.extend(rows);
                 }
                 (seats, None)
             }
@@ -238,6 +253,7 @@ pub fn observe(inputs: &Inputs<'_>) -> Observation {
         }
         let mut total = total_of(&seats);
         if (seats.is_empty() && retired_scan.legacy_unlocated == 0)
+            || missing_history
             || retired_scan.truncated
             || meta_scan_failure.is_some()
             || retired_scan.failure.is_some()
@@ -2547,15 +2563,23 @@ fn seat_reason(seat: &SeatUsage) -> String {
 
 /// One note per distinct reason, naming every seat it covers.
 fn seat_notes(session: &str, seats: &[SeatUsage]) -> Vec<TableLine> {
+    let mut notes = Vec::new();
     let mut groups: Vec<(&str, String, Vec<&str>)> = Vec::new();
     for seat in seats {
+        let mut reason = seat_reason(seat);
+        // Only the generated leading clause belongs to history. The read
+        // itself can name several causes separated by semicolons.
+        if !seat.retired && reason.starts_with(PRIOR_PREFIX) {
+            let (gap, cause) = reason.split_once("; ").unwrap_or((&reason, ""));
+            notes.push(TableLine::Note(format!("{session}:{}: {gap}", seat.seat)));
+            reason = cause.to_owned();
+        }
         let kind = match seat.coverage {
             Coverage::Unreadable(_) => "unread",
             Coverage::Truncated => "partial",
             Coverage::Unlocated => "unlocated",
             Coverage::Read | Coverage::Unsupported => continue,
         };
-        let reason = seat_reason(seat);
         if let Some(group) = groups
             .iter_mut()
             .find(|group| group.0 == kind && group.1 == reason)
@@ -2565,12 +2589,13 @@ fn seat_notes(session: &str, seats: &[SeatUsage]) -> Vec<TableLine> {
             groups.push((kind, reason, vec![&seat.seat]));
         }
     }
-    groups
-        .into_iter()
-        .flat_map(|(kind, reason, names)| {
-            wrapped_names(&format!("{session}  {kind} ({reason}): "), &names)
-        })
-        .collect()
+    for (kind, reason, names) in groups {
+        notes.extend(wrapped_names(
+            &format!("{session}  {kind} ({reason}): "),
+            &names,
+        ));
+    }
+    notes
 }
 
 fn seat_cells(session: &str, seat: &SeatUsage, now: i64) -> Vec<String> {
@@ -2924,10 +2949,10 @@ pub fn observe_hourly(inputs: &HourlyInputs<'_>) -> hourly::Observation {
                 .push(format!("{session}:{}: {reason}", entry.name));
         }
         if *prior > 0 {
-            observation.exclusions.push(format!(
-                "{session}:{}: predecessors not read ({prior})",
-                entry.name
-            ));
+            let gap = predecessor_gap(*prior);
+            observation
+                .exclusions
+                .push(format!("{session}:{}: {gap}", entry.name));
         }
         let row = scan
             .finish(inputs.now)
