@@ -172,9 +172,8 @@ See [Spawn on another account](../reference/helpers.md#spawn-on-another-account)
 
 ### `[admission]`, `[roles]` and `[session_data]`: policy as data
 
-These optional sections write down which profile you want for which work. `ae profiles --for
-<role>` reads them and prints advice. Nothing else reads them: no launch, spawn or reseat changes,
-and your written spend policy stays the authority. Only the GLOBAL config declares them.
+Global policy guides `ae profiles --for <role>` and selects workers for automatic `spawn`.
+Explicit `--using` keeps its usual checks. Your written spend policy still governs.
 
 ```toml
 [admission]
@@ -196,7 +195,7 @@ double quotes:
 | Token | Meaning |
 |---|---|
 | `roles=a,b` | the roles the profile is offered for; without it the profile is never offered |
-| `tier=top\|build\|chore` | shown beside the candidate |
+| `tier=top\|build\|chore` | the report shows it, [automatic spawn](#automatic-spawn-tiers) requires it |
 | `efforts=a,b` | the efforts that may be offered; any other or unknown effort is withheld |
 | `explicit_efforts=a` | efforts only a human names |
 | `use=explicit` / `use=sparing` | never offered / offered only with `--class reserved`, or while its own quota scope qualifies for USE IT |
@@ -278,6 +277,30 @@ ae: seat <slot>: config now points claude at <B>; the retained conversation live
 Stopping and resuming keeps A. End that session and start a new one to adopt B. A client entry
 also avoids shell functions and renamed wrapper binaries: ae expands the client label to the real
 executable before it classifies and launches the tool.
+
+#### Automatic spawn tiers
+
+Automatic spawn needs a role and tier in global `[admission]`. Size grants no permissions.
+Exact tiers beat higher ones. Lower tiers never qualify. The table gives the default tier
+for each `--role` and size. Free-form policy roles cannot add automatic role names.
+
+| Roles | S | M | L |
+|---|---|---|---|
+| build, review, research | build | build | top |
+| navigate | chore | build | build |
+| chore | chore | chore | build |
+| judge | top | top | top |
+
+For top on medium reviews too, use three tiers in S/M/L order without spaces around `/`.
+
+```toml
+[spawn_tiers]
+review = build/top/top
+```
+
+Missing roles keep their defaults. An unknown or repeated role, invalid tier or wrong field
+count blocks all automatic picks. Projects cannot override this table. `--using` skips it.
+See [automatic spawn](../reference/helpers.md#let-ae-choose-a-worker).
 
 ### `[profile_notes]`: your own words about a profile
 

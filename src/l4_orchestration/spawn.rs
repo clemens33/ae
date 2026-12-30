@@ -47,7 +47,7 @@ mod pick;
 mod worktree;
 
 /// The usage line.
-pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare [--mcp NAME]... [--skill NAME]...] [--] [prompt]";
+pub const SPAWN_USAGE: &str = "Usage: spawn <name> --using <profile[@client]|client:model[:effort]> [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--role <role>] [--size <S|M|L>] [--fast|--no-fast] [--slim|--slim=bare] [--mcp NAME]... [--skill NAME]... [--] [prompt]\n       spawn <name> --role <role> --size <S|M|L> [--for AGENT] [--dry-run] [--dir <absolute path> | --worktree <branch> [--base <ref>]] [--fast|--no-fast] [--slim|--slim=bare] [--mcp NAME]... [--skill NAME]... [--] [prompt]";
 
 /// The `retire` usage.
 pub const RETIRE_USAGE: &str =

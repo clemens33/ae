@@ -1,10 +1,9 @@
 //! `ae profiles --for <role>`: every profile the human's policy admits for a role, and every
 //! exclusion with its reasons (#257 S3a), judged over the stored quota readings (S3b1).
 //!
-//! Advice only. It reads the config files a spawn would read and the named session's meta,
-//! judges them through [`crate::admission`] and [`crate::quota::advise`], and prints. It writes
-//! nothing and asks no vendor, and nothing reads its answer back. The command's entry asks tmux
-//! which session a calling pane is in, and `--against` asks tmux and `ps`; no other process starts.
+//! Automatic spawn shares the policy and quota checks through `pool`. The report itself
+//! is read-only. It asks no vendor. The command asks tmux for the calling pane's session,
+//! and `--against` asks tmux and `ps`. No other process starts.
 //!
 //! The policy binds to what the GLOBAL config says a profile runs. A project config that makes
 //! the profile resolve to another command or client withholds it. A session reads two project

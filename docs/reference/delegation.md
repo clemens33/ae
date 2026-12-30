@@ -44,9 +44,9 @@ Use `spawn` for a worker who needs a conversation or a session worktree.
 
 ## The tiers
 
-ae needs no mechanism for this — a profile *is* a tier. ae names roles, never
-concrete profiles (see
-[Model tiers](../getting-started/config.md#model-tiers-recommended-profiles)).
+[Automatic spawn](helpers.md#let-ae-choose-a-worker) needs a `tier=` in global `[admission]`. Role and size use
+[the automatic tier table](../getting-started/config.md#automatic-spawn-tiers). Your spend and review rules still apply.
+Use the guidance below and the [model tiers](../getting-started/config.md#model-tiers-recommended-profiles) to choose by hand.
 Role guidance:
 
 | Role | Tier |
@@ -234,7 +234,7 @@ by `sweep`, precisely against this).
 
 ## What ae deliberately does NOT do
 
-No model router or auto-selection (judgment call), no cost tracking,
+No model router or auto-selection beyond [automatic spawn](helpers.md#let-ae-choose-a-worker), no cost tracking,
 no auto-retire (destroys inspectability), and
 the orchestrator spawns no worker and does no project work. It routes your
 instructions and reports.

@@ -380,7 +380,7 @@ The board is one replaced record per orchestrator session ([Orchestrator board](
 |---|---|
 | `focus <agent>` | Switch tmux focus to another pane. |
 | `interrupt <agent> [message]` | Cancel current generation, optionally send a replacement instruction. |
-| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [--slim or --slim=bare] [--mcp NAME]... [--skill NAME]... [prompt]` | Add a new agent to the workspace, in its own tmux window named after its role. Options can follow the prompt. Put `--` before a prompt that mentions options. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
+| `spawn <name> --using <word> [--dir <absolute path> or --worktree <branch> [--base <ref>]] [--role <role>] [--size <size>] [--slim or --slim=bare] [--mcp NAME]... [--skill NAME]... [prompt]` | Name the profile or [let ae choose](#let-ae-choose-a-worker). Add an agent in its own tmux window. Options can follow the prompt. Put `--` before a prompt that mentions options. `--dir` starts it in that existing directory, such as its own git worktree, instead of the session's. `--role` (`build`, `review`, `navigate`, `chore`, `research` or `judge`) and `--size` (`S`, `M` or `L`), in either spelling before `--`, class the task on its `assign` record for [`ae stats tasks`](commands.md#ae-stats-tasks); another value refuses before any effect, without a flag the task is `unclassified`, and a spawn that opens no assignment records neither and says so on stderr. Always pass a descriptive role name. New seats (spawn or initial launch) cannot be named `ae`, `human` or `watchdog`: ae owns these journal actors. Matching is exact and case-sensitive; existing seats remain usable. With `auto_reseat` on, a profile with no auto-reseat exit off its own account earns one stderr warning line; the spawn goes on. `--using profile@client` runs the profile on another account of the same harness: see [Spawn on another account](#spawn-on-another-account). With a task, the brief ends with the exact `reply --as "<name>" "<id>" "<your reply>"` command of the spawn's tracked assignment (`assign`): the worker answers its brief with that command, not with `send`; until it does, the spawner's `requests` lists the assignment and `retire` refuses without `--drop-owed`. A caller from another session or without a routing slot still gets the plain `send` line. For a shell outside ae, the `unverified` brief identifies the task as an assignment within the worker's permissions and gives no proof of human approval. |
 | `retire <agent> [--keep-worktree] [--drop-owed] [reason]` | Remove a spawned agent — kills its pane (and window), cleans meta incl. launch bookkeeping, updates `workspace.md`. The optional reason words are journaled on the retire record as its `retire_reason` member. Before anything is touched it checks the git worktrees the seat owns (its recorded `--dir`, or a branch or path leaf equal to its name; never the session's own work dir): retirement stops for dirty or unmerged work, a lock, an invalid path or an active git operation. Finish or abort an operation in progress. Otherwise merge or clean the tree. The guard accepts ancestry or a branch with a complete patch match under the [worktree gc rules](commands.md#ae-worktree-gc). Once git counts extra commits, a failed `git cherry` blocks retirement. Other unknown git facts produce a `note:`. A clean, integrated tree gets a `note:` pointing to `ae worktree gc`. `--keep-worktree`, only as the first word after the target, retires anyway: you take over the cleanup of the worktrees that refused it, and the record carries their paths as its `kept_worktree` member (an audit note; a clean, integrated tree without a git operation is not listed, and with nothing refused the member is absent). An open ask or review owed by the seat blocks retirement even after `accept`. Use `--drop-owed` with a nonblank reason, after `--keep-worktree` if present, to retire and record the reason for each dropped request. Refuses and keeps the seat when the pane cannot be proven its own or gone; a session whose panes cannot be enumerated refuses the same way — resume it, then retire. |
 
 If the tool exits during startup and the shell regains the pane, `spawn` exits 1.
@@ -392,6 +392,76 @@ With `ae features compose on` in the global config, a worker can request
 `spawn scout --using CLIENT:MODEL[:EFFORT]`. The global client selects the
 harness and account. See [Seat composition](commands.md#seat-composition)
 for account approvals, limits and recovery.
+
+### Let ae choose a worker
+
+Use `spawn NAME --role ROLE --size SIZE [--for AGENT] [--dry-run] [options] [--] [prompt]`.
+Omit `--using`. Assume `/opt/bin/claude` is installed, `HOME` is absolute and `$HOME/blue` holds a login.
+Merge these global rows. Use a seat allowed to spawn and follow your spend policy.
+
+```toml
+[profiles]
+blue = "CLAUDE_CONFIG_DIR=$HOME/blue /opt/bin/claude --model claude-opus-5-6 --effort high"
+[admission]
+blue = tier=build roles=build efforts=high
+```
+
+```bash
+spawn scout --role build --size S --dry-run -- Check the build script
+spawn scout --role build --size S -- Check the build script
+```
+
+With only blue eligible and quota unknown, the preview prints
+`spawn choice: blue tier=build left=unknown runner-up=none because requested tier, then quota, cost and role order`.
+
+Only automatic spawn accepts `--dry-run` and `--for`. Preview checks permissions, name, plan and
+command. It may inspect panes. It creates no seat, assignment, refusal record or worktree.
+A real spawn chooses again. Put `--` directly after the options and before the task.
+
+Automatic `review` needs `--for`, as in `spawn critic --role review --size S --for maker -- Check the patch`.
+On any automatic role `--for maker` requires a live producer here. ae reads its model in the pane
+and checks the resolved command for a different provider. A declared lab alone cannot prove it.
+Confirm the served model before counting a review.
+
+**Which profile wins?** ae checks ordinary [admission](commands.md#ae-profiles) for each
+global profile and approved `profile@client` on its own account. `--fast`, `--no-fast` and `--slim`
+filter before ranking, as does store proof. With `--for`, conflicting lab evidence also excludes a candidate.
+See the [tier table](../getting-started/config.md#automatic-spawn-tiers). Automatic selection uses the ordinary class.
+Missing tiers and `use=explicit` exclude a row. `use=sparing` needs USE IT on that scope.
+The requested tier wins even with unknown quota. Otherwise all higher tiers compete together.
+ae never chooses a lower tier. With no fit it lists reasons. Check `[admission]` or use `--using`.
+
+- Vendor blocks always apply. With quota on, fresh exhaustion, a binding spend cap or
+  effective weekly use of at least 95% excludes a choice even with a healthy tied reading.
+  The target session's `quota = off` skips stored readings and caps.
+- Most headroom wins. ae takes the least remaining percent across binding windows after manual
+  resets. Unlimited windows impose no limit. With only unlimited windows, `left=unlimited` ties
+  with 100%. Missing or stale evidence can yield `left=unknown`, as can finite credits that
+  rescue an exhausted or parked window. Measured values beat unknown. With no exact chore fit,
+  a top fallback at 90% beats build at 60%.
+- Ties favor cheaper tiers, then `[roles]` order, then config order. `ae profiles` keeps
+  its hourly SPREAD rule. Two choices count as one when their command words, other environment
+  assignments and account store match.
+  A bare profile wins when tied with its pair. Different models can compete on one account.
+  Shared readings and manual resets count once per account.
+  `runner-up` names the next distinct choice. `left` can also show a percentage.
+
+**What can still fail?** Even with identical binaries, a winning approved Claude pair fails
+if its profile provably pins an absolute `CLAUDE_CONFIG_DIR` and the client lacks `config_home`.
+Preview and live spawn then refuse before printing, creating a worktree or adding a seat.
+ae does not try the runner-up, even if eligible. To choose blue directly, use
+`spawn scout --using blue -- Check the build script`.
+
+Claude and Codex need store proof even with quota off. Up to and including the executable,
+ae expands only the inherited `HOME`. Even `PATH=$HOME/bin:$PATH` beside a fixed store can exclude a profile
+with `CLAUDE_CONFIG_DIR account not proved`. Clearing `HOME` can lose the default. An absolute
+store may still work. Tools without an account variable skip this check.
+
+ae rechecks producer evidence, command and account before printing. The first launch applies
+the recorded store over the pane environment. Failed proof can leave a seat without a running
+tool. Later changes fall outside that check. Manual choices and resumes keep their usual checks.
+If a worktree survives a failure, read the recovery command. It names the bound choice with
+`--using`. Check the directory before retrying. ae never retries automatically.
 
 ### Start a slim worker
 
@@ -493,14 +563,14 @@ For Codex with `--slim`, ae checks the new path’s ancestors and the base commi
 ae refuses layers with checkout filters, encoding conversions, links or uncertain reads.
 Use `--dir` with an existing checkout instead. At start, ae checks the files on disk again.
 
-When `spawn --worktree` succeeds, the caller sees two lines on stdout.
+After any automatic choice line, a successful `spawn --worktree` prints these two lines on stdout.
 
 ```text
 Spawned <name> in pane <pane>
 Worktree <absolute path> on branch <branch> at <full commit ID>
 ```
 
-The second line describes the initial checkout. The worker may already have switched branches
+The `Worktree` line describes the initial checkout. The worker may already have switched branches
 or made a commit. The line is for people to read. Paths can contain spaces.
 
 If you omit `--base`, ae refuses before creating the worktree when the session branch tracks

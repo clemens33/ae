@@ -1,5 +1,5 @@
 //! Per-profile policy as data (#257 S3a): `[admission]`, `[roles]` and `[session_data]` of the
-//! GLOBAL config, judged for the advice `ae profiles --for <role>` prints.
+//! GLOBAL config. Both `ae profiles --for <role>` and automatic `spawn` judge these rows.
 //!
 //! ```text
 //! [admission]
@@ -14,8 +14,8 @@
 //! notes = private                 # private, mic or customer
 //! ```
 //!
-//! ADVICE ONLY. No launch, spawn, reseat or drift decision reads it, and the written spend
-//! policy stays authoritative. Every doubt withholds:
+//! Explicit `--using` keeps its own checks. The written spend policy still governs.
+//! Every doubt withholds:
 //!
 //! - a row ae cannot read in full, or a profile keyed twice, admits nothing and says why; the
 //!   other rows stay usable;

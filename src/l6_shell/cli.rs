@@ -140,8 +140,8 @@ pub const TEAMS_RUN: &str = crate::teams_lifecycle::RUN_COMMAND;
 /// [--home <d>]`. The body is [`TEAMS_RUN`]; this starts and stops it.
 pub const TEAMS: &str = "_teams";
 
-/// The spawn operation: `_spawn <meta-dir> <name> --using <profile> [--]
-/// [prompt]`.
+/// `_spawn <meta-dir> <name>` takes `--using <profile>` or both `--role` and `--size`.
+/// Automatic review also requires `--for AGENT`.
 pub const SPAWN: &str = "_spawn";
 
 /// The retire operation: `_retire <meta-dir> <name|%pane>`.
@@ -615,8 +615,8 @@ pub enum Request {
         /// Everything after it, as typed.
         tail: Vec<String>,
     },
-    /// `_spawn <dir> <name> --using <profile> [--] [prompt]` — validated by
-    /// [`crate::spawn::parse`].
+    /// `_spawn <dir> <name>` with `--using` or both `--role` and `--size`.
+    /// [`crate::spawn::parse`] checks both forms.
     Spawn {
         /// The session meta directory.
         dir: PathBuf,

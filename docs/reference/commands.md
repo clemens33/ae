@@ -464,6 +464,49 @@ restore, or `ae end <name> --keep-history`, is the recovery. A store selected th
 the launcher cannot see refuses the same way; pin it in the `[clients]` row as
 `config_home=<path>` instead.
 
+**Choose one Claude account.** A client without `config_home` requests the default. ae refuses
+a fresh `profile@client` with such a client if the profile proves an absolute `CLAUDE_CONFIG_DIR`.
+ae checks launch flags (`--lead`, `--colead`, `--seat`) before it starts the orchestrator.
+It checks spawn before seat creation and direct `ae reseat --using` before stopping the tool.
+Peer and dispatched moves count. Earlier permission and named conversation checks still apply.
+
+Assume Claude is on `PATH`, `HOME` is absolute and both logins work. In the global file:
+
+```toml
+[clients]
+plain = claude
+[profiles]
+pinned = "CLAUDE_CONFIG_DIR=$HOME/blue plain"
+clean = plain
+[client_pairs]
+pinned = plain
+clean = plain
+```
+
+ae refuses `ae demo --lead pinned@plain`. Pick one alternative per operation. Spawn needs
+a fresh name. Reseat needs an existing worker on another account and the usual permissions.
+
+| Account | Start | Spawn in demo | Move helper in demo |
+|---|---|---|---|
+| Profile | `ae demo --lead pinned` | `ae @demo spawn helper --using pinned` | `ae reseat demo helper --using pinned` |
+| Default | `ae demo --lead clean@plain` | `ae @demo spawn helper --using clean@plain` | `ae reseat demo helper --using clean@plain` |
+
+Check project overrides. Use a bare name only where allowed with the same executable,
+options and account. Define an equivalent approved profile if needed. Keep `@plain` on a clean
+profile for the default. Approve pairs globally in one `[client_pairs]` row per profile.
+
+ae uses the last surviving assignment. With absolute `HOME`, even `$HOME/.claude` conflicts.
+A fixed prefix like `/alt/$WORK` proves only an absolute path. ae hides uncertain or redacted
+paths and escapes paths it shows. A dynamic unset can break proof until another assignment. Other
+expansions can escape detection. Changing `HOME` alone falls outside this check.
+
+Use `ae demo --resume` for a stopped session. A start cannot switch a retained store or
+erase a client label. Repeating the conflict on start or reseat needs the same locked seat,
+profile, client and proven explicit store. Missing rows or default-derived paths cannot prove it.
+To keep the conversation, switch Claude accounts with `ae reseat` on the running seat.
+Automatic moves, queues and recovery keep their checks.
+A reseat can still refuse a move to the profile already running.
+
 On a seat's first start, ae records the canonical config home and whether the tool-specific
 variable selected it explicitly or remained unset for the default, before the tool execs. A
 default-derived store also records the canonical effective `HOME`, because a symlinked default
@@ -2217,15 +2260,16 @@ it excludes, with all its reasons. The policy is the `[admission]`, `[roles]` an
 `[session_data]` sections of the GLOBAL config (see
 [Config](../getting-started/config.md#admission-roles-and-session_data-policy-as-data)).
 
-It is **advice only**. `spawn`, `reseat`, a launch and the drift reads never look at it, a
-withheld profile still spawns when you name it, and your written spend policy governs. The
+[Automatic spawn](helpers.md#let-ae-choose-a-worker) shares admission checks and ranks candidates
+independently. ae never reads this report back. Only the report takes `--burn`, `--pair` and
+`--strong`. An explicit `--using` keeps its usual checks. Your written spend policy governs. The
 command starts no harness, asks no vendor and writes nothing. The processes it may ask are tmux,
 for the session of the calling pane when you name no `--session`, and with `--against` tmux and
 `ps`, for the pane of that seat.
 
 ```
 Profile advice: role=build class=ordinary session=aedev data=private
-Advice only: spawn and reseat do not read it; the written spend policy governs.
+ae profiles gives advice. Only automatic spawn uses that advice to choose. An explicit --using keeps its current checks.
 Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
 Order: [roles] build, then other admitted profiles in [profiles] order.
 candidate 1 sonnet56x tier=build client=claude model=claude-sonnet-5-6 effort=xhigh route=none lab=Anthropic (claimed)
