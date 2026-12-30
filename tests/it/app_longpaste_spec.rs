@@ -169,15 +169,11 @@ fn a_toggle_preserves_a_composed_draft_and_enter_submits_it() {
     let root = Root::new("longpaste-draft");
     let mut app = app(&lines(32));
     app.world.sessions[0].status = Status::Running;
-    app.dirs.insert("api".into(), root.0.join("sessions/api"));
-    app.pairs.insert(
-        "api".into(),
-        Ok(vec![console::lane::Seat {
-            slot: "main".into(),
-            name: "lead".into(),
-            profile: None,
-        }]),
-    );
+    // Enter checks the displayed pair against the writer's pair from the same session.
+    let dir = root.0.join("sessions/api");
+    let console = console::Console::bound("api".into(), dir.clone(), ID.into());
+    app.dirs.insert("api".into(), dir);
+    app.pairs.insert("api".into(), console.seats());
     app.answer(Answer::View(ViewRead {
         name: "api".into(),
         id: ID.into(),
@@ -204,6 +200,7 @@ fn a_toggle_preserves_a_composed_draft_and_enter_submits_it() {
     assert!(app.queued.is_empty(), "click writes nothing");
     press(&mut app, Key::Enter);
     assert_eq!(app.queued.len(), 1, "Enter submits draft before any toggle");
+    assert_eq!(app.queued[0].seat, "lead");
     assert_eq!(app.queued[0].body, "keep this draft");
     assert!(frame(&mut app).1.contains("line-32"));
 }
