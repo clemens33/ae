@@ -431,32 +431,43 @@ fn a_spawn_refuses_before_it_creates_anything() {
     assert!(!journal.contains("third"), "{journal}");
 }
 
-#[test]
-fn a_reseat_refuses_while_the_tool_lives_on() {
-    let rig = Rig::new("acct-reseat", Shape::ExplicitSolo);
+/// A session with a live worker on the account store-b, and approvals for both ways. The fake tool
+/// writes no conversation, so the rig does it: a move carries the file along.
+fn working(tag: &str) -> Rig {
+    let rig = Rig::new(tag, Shape::ExplicitSolo);
     std::fs::create_dir(rig.scratch.join(".claude")).expect("the default account");
     let pairs = "pinned = plain\nclean = plain, work\n";
     configure(&rig, "KEY=ROOT/store-a plain", "plain", pairs);
     rig.launch();
-    let reseat = |seat, using| {
-        rig.command()
-            .args(["reseat", "cfsession", seat, "--using", using])
-            .arg("--stop-unknown")
-            .output()
-            .expect("real human reseat")
-    };
     success(&rig.spawn("helper", "clean@work"));
     rig.wait_exec("b", "store-b");
     rig.provider_history("store-b");
-    for (using, store) in [("pinned", "store-a"), ("clean@plain", ".claude")] {
-        success(&reseat("helper", using));
-        rig.wait_exec("a", store);
-    }
+    rig
+}
 
-    std::fs::write(&rig.receipt, "").expect("fresh receipts");
-    success(&rig.spawn("second", "clean@work"));
-    rig.wait_exec("b", "store-b");
-    let pane = rig.pane("spawned.1").expect("live pane");
+fn reseat(rig: &Rig, using: &str) -> Output {
+    rig.command()
+        .args(["reseat", "cfsession", "helper", "--using", using])
+        .arg("--stop-unknown")
+        .output()
+        .expect("real human reseat")
+}
+
+#[test]
+fn both_reseat_commands_of_the_refusal_run() {
+    let rig = working("acct-moves");
+    for (using, store) in [("pinned", "store-a"), ("clean@plain", ".claude")] {
+        success(&reseat(&rig, using));
+        rig.wait_exec("a", store);
+        // The conversation has a new id now.
+        rig.provider_history(store);
+    }
+}
+
+#[test]
+fn a_reseat_refuses_while_the_tool_lives_on() {
+    let rig = working("acct-reseat");
+    let pane = rig.pane("spawned.0").expect("live pane");
     // The shell of the pane outlives a stopped tool, so its command in front is the witness.
     let facts = || {
         let front = "#{pane_pid} #{pane_current_command}";
@@ -465,8 +476,8 @@ fn a_reseat_refuses_while_the_tool_lives_on() {
         (rig.meta(), rig.execs(), front)
     };
     let before = facts();
-    let out = reseat("second", "pinned@plain");
-    let command = "ae reseat cfsession second --using pinned@plain";
+    let out = reseat(&rig, "pinned@plain");
+    let command = "ae reseat cfsession helper --using pinned@plain";
     refused(&out, command, [YES, YES]);
     assert_eq!(facts(), before, "a refusal stops and records nothing");
 }
