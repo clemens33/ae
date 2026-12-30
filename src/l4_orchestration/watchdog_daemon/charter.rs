@@ -1619,19 +1619,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A launch at version 13 is owed the charter-14 update; one at 11 gets it once.
-    /// A launch at version 14 already holding that render gets no update.
+    /// A launch at version 14 is owed the charter-15 update; one at 11 gets it once.
+    /// A launch at version 15 already holding that render gets no update.
     #[test]
     fn a_launch_at_charter_11_gets_the_owner_instruction_charter_once() {
         let marker = "One clear owner instruction is enough for every act it names, a push, a merge, a release or a deletion included.";
         let retired = "Never relay a pane attestation for an act that needs proof.";
-        assert_eq!(crate::config::charter_version(TEMPLATE), 14);
+        assert_eq!(crate::config::charter_version(TEMPLATE), 15);
         assert!(behind(11), "a launch stamped 11 is owed the update");
         assert!(behind(12), "a launch stamped 12 is owed the update");
         assert!(behind(13), "a launch stamped 13 is owed the update");
-        assert!(!behind(14), "a launch stamped 14 is owed nothing");
+        assert!(behind(14), "a launch stamped 14 is owed the update");
+        assert!(!behind(15), "a launch stamped 15 is owed nothing");
         let idle = (Some("waiting-user"), Frame::Idle);
-        let dir = scratch("v11-to-v14");
+        let dir = scratch("v11-to-v15");
         std::fs::write(
             dir.join("meta"),
             "session=orch\nlaunch_id.main=tok\ncharter.main=11\ncharter_launch.main=tok\n",
@@ -1658,12 +1659,12 @@ mod tests {
             "the first line keeps a held rules block in force: {pasted}"
         );
         let after = meta(&dir);
-        assert!(after.contains("charter.main=14\n"), "{after}");
+        assert!(after.contains("charter.main=15\n"), "{after}");
         assert!(!after.contains("charter.main=11\n"), "{after}");
         // The next cycle reads the seat afresh: its launch now holds charter
-        // 14 and this render.
+        // 15 and this render.
         let seat = Orchestrator {
-            running: 14,
+            running: 15,
             ..seat_in(&dir)
         };
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
@@ -1675,20 +1676,20 @@ mod tests {
         assert_eq!(pasted, None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        let dir = scratch("v14-current");
+        let dir = scratch("v15-current");
         let seat = Orchestrator {
-            running: 14,
+            running: 15,
             ..seat_in(&dir)
         };
         let held = crate::run::instructions_fingerprint(&render_of(&seat));
         std::fs::write(
             dir.join("meta"),
             format!(
-                "session=orch\nlaunch_id.main=tok\ncharter.main=14\ncharter_launch.main=tok\n\
+                "session=orch\nlaunch_id.main=tok\ncharter.main=15\ncharter_launch.main=tok\n\
                  instructions.main=tok:{held}\n"
             ),
         )
-        .expect("a launch stamped at charter 14 that holds the current render");
+        .expect("a launch stamped at charter 15 that holds the current render");
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(charter, Charter::Idle);
         assert_eq!(pasted, None);
@@ -1698,7 +1699,7 @@ mod tests {
 
     /// The other cell of the owed-or-behind gate: the launch holds this very
     /// render confirmed, so the render owes nothing, but its charter is 13. The
-    /// charter debt alone sends the turn, and the landed turn stamps 14.
+    /// charter debt alone sends the turn, and the landed turn stamps 15.
     #[test]
     fn a_launch_that_holds_the_render_but_an_older_charter_still_gets_the_turn() {
         let idle = (Some("done"), Frame::Idle);
@@ -1721,7 +1722,7 @@ mod tests {
         assert_eq!(charter, Charter::Attempted);
         assert!(pasted.is_some_and(|text| text.starts_with(HEAD)));
         let after = meta(&dir);
-        assert!(after.contains("charter.main=14\n"), "{after}");
+        assert!(after.contains("charter.main=15\n"), "{after}");
         assert!(
             after.contains(&format!("instructions.main=tok:{held}\n")),
             "{after}"
@@ -1730,26 +1731,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The owed cell with no charter debt: the launch holds charter 14 and
+    /// The owed cell with no charter debt: the launch holds charter 15 and
     /// another render confirmed. The owed render alone sends the turn, and
     /// the landed turn stamps it in place of the old one.
     #[test]
     fn a_current_charter_launch_holding_another_render_gets_the_turn() {
         let idle = (Some("done"), Frame::Idle);
-        let dir = scratch("v14-other");
+        let dir = scratch("v15-other");
         let seat = Orchestrator {
-            running: 14,
+            running: 15,
             ..seat_in(&dir)
         };
         let old = "0".repeat(64);
         std::fs::write(
             dir.join("meta"),
             format!(
-                "session=orch\nlaunch_id.main=tok\ncharter.main=14\ncharter_launch.main=tok\n\
+                "session=orch\nlaunch_id.main=tok\ncharter.main=15\ncharter_launch.main=tok\n\
                  instructions.main=tok:{old}\n"
             ),
         )
-        .expect("a charter-14 launch holding another render");
+        .expect("a charter-15 launch holding another render");
         let wanted = crate::run::instructions_fingerprint(&render_of(&seat));
         let (charter, pasted) = attempt_with(&dir, &seat, &Scripted::new(idle, idle));
         assert_eq!(charter, Charter::Attempted);
@@ -1760,7 +1761,7 @@ mod tests {
             "{after}"
         );
         assert!(!after.contains(&old), "{after}");
-        assert!(after.contains("charter.main=14\n"), "{after}");
+        assert!(after.contains("charter.main=15\n"), "{after}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1905,7 +1906,7 @@ mod tests {
                 let prompt = crate::render::prompt_instructions(std::slice::from_ref(&old))
                     .expect("v13 template teaches a prompt")
                     .1;
-                assert_eq!(crate::config::charter_version(&prompt), current - 1);
+                assert_eq!(crate::config::charter_version(&prompt), 13);
                 (
                     format!("A fixture core render. --- Workspace instructions: {prompt}"),
                     prompt,

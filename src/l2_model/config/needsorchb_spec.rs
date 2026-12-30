@@ -13,9 +13,9 @@ const HANDBOOK: &str = include_str!("../../../contrib/aeorchestrator/CHARTER.md"
 
 #[test]
 fn charter_13_version_and_consecutive_marker_predicates() {
-    assert_eq!(SEAT_CHARTER_VERSION, 14);
+    assert_eq!(SEAT_CHARTER_VERSION, 15);
     assert!(seat_prompt_is_current(SEAT_TEMPLATE));
-    assert_eq!(seat_prompt_charter(SEAT_TEMPLATE), 14);
+    assert_eq!(seat_prompt_charter(SEAT_TEMPLATE), 15);
     assert_eq!(seat_prompt_charter(V12_TEMPLATE), 12);
 
     // Consecutive marker predicates: marker 13 stands earlier in the prompt

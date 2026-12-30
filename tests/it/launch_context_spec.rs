@@ -674,7 +674,7 @@ fn the_docs_repeat_no_removed_owner_rule() {
     }
     let upgrade = flat(include_str!("../../docs/upgrade.md"));
     assert!(
-        upgrade.contains("Charter version 14 "),
+        upgrade.contains("Charter version 15 "),
         "upgrade.md says what the new charter version teaches"
     );
 }

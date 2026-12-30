@@ -62,7 +62,7 @@ mod desklive_nudge {
                 meta,
                 format!(
                     "{solo}\nmeta_agent=true\nmain_pane={}\nlocal_config={}\nconfig={}\n\
-                     charter.main=14\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
+                     charter.main=15\ncharter_launch.main=tok-rig\nsweep_sec=900\n",
                     rig.tool.pane,
                     overlay.display(),
                     global.display()
@@ -4585,7 +4585,7 @@ fn a_running_dispatcher_gets_one_charter_turn_for_its_current_launch_when_done()
     let instructions = assert_charter_notice(&rig.tool.dir, &delivered);
     assert!(instructions.contains("A direct owner request for one exact unused name creates a local session in one turn once the project origin and effective profiles are verified."));
     let current = fs::read_to_string(&meta).expect("updated live meta");
-    assert!(current.lines().any(|line| line == "charter.main=14"));
+    assert!(current.lines().any(|line| line == "charter.main=15"));
     assert!(
         current
             .lines()
@@ -4667,7 +4667,7 @@ fn a_running_v13_dispatcher_gets_the_v14_owner_instruction_turn_once() {
         );
     }
     let stamped = fs::read_to_string(meta).expect("updated meta");
-    assert!(stamped.contains("charter.main=14\n"));
+    assert!(stamped.contains("charter.main=15\n"));
     assert!(stamped.contains("charter_launch.main=tok-rig\n"));
     stepper.steps(2);
     assert_eq!(receipt().matches(CHARTER_HEAD).count(), 1);
