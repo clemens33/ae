@@ -20,10 +20,12 @@
 //! plays the mod and writes the measured rows. A word in a message picks what happens: `BUSY` is taken
 //! in the middle of a turn, `WAITS` stays in the queue of the client until the test says how it ends,
 //! `DROPS` is removed from it, `TRICKS` and `GARBLED` give false proofs, `CLEARS` meets a new
-//! conversation at the claim, and `ROUND` one that changed and came back.
+//! conversation at the claim, `LATE` too, but `ready` names it only after the receipt, and `ROUND`
+//! meets one that changed and came back.
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -154,6 +156,13 @@ sub tick {
         my ($head, $text) = split(/\n/, get("$door/held/$file"), 2);
         add("$home/claims", '[' . join(',', js($id), js($head), js($text)) . "]\n");
         my $was = $sid;
+        if ($text =~ /LATE/) {
+            $sid = other();
+            put("$door/receipts/$id", "stale\n");
+            Time::HiRes::sleep(0.8);
+            ready();
+            next;
+        }
         change(other()) if $text =~ /CLEARS|ROUND/;
         change($was) if $text =~ /ROUND/;
         my ($launch) = $door =~ /\.([^.\/]+)\z/;
@@ -1063,6 +1072,26 @@ fn a_late_end_reaches_the_session_of_the_sender_and_no_pane() {
     assert_eq!(bench.landed().len(), 1, "nothing else arrived");
 }
 
+/// The owner clears the conversation before the mod submits `text`, and nobody types it.
+#[track_caller]
+fn cleared(session: &'static str, text: &str) {
+    let bench = Bench::new(session);
+    bench.through("the working way");
+    let before = bench.log("bytes");
+    let old = bench.last_start().swap_remove(0);
+    let said = bench.send(text);
+    let word = "not delivered: the conversation changed";
+    let told = said.text().contains(word) && !said.out.contains("outcome: sent");
+    assert!(told, "{said:?}");
+    let ready = bench.door(SLOT).join("ready");
+    bench.until("the mod names the new conversation", || {
+        fs::read_to_string(&ready).is_ok_and(|ready| !ready.contains(&old))
+    });
+    assert_eq!(bench.log("bytes"), before, "nothing is typed");
+    assert_eq!(bench.landed().len(), 1, "no row in either conversation");
+    bench.typed("the first text of the new conversation");
+}
+
 /// RED on 15e16f134: the first message is typed, so the working way fails.
 ///
 /// Kills: a message for the old conversation that becomes the first words of the new one, and a seat
@@ -1072,17 +1101,80 @@ fn a_new_conversation_never_gets_a_message_for_the_old_one() {
     if skip() {
         return;
     }
-    let bench = Bench::new("cdoorclear");
+    cleared("cdoorclear", "CLEARS: for the old conversation");
+}
+
+/// RED on 15e16f134: the first message is typed, so the working way fails.
+///
+/// Kills: the `ready` from before a `stale` as the proof that the conversation is still the same. The
+/// mod compares for itself, so its receipt can be there first.
+#[test]
+fn a_stale_receipt_counts_more_than_a_ready_that_is_not_new() {
+    if skip() {
+        return;
+    }
+    cleared("cdoorlateready", "LATE: for the old conversation");
+}
+
+/// RED on 15e16f134: the first message is typed, so the working way fails.
+///
+/// A hole of 4 TB lies between the first rows and the end of the file. It costs no space, but to read
+/// it takes many minutes. So the time limit only ends a send that reads it and measures no good one.
+/// Kills: a send that reads the whole conversation.
+#[test]
+fn a_send_does_not_read_the_whole_conversation() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cdoorlarge");
     bench.through("the working way");
     let before = bench.log("bytes");
-    let said = bench.send("CLEARS: for the old conversation");
-    let told = said
-        .text()
-        .contains("not delivered: the conversation changed");
-    assert!(told && !said.out.contains("outcome: sent"), "{said:?}");
+    let mut files = list(&bench.home.join("projects"));
+    files = files.iter().flat_map(|project| list(project)).collect();
+    assert_eq!(files.len(), 1, "SETUP: one conversation");
+    let file = fs::OpenOptions::new().append(true).open(&files[0]);
+    let grown = file.and_then(|mut file| {
+        file.set_len(4 << 40)?;
+        file.write_all(b"\n")
+    });
+    assert!(grown.is_ok(), "SETUP: a large file: {grown:?}");
+    for (at, text) in ["one", "BUSY: two"].into_iter().enumerate() {
+        let mut command = bench.helper_in(bench.session, "send", &[PEER, text], "lead");
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let sender = command.spawn();
+        let sender = sender.unwrap_or_else(|why| panic!("SETUP: a sender: {why}"));
+        let ended = bounded(sender, Duration::from_mins(1));
+        let ended = ended.unwrap_or_else(|| panic!("{text}: ae reads the whole file"));
+        Said::of(Ok(ended)).outcome("sent");
+        assert_eq!(bench.claims().len(), at + 2, "through the folder: {text}");
+    }
     assert_eq!(bench.log("bytes"), before, "nothing is typed");
-    assert_eq!(bench.landed().len(), 1, "no row in either conversation");
-    bench.typed("the first text of the new conversation");
+}
+
+/// RED on 15e16f134: the first message is typed, so the working way fails.
+///
+/// Kills: a loss that nobody hears of because the worker that sent the message was retired before.
+#[test]
+fn the_lead_hears_of_the_lost_message_of_a_retired_worker() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cdoorretired");
+    bench.through("the working way");
+    let spawn = helper(&bench.rig.dir(bench.session).join("spawn"));
+    let words = ["kid", "--using", "leadp", "--", "its task"];
+    let kid = Said::of(bench.outside(spawn, &words).output());
+    assert_eq!(kid.code, Some(0), "SETUP: a second worker: {kid:?}");
+    let before = bench.log("bytes");
+    let words = [PEER, "WAITS: from a worker"];
+    bench.run("send", &words, "kid").outcome("queued");
+    let id = bench.files("held").pop().unwrap_or_default();
+    let gone = bench.run("retire", &["kid"], "lead");
+    assert_eq!(gone.code, Some(0), "SETUP: the worker is retired: {gone:?}");
+    bench.say("drop");
+    Watch::start(&bench).cycles(3);
+    bench.ended(bench.session, &id, "not delivered");
+    assert_eq!(bench.log("bytes"), before, "nothing is typed");
 }
 
 /// RED on 15e16f134: the first message is typed, so the working way fails.
