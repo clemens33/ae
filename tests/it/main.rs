@@ -327,6 +327,7 @@ mod shorthelper;
 mod sidecompact_spec;
 mod sidesplit_spec;
 mod slim_watch_spec;
+mod solodrop_spec;
 mod spawn;
 mod staleack_spec;
 mod stalebrief_spec;
