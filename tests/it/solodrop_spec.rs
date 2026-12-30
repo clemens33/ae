@@ -29,6 +29,7 @@ const OTHER: &str = "solo-drop-other";
 /// The new form behind the session name, as the usage line and the instructions spell it.
 const FORM: &str = "--solo --expect-uuid <uuid> --owner-input <ask-id>";
 const NOTHING: &str = "Nothing was dropped.";
+const NO_PANE: &str = "No pane of the colead was found in this session, so nothing was closed.";
 
 /// A finished turn over an empty box.
 const REST: &str = include_str!("../fixtures/stock-claude/done-80x24-2.1.358.txt");
@@ -52,6 +53,11 @@ struct Pair {
 fn pair(rig: &Rig, name: &'static str) -> Pair {
     let id = uuid_of(name);
     let [lead, colead] = rig.create(name, &id);
+    // No launch records the pane of a colead, so the fixture's row must not help the product.
+    let meta = rig.dir(name).join("meta");
+    let rows = fs::read_to_string(&meta).expect("the session record");
+    let planted = format!("pane.worker.0={colead}\n");
+    fs::write(&meta, edit_once(&rows, &planted, "")).expect("the rows of a real launch");
     Pair {
         name,
         id,
@@ -160,17 +166,7 @@ fn show(rig: &Rig, pair: &Pair, screen: &str, last: &str) {
     fs::write(&file, screen.trim_end_matches('\n')).expect("the recorded screen");
     let file = file.display().to_string();
     let draw = "cat \"$1\"; exec sleep 600";
-    rig.tmux(&[
-        "respawn-pane",
-        "-k",
-        "-t",
-        pane,
-        "sh",
-        "-c",
-        draw,
-        "sh",
-        &file,
-    ]);
+    rig.tmux(&["respawnp", "-k", "-t", pane, "sh", "-c", draw, "sh", &file]);
     let until = Instant::now() + SETUP_WAIT;
     while !rig.tmux(&["capture-pane", "-p", "-t", pane]).contains(last) {
         assert!(Instant::now() < until, "SETUP: the screen shows no {last}");
@@ -565,7 +561,8 @@ fn the_words_answer_for_a_colead_that_is_not_proved_idle() {
 
 /// The approval never covers work that still runs, and the refusal says which: a turn, also
 /// behind typed text, and a background shell, also behind typed text. No seat here declared a
-/// state, so a missing declaration does not hide the work either.
+/// state, so a missing declaration does not hide the work either. A pane that stands in another
+/// session, of ae or not, runs on there: the refusal names it. A pane that is gone is no hindrance.
 #[test]
 fn the_words_never_cover_a_running_turn_or_background_work() {
     let rig = Rig::new("sdrop-running");
@@ -585,9 +582,25 @@ fn the_words_never_cover_a_running_turn_or_background_work() {
         let said = words(&out).to_lowercase();
         assert!(said.contains(named), "{named}: {said}");
     }
+    let far = pair(&rig, OTHER);
+    rig.tmux(&["new-session", "-d", "-s", "my-notes", "exec sleep 600"]);
+    let moves = [(TURN, OFFER, OTHER), (REST, MODE, "my-notes")];
+    for (update, (screen, last, there)) in (905..).zip(moves) {
+        show(&rig, &target, screen, last);
+        let window = format!("={there}:");
+        rig.tmux(&["move-pane", "-d", "-s", &target.colead, "-t", &window]);
+        let out = solo(&rig, &target, Some(&seat), &approval(&rig, &target, update));
+        kept(&rig, &target, &out);
+        assert!(words(&out).contains(there), "{}", words(&out));
+        stands(&rig, &far, &out);
+    }
     show(&rig, &target, REST, MODE);
-    let input = approval(&rig, &target, 905);
-    dropped(&rig, &target, &solo(&rig, &target, Some(&seat), &input));
+    rig.tmux(&["kill-pane", "-t", &far.colead]);
+    for (update, pair) in (907..).zip([&target, &far]) {
+        let out = solo(&rig, pair, Some(&seat), &approval(&rig, pair, update));
+        dropped(&rig, pair, &out);
+        assert_eq!(words(&out).contains(NO_PANE), pair.name == OTHER);
+    }
 }
 
 /// Run the drop while another operation holds the session, let `change` happen once the drop has
