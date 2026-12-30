@@ -688,11 +688,7 @@ pub fn run(
         return Ok(EXIT_FAILED);
     }
     withheld_notice(slot, &plan, err)?;
-    if let Some(notice) = &plan.config_home_notice {
-        writeln!(err, "{notice}")?;
-        err.flush()?;
-    }
-    for notice in plan.start_notices() {
+    for notice in plan.config_home_notice.iter().chain(plan.start_notices()) {
         writeln!(err, "{notice}")?;
         err.flush()?;
     }
