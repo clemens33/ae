@@ -110,7 +110,9 @@ pub fn run(
     let (resolved, server) = match tracked::resolve_on(&parsed.target, own_session, dir) {
         Ok(resolved) => resolved,
         Err(why) => {
-            writeln!(err, "{}", why.message())?;
+            let line = tracked::recovery(dir, own_session, &parsed.target, &why)
+                .unwrap_or_else(|| why.message());
+            writeln!(err, "{line}")?;
             return Ok(EXIT_FAILED);
         }
     };

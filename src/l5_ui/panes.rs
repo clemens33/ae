@@ -57,7 +57,9 @@ pub fn peek(
     let (resolved, server) = match tracked::resolve_on(target, own_session, dir) {
         Ok(pair) => pair,
         Err(why) => {
-            writeln!(err, "{}", why.message())?;
+            let line =
+                tracked::recovery(dir, own_session, target, &why).unwrap_or_else(|| why.message());
+            writeln!(err, "{line}")?;
             return Ok(EXIT_FAILED);
         }
     };

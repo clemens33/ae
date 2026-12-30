@@ -121,6 +121,23 @@ pub fn server_socket_missing(server: &ServerId) -> bool {
     !succeeded && tmux::read_failure(&stderr) == tmux::Absence::SocketMissing
 }
 
+/// A refusal needs both the session inventory and every pane, including linked windows.
+/// Preserve both streams even on failure. Only the reader can classify silence.
+pub(crate) fn recovery_listing(server: &ServerId) -> Option<(bool, String, String)> {
+    if !addressable(server) {
+        return None;
+    }
+    let mut args = tmux::server_args(server);
+    let format = concat!(
+        "#{session_id}|#{session_name}|#{@ae_session_uuid}|#{session_windows}|",
+        "#{@ae_view_of}|#{@ae_view_uuid}|#{window_id}|#{window_panes}|",
+        "#{pane_id}|#{@ae_slot}|#{@ae_agent}|#{@ae_window_plumbing}|#{@ae_console}"
+    );
+    args.extend(["list-sessions", "-F", "#{session_id}", ";"].map(ToOwned::to_owned));
+    args.extend(["list-panes", "-a", "-F", format].map(ToOwned::to_owned));
+    Some(run_captured(PROGRAM, &args))
+}
+
 /// The pane roster of `session` on `server`, or `None` when the enumeration
 /// failed — see [`tmux::interpret_agents`].
 #[must_use]

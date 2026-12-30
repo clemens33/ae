@@ -508,6 +508,10 @@ pub(crate) fn run_with_seat(
         Ok(resolved) => resolved,
         Err(why) => {
             if action == ACTION
+                && let Some(hint) = tracked::recovery(dir, own_session, &parsed.target, &why)
+            {
+                writeln!(err, "{hint}")?;
+            } else if action == ACTION
                 && let tracked::ResolveError::NotFound { agents, .. } = &why
                 && !agents.is_empty()
             {

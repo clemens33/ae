@@ -793,6 +793,318 @@ pub enum ResolveError {
     },
 }
 
+/// Recovery advice is opt-in at the four interactive refusal sites. A failed
+/// lookup or a lossy roster alone cannot justify stopping anyone's tools.
+pub(crate) fn recovery(dir: &Path, own: &str, raw: &str, error: &ResolveError) -> Option<String> {
+    if !matches!(
+        error,
+        ResolveError::NotFound { .. }
+            | ResolveError::RosterUnreadable { .. }
+            | ResolveError::SessionNotFound(_)
+    ) {
+        return None;
+    }
+    let Lookup::Named {
+        session, target, ..
+    } = lookup(raw, own).ok()?
+    else {
+        return None;
+    };
+    let record = RecoveryRecord::read(dir, &session)?;
+    let slot = record.slot(&target)?;
+    let listing = recovery_listing(&record.server)?;
+    let panes = census(&listing, None)?;
+    // Even a matching sibling must prove ownership in its own record.
+    for row in &panes {
+        if row.session == session {
+            if row.slot == slot
+                || row.agent == target
+                || !record.owns(row, &record.server, &session)
+            {
+                return None;
+            }
+        } else if row.uuid == record.uuid
+            || !RecoveryRecord::read(dir, row.session)?.owns(row, &record.server, &session)
+        {
+            return None;
+        }
+    }
+    if !panes.iter().any(|r| r.session == session) {
+        return Some(format!(
+            "Error: session '{session}' is stopped. Run ae {session}"
+        ));
+    }
+    matches!(error, ResolveError::NotFound { .. }).then(|| format!(
+        "Error: the pane of {target} is closed. A stop ends every tool in {session}. Run ae stop {session} then ae {session}"
+    ))
+}
+
+struct RecoveryRecord {
+    dir: PathBuf,
+    bytes: Vec<u8>,
+    parsed: meta::Meta,
+    server: ServerId,
+    uuid: String,
+}
+
+impl RecoveryRecord {
+    fn read(dir: &Path, session: &str) -> Option<Self> {
+        let dir = participant_dir(dir, session).ok()?;
+        let bytes = meta::read_bytes(&dir).ok()?;
+        let (parsed, damage) = meta::diagnosed(&bytes);
+        let parsed = parsed?;
+        if damage.present() || meta::sole_value(&bytes, "session")? != session.as_bytes() {
+            return None;
+        }
+        let uuid = parsed.session_id()?.to_owned();
+        if !crate::archive::is_canonical_uuid(&uuid) {
+            return None;
+        }
+        meta::check_composed_roster(&bytes, &parsed).ok()?;
+        let server = ServerId::Selected(parsed.server_selector().entitles()?.clone());
+        Some(Self {
+            dir,
+            bytes,
+            parsed,
+            server,
+            uuid,
+        })
+    }
+
+    fn slot(&self, name: &str) -> Option<&str> {
+        let entry = self.parsed.roster().iter().find(|row| row.name == name)?;
+        let slot = entry.slot.as_str();
+        (crate::config::is_agent_name(name)
+            && is_slot(slot)
+            && entry.binary.as_deref().is_some_and(|bin| !bin.is_empty())
+            && meta::sole_value(&self.bytes, &format!("seat.{slot}"))? == name.as_bytes()
+            && !meta::composed_held(&self.bytes, slot)
+            && !matches!(launch_row(&self.bytes, slot), LaunchRow::Damaged(_)))
+        .then_some(slot)
+    }
+
+    fn owns(&self, row: &RecoveryPane<'_>, server: &ServerId, target: &str) -> bool {
+        self.server == *server
+            && self.uuid == row.uuid
+            && (row.seatless(target)
+                || row.console.is_empty()
+                    && row.plumbing.is_empty()
+                    && self.slot(row.agent) == Some(row.slot))
+    }
+}
+
+/// A viewer with only a session stamp, or an unstamped shell inside that
+/// session, does not speak for a seat.
+fn calling_seat(dir: &Path) -> Option<()> {
+    let (viewer, _, caller, uuid) = proven_caller(dir).ok()?;
+    let session = viewer.session.as_deref()?;
+    let record = RecoveryRecord::read(dir, session)?;
+    let slot = record.slot(viewer.agent.as_deref()?)?;
+    (record.dir == caller && record.uuid == uuid && viewer.slot.as_deref()? == slot).then_some(())
+}
+
+pub(crate) fn relaunch_hint(
+    dir: &Path,
+    session: &str,
+    server: &ServerId,
+    pane: &str,
+    slot: &str,
+    target: &str,
+) -> Option<String> {
+    let agent = target.rsplit(':').next()?;
+    let record = RecoveryRecord::read(dir, session)?;
+    if record.slot(agent) != Some(slot) {
+        return None;
+    }
+    let listing = recovery_listing(server)?;
+    let rows = census(&listing, Some(session))?;
+    let row = rows.iter().find(|r| r.pane == pane)?;
+    if (row.slot, row.agent) != (slot, agent) || !record.owns(row, server, session) {
+        return None;
+    }
+    let command = if calling_seat(dir).is_some() {
+        helper_command(&record.dir, session, "relaunch", false)
+    } else {
+        format!("ae @{session} relaunch")
+    };
+    Some(format!("{command} {agent}"))
+}
+
+struct RecoveryPane<'a> {
+    id: &'a str,
+    session: &'a str,
+    uuid: &'a str,
+    windows: usize,
+    home: &'a str,
+    view: &'a str,
+    window: &'a str,
+    panes: usize,
+    pane: &'a str,
+    slot: &'a str,
+    agent: &'a str,
+    plumbing: &'a str,
+    console: &'a str,
+}
+
+impl RecoveryPane<'_> {
+    fn seatless(&self, target: &str) -> bool {
+        self.slot.is_empty()
+            && match (self.agent, self.plumbing, self.console) {
+                ("_events" | "_watchdog", "1", "") => true,
+                ("", "", "") => self.session != target,
+                ("", "", uuid) => uuid == self.uuid,
+                _ => false,
+            }
+    }
+}
+
+/// Only a clean refusal on the recorded socket is equivalent to an empty
+/// server. An unlinked socket can still have a live owner.
+fn recovery_listing(server: &ServerId) -> Option<String> {
+    use std::os::unix::fs::FileTypeExt as _;
+    let (ok, out, err) = transport::recovery_listing(server)?;
+    if ok {
+        return (err.is_empty() && out.ends_with('\n')).then_some(out);
+    }
+    let ServerId::Selected(meta::Selector::Socket(path)) = server else {
+        return None;
+    };
+    (out.is_empty()
+        && crate::tmux::read_failure(&err) == crate::tmux::Absence::Proven
+        && err == format!("no server running on {}\n", path.to_str()?)
+        && store::node_meta(path).ok()?.file_type().is_socket())
+    .then(String::new)
+}
+
+fn census<'a>(listing: &'a str, only: Option<&str>) -> Option<Vec<RecoveryPane<'a>>> {
+    let mut ids = std::collections::BTreeSet::new();
+    let mut rows = Vec::new();
+    for line in listing.lines() {
+        if line.contains(['\r', '\u{fffd}']) {
+            return None;
+        }
+        if !line.contains('|') {
+            if !rows.is_empty() || !ids.insert(line) {
+                return None;
+            }
+            continue;
+        }
+        let mut fields = line.split('|');
+        let row = RecoveryPane {
+            id: fields.next()?,
+            session: fields.next()?,
+            uuid: fields.next()?,
+            windows: fields.next()?.parse().ok()?,
+            home: fields.next()?,
+            view: fields.next()?,
+            window: fields.next()?,
+            panes: fields.next()?.parse().ok()?,
+            pane: fields.next()?,
+            slot: fields.next()?,
+            agent: fields.next()?,
+            plumbing: fields.next()?,
+            console: fields.next()?,
+        };
+        let valid = |word: &str, prefix: char| {
+            word.strip_prefix(prefix)
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        };
+        if fields.next().is_some()
+            || !ids.contains(row.id)
+            || !valid(row.id, '$')
+            || !valid(row.window, '@')
+            || !valid(row.pane, '%')
+            || row.session.is_empty()
+        {
+            return None;
+        }
+        rows.push(row);
+    }
+    if !listing.is_empty()
+        && (rows.is_empty() || ids.iter().any(|id| !rows.iter().any(|r| r.id == *id)))
+    {
+        return None;
+    }
+    check_owners(rows, only)
+}
+
+fn check_owners<'a>(
+    mut rows: Vec<RecoveryPane<'a>>,
+    only: Option<&str>,
+) -> Option<Vec<RecoveryPane<'a>>> {
+    // A view must be an exact copy of a real session, including window
+    // membership. Validate before collapsing its duplicate physical panes.
+    for row in &rows {
+        let group = rows.iter().filter(|r| r.id == row.id);
+        let windows: std::collections::BTreeSet<_> = group.clone().map(|r| r.window).collect();
+        if windows.len() != row.windows
+            || group.clone().filter(|r| r.window == row.window).count() != row.panes
+            || group.clone().filter(|r| r.pane == row.pane).count() != 1
+            || group.clone().any(|r| {
+                (r.session, r.uuid, r.home, r.view) != (row.session, row.uuid, row.home, row.view)
+            })
+        {
+            return None;
+        }
+        if let Some(name) = only {
+            let focus = rows.iter().find(|r| r.session == name)?;
+            if row.session != name
+                && row.home != focus.id
+                && row.view != focus.uuid
+                && row.uuid != focus.uuid
+                && !rows
+                    .iter()
+                    .any(|r| r.id == focus.id && r.window == row.window)
+            {
+                continue;
+            }
+        }
+        if crate::tmux::is_view_session(row.session) {
+            let home = rows
+                .iter()
+                .find(|r| r.id == row.home && r.pane == row.pane)?;
+            if crate::tmux::is_view_session(home.session)
+                || row.view != home.uuid
+                || !row.uuid.is_empty()
+                || row.windows != home.windows
+                || (row.console, row.plumbing) != (home.console, home.plumbing)
+                || (row.window, row.slot, row.agent, row.panes)
+                    != (home.window, home.slot, home.agent, home.panes)
+            {
+                return None;
+            }
+        } else if !row.home.is_empty()
+            || !row.view.is_empty()
+            || !crate::archive::is_canonical_uuid(row.uuid)
+            || rows.iter().any(|r| {
+                r.id != row.id
+                    && !crate::tmux::is_view_session(r.session)
+                    && (r.uuid == row.uuid
+                        || r.session == row.session
+                        || r.pane == row.pane
+                        || r.window == row.window)
+            })
+        {
+            return None;
+        }
+    }
+    rows.retain(|row| {
+        !crate::tmux::is_view_session(row.session) && only.is_none_or(|name| row.session == name)
+    });
+    let mut slots = std::collections::BTreeSet::new();
+    let mut agents = std::collections::BTreeSet::new();
+    let mut consoles = std::collections::BTreeSet::new();
+    for row in &rows {
+        if !row.slot.is_empty() && !slots.insert((row.id, row.slot))
+            || !row.agent.is_empty() && !agents.insert((row.id, row.agent))
+            || !row.console.is_empty() && !consoles.insert(row.id)
+        {
+            return None;
+        }
+    }
+    Some(rows)
+}
+
 impl ResolveError {
     /// The stderr line, exactly as `ae_resolve` prints it.
     #[must_use]
@@ -5676,6 +5988,75 @@ mod failed_carry {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_terminated_listing_can_still_lack_a_pane_or_window() {
+        let row = format!("$1|home|{UUID}|1|||@1|1|%1|main|lead||\n");
+        let complete = format!("$1\n{row}");
+        assert!(super::census(&complete, None).is_some());
+        for torn in [
+            complete.replace("@1|1", "@1|2"),
+            complete.replace("|1|||", "|2|||"),
+        ] {
+            assert!(super::census(&torn, None).is_none());
+        }
+    }
+
+    #[test]
+    fn two_physical_sessions_cannot_own_one_uuid() {
+        let listing = format!(
+            "$1\n$2\n$1|home|{UUID}|1|||@1|1|%1|main|lead||\n\
+                $2|keep|{UUID_B}|1|||@2|1|%2|main|lead||\n"
+        );
+        assert!(super::census(&listing, None).is_some());
+        assert!(super::census(&listing.replace(UUID_B, UUID), None).is_none());
+    }
+
+    #[test]
+    fn an_unmanaged_neighbor_matters_only_for_absence() {
+        let listing = format!(
+            "$1\n$2\n$1|home|{UUID}|1|||@1|1|%1|main|lead||\n\
+                $2|shell||1|||@2|1|%2||||\n"
+        );
+        let rows = super::census(&listing, Some("home")).expect("the exact target");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].pane, "%1");
+        assert!(super::census(&listing, None).is_none());
+    }
+
+    #[test]
+    fn a_held_seat_has_no_recovery_slot_even_with_its_witness() {
+        let root = meta_dir("held-recovery", "");
+        let dir = root.join("home");
+        std::fs::create_dir(&dir).expect("session");
+        let body = format!(
+            "session=home\nsession_id={UUID}\ntmux_server_kind=socket\ntmux_server=/tmp/test\nschema=2\n\
+                 seat.spawned.0=scout\nprofile.spawned.0=codex:gpt-5\nagent_bin.spawned.0=codex\n\
+                 client.spawned.0=codex\ncompose_word.spawned.0=codex:gpt-5\nconfig_home.spawned.0=/account\n\
+                 launch_id.spawned.0={UUID}\nharness_session.spawned.0={UUID_B}\ncapture_floor.spawned.0=100\n"
+        );
+        for (marker, want) in [
+            ("", Some("spawned.0")),
+            ("compose_held.spawned.0=1\n", None),
+        ] {
+            std::fs::write(dir.join("meta"), format!("{body}{marker}")).expect("record");
+            let record = super::RecoveryRecord::read(&dir, "home").expect("intact roster");
+            assert_eq!(record.slot("scout"), want);
+        }
+        std::fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn only_a_sibling_can_have_an_unmarked_shell() {
+        let listing = "$1\n$1|keep|0199c0de-b702-4890-abcd-ef0123456789|1|||@1|1|%1||||\n";
+        let rows = super::census(listing, None).expect("a complete session");
+        let view = "$2|_aeview-1-1||1|$1|0199c0de-b702-4890-abcd-ef0123456789|@1|1|%1||||\n";
+        let linked = format!("$2\n{listing}{view}");
+        assert_eq!(super::census(&linked, None).map(|v| v.len()), Some(1));
+        assert!(super::census(&format!("$2\n{view}"), None).is_none());
+        assert!(rows[0].seatless("home"));
+        assert!(!rows[0].seatless("keep"));
+    }
+
     mod chatq1_spec;
     mod deliverfence_spec;
 

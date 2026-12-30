@@ -1222,7 +1222,7 @@ pub(crate) fn obscured_pane_line(request: &Request<'_>) -> String {
 
 /// The refusal line for this entry point.
 pub(crate) fn dead_pane_line(request: &Request<'_>) -> String {
-    match request.shape {
+    let mut line = match request.shape {
         Shape::Send => format!(
             "ae: send to {} REFUSED — target pane is a shell, not a running agent (the agent process is gone). Nothing pasted; a stray Enter would EXECUTE the message as a shell command. Re-launch the agent, then re-send.",
             request.logged_target
@@ -1239,7 +1239,22 @@ pub(crate) fn dead_pane_line(request: &Request<'_>) -> String {
             "ae: notice to {} skipped — target pane is a shell, not a running agent. Nothing pasted.",
             request.logged_target
         ),
+    };
+    if matches!(
+        (request.shape, request.action),
+        (Shape::Send, "send") | (Shape::Interrupt, "interrupt")
+    ) && let Some(command) = crate::tracked::relaunch_hint(
+        request.dir,
+        request.target_session,
+        request.server,
+        request.pane,
+        request.pane_slot,
+        request.logged_target,
+    ) {
+        line.push_str(" Run ");
+        line.push_str(&command);
     }
+    line
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

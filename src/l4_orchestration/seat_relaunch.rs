@@ -292,7 +292,7 @@ fn resolve(dir: &Path, name: &str, own_session: &str) -> Result<Target, String> 
                     Ok(_) => format!("Error: {target} is held without a pane. Stop {session}, restore authority and resume it, or retire {target} and spawn again."),
                 };
             }
-            why.message()
+            tracked::recovery(dir, own_session, name, &why).unwrap_or_else(|| why.message())
         })?;
     // An EMPTY session is not another session: a raw `%pane` of a pane that is
     // gone, or of one ae never stamped, resolves with no stamps at all. Those
