@@ -541,3 +541,27 @@ fn any_other_change_of_the_codex_question_keeps_the_measured_words() {
         );
     }
 }
+
+/// Row 8 beside a line that ae cannot read. `ae brief` names the seat today in that journal, so the
+/// damage may silence the seat in no view.
+///
+/// RED on `e8612405a`: `next` names nothing.
+///
+/// Kills: a record that is read only from a journal without damage.
+#[test]
+fn a_damaged_journal_line_silences_no_unreadable_screen() {
+    let damaged = "{\"ts\": this line is damaged\n".to_owned();
+    let pair = Pair::new("damaged", &[damaged, unreadable(330)]);
+    assert!(pair.entry().degraded, "setup: a line is lost");
+    assert_eq!(
+        pair.next_line(),
+        Some(format!(
+            "demo  attn:blocked  rank:3  colead  {UNREADABLE}\n"
+        ))
+    );
+    let needy = pair.list(&["--needs-attn"]);
+    assert!(needy.starts_with("demo "), "the session needs you: {needy}");
+    let seat = pair.seat_row();
+    assert!(seat.contains(&format!(" · {UNREADABLE}")), "{seat}");
+    assert_eq!(pair.brief(), format!("colead blocked 5m {UNREADABLE}"));
+}
