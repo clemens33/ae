@@ -61,6 +61,7 @@ mod web_fleet_spec;
 mod web_paste_spec;
 mod web_send_spec;
 mod web_smoke;
+mod wttrust_spec;
 
 /// A wait on ONE local effect: a first draw, a listed client, a sensor reading.
 /// The evidence ends the wait the moment it exists, so the bound only ends a

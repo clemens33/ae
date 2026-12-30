@@ -187,3 +187,27 @@ indent, `│` and a space; every row but the last holds exactly the frame width
 less four (35 at 39, 36 at 40, 56 at 60, 76 at 80). `/ - . _` do not break a
 row. A space at the cut leaves no trace, so a joined folder proves nothing by
 itself, as in the 2.1.332 layout.
+
+## Claude 2.1.358 in a folder of a Git project
+
+Captured on macOS on 2026-12-30 in the private probes of the section above. The project was made for
+the capture: `/private/tmp/wttrust/proj` with a linked worktree `/private/tmp/wttrust/proj-wt/bob`,
+and projects with a longer name for the narrow panes. Nothing is scrubbed, and the blank rows below
+the hint are cut.
+
+| Fixture | Pane |
+|---|---|
+| `claude-trust-repo-worktree-2.1.358-{39x23,40x40,48x40,80x24,120x40,160x50,200x50}.txt` | the linked worktree |
+| `claude-trust-repo-worktree-yes-2.1.358-80x24.txt` | the 80 column frame after ONE Down key |
+| `claude-trust-repo-worktree-2.1.358-120x12.txt` | a low pane: only the blank row at the top is left |
+| `claude-trust-repo-worktree-2.1.358-120x10.txt` | a lower pane: one more row under the hint |
+| `claude-trust-repo-worktree-longpaths-2.1.358-39x40.txt` | both folders are cut at the frame |
+| `claude-trust-repo-worktree-longpath-2.1.358-39x40.txt` | only the folder of the worktree is cut |
+| `claude-trust-repo-subfolder-2.1.358-200x50.txt` | a plain subfolder of the project |
+
+**Load-bearing:** the question is `Trust this repository?`, the first folder is the main checkout and
+the second one, behind `Opened from`, is the folder claude stands in. A plain subfolder draws no
+`Opened from`. When one folder row does not fit into the frame width less four, all of them stand
+behind the bar. `Opened from` then stands alone when the whole folder fits into the next row. Else the
+folder starts behind `Opened from` and is cut. A yes saves `hasTrustDialogAccepted` for the main
+checkout alone, and nothing about the worktree. Esc ends claude.

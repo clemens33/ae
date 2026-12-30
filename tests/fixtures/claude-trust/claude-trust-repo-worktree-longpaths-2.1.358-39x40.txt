@@ -1,0 +1,17 @@
+
+───────────────────────────────────────
+ Trust this repository?
+
+ │ /private/tmp/wttrust/a-project-with
+ │ -a-long-name
+ │ Opened from /private/tmp/wttrust/a-
+ │ project-with-a-long-name-wt/bob
+
+ Files here can run code without
+ asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel
