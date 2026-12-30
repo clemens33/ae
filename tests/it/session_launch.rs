@@ -7869,6 +7869,18 @@ fn a_stopped_rename_takes_a_saved_old_name_only_when_it_moves() {
     refused("appeared mid-transaction");
     kill_at_boundary(&rig, "svold", "svnew", "after-work-move");
     busy(true, "ae rename svold svnew");
+    // No lock name fits this link, so the sweep refuses. The owner keeps its path.
+    let odd = rig.dir("svodd");
+    std::os::unix::fs::symlink(rig.dir(&"x".repeat(250)), &odd).expect("no link of ae");
+    let record = rig.dir(".rename.svold.svnew.intent");
+    let before = std::fs::read(&record).expect("the record");
+    let said = public(&rig, &["rename", "svold", "svnew"]);
+    let got = (said.0, rig.dir("svnew").read_link().ok());
+    assert_eq!(got, (Some(1), Some(rig.dir("svlive"))), "{said:?}");
+    assert!(said.2.contains("Remaining: state-dir move"), "{said:?}");
+    let after = std::fs::read(&record).expect("the record stays");
+    assert_eq!((rig.meta("svold"), after), (source.clone(), before));
+    std::fs::remove_file(&odd).expect("the odd link goes");
     retry_rename(&rig, "svold", "svnew");
     assert_eq!(rig.meta("svnew"), source.replace("svold", "svnew"));
     assert_eq!(rig.meta("svlive"), owner, "the owner is untouched");
