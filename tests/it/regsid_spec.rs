@@ -727,5 +727,119 @@ fn internal_teardown_through_an_alias_is_refused_and_new_still_works() {
     assert_eq!(ok.0, Some(0), "canonical helper after refusal: {ok:?}");
 }
 
+const KEEPER: &str = "0199c0de-3333-4890-abcd-ef0123456789";
+const NOTE: &str = "a call through an older path";
+
+/// The link that a live rename leaves at `path`, byte for byte.
+fn leave(rig: &Rig, path: &str, name: &str) {
+    std::os::unix::fs::symlink(rig.dir(name), rig.dir(path)).expect("the link of a live rename");
+}
+
+/// The real sessions that hold the row after a call through `path`, if it leads anywhere.
+fn reached(rig: &Rig, path: &str) -> Vec<&'static str> {
+    if rig.dir(path).join("memo").exists() {
+        let said = rig.run_helper_path(path, "memo", &["add", NOTE], None);
+        assert_eq!(said.0, Some(0), "{path}: {said:?}");
+    }
+    let memo = |name: &str| fs::read_to_string(rig.dir(name).join("memo.tsv")).unwrap_or_default();
+    let holds = |name: &&str| !rig.dir(name).is_symlink() && memo(name).contains(NOTE);
+    [OLD, MID, NEW].into_iter().filter(holds).collect()
+}
+
+/// A path that leads nowhere must not lead to the next owner of that name, whoever takes it.
+#[test]
+fn oldpath_a_name_taken_anew_never_inherits_an_older_path() {
+    let takers = ["fresh", "live", "stopped"];
+    let seen = takers.map(|taker| {
+        let rig = Rig::new(&format!("taken-{taker}"));
+        let _ = (rig.create("keeper", KEEPER), rig.create("was", ID));
+        rig.use_sh();
+        assert_eq!(rig.rename("was", NEW).0, Some(0), "a right path");
+        let folds = rig.dir(".lifecycle.NEW.lock").exists();
+        leave(&rig, OLD, MID);
+        // Another free name, a place outside, and `MID`, which only a folding volume calls `mid`.
+        let others = [("third", "free"), ("far", "../mid"), ("caps", "MID")];
+        for (path, name) in others {
+            leave(&rig, path, name);
+        }
+        let took = match taker {
+            "fresh" => rig.launch(MID),
+            "live" => rig.rename(NEW, MID),
+            _ => {
+                rig.stop_tmux(NEW);
+                rig.rename(NEW, MID)
+            }
+        };
+        assert_eq!(took.0, Some(0), "{taker}: {took:?}");
+        for (path, name) in others {
+            let left = (path != "caps" || !folds).then(|| rig.dir(name));
+            assert_eq!(fs::read_link(rig.dir(path)).ok(), left, "{taker} {path}");
+        }
+        // A start by the other spelling is refused or makes its own session. No right path goes.
+        let _ = rig.launch("MID");
+        assert_alias_points_at(&rig, "was", if taker == "fresh" { NEW } else { MID });
+        let told = took.2.contains(&rig.dir(OLD).display().to_string());
+        (taker, reached(&rig, OLD), told)
+    });
+    assert_eq!(seen, takers.map(|taker| (taker, Vec::<&str>::new(), true)));
+}
+
+/// A right path stays right through a refused rename, the way back and a journal without its row.
+#[test]
+fn oldpath_a_right_path_survives_a_refusal_the_way_back_and_a_cut_journal() {
+    let rig = Rig::new("right");
+    let _ = rig.create("keeper", KEEPER);
+    rig.use_sh();
+    assert_eq!(rig.launch(OLD).0, Some(0), "a real session");
+    assert_eq!(rig.rename(OLD, MID).0, Some(0), "live rename");
+    // No manifest can be published there, so this rename is refused after its move.
+    let manifest = |name| rig.dir(name).join("workspace.md");
+    fs::remove_file(manifest(MID)).expect("a published manifest");
+    fs::create_dir(manifest(MID)).expect("an obstruction");
+    assert_eq!(rig.rename(MID, NEW).0, Some(1), "refused");
+    fs::remove_dir(manifest(NEW)).expect("the state moved");
+    assert_eq!(rig.rename(NEW, MID).0, Some(0), "the way back");
+    assert_alias_points_at(&rig, OLD, MID);
+    let log = rig.dir(MID).join("events.jsonl");
+    let journal = || fs::read_to_string(&log).expect("the journal");
+    assert!(journal().contains("old -> mid"), "{}", journal());
+    let row = ae::state::event_line(ae::time::Timestamp::now(), "lead", "memo", "", "filler");
+    fs::write(&log, journal() + &row.repeat(ae::store::EVENTS_KEEP)).expect("a long journal");
+    rig.stop_tmux(MID);
+    let back = rig.launch(MID);
+    assert_eq!(back.0, Some(0), "resume: {back:?}");
+    assert!(!journal().contains("old -> mid"), "the resume cut the row");
+    assert_eq!(reached(&rig, OLD), [MID]);
+}
+
+/// The move takes the older paths along. A retry that finds the move done touches none.
+#[test]
+fn oldpath_a_stopped_rename_takes_older_paths_along_only_with_its_own_move() {
+    let cuts = ["after-state-move", "after-result"];
+    let seen = cuts.map(|cut| {
+        let rig = Rig::new(cut);
+        let _ = (rig.create("keeper", KEEPER), rig.create(MID, ID));
+        rig.use_sh();
+        leave(&rig, OLD, MID);
+        rig.stop_tmux(MID);
+        let mut armed = rig.command(None);
+        armed.env("AE_TEST_RENAME_CRASH_AT", cut);
+        let piped = std::process::Stdio::piped();
+        armed.args(["rename", MID, NEW]).stderr(piped);
+        let mut child = armed.spawn().expect("the rename");
+        let said = std::io::BufReader::new(child.stderr.take().expect("its stderr"));
+        let parked = |line: std::io::Result<String>| line.is_ok_and(|line| line.ends_with(cut));
+        assert!(std::io::BufRead::lines(said).any(parked), "no {cut}");
+        drop(child);
+        // A live session had MID in between and died after its next move. This was its path.
+        leave(&rig, "other", MID);
+        assert_eq!(rig.rename(MID, NEW).0, Some(0), "{cut}: the retry");
+        let other = fs::read_link(rig.dir("other")).ok();
+        assert_eq!(rig.launch(MID).0, Some(0), "{cut}: the next owner");
+        (cut, other == Some(rig.dir(MID)), reached(&rig, OLD))
+    });
+    assert_eq!(seen, cuts.map(|cut| (cut, true, vec![NEW])));
+}
+
 #[path = "bcase_spec.rs"]
 mod bcase_spec;

@@ -550,3 +550,25 @@ fn a_dispatcher_with_an_unavailable_audit_cannot_rename_the_target() {
         before
     );
 }
+
+/// The rename that the dispatcher binds to a uuid follows the same rule, running or stopped.
+#[test]
+fn oldpath_a_bound_rename_never_inherits_an_older_path() {
+    let seen = [true, false].map(|running| {
+        let rig = Rig::new(&format!("orn-path-{running}"));
+        let caller = dispatcher(&rig);
+        rig.create(OLD, B);
+        let stale = rig.dir("stale");
+        std::os::unix::fs::symlink(rig.dir(NEW), &stale).expect("a path without a session");
+        if !running {
+            succeeds(&rig.run(&["stop", OLD], None));
+        }
+        let out = rename(&rig, OLD, NEW, B, Some(&caller), None);
+        succeeds(&out);
+        assert_renamed(&rig, OLD, NEW, B, running);
+        assert_audit(&rig, &caller, OLD, NEW, B, None);
+        let told = out.2.contains(&stale.display().to_string());
+        (running, stale.join("meta").exists(), told)
+    });
+    assert_eq!(seen, [(true, false, true), (false, false, true)]);
+}

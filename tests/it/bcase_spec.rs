@@ -473,11 +473,16 @@ fn bcase_a_link_without_its_rename_row_names_nobody() {
     write(&bound);
     unproved(&rig, "toy", &["zoo"], "the row of another uuid");
 
-    // The directory went by hand, so the link stayed, and a new session took the free name.
+    // The directory went by hand and the link stayed. The start that takes the free name
+    // removes it. An older ae did not, so the same link comes back after the start.
     rig.stop_tmux("zoo");
     fs::remove_dir_all(rig.dir("zoo")).unwrap_or_else(|why| panic!("zoo goes: {why}"));
+    let link = rig.readlink("toy");
     let uuid = started(&rig, "zoo");
     assert_ne!(uuid, ID, "the premise: another session");
+    let gone = fs::symlink_metadata(rig.dir("toy")).map_err(|why| why.kind());
+    assert_eq!(gone.err(), Some(std::io::ErrorKind::NotFound), "toy goes");
+    std::os::unix::fs::symlink(link, rig.dir("toy")).unwrap_or_else(|why| panic!("toy: {why}"));
     assert_alias_points_at(&rig, "toy", "zoo");
     assert!(!text(&rig, "zoo", "events.jsonl").contains("toy -> "));
     unproved(&rig, "toy", &["zoo"], "a new session behind the link");
