@@ -25,7 +25,7 @@ fn write(app: &mut App, at: Instant, text: &str) {
 /// The text in the composer, each of its lines on a row of its own:
 /// [`drafted`] shows a line break as a space.
 fn lines_of(app: &App) -> String {
-    let size = Size {
+    let size = crate::console::input::Size {
         width: 120,
         height: 20,
     };
