@@ -32,7 +32,7 @@ use ae::deliver;
 use ae::events::Event;
 use ae::inventory::ServerId;
 use ae::meta::Selector;
-use ae::tool::Composed;
+use ae::tool::{Composed, ToolKind};
 
 /// 40x12, 1 permission: rule and question are above the visible screen.
 const SHORT_40: &str =
@@ -843,6 +843,33 @@ fn nidle_the_consent_is_told_once_refuses_a_send_and_gets_no_key() {
     }
 }
 
+/// stockclaude: a brief that met this consent says so. In a short pane only the history still shows
+/// the title. Without the title ae names nothing. The question about a folder, which has the same
+/// hint, keeps its own words.
+#[test]
+fn anyclaude_the_reason_of_a_refused_brief_names_the_consent() {
+    const NAMED: &str = "Bypass Permissions consent is open in the pane now; answer it once in that pane (ae never answers it)";
+    let wide = include_str!("../fixtures/claude-bypass-consent/consent-80x24-2.1.358.txt");
+    let narrow = include_str!("../fixtures/claude-bypass-consent/consent-40x23-2.1.358.txt");
+    let trust = include_str!("../fixtures/claude-trust/claude-home-trust-2.1.358-80x24.txt");
+    let reason = |seat: &Seat| {
+        deliver::pane_blocker(&seat.server(), &seat.pane, ToolKind::Claude).map(|it| it.clause())
+    };
+    let seat = Seat::on("claude", "consent-80", (80, 24), wide);
+    assert_eq!(reason(&seat).as_deref(), Some(NAMED), "{wide}");
+    for other in ["  enter to confirm · esc to cancel", trust] {
+        seat.redraw(other);
+        assert_eq!(reason(&seat), None, "{other}");
+    }
+    let seat = Seat::on("claude", "consent-40", (40, 23), narrow);
+    let screen = seat.tmux(&["capture-pane", "-p", "-t", &seat.pane]);
+    assert!(!screen.contains("WARNING"), "setup: a short pane: {screen}");
+    assert_eq!(reason(&seat).as_deref(), Some(NAMED), "{screen}");
+    seat.tmux(&["clear-history", "-t", &seat.pane]);
+    assert_eq!(reason(&seat), None, "no title anywhere: {screen}");
+    assert!(wire(&seat.root).is_empty(), "no byte");
+}
+
 macro_rules! stock {
     ($name:literal) => {
         include_str!(concat!("../fixtures/stock-claude/", $name, "-2.1.358.txt"))
@@ -866,6 +893,25 @@ fn nidle_the_overview_follows_a_stock_claude_through_its_first_turn() {
         (stock!("bare-tip-40x23"), "working"),
         (stock!("turn-40x23"), "working"),
         (stock!("done-40x23"), "idle"),
+    ] {
+        seat.redraw(frame);
+        seat.looks(2);
+        assert_eq!(seat.shown(), word, "{frame}");
+    }
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "no byte");
+}
+
+/// stockclaude: the same for a person with vim keys. Claude writes the state of the keys before the
+/// mode and offers no interrupt there.
+#[test]
+fn anyclaude_the_overview_follows_a_claude_with_vim_keys() {
+    let mut seat = Seat::on("claude", "vim-turn", PHONE, stock!("insert-first-40x23"));
+    seat.watchdog();
+    for (frame, word) in [
+        (stock!("insert-first-40x23"), "idle"),
+        (stock!("insert-turn-40x23"), "working"),
+        (stock!("insert-done-40x23"), "idle"),
     ] {
         seat.redraw(frame);
         seat.looks(2);

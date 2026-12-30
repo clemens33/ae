@@ -448,5 +448,7 @@ pub(crate) fn is_source(text: &str) -> bool {
 }
 
 #[cfg(test)]
+mod stockclaude_spec;
+#[cfg(test)]
 #[path = "login_tests.rs"]
 mod tests;

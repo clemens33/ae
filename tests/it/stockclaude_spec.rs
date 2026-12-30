@@ -9,6 +9,9 @@
 //! its counter, which Claude draws after 10 to 30 seconds. The question for the Bypass Permissions
 //! mode had no name, so a seat that waited for a person looked busy.
 //!
+//! The `anyclaude` tests (stockclaude) add the person with vim keys: Claude writes the state of the
+//! keys before the mode, and ae read no such screen at all.
+//!
 //! One direction is worse than the other: in doubt a screen is unknown, never idle.
 
 use std::fmt::Display;
@@ -122,6 +125,38 @@ const UNENDED: Frames = frames!["stock-claude":
 
 /// A question of Claude.
 const QUESTIONS: Frames = frames!["stock-claude": "question-40x23"];
+
+/// A person with vim keys, at rest in INSERT, where each box starts. Claude writes the sign before the
+/// mode, and at 40 columns it cuts the last word of `bypass permissions on`.
+const INSERT_RESTS: Frames = frames!["stock-claude":
+    "insert-first-80x24",
+    "insert-first-40x23",
+    "insert-first-plan-40x23",
+    "insert-done-status-80x24",
+    "insert-done-40x23",
+    "insert-done-plan-40x23",
+    "insert-shell-80x24",
+    "insert-shell-40x23",
+];
+
+/// The same in a turn. In INSERT the mode row offers no interrupt.
+const INSERT_TURNS: Frames = frames!["stock-claude":
+    "insert-turn-80x24",
+    "insert-turn-40x23",
+    "insert-turn-plan-40x23",
+    "insert-turn-status-80x24",
+];
+
+/// The same with typed text, and with a queued message during a turn.
+const INSERT_DRAFTS: Frames = frames!["stock-claude": "insert-draft-80x24", "insert-queued-80x24"];
+
+/// Vim keys while text is selected, with an empty box and with a draft.
+const SELECTIONS: Frames = frames!["stock-claude":
+    "visual-first-80x24",
+    "visual-done-40x23",
+    "visual-draft-80x24",
+    "visual-line-draft-80x24",
+];
 
 /// The question for the Bypass Permissions mode, with either answer selected.
 const CONSENTS: Frames = frames!["claude-bypass-consent":
@@ -295,6 +330,11 @@ fn closed_by(frame: &str, row: &str) -> String {
     let rows: Vec<&str> = frame.lines().collect();
     let kept = rows[..rows.len() - 1].join("\n");
     format!("{kept}\n{row}")
+}
+
+/// `frame` with `mode` behind the sign of INSERT as its last row.
+fn inserting(frame: &str, mode: &str) -> String {
+    closed_by(frame, &format!("  -- INSERT -- {mode}"))
 }
 
 /// The frames of seats at rest that the tests below change.
@@ -822,6 +862,72 @@ fn nidle_a_finished_compaction_is_idle_and_a_running_one_is_unknown() {
     );
     let compacting = include_str!("../fixtures/harness-state/claude-compacting-2.1.280.txt");
     none_read([("compacting", bare(compacting))]);
+}
+
+/// The sign of the vim keys stands before the mode and changes nothing else.
+#[test]
+fn anyclaude_vim_keys_change_no_reading() {
+    all_read(IDLE, INSERT_RESTS.iter().copied());
+    all_read(BUSY, INSERT_TURNS.iter().copied());
+    all_read(DRAFT, INSERT_DRAFTS.iter().copied());
+}
+
+#[test]
+fn anyclaude_each_mode_counts_behind_the_insert_sign() {
+    all_read(IDLE, each(at_rest(), &MODES, inserting));
+    all_read(BUSY, each(in_a_turn(), &MODES, inserting));
+    all_read(DRAFT, each(with_a_draft(), &MODES, inserting));
+    let hinted = |frame: &str, mode: &str| {
+        inserting(frame, &format!("{mode} (shift+tab to cycle) · ← for ag…"))
+    };
+    all_read(IDLE, each(at_rest(), &MODES, hinted));
+}
+
+/// A message to a box with a selection lands in it, but the Enter after it does not send it. So a
+/// selection stays unread, like each row that nobody measured. Only the sign explains a cut mode.
+#[test]
+fn anyclaude_only_a_known_mode_counts_behind_the_insert_sign() {
+    none_read(SELECTIONS.iter().copied());
+    let others = [
+        "  -- INSERT --",
+        "  -- INSERT -- my own words",
+        "  -- INSERT -- ⏵⏵ my arrows",
+        "  -- INSERT -- ⏵⏵ bypass",
+        "  -- INSERT -- bypass permissions on",
+        "  -- INSERT -- -- INSERT -- ⏵⏵ bypass permissions on",
+        "  -- REPLACE -- ⏵⏵ bypass permissions on",
+        "  -- VISUAL -- ⏵⏵ bypass permissions on",
+        "  -- VISUAL LINE -- ⏵⏵ bypass permissions on",
+        "  ⏵⏵ bypass permissions",
+    ];
+    none_read(each(at_rest(), &others, closed_by));
+}
+
+/// In INSERT only a spinner says that a turn runs. A screen with neither a spinner nor the end of a
+/// turn is unknown, such as the wait for the next try after an error.
+#[test]
+fn anyclaude_insert_alone_proves_no_rest() {
+    let retry = frames!["stock-claude": "insert-retry-80x24"];
+    none_read(retry.iter().copied());
+    for mode in ["⏵⏵ bypass permissions", "⏵⏵ bypass permissions on"] {
+        let unended = UNENDED.iter();
+        none_read(unended.map(|(name, frame)| (name, inserting(frame, mode))));
+    }
+}
+
+/// The rows of a usage limit hold a restart and a refresh, also of a person with vim keys.
+#[test]
+fn anyclaude_the_limit_rows_are_read_in_insert() {
+    let rows = "  ⚠ Usage limit reached · limit resets 12am\n    \
+                Continuing automatically at 12am · Esc to cancel";
+    for name in ["insert-done-status-80x24", "insert-done-plan-40x23"] {
+        let screen = with(frame(INSERT_RESTS, name), Place::BelowBox, rows);
+        let read = (
+            claude_limit_footer_live(&screen, ToolKind::Claude),
+            auto_continue_armed(&screen, ToolKind::Claude),
+        );
+        assert_eq!(read, (true, true), "{name}\n{screen}");
+    }
 }
 
 #[test]

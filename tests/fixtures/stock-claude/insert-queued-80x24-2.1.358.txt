@@ -1,0 +1,24 @@
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Sonnet 5.6 with low effort · API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ First CASE-H9
+
+⏺
+
+❯ Second CASE-U queued
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+✻ Ionizing… (2s · ↓ 4 tokens)
+                                                               ○ low · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents

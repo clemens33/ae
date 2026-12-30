@@ -4,12 +4,13 @@ Captured on macOS on 2026-12-30: Claude Code 2.1.358, tmux 3.8, a private pane w
 and a local stub for the model. The two `first-mail` frames come from a real login. The size in a
 name is columns by rows. `tests/it/stockclaude_spec.rs` reads every `.txt` except `draft-shellmode`,
 which `tests/it/dialogseat_live_spec.rs` draws. `tests/it/gateread_spec.rs` reads the two `.esc`.
+`src/l2_model/harness_state/stockclaude_spec.rs` reads the frames with vim keys too.
 
 A `.txt` is what the watchdog reads: `capture-pane -p -J -S -40 -E -`, plain text with the rows that
 scrolled away. The frames with `status`, `odd`, `plan` and `question` in their name show the screen
-alone. An `.esc` is the visible screen with its colors. Blanks at the end of a row are cut. The
-no-break space after `❯` stays, except in `hook-long`, `hook-wide` and `stopped-tool-45x23`. The
-project path reads `~/work` and the plan reads `Claude Pro`.
+alone, except those with vim keys. An `.esc` is the visible screen with its colors. Blanks at the
+end of a row are cut. The no-break space after `❯` stays, except in `hook-long`, `hook-wide` and
+`stopped-tool-45x23`. The project path reads `~/work` and the plan reads `Claude Pro`.
 
 | Frames | Screen |
 |---|---|
@@ -33,6 +34,8 @@ project path reads `~/work` and the plan reads `Claude Pro`.
 | `*-odd-*` | a status line that prints `❯`, `⏵⏵`, a finished row and `esc to interrupt` |
 | `draft-box` | typed text over a status line that draws an empty box |
 | `*-plan-*` | plan mode |
+| `insert-*` | the same screens for a person with vim keys, whose box starts in INSERT |
+| `visual-*` | vim keys after `v` or, in `visual-line`, `V`: over an empty box and over typed text |
 
 **Load-bearing:** two rules from the first column with `❯` between them; the mode row as the last row
 below them; the rows of a status line between box and mode row, indented by two; the effort notice at
@@ -40,7 +43,10 @@ the right end of the row above the box, or below the mode row in the classic ren
 the first column.
 
 2.1.358 also drew the row of each mode in `MODES`, except `auto mode`, which comes from 2.1.317.
-With vim keys the row starts with `-- INSERT -- ` and offers no interrupt. ae does not read it.
+With vim keys the row starts with `-- INSERT -- `, `-- VISUAL -- ` or `-- VISUAL LINE -- ` and offers
+no interrupt. In NORMAL it is the usual row. ae reads the mode behind the first sign and leaves the
+two others unread. In bypass mode `-- INSERT -- ` leaves no room for the count of shells at 40 to 44
+columns and cuts it at 45 to 50.
 
-**Not measured:** fewer than 39 columns, the other states of the vim keys, a notice that this account
+**Not measured:** fewer than 39 columns, any other state of the vim keys, a notice that this account
 did not draw, a status line of more than four rows.

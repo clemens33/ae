@@ -504,6 +504,29 @@ fn measured_hint_and_both_bullets_are_accepted() {
     }
 }
 
+/// stockclaude: the expired login above the status line of any person, told once and ended by a later
+/// answer. INFERRED: this look of Claude Code 2.1.358 comes from its 401 error
+/// (`login-expiry/README.md`).
+#[test]
+fn anyclaude_an_expired_login_above_any_status_line_is_told_and_ends() {
+    const STOCK: &str = include_str!(
+        "../fixtures/login-expiry/claude-login-expired-status-80x24-2.1.358-reconstructed.esc"
+    );
+    let seat = SeatRig::new("lxany", "claude", STOCK);
+    let (_daemon, mut step) = seat.daemon("login-any", false);
+    step.steps(2);
+    seat.counts(1, 0, 1);
+    seat.assert_suspected();
+    let row = "Please run /login\x1b[0m\n";
+    let turn = format!("{row}\n❯ go on\n\n⏺ It works again.\n\n{DONE}\n");
+    let hint = "\x1b[7mO\x1b[0;2mnce fixed, send a message";
+    let answered = STOCK.replacen(row, &turn, 1).replacen(hint, "\x1b[7m ", 1);
+    assert!(answered.contains(DONE) && !answered.contains(hint));
+    seat.draw(&answered);
+    step.steps(2);
+    seat.counts(1, 1, 1);
+}
+
 #[test]
 fn each_non_login_frame_is_rejected_on_two_reads() {
     let row = FRAME.lines().next().expect("reconstructed candidate row");

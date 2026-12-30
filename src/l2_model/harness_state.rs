@@ -635,6 +635,8 @@ mod codexstart_spec;
 mod errsign_spec;
 #[cfg(test)]
 mod shellmark_spec;
+#[cfg(test)]
+mod stockclaude_spec;
 
 /// The frame [`classify`] judges, or `None` when its grammar recognizes none.
 #[must_use]

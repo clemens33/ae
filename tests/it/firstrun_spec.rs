@@ -33,6 +33,9 @@ use super::{
 const CLOUD_MEMORY_FRAME: &str =
     include_str!("../fixtures/claude-cloud-memory/claude-cloud-memory-80x24.txt");
 
+/// The consent has 26 rows, so a pane of 23 rows shows its title only in the history.
+const CONSENT: &str = include_str!("../fixtures/claude-bypass-consent/consent-40x23-2.1.358.txt");
+
 const FAKE_CLAUDE_DIALOG: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
@@ -131,6 +134,16 @@ if ($cmd eq 'capture-pane') {
         exit 0;
     }
 }
+exec {$tmux} $tmux, @ARGV;
+"#;
+
+/// The real tmux, but it cannot read the history of a pane.
+const NO_HISTORY_TMUX: &str = r#"#!/usr/bin/perl
+use strict;
+use warnings;
+my $tmux = $ENV{FIRSTRUN_REAL_TMUX} // die "missing FIRSTRUN_REAL_TMUX";
+my ($at) = grep { $ARGV[$_] eq 'capture-pane' } 0 .. $#ARGV;
+exit 1 if defined($at) && grep { $_ eq '-S' } @ARGV[$at .. $#ARGV];
 exec {$tmux} $tmux, @ARGV;
 "#;
 
@@ -314,6 +327,79 @@ fn firstrun_unrecognised_claude_question_marks_pane_text_as_data_and_persists_to
         "no keys may be sent to an unrecognised dialog"
     );
     assert_blocker_across_lifecycle(&rig, "clask", &stderr, question);
+}
+
+/// A seat that asks for the consent in a pane as small as that of a phone, with `auto_trust = on`.
+fn consent_rig(tag: &str) -> (Rig, ClaudeDialogControl) {
+    let rig = Rig::new_sized(tag, "40", "23");
+    let size = ["set-option", "-t", &rig.session, "default-size", "40x23"];
+    assert!(rig.tmux(&size).0, "setup: the size of a new window");
+    enable_auto_trust_on(&rig);
+    let ctrl = install_claude_dialog_fake(&rig, CONSENT);
+    (rig, ctrl)
+}
+
+/// stockclaude: Claude asks for this consent at its first start in the Bypass Permissions mode, and
+/// the brief cannot arrive. Spawn and the retry tell the person why. ae never answers it.
+#[test]
+fn anyclaude_spawn_and_the_retry_of_its_brief_name_the_consent() {
+    const NAMED: &str = "Bypass Permissions consent is open in the pane now; answer it once in that pane (ae never answers it)";
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-frcon")) {
+        return;
+    }
+    let (rig, ctrl) = consent_rig("frcon");
+    let args = ["asked", "--using", "fake", "--", "ship it"];
+    let (code, _, stderr) = rig.run(ae::cli::SPAWN, &args);
+    wait_for_path(&ctrl.drawn, "fake claude drew the consent");
+    assert_eq!(code, Some(1), "{stderr}");
+    let reason = format!(
+        "ae: reason: input never reached a confirmed-idle state; {NAMED}; NOTHING was pasted"
+    );
+    assert_eq!(reason_line(&stderr), reason, "{stderr}");
+    let failed = event_summary(&rig.events(), "spawn-failed");
+    assert!(failed.contains(NAMED), "spawn-failed: {failed}");
+    let (code, _, said) = expire_retry_and_give_up(&rig, "asked");
+    assert_eq!(code, 1, "{said}");
+    let gave_up = event_summary(&rig.events(), ae::brief_retry::GAVE_UP_ACTION);
+    assert!(gave_up.contains(NAMED), "brief-gave-up: {gave_up}");
+    let wire = fs::read(&ctrl.wire).unwrap_or_default();
+    assert!(wire.is_empty(), "ae pressed a key: {wire:?}");
+}
+
+/// CONTROL: the screen of that pane shows the answers and the hint, but not the question. When ae
+/// cannot read the history, it proves nothing and names nothing.
+#[test]
+fn anyclaude_a_consent_without_its_title_keeps_the_old_reason() {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-frhis")) {
+        return;
+    }
+    let (rig, ctrl) = consent_rig("frhis");
+    let inherited = std::env::var_os("PATH").expect("fixture PATH");
+    let real = std::env::split_paths(&inherited)
+        .map(|dir| dir.join("tmux"))
+        .find(|path| path.is_file())
+        .expect("real tmux");
+    let shims = rig.scratch.join("no-history-bin");
+    fs::create_dir_all(&shims).expect("shim dir");
+    let shim = shims.join("tmux");
+    fs::write(&shim, NO_HISTORY_TMUX).expect("write the shim");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("chmod shim");
+    crate::warm::script(&shim);
+    let dirs = std::iter::once(shims).chain(std::env::split_paths(&inherited));
+    let path = std::env::join_paths(dirs).expect("join PATH");
+    let (code, _, stderr) = rig.run_with_env(
+        ae::cli::SPAWN,
+        &["hidden", "--using", "fake", "--", "ship it"],
+        &[
+            ("PATH", &path.to_string_lossy()),
+            ("FIRSTRUN_REAL_TMUX", &real.display().to_string()),
+        ],
+    );
+    wait_for_path(&ctrl.drawn, "fake claude drew the consent");
+    assert_eq!(code, Some(1), "{stderr}");
+    let bare =
+        "ae: reason: input never reached a confirmed-idle state (busy, modal, or unreadable)";
+    assert_eq!(reason_line(&stderr), bare, "{stderr}");
 }
 
 #[test]

@@ -1004,6 +1004,33 @@ fn refresh_refuses_draft_prompt_limit_background_and_unknown_footer_on_stale_sea
     drop(child);
 }
 
+/// stockclaude: the status line of another person and the sign of the vim keys hold no refresh. The
+/// `/rc` that Claude draws at the right edge above its mode row still does.
+#[test]
+fn anyclaude_refresh_takes_a_seat_below_any_status_line() {
+    let fixture = RefreshRig::new("rfany", "claude", "main");
+    fixture.stale();
+    let status = "  🧠 Fable 5.1 (xhigh)  📁 ae  🌿 main  ctx 41%  $234.88  cache warm";
+    let frame = edit_once(IDLE, status, "  my line one\n  my line two");
+    let frame = edit_once(&frame, "  ⏵⏵ bypass", "  -- INSERT -- ⏵⏵ bypass");
+    let mode = "\n  -- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents";
+    let remote = format!("  my line two{:>64}{mode}", "/rc");
+    let remote = edit_once(&frame, &format!("  my line two{mode}"), &remote);
+    paint(&fixture, &remote, "any-remote", &format!("/rc{mode}"));
+    fixture.refuse(None, &[], "footer");
+    paint(
+        &fixture,
+        &frame,
+        "any-person",
+        &format!("my line two{mode}"),
+    );
+    let mut child = fixture.start_refresh(None, &[]);
+    fixture.wait_event(&mut child, |row| {
+        row.get_str("action") == Some("seat-refresh") && row.get_str("phase") == Some("stopping")
+    });
+    drop(child);
+}
+
 /// The P-b footer shapes at 60/80/160 columns with a dummy path replacing
 /// the measured private path. The historical row stays above a later answer.
 fn codex_pb_frame(width: usize, running: Option<&str>) -> String {

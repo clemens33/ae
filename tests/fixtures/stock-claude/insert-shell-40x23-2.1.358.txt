@@ -1,0 +1,23 @@
+
+           Claude Code v2.1.358
+ ▐▛███▛█   Sonnet 5.6 with low effo…
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   ~/work
+
+
+❯ Start CASE-G
+
+  Ran 1 shell command
+
+⏺ The task is done.
+
+✻ Brewed for 0s · done 5:48 AM · 1 shell
+  still running
+
+
+
+
+────────────────────────────────────────
+❯ 
+────────────────────────────────────────
+  -- INSERT -- ⏵⏵ bypass permissions

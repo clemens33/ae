@@ -137,31 +137,10 @@ fn a_measured_claude_footer_is_at_rest_and_every_other_one_is_named() {
             "  ⏵⏵ bypass permissions on\n  ⏵⏵ bypass permissions on",
             Refusal::Footer,
         ),
-        (
-            "  a row of its own\n  ⏵⏵ bypass permissions on",
-            Refusal::Footer,
-        ),
         ("  ", Refusal::Footer),
     ] {
         assert_eq!(why(quiet(&claude(below))), Some(refusal), "{below}");
     }
-    for status in [
-        "🧠 Opus 5.6",
-        "🧠 anything a vendor may draw here",
-        "🧠 Opus 5.6  📁 a…",
-        "🧠 Opus 5.6  📁 ae  ctx 41%  a new cell",
-        "🧠 Opus 5.6  📁 ae  $7.31  ctx 41%",
-        "🧠 Opus 5.6  📁 ae  $x",
-    ] {
-        let below = format!("  {status}\n  {MODE}");
-        assert_eq!(
-            why(quiet(&claude(&below))),
-            Some(Refusal::Footer),
-            "{status}"
-        );
-    }
-    let twice = format!("  {STATUS}\n  {STATUS}\n  {MODE}");
-    assert_eq!(why(quiet(&claude(&twice))), Some(Refusal::Footer));
     let below = format!("  {MODE}\n  {STATUS}");
     assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
 }
@@ -210,44 +189,6 @@ fn a_cut_claude_status_can_end_in_any_later_cell_or_its_separator() {
 }
 
 #[test]
-fn a_cut_claude_status_still_needs_a_whole_model_and_directory_and_ordered_cells() {
-    for status in [
-        "a foreign row…",
-        "🧠 Opus…",
-        "🧠 Op…us 5.6  📁 ae  ctx 41%",
-        "🧠 Opus 5.6  📁 ae…",
-        "🧠 Opus 5.6  📁 ae …",
-        "🧠 Opus 5.6  📁 a…e  ctx 41%",
-        "🧠 Opus 5.6  📁 a…e  ctx 41%  5…",
-        "🧠 Opus 5.6  📁 ae  🌿 ma…in  ctx 41%",
-        "🧠 Opus 5.6  📁 ae  ctx 41%  …more",
-        "🧠 Opus 5.6  📁 ae  ctx 41%  5h ……",
-        "🧠 Opus 5.6  📁 ae  a new cell…",
-        "🧠 Opus 5.6  📁 ae  a new cell  7d…",
-        "🧠 Opus 5.6  📁 ae  ctx 41%  🌿 feat…",
-        "🧠 Opus 5.6  📁 ae  ctx 4x…",
-        "🧠 Opus 5.6  📁 ae  $x…",
-        "🧠 Opus 5.6  📁 ae  cache wet…",
-        "🧠 Opus 5.6  📁 ae  5h x…",
-        "🧠 Opus 5.6  📁 ae  7x…",
-        "🧠 Opus 5.6  📁 ae  7d 2% extra…",
-        "🧠 Opus 5.6  📁 ae  ctx 41  $7…",
-        "🧠 Opus 5.6  📁 ae  $7.31  ctx 41%  5…",
-        "🧠 Opus 5.6  📁 ae  cache warm  $…",
-        "🧠 Opus 5.6  📁 ae  5h 3%  5h 4…",
-        "🧠 Opus 5.6  📁 ae  7d 60%…",
-        "🧠 Opus 5.6  📁 ae  7d 60%  …",
-    ] {
-        let below = format!("  {status}\n  {MODE}");
-        assert_eq!(
-            why(quiet(&claude(&below))),
-            Some(Refusal::Footer),
-            "{status}"
-        );
-    }
-}
-
-#[test]
 fn a_cut_claude_status_neither_hides_a_shell_nor_admits_a_cut_mode() {
     let status = "🧠 Opus 5.6  📁 ae  cache cold  5h 17%  7…";
     let below = format!("  {status}\n  ⏵⏵ bypass permissions on · 1 shell · ↓ to manage");
@@ -256,6 +197,149 @@ fn a_cut_claude_status_neither_hides_a_shell_nor_admits_a_cut_mode() {
     assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
     let below = format!("  {STATUS}\n  ⏵⏵ bypass permissions on…");
     assert_eq!(why(quiet(&claude(&below))), Some(Refusal::Footer));
+}
+
+/// What persons draw between the box and the mode row.
+const PERSONAL: [&str; 11] = [
+    "  my line one",
+    "  my line one\n  my line two\n  my line three",
+    "❯ my prompt glyph",
+    "  ❯ my prompt glyph",
+    "  🧠 anything a vendor may draw here",
+    "  🧠 Opus 5.6  📁 ae  ctx 41%  a new cell",
+    "  ⏵⏵ my arrows · 3 files",
+    "  ⏸ 2 songs · 3 left ·",
+    "  ──────────",
+    "  my folder /rc",
+    "  /rc is my folder",
+];
+
+/// Those rows say nothing about the seat, whatever and how many they are.
+#[test]
+fn anyclaude_the_status_line_of_a_person_never_refuses() {
+    for status in PERSONAL {
+        for mode in [
+            MODE,
+            "⏵⏵ bypass permissions on",
+            "⏵⏵ auto mode on (shift+tab to cycle)",
+            "⏸ manual mode on",
+        ] {
+            let below = format!("{status}\n  {mode}");
+            assert_eq!(quiet(&claude(&below)), Ok(()), "{below}");
+        }
+    }
+}
+
+/// Claude itself draws `/rc` at the right edge there (`input-rows/`). It probably stands for a remote
+/// connection to the seat, which a restart may cut.
+#[test]
+fn anyclaude_the_rc_sign_of_claude_still_refuses() {
+    for status in [
+        "",
+        "  🧠 Sonnet 5 (low)  📁 ae-rust  🌿 rust-rewrite",
+        "  my line one",
+        "❯ my prompt glyph",
+    ] {
+        let row = format!("{status:<75}/rc");
+        for rows in [row.clone(), format!("  my line\n{row}")] {
+            let below = format!("{rows}\n  {MODE}");
+            let found = why(quiet(&claude(&below)));
+            assert_eq!(found, Some(Refusal::Footer), "{below}");
+        }
+    }
+}
+
+/// With vim keys Claude writes the state of the keys first. Only a row with the whole key hint
+/// proves that nothing was cut from its end.
+#[test]
+fn anyclaude_the_insert_sign_needs_the_whole_key_hint() {
+    for status in ["", "  my line one\n"] {
+        for mode in ["⏵⏵ bypass permissions on", "⏵⏵ auto mode on"] {
+            for tail in ["", " · ← for agents"] {
+                let below = format!("{status}  -- INSERT -- {mode} (shift+tab to cycle){tail}");
+                assert_eq!(quiet(&claude(&below)), Ok(()), "{below}");
+            }
+        }
+    }
+}
+
+/// A part that nobody measured can stand for work. A status line that starts with `❯` hid it.
+#[test]
+fn anyclaude_any_other_mode_row_still_refuses() {
+    for mode in [
+        "⏵⏵ bypass permissions on · new part",
+        "⏵⏵ bypass permissions on (shift+tab to cyc…",
+        "⏸ plan mode on",
+        "-- INSERT --",
+        "-- INSERT -- ⏵⏵ bypass permissions on",
+        "-- INSERT -- ⏵⏵ auto mode on",
+        "-- INSERT -- ⏸ manual mode on",
+        "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cyc…",
+        "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for…",
+        "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle) · new part",
+        "-- INSERT -- ⏵⏵ accept edits on (shift+tab to cycle)",
+        "-- VISUAL -- ⏵⏵ bypass permissions on (shift+tab to cycle)",
+        "-- VISUAL LINE -- ⏵⏵ bypass permissions on (shift+tab to cycle)",
+    ] {
+        for status in ["", "  my line one\n", "❯ my prompt glyph\n"] {
+            let below = format!("{status}  {mode}");
+            let found = why(quiet(&claude(&below)));
+            assert_eq!(found, Some(Refusal::Footer), "{below}");
+        }
+    }
+}
+
+/// CONTROL: the mode row is one row and the last one.
+#[test]
+fn anyclaude_the_mode_row_is_one_row_and_the_last_one() {
+    let insert = "-- INSERT -- ⏵⏵ bypass permissions on (shift+tab to cycle)";
+    for rows in [
+        [insert, MODE],
+        [MODE, insert],
+        [insert, insert],
+        ["⏸ plan mode on", MODE],
+        [MODE, "my line one"],
+        [insert, "my line one"],
+        ["my line one", "my line two"],
+    ] {
+        let below = format!("  {}\n  {}", rows[0], rows[1]);
+        let found = why(quiet(&claude(&below)));
+        assert_eq!(found, Some(Refusal::Footer), "{below}");
+    }
+}
+
+/// A restart ends what Claude counts there, whatever a person draws above it. In INSERT a pane of 40
+/// to 42 columns has no room for the count, so ae cannot prove that nothing runs.
+#[test]
+fn anyclaude_a_running_shell_refuses_below_any_status_line() {
+    for status in ["", "  my line one\n", "❯ my prompt glyph\n"] {
+        for (width, mode) in [
+            (80, "⏵⏵ bypass permissions on · 1 shell · ← for agents"),
+            (80, "-- INSERT -- ⏵⏵ bypass permissions on · 1 shell"),
+            (45, "-- INSERT -- ⏵⏵ bypass permissions on · 1"),
+            (43, "-- INSERT -- ⏵⏵ bypass permissions on ·"),
+            (42, "-- INSERT -- ⏵⏵ bypass permissions on"),
+            (40, "-- INSERT -- ⏵⏵ bypass permissions"),
+        ] {
+            let below = format!("{status}  {mode}");
+            let found = why(quiet(&claude_at_width(&below, width)));
+            assert_eq!(found, Some(Refusal::Background), "{width}: {below}");
+        }
+    }
+}
+
+/// CONTROL: a person can type a rule. It ends neither the draft nor the box, so the rest of the draft
+/// is no status line.
+#[test]
+fn anyclaude_a_rule_in_a_draft_still_refuses() {
+    for draft in ["\n  ──────────", "\n  ──────────\n  and more"]
+    {
+        let done = "✻ Crunched for 16s · done 4:01 PM";
+        let screen = claude_frame(done, draft, &format!("  {MODE}"), 80);
+        let mut seat = look(ToolKind::Claude, screen);
+        seat.input = crate::deliver::region::occupancy(&seat.screen, seat.tool.input_model());
+        assert_eq!(why(quiet(&seat)), Some(Refusal::Draft), "{}", seat.screen);
+    }
 }
 
 #[test]
@@ -306,19 +390,6 @@ fn a_codex_footer_is_measured_whole() {
             Some(Refusal::Footer),
             "{footer}"
         );
-    }
-}
-
-#[test]
-fn a_claude_cost_is_a_digit_and_then_only_digits_and_dots() {
-    for cost in ["$7", "$7.31", "$4641.10"] {
-        let below = format!("  🧠 Opus 5.6  📁 ae  {cost}\n  {MODE}");
-        assert_eq!(quiet(&claude(&below)), Ok(()), "{cost}");
-    }
-    for cost in ["$7.31 of a budget", "$7x", "$.5", "$"] {
-        let below = format!("  🧠 Opus 5.6  📁 ae  {cost}\n  {MODE}");
-        let found = why(quiet(&claude(&below)));
-        assert_eq!(found, Some(Refusal::Footer), "{cost}");
     }
 }
 
@@ -398,41 +469,6 @@ fn a_wrapped_codex_status_is_at_rest_from_sixty_to_a_hundred_and_twenty_columns(
             Ok(()),
             "width {width}: {status}"
         );
-    }
-}
-
-#[test]
-fn a_cut_claude_status_needs_both_directory_spaces_at_every_width() {
-    use crate::event_text::{terminal_cell_width, terminal_cells};
-
-    // At 80 columns the indented row including the ellipsis ends at 78.
-    // Extrapolate that margin to other widths; only 80 was measured cut.
-    let opening = "  🧠 Sonnet 5.5 (xhigh)  📁 sample-project-working-directory  ";
-    let status = format!("{opening}🌿 fix-a/b  ctx 4%  $1.20  cache warm  5h 3%  7d 60%");
-    for width in 60..=120 {
-        let mut shown = status.clone();
-        if terminal_cells(&status) > width - 2 {
-            let mut left = width - 3;
-            shown.clear();
-            for ch in status.chars() {
-                let cells = terminal_cell_width(ch);
-                if cells > left {
-                    break;
-                }
-                shown.push(ch);
-                left -= cells;
-            }
-            shown.push('…');
-        }
-        let below = format!("{shown}\n  {MODE}");
-        let found = why(quiet(&claude_at_width(&below, width)));
-        // Only the two required cells and their separator decide the answer.
-        let expected = if shown.starts_with(opening) {
-            None
-        } else {
-            Some(Refusal::Footer)
-        };
-        assert_eq!(found, expected, "width {width}: {shown}");
     }
 }
 
