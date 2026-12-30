@@ -556,6 +556,70 @@ fn doctor_names_the_damaged_line_of_a_meta() {
     doctor_names(&Rig::new("meta"), "meta", &META);
 }
 
+/// The parser takes one carriage return as a part of the line end, but the next start copies it into
+/// the new `meta`, and there the id is no id any more. An editor hides the character, so doctor
+/// names the repair too. A file that was saved with such line endings has one damaged line: no
+/// other line needs a repair before a start.
+///
+/// Red: `diagnosed` in `src/l2_model/meta/parse.rs` judges the id without the character.
+///
+/// Kills: a rule for a UUID alone or for each line, a rule that misses the last line of a file, and
+/// words that call a good id no UUID or a bad one a good one.
+#[test]
+fn doctor_and_a_reader_name_an_id_that_ends_with_a_carriage_return() {
+    const BAD: &str = "session_id is not a UUID";
+    const HIDDEN: &str =
+        "session_id ends with a carriage return; save the file with LF line endings";
+    let rig = Rig::new("crid");
+    let row = format!("session_id={ID}\n");
+    let with = |session: &str, new: &str| rig.meta(session).replacen(&row, new, 1);
+    let end = format!("session_id={ID}\r");
+    let cases = [
+        ("uuid", with("uuid", &format!("{end}\n")), Some(HIDDEN)),
+        ("empty", with("empty", "session_id=\r\n"), Some(HIDDEN)),
+        ("last", with("last", "") + &end, Some(HIDDEN)),
+        ("file", rig.meta("file").replace('\n', "\r\n"), Some(HIDDEN)),
+        ("double", with("double", &format!("{end}\r\n")), Some(BAD)),
+        ("bad", with("bad", "session_id=d131f253\r\n"), Some(BAD)),
+        (
+            "other",
+            rig.meta("other")
+                .replacen("mode=local\n", "mode=local\r\n", 1),
+            None,
+        ),
+    ];
+    for (session, meta, _) in &cases {
+        rig.session(session);
+        assert_ne!(*meta, rig.meta(session), "SETUP: {session}");
+        fs::write(rig.file(session, "meta"), meta).expect("the changed meta");
+    }
+
+    let ran = rig.doctor(&[]);
+    let list = rig.run(&["list", "--all"]);
+    let mut expected = Vec::new();
+    for (session, _, words) in cases {
+        let place = rig.place(session, "meta", b"session_id=");
+        let named = words.map(|words| format!("{place}: {words}"));
+        assert_eq!(
+            rows(&ran.stdout, "FAIL", &format!("damaged:{session}")),
+            Vec::from_iter(named.as_deref()),
+            "{session}: {}",
+            ran.stdout
+        );
+        if named.is_some() {
+            expected.push(rig.warning(session, "meta", b"session_id=", USED));
+        }
+    }
+    assert!(
+        ran.stdout.contains("Summary: 6 failure(s)"),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(ran.code, Some(1), "{}", ran.stdout);
+    expected.sort_unstable();
+    assert_eq!(warnings(&list), expected, "{}", list.stderr);
+}
+
 /// Red: the same lines. Nobody compares a row with its partner.
 #[test]
 fn doctor_names_the_row_that_misses_its_partner() {

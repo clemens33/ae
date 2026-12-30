@@ -92,6 +92,74 @@ fn a_start_refuses_a_damaged_session_id_before_it_changes_anything() {
     );
 }
 
+/// Red: the check before a start leaves out a carriage return at the end of the id. The next `meta`
+/// gets the raw value, and the start takes the session back after its tools ran.
+///
+/// Kills: a check for a UUID alone, words that differ from those of doctor, and a check that comes
+/// after the config: in a file with such line endings the path of the config ends so too, and a
+/// start says only that it cannot read the config.
+#[test]
+fn a_start_refuses_an_id_that_ends_with_a_carriage_return() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::idle("bdoctor-cr");
+    let sessions = ["lncruuid", "lncrempty", "lncrfile"];
+    let starts = sessions.map(|session| {
+        started(&rig, session);
+        stop(&rig, session);
+        let healthy = rig.meta(session);
+        let row = format!("session_id={}\n", id_of(&healthy));
+        let damaged = match session {
+            "lncruuid" => edit_once(&healthy, &row, &row.replace('\n', "\r\n")),
+            "lncrempty" => edit_once(&healthy, &row, "session_id=\r\n"),
+            _ => healthy.replace('\n', "\r\n"),
+        };
+        save(&rig, session, damaged.as_bytes());
+
+        let (code, _, err) = rig.launch(&["--local", session]);
+        let running = rig.sessions().contains(&session.to_owned());
+        (code, err, rig.meta(session) == damaged, running)
+    });
+    let refused = sessions.map(|session| {
+        let refusal = format!(
+            "Error: session '{session}' has doubtful roster metadata (session_id ends with a carriage return); run 'ae doctor' before resuming.\n"
+        );
+        (Some(1), refusal, true, false)
+    });
+    assert_eq!(
+        starts, refused,
+        "exit code, stderr, same meta, session runs"
+    );
+}
+
+/// Control, green on the base. The session runs, so a person can still look at it. A carriage return
+/// at the end of another line stops no start, and the id stays.
+#[test]
+fn a_carriage_return_stops_no_running_session_and_no_other_line() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::idle("bdoctor-cr-ok");
+    let session = "lncrok";
+    started(&rig, session);
+    let healthy = rig.meta(session);
+    let id = id_of(&healthy);
+    let row = format!("session_id={id}\n");
+    let damaged = edit_once(&healthy, &row, &format!("session_id={id}\r\n"));
+    save(&rig, session, damaged.as_bytes());
+    let (code, out, err) = rig.launch(&["--local", session]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(out.contains("is running. Attach with: "), "{out}");
+
+    stop(&rig, session);
+    let other = edit_once(&healthy, "layout=vertical\n", "layout=vertical\r\n");
+    save(&rig, session, other.as_bytes());
+    let (code, out, err) = rig.launch(&["--local", session]);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert_eq!(id_of(&rig.meta(session)), id);
+}
+
 /// Control, green on the base. An empty or a missing id is no damage: the session gets a new one. A
 /// damaged id of a running session does not stop a person who wants to see that session. An id in
 /// capitals is an id, for doctor too: a refusal would send a person to a report without a line.
