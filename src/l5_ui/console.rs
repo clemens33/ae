@@ -656,6 +656,7 @@ impl Console {
             &via,
             chat,
         );
+        lane.keep_current_prompts(snapshot.meta.as_ref());
         // An orchestrator's chat also draws the fleet's lifecycle lines: one
         // read of the fleet journal for this refresh, never one per frame.
         if orchestrator && let Some(root) = self.dir.parent().and_then(Path::parent) {

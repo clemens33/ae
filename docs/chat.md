@@ -68,6 +68,8 @@ the window on demand. See [Keys](#keys).
   row as before. The [Telegram bridge](#telegram) follows the same setting.
 - **Decision cards**: a lead-pair seat's CURRENT `waiting-user` declaration as
   `DECISION <seat>`, the watchdog's `human-prompt` as `NEEDS YOU <seat>`.
+  After a resume, only prompts from the launch second onward count, while
+  an unanswered decision still stands.
   In chat and `ae app` a card's reason is laid out for reading, every word kept
   and in its order: the question on its own lines, each ` | `-separated option
   on its own line behind its `1.`/`1 `/`a)` label or a bullet (`•`, `-` when icons

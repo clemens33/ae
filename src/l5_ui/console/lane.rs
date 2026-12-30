@@ -256,6 +256,18 @@ pub fn fleet_items(rows: &[crate::fleetfeed::Row]) -> Vec<Item> {
 }
 
 impl Lane {
+    /// Like the attention reader, count prompts from the launch second on.
+    /// A declaration can still need an answer across a resume.
+    pub(super) fn keep_current_prompts(&mut self, meta: Option<&crate::meta::Meta>) {
+        let Some(meta) = meta else { return };
+        if let Some(start) = meta.started_epoch().or_else(|| meta.latest_launch_epoch()) {
+            let boundary = start.saturating_mul(1_000_000);
+            self.items.retain(|item| {
+                !matches!(item.kind, Kind::NeedsYou { .. }) || item.micros >= boundary
+            });
+        }
+    }
+
     /// This lane with the fleet feed's lines among its rows, each before the
     /// first row that is later than it, and the feed's own gaps in its
     /// coverage. The rows already here keep their order, the console's own
