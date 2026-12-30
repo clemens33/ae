@@ -274,17 +274,37 @@ fn an_unknown_key_names_the_key_list_once() {
     }
 }
 
+/// The keys of the key list, then those that only another view takes: `c` and
+/// `e` in a menu, `b` and `B` of the board.
+const KNOWN: [&str; 33] = [
+    "1", "j", "k", "W", "!", "o", "O", "F", "X", "T", "D", "a", "z", "Z", "v", "r", "n", "p", "<",
+    ">", "[", "]", "y", "g", "G", "m", ",", "?", "q", "c", "e", "b", "B",
+];
+
 #[test]
 fn a_listed_key_never_counts_as_unknown() {
-    for key in [
-        "1", "j", "k", "W", "!", "o", "O", "F", "X", "T", "D", "a", "z", "Z", "v", "r", "n", "p",
-        "<", ">", "[", "]", "y", "G", ",", "?", "q",
-    ] {
+    for key in KNOWN {
         let root = Root::new("apptext-listed");
         let (mut app, _reader) = housed(&root);
         let shown = pressed(&mut app, key);
         assert!(!shown.contains(UNKNOWN), "{key}: {shown}");
     }
+}
+
+/// The same with the orchestrator panel open and holding the keys. An unknown
+/// key still names the list there.
+#[test]
+fn a_listed_key_never_counts_as_unknown_in_the_orchestrator_panel() {
+    use super::orchhead_spec::{Mix, bytes, rig};
+    for key in KNOWN {
+        let (_root, mut app) = rig("apptext-listed-panel", Mix::Exact);
+        assert!(app.panel_focused(), "the panel holds the keys");
+        bytes(&mut app, key.as_bytes());
+        assert!(!app.key_hint_shown, "{key} counted as unknown");
+    }
+    let (_root, mut app) = rig("apptext-unknown-panel", Mix::Exact);
+    bytes(&mut app, b"x");
+    assert!(app.key_hint_shown, "x is unknown there too");
 }
 
 #[test]

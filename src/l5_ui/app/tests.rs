@@ -4976,6 +4976,9 @@ fn a_key_holds_a_restart_and_a_hint_only_upgrade_never_restarts() {
     app.armed = None;
     app.answer(upgrade_to(Err("auto_upgrade is off")));
     assert_eq!(app.restart_due(quiet), None);
+    // The unknown `x` named the key list: that line held no restart above and
+    // covers the next one only until it lapses.
+    assert!(app.lapse(Instant::now() + super::FLASH_WINDOW + Duration::from_secs(1)));
     let only = "ae 2026.10.99 installed - restart ae app to use it";
     assert_eq!(app.note().as_deref(), Some(only));
     app.answer(Answer::Core(None));
@@ -6050,11 +6053,16 @@ fn a_selection_that_lost_nothing_goes_quietly_when_the_screen_changes() {
 
 /// A key that finds a lit selection left behind by a panel change asks for
 /// the redraw that removes the highlight, though the key itself does
-/// nothing.
+/// nothing. The first unknown key owes a redraw of its own, for its hint, and
+/// removes the highlight as well.
 #[test]
 fn a_key_after_a_panel_change_redraws_the_stale_highlight_away() {
-    for stale in [false, true] {
+    for (stale, hinted) in [(false, true), (true, true), (true, false)] {
         let mut app = turned(&["alpha beta gamma"]);
+        if hinted {
+            let first = vec![(Key::Text(b"~".to_vec()), Instant::now())];
+            assert_eq!(take_keys(&mut app, first), Some(true), "the hint");
+        }
         let (_, x, y) = shown(&mut app, "alpha");
         if stale {
             app.mouse(at(MouseKind::Click, x, y));
@@ -6064,8 +6072,9 @@ fn a_key_after_a_panel_change_redraws_the_stale_highlight_away() {
             app.model.close_settings();
         }
         let keys = vec![(Key::Text(b"~".to_vec()), Instant::now())];
-        assert_eq!(take_keys(&mut app, keys), Some(stale), "stale {stale}");
-        assert!(app.select.is_none(), "stale {stale}");
+        let redraw = take_keys(&mut app, keys);
+        assert_eq!(redraw, Some(stale), "stale {stale}, hinted {hinted}");
+        assert!(app.select.is_none(), "stale {stale}, hinted {hinted}");
     }
 }
 

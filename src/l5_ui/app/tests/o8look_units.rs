@@ -436,8 +436,9 @@ fn case<'a>(
 /// arrows and `1`-`9` that name a row select it, turn the panel side, give the
 /// main column the keys and owe a redraw. A key that names no row (a digit past
 /// the list, a step off either end), the panel's own keys and a list key with
-/// no session leave the panel zoomed. The sidebar is not drawn, so no press
-/// names a session.
+/// no session leave the panel zoomed. The digit past the list owes a redraw, for
+/// the hint of an unknown key. The sidebar is not drawn, so no press names a
+/// session.
 #[test]
 fn every_key_that_names_a_session_under_a_zoomed_panel_selects_it_and_turns_the_panel_side() {
     let text = |byte: &[u8]| typed(Key::Text(byte.to_vec()));
@@ -462,7 +463,7 @@ fn every_key_that_names_a_session_under_a_zoomed_panel_selects_it_and_turns_the_
             false,
             no,
         ),
-        case("9 past the list", web, text(b"9"), web, false, no),
+        case("9 past the list", web, text(b"9"), web, false, yes),
         case("j with no session", None, text(b"j"), None, false, no),
         case("Enter", web, typed(Key::Enter), web, false, None),
         case("Tab", web, typed(Key::Tab), web, false, None),
