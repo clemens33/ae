@@ -223,6 +223,18 @@ fn ends_on(rows: &str) -> String {
     swapped(screen, NEW, rows)
 }
 
+/// `screen` whose last error has lost every row but its first.
+fn first_row(screen: &str) -> String {
+    let Some((above, cell)) = screen.rsplit_once("\n∷ ") else {
+        panic!("SETUP: an error in {screen}");
+    };
+    let (Some(row), Some(end)) = (cell.find('\n'), cell.find("\n\n")) else {
+        panic!("SETUP: an error of several rows in {screen}");
+    };
+    assert!(row < end, "SETUP: an error of several rows in {screen}");
+    format!("{above}\n∷ {}{}", &cell[..row], &cell[end..])
+}
+
 /// The screen `after-80x24` with `text` in its empty box.
 fn typing(text: &str) -> String {
     let (_, screen) = AFTER[0];
@@ -259,6 +271,27 @@ fn errsign_every_head_counts_under_every_sign() {
             assert_eq!(trouble(&screen), passing(&error), "{sign}{head}: {screen}");
         }
     }
+}
+
+/// A pane of 40 columns cuts these heads. The first row alone does not say which error it is, and a
+/// row behind a blank one is no part of it.
+#[test]
+fn errsign_a_head_counts_only_as_a_whole() {
+    for (screens, first) in [
+        (PASSING[0].0, "∷ API Error: Request rejected\n"),
+        (PASSING[2].0, "∷ API Error: 503 Service\n"),
+        (PASSING[4].0, "∷ API Error: Can't reach the API\n"),
+        (PASSING[6].0, "∷ API Error: Connection lost\n"),
+    ] {
+        let (name, screen) = screens[1];
+        assert!(screen.contains(first), "SETUP: {name}: {screen}");
+        let alone = first_row(screen);
+        assert_eq!(trouble(&alone), NONE, "{name}, one row: {alone}");
+        let apart = swapped(screen, first, &format!("{first}\n"));
+        assert_eq!(trouble(&apart), NONE, "{name}, a blank row: {apart}");
+    }
+    let other = swapped(PASSING[0].0[1].1, "  (429) ·", "  (403) ·");
+    assert_eq!(trouble(&other), NONE, "another code: {other}");
 }
 
 #[test]
@@ -308,7 +341,8 @@ fn errsign_an_error_that_is_over_is_none() {
     }
 }
 
-/// Words about an error are none, wherever they stand. Only the first column proves a row of Claude.
+/// Words about an error are none, wherever they stand. A row of Claude starts in the first column
+/// above the box.
 #[test]
 fn errsign_a_quoted_or_typed_error_is_none() {
     let quote = "∷ API Error: 529 Overloaded. Try again.";
@@ -327,6 +361,10 @@ fn errsign_a_quoted_or_typed_error_is_none() {
         (
             "a status line",
             swapped(AFTER[0].1, MODE, &format!("  {quote}\n{MODE}")),
+        ),
+        (
+            "a status line in the first column",
+            swapped(AFTER[0].1, MODE, &format!("{quote}\n{MODE}")),
         ),
     ] {
         assert_eq!(trouble(&screen), NONE, "{why}: {screen}");
