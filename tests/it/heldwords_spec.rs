@@ -434,11 +434,11 @@ fn colead_asks(words: &str) -> String {
     format!("demo  attn:waiting-user  rank:4  colead  {words}\n")
 }
 
-/// Each call reads the journal again. Your own ask ends no question, and a row without its line
-/// end is not written yet.
+/// Each call reads the journal again. Your direct ask retires the question, and the unfinished
+/// `working` row leaves it retired. A new declaration brings words back.
 ///
-/// RED on `222b7bb77`: the lines with words end after `colead`.
-/// Kills: words of an older declaration, and a wait that an ask or half a row takes away.
+/// RED on `222b7bb77`: the ask retires no question there, and the lines end after `colead`.
+/// Kills: the words of a retired question or of an older declaration.
 #[test]
 fn next_says_the_last_stated_words_until_the_seat_declares_again() {
     let port = declared(720, COLEAD, "waiting-user", "Which port?");
@@ -456,7 +456,7 @@ fn next_says_the_last_stated_words_until_the_seat_declares_again() {
         pair.next_line()
     });
     let first = "Which port?";
-    let want = [first, first, first, "", "Which name?"];
+    let want = [first, "", "", "", "Which name?"];
     let want = want.map(|words| (!words.is_empty()).then(|| colead_asks(words)));
     assert_eq!(said, want);
 }
