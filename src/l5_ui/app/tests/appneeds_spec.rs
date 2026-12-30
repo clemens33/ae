@@ -292,23 +292,37 @@ fn row_of(shown: &str, needle: &str) -> Option<usize> {
     shown.lines().position(|row| row.contains(needle))
 }
 
+/// The cause of the death stays beside the way back. A row too narrow for both cuts the cause, and
+/// under twelve cells of it says `dead`; the way back stays whole.
+///
+/// Kills: a hint that hides why the agent died, and a long cause that pushes the key out of the row.
 #[test]
 fn the_header_names_the_key_that_brings_a_dead_agent_back() {
     let (_root, mut app, _reader) = fleet_of_four("dead-header");
     needs(&mut app, &[("api", &[dead("lead")])]);
-    for size in [(160, 45), (89, 30)] {
-        let head = row_text(&paint(&mut app, size.0, size.1), 0);
-        assert!(
-            head.contains("⚠ lead: dead · m relaunches it"),
-            "{size:?}: {head:?}"
-        );
+    for (width, cause) in [
+        (160, GONE),
+        (89, "agent process dead…"),
+        (82, "agent proce…"),
+        (81, "dead"),
+        (64, "dead"),
+    ] {
+        let head = row_text(&paint(&mut app, width, 30), 0);
+        let want = format!("⚠ lead: {cause} · m relaunches it");
+        assert!(head.contains(&want), "{width}: {head:?}");
     }
+    let mut long = dead("lead");
+    long.detail = format!("{GONE}: ERROR: the settings of the tool cannot be read");
+    needs(&mut app, &[("api", &[long])]);
+    let head = row_text(&paint(&mut app, 160, 45), 0);
+    let want = format!("⚠ lead: {GONE}: ERROR… · m relaunches it");
+    assert!(head.contains(&want), "{head:?}");
+    assert!(head.contains("active -"), "the activity stays: {head:?}");
+    needs(&mut app, &[("api", &[dead("lead")])]);
     writing(&mut app);
     let head = row_text(&paint(&mut app, 160, 45), 0);
-    assert!(
-        head.contains("⚠ lead: dead · Esc m relaunches it"),
-        "{head:?}"
-    );
+    let want = format!("⚠ lead: {GONE} · Esc m relaunches it");
+    assert!(head.contains(&want), "{head:?}");
 }
 
 #[test]
@@ -317,10 +331,8 @@ fn the_header_names_the_command_where_the_menu_cannot_act() {
     needs(&mut app, &[("api", &[dead("lead")])]);
     app.sole.remove("api");
     let head = row_text(&paint(&mut app, 160, 45), 0);
-    assert!(
-        head.contains("⚠ lead: dead · ae @api relaunch lead"),
-        "{head:?}"
-    );
+    let want = format!("⚠ lead: {GONE} · ae @api relaunch lead");
+    assert!(head.contains(&want), "{head:?}");
 }
 
 /// Control: a relaunch needs the pane, so nothing promises one without it.

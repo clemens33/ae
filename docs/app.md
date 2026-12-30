@@ -144,7 +144,9 @@ recorded config first.
   <reason> · <age>`: the viewed seat's ask, else the cursor seat's, else
   the first; the orchestrator panel's header names the work of the fleet
   instead, see [Orchestrator panel](#orchestrator-panel)), not under the seat: the open request text stays in the header,
-  while the seat's own declaration reason sits in its detail row. A reason from
+  while the seat's own declaration reason sits in its detail row. If the agent
+  died in its pane, the header shows the cause and how to relaunch the agent
+  in place of the usual reason and age. A reason from
   a seat the roster lacks is drawn as a row of its own after the roster, so no
   ask is lost. A session on
   another tmux server, or one whose watchdog publishes nothing, names that gap
@@ -1120,6 +1122,10 @@ once on the selected session: it starts a stopped session, and on a running one
 asks the Stop question below.
 
 If an agent dies in its pane, press `m` then `r` to relaunch it at once.
+The header reads `⚠ <seat>: <cause> · m relaunches it`. While writing,
+press `Esc` first. Where the menu cannot act, the header gives the command
+`ae @<session> relaunch <seat>`. A narrow header shortens the cause first.
+If the cause does not fit and has fewer than twelve cells, the header says `dead`.
 The menu names the highlighted dead agent or the first dead agent with a pane.
 The app checks the session record again. The command refuses a living agent.
 If the agent stays dead, run `ae @<session> relaunch <seat>` to see why.

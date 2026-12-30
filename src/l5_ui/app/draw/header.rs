@@ -78,7 +78,7 @@ pub(super) fn header(
     let from = if middle.is_empty() { after } else { after + 3 };
     let hint = relaunch_hint(ctx);
     let wanted = if let Some(hint) = &hint {
-        from.saturating_add(super::paint::drawn_cols(hint))
+        from.saturating_add(hint.minimum())
     } else if dir.is_empty() {
         after
     } else {
@@ -119,7 +119,7 @@ pub(super) fn header(
         Some(_) => segment.map(|(step, _)| step),
         None => hint
             .filter(|_| room >= REASON_MIN)
-            .map(|line| super::paint::fit(&line, "", room))
+            .map(|hint| hint.words(room))
             .or_else(|| reason_words(ctx, room))
             .map(|words| vec![(words, crate::app::fleet::Ink::Mark(Mark::NeedsYou))]),
     };
@@ -403,11 +403,40 @@ fn named_ask<'a>(screen: &'a super::Screen<'_>) -> Option<&'a crate::app::overvi
         .or(open.first())
 }
 
-fn relaunch_hint(ctx: &Ctx<'_, '_>) -> Option<String> {
+struct Relaunch<'a> {
+    lead: String,
+    cause: &'a str,
+    dot: &'static str,
+    way: String,
+}
+
+impl Relaunch<'_> {
+    /// Keep the activity while the name, `dead` and the action fit beside it.
+    fn minimum(&self) -> u16 {
+        super::paint::drawn_cols(&format!("{}dead {} {}", self.lead, self.dot, self.way))
+    }
+
+    fn words(&self, room: u16) -> String {
+        use super::paint::{drawn_cols, fit};
+        let Some(extra) = room.checked_sub(self.minimum()) else {
+            return fit(&self.way, "", room);
+        };
+        let left = extra + drawn_cols("dead");
+        let cause = if left < REASON_MIN && drawn_cols(self.cause) > left {
+            "dead".to_owned()
+        } else {
+            fit(self.cause, "", left)
+        };
+        format!("{}{cause} {} {}", self.lead, self.dot, self.way)
+    }
+}
+
+fn relaunch_hint<'a>(ctx: &'a Ctx<'_, '_>) -> Option<Relaunch<'a>> {
     let super::Dead { seat, menu } = ctx.wait.dead?;
     let screen = ctx.screen;
     let entry = screen.selected?;
-    if named_ask(screen)?.seat != seat {
+    let ask = named_ask(screen)?;
+    if ask.seat != seat {
         return None;
     }
     let here = menu && !screen.model.columns().drawing_panel;
@@ -425,7 +454,12 @@ fn relaunch_hint(ctx: &Ctx<'_, '_>) -> Option<String> {
     };
     let glyph = Mark::NeedsYou.glyph(ctx.icons);
     let dot = if ctx.icons { "·" } else { "-" };
-    Some(format!("{glyph} {seat}: dead {dot} {way}"))
+    Some(Relaunch {
+        lead: format!("{glyph} {seat}: "),
+        cause: &ask.text,
+        dot,
+        way,
+    })
 }
 
 /// The open ask the header names, as `⚠ <seat>: <words> · <age>` in `room`
