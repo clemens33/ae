@@ -70,6 +70,10 @@ Doctor can miss a typo that leaves a valid line, such as a changed letter in a p
 
 ## Session won't resume cleanly
 
+If a start reports an invalid session id, server rows or UTF-8 text, run `ae doctor`.
+[Correct the damaged line](#how-to-correct-a-damaged-line) before you resume.
+An empty or missing `session_id` gets a new UUID on resume.
+
 ```bash
 ae stop <name>
 ae <name>

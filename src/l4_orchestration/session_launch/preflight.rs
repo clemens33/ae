@@ -160,6 +160,15 @@ pub(super) fn check_launch_kind(
     Ok(ControlFlow::Continue(preflight_meta_present))
 }
 
+/// Check the same bytes before the lock and again under it. A lossy path
+/// can point a probe at a different server.
+fn recorded_server(bytes: &[u8], session: &str) -> Result<RecordedServer, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| format!("metadata for '{session}' is not UTF-8; run 'ae doctor'"))?;
+    RecordedServer::of(Meta::parse(text).server_selector())
+        .ok_or_else(|| format!("'{session}' {AMBIGUOUS_SERVER}; run 'ae doctor'"))
+}
+
 /// The bound resume's proof, taken under the lifecycle lock before any write:
 /// `session` is a real session directory (never a rename alias), its raw meta
 /// names exactly `uuid` once, its record names a positive server, and the
@@ -206,10 +215,9 @@ fn bound_resume_refusal(dir: &Path, session: &str, uuid: &str) -> Option<String>
     if recorded != uuid {
         return Some(format!("'{session}' is session {recorded}, not {uuid}"));
     }
-    let Some(server) =
-        RecordedServer::of(Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector())
-    else {
-        return Some(format!("'{session}' {AMBIGUOUS_SERVER}"));
+    let server = match recorded_server(&bytes, session) {
+        Ok(server) => server,
+        Err(why) => return Some(why),
     };
     if server.legacy {
         return Some(format!(
@@ -303,11 +311,12 @@ pub(super) fn preflight_server(
         writeln!(err, "Error: could not read metadata for '{session}'.")?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     };
-    let Some(recorded) =
-        RecordedServer::of(Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector())
-    else {
-        writeln!(err, "Error: '{session}' {AMBIGUOUS_SERVER}.")?;
-        return Ok(ControlFlow::Break(EXIT_FAILED));
+    let recorded = match recorded_server(&bytes, session) {
+        Ok(recorded) => recorded,
+        Err(why) => {
+            writeln!(err, "Error: {why}.")?;
+            return Ok(ControlFlow::Break(EXIT_FAILED));
+        }
     };
     let (probe, why) = resume_absence(&recorded.server, session, dir);
     Ok(match placement(&probe, placing.in_place, recorded.legacy) {
@@ -564,11 +573,12 @@ pub(super) fn resolve_server(
             return Ok(ControlFlow::Break(EXIT_FAILED));
         }
     }
-    let Some(recorded) =
-        RecordedServer::of(Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector())
-    else {
-        writeln!(err, "Error: '{session}' {AMBIGUOUS_SERVER}.")?;
-        return Ok(ControlFlow::Break(EXIT_FAILED));
+    let recorded = match recorded_server(&bytes, session) {
+        Ok(recorded) => recorded,
+        Err(why) => {
+            writeln!(err, "Error: {why}.")?;
+            return Ok(ControlFlow::Break(EXIT_FAILED));
+        }
     };
     let (probe, why) = resume_absence(&recorded.server, session, dir);
     let placed = placement(&probe, placing.in_place, recorded.legacy);
@@ -642,6 +652,19 @@ pub(super) fn resolve_server(
             Ok(ControlFlow::Continue(Some(recorded.server)))
         }
         Placement::Stopped(destination) => {
+            // Only a rebuild carries the id forward. A live attach needs
+            // no new record. As in doctor, an empty or absent id is legacy.
+            if let Some(raw) = meta::first_value(&bytes, "session_id")
+                && let Ok(id) = std::str::from_utf8(raw)
+                && meta::invalid_session_id(id.strip_suffix('\r').unwrap_or(id))
+            {
+                let reason = crate::damage::BAD_ID;
+                writeln!(
+                    err,
+                    "Error: session '{session}' has doubtful roster metadata ({reason}); run 'ae doctor' before resuming."
+                )?;
+                return Ok(ControlFlow::Break(EXIT_FAILED));
+            }
             let target = match destination {
                 Destination::Recorded => &recorded.server,
                 Destination::Proposed => placing.proposed,

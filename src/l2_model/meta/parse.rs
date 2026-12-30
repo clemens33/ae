@@ -112,6 +112,11 @@ fn append_claim(rows: &mut String, raw: &str) {
     rows.push('\n');
 }
 
+/// Empty legacy ids can be assigned on resume. A nonempty id must be a UUID.
+pub(crate) fn invalid_session_id(id: &str) -> bool {
+    !id.is_empty() && crate::archive::canonical_uuid(id).is_empty()
+}
+
 /// Locations come from the normal split, including rows that have no entry
 /// in the typed roster. A broken row can itself explain a missing partner.
 pub(crate) fn diagnosed(bytes: &[u8]) -> (Option<Meta>, crate::damage::Damage) {
@@ -175,8 +180,7 @@ pub(crate) fn diagnosed(bytes: &[u8]) -> (Option<Meta>, crate::damage::Damage) {
         }
     }
     if let Some(&(line, id)) = keys.get("session_id")
-        && !id.is_empty()
-        && crate::archive::canonical_uuid(id).is_empty()
+        && invalid_session_id(id)
     {
         errors.entry(line).or_insert(crate::damage::BAD_ID);
     }
