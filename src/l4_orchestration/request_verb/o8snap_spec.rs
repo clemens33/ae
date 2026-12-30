@@ -183,7 +183,7 @@ fn new_mirrored_records_are_versioned_identically_and_existing_openings_stay_ver
         assert_eq!(
             write_new(
                 verb,
-                &store::open(&source),
+                &source,
                 SessionKey::new("one", U),
                 &request,
                 &composed,
