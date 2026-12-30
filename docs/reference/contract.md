@@ -437,10 +437,12 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   A question visible before delivery blocks the first key. If it appears after the paste,
   ae withholds Enter and reports `uncertain`. The screen read and the key are separate operations.
 - **Codex can draw an empty box before it asks about folder trust.** For a pasted first turn,
-  ae waits for the model footer under the empty box on the same screen. It checks again after
-  loading the paste buffer. Before each Enter, one fresh screen must show the exact text or its
-  counted chip and no human question. After an answer, ae waits for the footer again and checks
-  any draft it already pasted. It never pastes twice.
+  ae reads the first row with text below the empty box on the same screen. Codex leaves a blank
+  row there when the box has no border. A folder or a context count suffices even if ae cannot
+  name the model. The hint `? for shortcuts` alone means Codex is still starting.
+  ae checks again after loading the paste buffer. Before each Enter, one fresh screen must show
+  the exact text or its counted chip and no human question. After an answer, ae waits for the
+  status row again and checks any draft it already pasted. It never pastes twice.
   The wait has one 30 s limit. A question still on screen before the first Enter blocks the turn.
   If only the footer is missing, ae proceeds with the other checks and reports `unconfirmed`.
   If a question or a changed draft obscures the result after Enter, ae also reports `unconfirmed`
