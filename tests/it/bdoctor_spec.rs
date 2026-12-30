@@ -78,8 +78,8 @@ const fn damage(
 }
 
 /// Damage in a line of `meta` itself. `noname` and `badbase` also leave a row without its partner:
-/// that is no second damage.
-const META: [Damage; 13] = [
+/// that is no second damage. The last five rows belong to readers of their own.
+const META: [Damage; 18] = [
     damage(
         "noequals",
         (b"seat.main=lead", b"seat.main-lead"),
@@ -157,6 +157,39 @@ const META: [Damage; 13] = [
         (b"work_dir.worker.0=/", b"work_dir.worker.0=_"),
         b"work_dir.worker.0=",
         "the value is not valid for this key",
+    ),
+    damage(
+        "baredir",
+        (b"work_dir.worker.0=/", b"work_dir.worker.0-/"),
+        b"work_dir.worker.0-",
+        "no '=' in this line",
+    ),
+    damage(
+        "bareeffort",
+        (b"agent_bin.main=claude", b"effort.main-one"),
+        b"effort.main-one",
+        "no '=' in this line",
+    ),
+    damage(
+        "twoefforts",
+        (
+            b"agent_bin.main=claude",
+            b"effort.main=one\neffort.main=two",
+        ),
+        b"effort.main=two",
+        "the same key as an earlier line",
+    ),
+    damage(
+        "bareslim",
+        (b"agent_bin.main=claude", b"slim.main-on"),
+        b"slim.main-on",
+        "no '=' in this line",
+    ),
+    damage(
+        "twoslims",
+        (b"agent_bin.main=claude", b"slim.main=on\nslim.main=bare"),
+        b"slim.main=bare",
+        "the same key as an earlier line",
     ),
 ];
 
