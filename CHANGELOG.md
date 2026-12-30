@@ -2,6 +2,86 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.149] - 2026-12-30
+Release proof: hp whole receipt of 1525d755d3be16677e83c380b48ea0b48b9a8196; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
+- Pin that text in the input box hides no running turn
+- Pin that any change on the screen of a Codex turn proves the turn, and tighten the tests
+- Pin a turn whose row breaks behind the bracket of a lost connection or before the words of a hook
+- Protect running turns behind drafts before restart and reseat
+- Explain when a draft can hide work and when a stop loses it
+- Pin that an older helper path never leads into another session
+- Pin that a refused stopped rename keeps the older path of the owner
+- Remove stale helper links before a new session takes the name
+- Pin the price of one-hour cache writes and the word about headless fleet jobs
+- Price Claude cache writes by duration and state which jobs usage covers
+- Pin that a fleet run introduces itself, gives reasons and names the way on
+- Say what the test of a stuck reader cannot prove
+- Pin that a reason has a word in it and that a run needs no reader of its words
+- Explain fleet jobs, failures and how to resume after a stop
+- Drop an unused import from the tests of cache write prices
+- Pin how the app shows that an agent needs you and the way back
+- Show who needs attention, relaunch dead agents and date verified stops
+- Describe attention jumps, relaunch, stop evidence and the app clock
+- Document helper path lifetime and recovery when a session takes a name
+- Keep the dead seat and its menu availability together
+- Pin that no typed text is lost and that the input works like people know it
+- Hold the reads apart and pin the takeover during a delivery
+- Name the shared flight helper in the Mac subset
+- Prove the start of a shell line by its file, not by a return value
+- Pin the returned line, the busy guard and the words typed during a restore
+- Compare the lines of a draft, not its one-line preview
+- Keep unsent app text across exits and restore it on entry
+- Keep the dead agent cause beside the relaunch action in the app header
+- Name the size of the composer view by its full path
+- Close a waiting chat line at once and expect both texts after a takeover
+- Pin that a text offered by a closed chat is still an unsent text
+- Refuse stale drafts with the session reason and preserve legacy offers across app crashes
+- Let the hint of an unknown key pass and keep it from keys of another view
+- Keep the browse hint quiet for menu keys and the former board shortcuts
+- Expect the short writing hint in a narrow column and the stopped mark in the key list
+- Reserve the footer gear only while writing so browse keys fit first
+- Pin that a fleet run goes on in its folder when items were only appended
+- Pin which seats get an appended item
+- Keep finished fleet answers when new items follow the original list
+- Pin that a plain line goes to the only waiting seat, then to the seat that answered last
+- Route plain app lines to a sole waiting seat or a recent answerer
+- Document how the app routes a plain line after an answer
+- Pin that a wide table wraps its cells or becomes a list
+- Pin the wrap of whole words, the drawn row limit and clicks on a cut path
+- Pin the source line of a short table row
+- Wrap wide Markdown tables in the reader and chat lane
+- Pin words of retire, requests, gc and spawn that a person can act on
+- Name the shared bench helpers of the tree tests in the Mac subset
+- Pin exact cleanup commands, odd branch names and places that are taken
+- Name one more shared bench helper in the Mac subset
+- Pin whole lines after a takeover of a worktree
+- Show how to inspect, resume and clean up worker worktrees
+- Pin whose folder question ae answers in a linked worktree, and the name of the import question
+- Keep the checkouts of the folder tests outside the home of ae, and pin that a new layout or a shorter list of Git stops the answer
+- Pin the folder question of Codex with the blanks that the capture of the watchdog keeps behind its rows
+- Pin that a worker of a session behind a link is trusted too
+- Verify both worktree paths before answering trust and protect import prompts
+- Explain when a worker can trust the main checkout
+- Initialize OwedSeat fields in declaration order
+- Pin that umlauts and dashes keep the borders of a table in line
+- Pin the cell budget, the list measure and the Japanese marks
+- Pin a written line break and a sign wider than its column
+- Pin that a wide sign after a space is cut and not lost
+- Measure Markdown table columns and wraps in screen cells
+- Pin that a request through the helper of a third session can be answered and checked
+- Pin the reply path of a checkout core too
+- Point replies and request checks to the sessions that recorded the request
+- Pin that the end of a tool soon after a start is told at the next look
+- Report an ended tool at the next watchdog check during launch grace
+- Explain when a seat can report a death during launch grace
+- Pin that a late digit or letter never answers a changed question in silence
+- Pin the first visible choice after Settings and an empty draft
+- Pin that a choice read before a warning counts for the frame it was made on
+- Ask before sending a bare choice when the question changed or was hidden
+- Expect a space for a line feed in Markdown text that no block splits
+- Explain when ae app asks you to confirm a short reply
+- Name the folder-trust modal in the config table again
+
 ## [v2026.12.147] - 2026-12-30
 Release proof: hp whole receipt of 0294e0c41942d31463b6d72bdb9987b0564684b4
 - Pin that a restore names every seat that is not ready and marks a missing folder at once
