@@ -488,7 +488,7 @@ Code's usual question, start the profile command with
 `env -u CLAUDE_CODE_RESUME_THRESHOLD_MINUTES`. If the question appears,
 Esc keeps the full conversation. ae sends no key.
 
-A session starts as a lead alone unless its config names a colead or the launch seats one. Use
+A fresh config starts a lead alone. A configured roster can include standing workers. Use
 `--solo` on a first launch to start only the configured main seat, even when `[workspace] workers`
 names standing workers. The main-only roster is recorded, so later resumes stay solo without
 repeating the flag. `--lead <profile>` may select that lead's profile. A solo launch refuses
@@ -1991,7 +1991,10 @@ Pre-flight + post-upgrade self-test. Walks a fixed checklist of `OK / WARN / FAI
 returns non-zero if anything failed: the two hard dependencies (`tmux`, `git`), whether the
 config parses and names a startup roster whose profiles resolve to real executables, whether
 the state root's sessions are coherent, and whether each session's recorded core agrees with
-the binary answering right now. Its read-only `auto-upgrade` and `upgrade-check` rows report
+the binary answering right now. With no startup workers, `workspace.workers` reads `OK` if
+the `config` row reads `OK`, `main` is nonblank and the effective layout differs from `lead-pair`.
+Otherwise the empty list gives `WARN`. The project layout overrides the global one.
+The read-only `auto-upgrade` and `upgrade-check` rows report
 global policy plus missing, stale, failed or malformed check state, and a superseded note when
 the installed version moved past what the check saw; they never schedule work.
 
@@ -5214,9 +5217,9 @@ Everything ae does is one core operation reached through a `_`-prefixed entry: `
 `_requests`, `_state`, `_goal`, `_memo`, `_say`, `_peek`, `_agents`, `_focus`, `_interrupt`,
 `_watchdog`, `_telegram`, `_auto-reseat`, `_self-reseat`, `_auto-effort`, and the two daemon bodies `_watchdog-run` and `_telegram-run`.
 The public words above and the session helpers are thin routes to them.
-`_auto-reseat <dir> <slot> <key>` is the detached leg the auto reseat trigger spawns to move a seat off its usage limit, or off an account read at or past the seat's headroom threshold (`auto_reseat_at`, or `auto_reseat_lead_at` for the lead pair) — never run it by hand.
+`_auto-reseat <dir> <slot> <key>` is the detached leg the auto reseat trigger spawns to move a seat off its usage limit, or off an account read at or past the seat's headroom threshold (`auto_reseat_at`, or `auto_reseat_lead_at` for [lead seats](../getting-started/config.md#auto-reseat)) — never run it by hand.
 `_self-reseat <dir> main <id>` is the detached leg the watchdog's claim spawns to run the orchestrator seat's queued reseat `<id>` — never run it by hand.
-`_auto-effort <dir> <slot> <episode>` is the detached leg the watchdog spawns under `auto_effort = on` to restart a lead-pair or spawned seat in place at another effort — never run it by hand either.
+`_auto-effort <dir> <slot> <episode>` is the detached leg the watchdog spawns under `auto_effort = on` to restart an eligible `main`, `worker.0` or spawned seat in place at another effort — never run it by hand either.
 
 Don't call them directly — the core refuses any `_`-prefixed word it does not serve, with
 exit 2 and before any side effect, so a typo cannot quietly become a session name.

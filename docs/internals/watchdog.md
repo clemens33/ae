@@ -1027,8 +1027,8 @@ attempt in flight of either kind decides its seat until it ends, so no second
 attempt opens beside it, and a refusal or failure under either live key closes
 both kinds. An unusable `auto_reseat_at`, `auto_reseat_lead_at` or `auto_reseat_lead_floor` is
 journaled once per daemon start, each its own note. Each seat is decided on the threshold that applies to
-it (`auto_acts_with` takes `Settings::seat_view` per seat: the lead pair of a
-lead-pair session reads `auto_reseat_lead_at` when set). A
+it (`auto_acts_with` takes `Settings::policy_view` per seat). Both seats in a recorded lead pair
+and any other `main` except a proven orchestrator use `auto_reseat_lead_at` when set. A
 headroom attempt whose leg finds that threshold turned `off` since the trigger
 moves nothing and closes `auto-reseat-held` (`ref` the key) with exactly
 `ineligible: held: auto_reseat_at is off (headroom <pct>% <window>)`, naming

@@ -5,13 +5,18 @@ With `lean` off, leads stay on judgment-tier models. They give bounded tasks
 to workers on cheaper or faster tiers and retire them after review.
 The orchestrator seat has [its own rule](#the-tiers).
 
-A session starts with the `lead` alone; the colead is opt-in (`ae init --colead
-<profile>`, a config that names one, or `--colead <profile>` on a first launch). A lead
-that wants a second read of a significant plan, research, design or debugging decision
-spawns a seat on another provider for it and retires that seat after its verdict. `ae
-<name> --solo` on a recorded pair drops its colead.
+A fresh config starts with the `lead` alone. Choose a standing peer during setup
+(`ae init --colead <profile>`) or use `--colead <profile>` at first launch with no configured
+workers. A recorded pair resumes together. `ae <name> --solo` drops its colead.
 
-Under the `lead-pair` layout the two standing seats — `lead` and
+For a second read, the solo lead spawns a worker on another provider. Verify who served
+each model. A different login or model name alone does not count. If you cannot prove a
+different provider, report the gap. A required review blocks the commit until it passes
+or the human explicitly authorizes the no-review fallback.
+Replace `PROFILE` with a qualifying profile. Run `spawn critic --using PROFILE --role review --size M`,
+then `review critic 'Check the plan and reply with a verdict.'`. Read the reply before `retire critic`.
+
+In a recorded `lead-pair` with both seats present, the two standing agents — `lead` and
 `colead` — are **equal leadership peers**: interchangeable, same level, no
 implicit seniority. Both interface with the human, triage, decide, delegate,
 gate, and review. With `lean` off, both leave implementation to workers.

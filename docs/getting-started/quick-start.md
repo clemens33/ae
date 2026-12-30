@@ -8,12 +8,12 @@ ae init
 ae my-app
 ```
 
-`ae init` discovers supported harness executables and proposes a roster before the first session, with a separate harness, model and effort for the lead, the colead and the orchestrator, then a palette.
+By default, `ae init` proposes one lead and no standing workers (`layout = lead-solo`).
 If you skip it, the first launch still creates the broad default config. Session names are
 explicit, so the same directory can host distinct sessions. Outside tmux, redirecting input
 starts the session and prints the attach command, just like `--no-attach`.
 
-Pick another configured profile for a standing seat on this launch:
+To choose both standing leads, use `--colead` on first launch with no configured workers:
 
 ```bash
 ae mdk-rust --lead opus56x --colead sol62x
@@ -21,7 +21,7 @@ ae mdk-rust --lead opus56x --colead sol62x
 
 `opus56x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
 `--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
-the session.
+the session. For a single review, the lead can [spawn a critic](../reference/delegation.md).
 
 On first launch, a client may ask you to trust a folder or grant permissions. Run `ae my-app --tmux` and answer in that agent's pane.
 

@@ -1008,17 +1008,17 @@ never judges the floor per seat, so a declared off-account candidate whose model
 a lead floor refuses still reads as an exit. A seat-aware warning is not built.
 
 Under a written `on` or `all` (#309), `leg::listed_for` turns each
-derived sibling of a seat that is NOT a lead into
-`Provenance::BarredSibling(Step)` (spelled `derived sibling`), and
+derived sibling into a refusal unless a lead floor can admit it. Without a floor,
+seats outside a stored lead pair get `Provenance::BarredSibling(Step)` and
 `passed_over` returns `Skip::BarredSibling` (`a seat never changes model
-unasked`) ahead of every quota rule. Nothing turns it back into a candidate: the
-floor judges lead seats only. A declared row, a derived twin and a manual
-`ae reseat --using` are unchanged for every seat. For a lead seat the rule reads: `autoreseat::lead_seat`
-(`main` and `worker.0` of a `layout = lead-pair` session, the classifier
-`auto_reseat_lead_at` and the pair guard use) marks the seat; no model ranking
-exists, so any derived move to another model could land a lead on a weaker one,
+unasked`) ahead of every quota rule. A single lead keeps that wording without a floor.
+With a floor, `leg::listed_with_holds` marks a single lead's siblings like the pair's.
+`autoreseat::lead_seat` identifies only the two slots of a lead pair
+(`main` and `worker.0` of a recorded `lead-pair`). The floor and threshold use
+`lead_policy`, which adds `main` unless ae proves the orchestrator role. No model ranking
+exists without a floor, so a sibling could land a lead on a weaker model,
 and a `Kept` sibling outranks a twin on another account. The bar sits at the one
-seat-aware reader of the list, `leg::listed_for`: for a lead seat it turns each
+seat-aware reader of the list, `leg::listed_for`: for the stored pair it turns each
 derived sibling into `Provenance::LeadSibling(Step)` (spelled `derived sibling`
 as before) and leaves the list's membership and order alone. The chooser's
 `passed_over` then returns `Skip::LeadSibling` for it ahead of every quota rule,
@@ -1033,8 +1033,8 @@ candidate and a derived twin are unchanged for every seat, the return to the
 origin judges one declared candidate and is untouched, every other seat and a
 manual `ae reseat --using` are unchanged, and pure `listed` stays seat-free. THE LEAD FLOOR (#309 part B) replaces the blanket bar when
 `[workspace] auto_reseat_lead_floor` is written, and settles the residual that a
-lead on a weak model could not move to a stronger sibling; with NO floor, part A
-is byte for byte what is above.
+lead on a weak model could not move to a stronger sibling. Without a floor, ae
+keeps the two refusal messages above.
 
 `[model_tiers]` (`alias = <model pin>, <tier>`, global only) gives each MODEL a
 tier `0`-`255`; no profile ranking exists and no tier is ever derived or
@@ -1052,7 +1052,7 @@ with a note. `parse_floor` accepts digits only, `0`-`255`: absent is
 `FloorSetting::Unusable` — fail closed, a lead then takes no model change, and
 the note is journaled once per watchdog start (`auto_note`).
 
-`Settings::seat_view` marks `lead_seat` on the view of a lead seat only when a
+`Settings::policy_view` marks `lead_seat` on the view of a lead seat only when a
 floor is written (a view of a view is itself), so the choosers need no new
 argument. ONE chooser entry, `autoreseat::choose_seat(settings, route, ...)`,
 stamps each candidate's `floor` verdict from `Settings::floor_refuses(&Model)`
@@ -1238,8 +1238,8 @@ start uses the same resolved command, even if the profile changes meanwhile.
 
 With `auto_reseat = all` the orchestrator moves on the same thresholds,
 grace, idle proof and candidate list as every main seat.
-In the canonical seat's layout (`vertical`, from the seat template) it is no lead
-pair, so the global `auto_reseat_at` applies, not `auto_reseat_lead_at`. Any other
+The usual `vertical` orchestrator uses `auto_reseat_at` and no lead floor.
+A stored `lead-pair` keeps the lead threshold and floor even for the orchestrator. Any other
 seat of an orchestrator session never moves (`Ineligible::Orchestrator`). Three guards are its own, each
 read in the leg and again by the move under the lifecycle lock:
 
@@ -1654,12 +1654,12 @@ post-move read, and otherwise neither blocked nor told.
 A seat can be moved BEFORE its limit. With `[workspace] auto_reseat_at` (global,
 `95` by default, `off` disables, `50`-`100`; anything else is `95` with one note
 the daemon journals target-less as `auto-reseat-notice` once per start), the
-lead pair alone (`main` and `worker.0` of a `layout = lead-pair` session) may
-have its own bar in `auto_reseat_lead_at` (global, `50`-`100` or `off`; absent
-or unusable means the lead pair uses `auto_reseat_at`, an unusable one with its
+lead seats may have their own threshold in
+`auto_reseat_lead_at` (global, `50`-`100` or `off`; if the row is absent
+or unusable, ae uses `auto_reseat_at` instead. An unusable row gets its
 own note ending `; auto_reseat_at used`). Every threshold below, the crossing,
 the 5-point gap, the leg's recheck, a candidate's `no headroom` and the
-return band, is the one that applies to the seat judged; `off` for the lead pair
+return band, is the one that applies to the seat judged; `off` for lead seats
 stops headroom moves of a lead seat only, a drawn limit and an urgent start
 move it as before. Every decision leg judges the CURRENT threshold (#311): a
 threshold set or raised applies at once to an episode already open, a watchdog
@@ -1767,7 +1767,7 @@ store resolves to, `quota::account_identity`), each rollout, rows scoped to anot
 left out, and rows ae cannot judge KEPT. `autoreseat::return_ready` then needs,
 for every window of those accounts present NOW, its NEWEST reading to be judged,
 fresh, observed strictly after `away_at`, and strictly below the band; a tie at
-the newest stamp must agree. The band is the seat's own threshold − 5: `auto_reseat_at` − 5, or `auto_reseat_lead_at` − 5 for a lead-pair seat when that row is a number (95 − 5 when the threshold that applies is `off`).
+the newest stamp must agree. The band is the seat's own threshold − 5: `auto_reseat_at` − 5, or `auto_reseat_lead_at` − 5 for a lead seat when that row is a number (95 − 5 when the threshold that applies is `off`).
 At least one window proven a day long must be among them, and the worst such one
 is the cause: `return to <origin>: <pct>% <window>`. Stale, unknown, reset-passed,
 unjudged, unstamped, or tied-opposing readings deny it; a passed reset alone
@@ -1898,7 +1898,7 @@ outside the cadence's counter. It runs only with a seat in auto reseat's reach, 
 an off or excluded session reads exactly as before, and never at
 `quota_every_secs = 0`.
 
-With the threshold that applies to the seat `off` (`auto_reseat_at = off`, or `auto_reseat_lead_at = off` for a lead-pair seat) the seat's `Room` reads `leg::own_relief`: relief needs
+With the threshold that applies to the seat `off` (`auto_reseat_at = off`, or `auto_reseat_lead_at = off` for a lead seat) the seat's `Room` reads `leg::own_relief`: relief needs
 a healthy fresh window, and every exhausted reading answered by a strictly newer
 healthy one of its own window, short windows included. A tie, a window still full
 or no fresh window says nothing. A later start ends an earlier start's
