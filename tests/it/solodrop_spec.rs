@@ -78,6 +78,11 @@ fn approval(rig: &Rig, pair: &Pair, update: i64) -> String {
     owner_input(rig, &format!("end the colead of {}", pair.name), update)
 }
 
+/// The owner closes a question that has done its work: only ten may stay open.
+fn close(rig: &Rig, input: &str) {
+    ae::console::close(&rig.dir(DISPATCHER), DISPATCHER, Some(input)).expect("close the question");
+}
+
 fn runs(rig: &Rig, pane: &str) -> bool {
     rig.tmux(&["list-panes", "-a", "-F", "#{pane_id}"])
         .lines()
@@ -146,7 +151,9 @@ fn show(rig: &Rig, pair: &Pair, screen: &str, last: &str) {
     let pane = pair.colead.as_str();
     let window = rig.tmux(&["display-message", "-p", "-t", pane, "#{window_panes}"]);
     if window.trim() != "1" {
-        rig.tmux(&["break-pane", "-d", "-s", pane]);
+        // Without a destination tmux may put the window into another session.
+        let home = format!("={}:", pair.name);
+        rig.tmux(&["break-pane", "-d", "-s", pane, "-t", &home]);
         rig.tmux(&["resize-window", "-t", pane, "-x", "80", "-y", "24"]);
     }
     let file = rig.scratch.join(format!("screen-{}", pair.name));
@@ -392,6 +399,7 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
         assert_eq!(said.contains(&owed), approves, "{text}: {said}");
         let denied = said.contains(&format!("owner input {input} does not approve"));
         assert_eq!(denied, !approves, "{text}: {said}");
+        close(&rig, &input);
     }
     let dotted = format!("{TARGET}.");
     fs::create_dir(rig.dir(&dotted)).expect("a session with an old dotted name");
@@ -419,7 +427,9 @@ fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
         }
         args.extend(["--expect-uuid", &target.id]);
         args.extend(["--owner-input", &input]);
-        rig.run(&args, Some(&seat))
+        let out = rig.run(&args, Some(&seat));
+        close(&rig, &input);
+        out
     };
     for (update, (verb, text)) in (921..).zip([
         ("end", "end the colead of {}"),
