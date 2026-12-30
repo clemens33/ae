@@ -1702,15 +1702,12 @@ mod unreachable {
             self.alerts(seat, BOOKED).len()
         }
 
-        /// The alerts of `seat` with the words `about`. Each is the start of the tool that the row names.
+        /// The alerts of `seat` with the words `about`, and all of them for no words. Each is the start of the
+        /// tool that the row names.
         fn alerts(&self, seat: &str, about: &str) -> Vec<Option<String>> {
             let rows = self.events().into_iter();
             rows.filter(|row| row.action == "alert" && row.target.as_deref() == Some(seat))
-                .filter(|row| {
-                    row.summary
-                        .as_ref()
-                        .is_some_and(|said| said.contains(about))
-                })
+                .filter(|row| row.summary.as_deref().unwrap_or_default().contains(about))
                 .map(|row| row.reference)
                 .collect()
         }
@@ -2012,15 +2009,14 @@ mod unreachable {
         }
 
         /// A person starts one more process of the tool in the background of that shell. With two of them ae
-        /// cannot tell the start of the tool. This one ends with its shell.
+        /// cannot tell the start of the tool. This one writes a file when it runs, and it ends with its shell.
         fn runs_a_second_tool(&self, seat: &str) {
-            let tool = self.tool();
-            let run = format!(
-                "{} -e 'my $shell = getppid; sleep 1 while getppid == $shell' &",
-                tool.display()
-            );
+            const RUNS: &str = r#"my $shell = getppid; open(my $sign, ">", shift) or die; sleep 1 while getppid == $shell"#;
+            let (tool, sign) = (self.tool(), self.rig.scratch.join("second"));
+            let run = format!("{} -e '{RUNS}' {} &", tool.display(), sign.display());
             self.rig
                 .tmux(&["send-keys", "-t", self.pane(seat), &run, "Enter"]);
+            self.until("SETUP: the second process runs", || sign.exists());
         }
 
         /// The window of the worker moves to `session` with all that runs in it.
@@ -2252,7 +2248,7 @@ mod unreachable {
         }
         let watch = Watch::start(&world, "ends-start-a");
         for (seat, ..) in SAID {
-            let booked = world.alerts(seat, BOOKED);
+            let booked = world.alerts(seat, "");
             let start = world.start_of(seat, place(seat).1);
             let journal = world.journal();
             assert_eq!(booked, [Some(start)], "SETUP: a known start: {journal}");
@@ -2299,8 +2295,10 @@ mod unreachable {
         world.runs_a_second_tool(KID);
         world.starts_in_its_shell(KID);
         world.gets_each_question("ends-twin-b");
-        let rows = ["agent process back", "new tool start"].map(|about| world.rows(about));
-        assert_eq!(rows, [1, 0], "control: {}", world.journal());
+        let known = world.rows("new tool start");
+        assert_eq!(known, 0, "SETUP: an unknown start: {}", world.journal());
+        let back = world.rows("agent process back");
+        assert_eq!(back, 1, "control: {}", world.journal());
     }
 
     /// A draft refuses each question to the worker, and the watchdog books the alert. Then the window of the
@@ -2320,7 +2318,7 @@ mod unreachable {
         world.starts_in_its_shell(KID);
         world.types(KID);
         let mut watch = Watch::start(&world, "ends-left");
-        let ((slot, launch), booked) = (place(KID), world.alerts(KID, BOOKED));
+        let ((slot, launch), booked) = (place(KID), world.alerts(KID, ""));
         let of_the_seat = format!("{slot}:{launch}:");
         let is_known = matches!(&booked[..], [Some(start)] if start.starts_with(&of_the_seat));
         assert!(is_known, "SETUP: {booked:?}\n{}", world.journal());
@@ -2628,15 +2626,16 @@ mod unreachable {
         world.settles_at(&mut watch, World::reminded, [(4, 2), (4, 2), (2, 1)]);
     }
 
-    /// Each seat is idle for an hour, and ae reminds a seat after five minutes. The leads ignored two reminders,
-    /// so ae called for the owner. The worker got one reminder. A crash ended the watchdog, and each seat
-    /// writes a memo before the next one starts.
+    /// Each seat is idle for an hour, and ae reminds a seat after five minutes. The lead ignored two reminders,
+    /// and ae called for the owner. The colead ignored two as well, but ae has not called yet. The worker got
+    /// one reminder. A crash ended the watchdog, and each seat writes a memo before the next one starts.
     ///
-    /// Guard. The base never reminds the leads again.
+    /// Guard. The base never reminds the lead again.
     ///
-    /// Kills: an end that keeps the old idle time. Both leads would get two reminders and the owner a call
-    /// within three cycles after the memos. The worker shows that the next watchdog reads this time from the
-    /// pane, and that a memo ends no count below the limit.
+    /// Kills: an end that keeps the old idle time. The lead would get two reminders and the owner a call within
+    /// three cycles after the memo. It also kills a memo that ends a count while no alert stands: the call about
+    /// the colead is still due, and the worker gets one more reminder before its call. Both also show that the
+    /// next watchdog reads the idle time from the pane.
     #[test]
     fn a_seat_that_did_something_has_a_new_idle_time() {
         let world = World::new("nudge-pace");
@@ -2646,7 +2645,7 @@ mod unreachable {
         let since_epoch = now() - 3_600;
         let carries = world.carried();
         for ((seat, ..), (carry, nudges)) in
-            SEATS.into_iter().zip(carries.into_iter().zip([3, 3, 1]))
+            SEATS.into_iter().zip(carries.into_iter().zip([3, 2, 1]))
         {
             let carry = IdleCarry {
                 since_epoch,
@@ -2656,13 +2655,15 @@ mod unreachable {
             let (pane, carry) = (world.pane(seat), encode_idle(carry));
             let keep = ["set-option", "-p", "-t", pane, "@ae_observed", &carry];
             world.rig.tmux(&keep);
-            if seat != KID {
+            if seat == LEAD {
                 world.ignored_its_reminders(seat, since_epoch);
             }
             world
                 .rig
                 .append(SESSION, &own(now(), seat, "memo", "plan", ""));
         }
+        let before = world.reminded();
+        assert_eq!(before, [(0, 1), (0, 0), (0, 0)], "SETUP: one old call");
         let mut watch = Watch::start(&world, "nudge-pace-b");
         let paced = [(0, 1), (0, 1), (1, 1)];
         world.settles_at(&mut watch, World::reminded, paced);
