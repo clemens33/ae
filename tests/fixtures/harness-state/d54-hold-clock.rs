@@ -618,16 +618,33 @@ fn unfamiliar_rows_and_a_spinner_behind_notices_cannot_prove_idle() {
 }
 
 #[test]
-fn an_unfamiliar_row_above_the_startup_banner_refuses_before_the_probe() {
-    let frame = format!("Unrecognized vendor state\n{IDLE}");
-    let mut script = Circuit::start_with([]);
-    script.reads[0] = Sample::frame(&frame);
-    let _ = script.run(Duration::from_secs(1));
-    assert_eq!(
-        script.spaces(),
-        0,
-        "the startup banner cannot hide an unfamiliar row"
-    );
+fn only_a_complete_startup_banner_puts_an_unfamiliar_row_in_the_past() {
+    const UNKNOWN: &str = "Unrecognized vendor state";
+    let mut rows: Vec<_> = IDLE.lines().collect();
+    let top = rows
+        .iter()
+        .position(|row| row.contains("Claude Code v"))
+        .expect("captured startup banner");
+    let mut below = rows.clone();
+    below.insert(top + 3, UNKNOWN);
+    rows.remove(top + 1);
+
+    let history = format!("{UNKNOWN}\n{IDLE}");
+    let mut idle = Circuit::start_with([]);
+    idle.reads[0] = Sample::frame(&history);
+    let _ = idle.run(Duration::from_secs(1));
+    assert_eq!(idle.spaces(), 5, "history above a complete banner");
+
+    for frame in [below.join("\n"), format!("{UNKNOWN}\n{}", rows.join("\n"))] {
+        let mut script = Circuit::start_with([]);
+        script.reads[0] = Sample::frame(&frame);
+        assert_eq!(
+            script.run(Duration::from_secs(1)),
+            HoldOutcome::Refused(Refusal::NotIdle),
+            "{frame}"
+        );
+        assert_eq!(script.spaces(), 0, "{frame}");
+    }
 }
 
 #[test]

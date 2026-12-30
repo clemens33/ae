@@ -686,13 +686,11 @@ capture must show no dictation, an empty composer, a readable voice footer and
 a Claude that the dictation start reads as idle. A busy Claude refuses with
 `refused: dictation waits until Claude is idle; it is busy now`. A frame that
 the grammar cannot place refuses with `refused: the orchestrator pane state is
-not recognized; no key was sent`. Above the composer the dictation start skips
-only Claude's measured startup notices: the login expiry, the weekly limit and
-`◐ medium · /effort`. The row behind them tells the state. A fresh start with
-no turn yet counts as idle only when the startup banner and those notices are
-the only rows above the composer. Any other row, effort word or notice fails
-closed. Every other ae reader keeps the plain frame grammar, which reads a
-fresh start as not yet idle.
+not recognized; no key was sent`. Dictation uses the same idle check as the watchdog.
+At startup, ae treats rows above a complete Claude banner as history. Only
+recognized startup notices may stand between the banner and the empty composer.
+An unfamiliar row there or an incomplete banner stops the probe before ae
+sends a key.
 
 ae then attaches one tmux control client of its own to the proven
 orchestrator session, with `TERM=ae-dictation` and `-f no-output,ignore-size`.
