@@ -8902,9 +8902,10 @@ fn cell_clipping_runs_through_the_one_cutter() {
         "a second clipper appeared"
     );
     assert_eq!(defs, 1, "the cutter is defined more than once");
-    // The prose projector over the same cutter: one definition, five callers.
+    // The prose projector over the same cutter: one definition, six callers.
     // It clips the nudge body, menu/question labels, `requests` excerpts,
     // startup dialog warnings and the quota view's scope heads and elided names.
+    // The digest drops the key hint and clips the cleaned pane question to 60 columns.
     let head_needle = ["clip", "_head("].concat();
     let head_def = ["fn clip", "_head"].concat();
     let (mut head_holders, mut head_defs) = (Vec::new(), 0);
@@ -8927,6 +8928,7 @@ fn cell_clipping_runs_through_the_one_cutter() {
         head_holders,
         [
             "accounting.rs".to_owned(),
+            "digest.rs".to_owned(),
             "event_text.rs".to_owned(),
             "menu.rs".to_owned(),
             "requests.rs".to_owned(),

@@ -114,14 +114,24 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 31] = [
+const CENSUS: [(&str, [usize; 6]); 33] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
-    ("src/l4_orchestration/autoreseat/leg.rs", [1, 0, 0, 0, 0, 1]),
+    // Reviewed (jroot): agent_command writes pane instructions only. An install
+    // uses ae. A checkout quotes its own core so the pane's AE_HOME selects the root.
+    ("src/l2_model/tracked.rs", [1, 0, 0, 0, 0, 0]),
+    // The extra lookup in each reseat file and the one in seatcompact_run only
+    // check the test binary's path in continuation and compaction instructions.
+    // Both existing detached legs still carry the session directory.
+    ("src/l4_orchestration/autoreseat/leg.rs", [2, 0, 0, 0, 0, 1]),
+    ("src/l4_orchestration/reseat/request.rs", [2, 0, 0, 0, 0, 1]),
+    (
+        "src/l4_orchestration/seatcompact_run.rs",
+        [1, 0, 0, 0, 0, 0],
+    ),
     ("src/l3_services/autoupgrade.rs", [0, 0, 2, 0, 2, 0]),
     ("src/l5_ui/console/toggle.rs", [1, 0, 0, 0, 0, 0]),
     ("src/l5_ui/doctor.rs", [3, 0, 0, 0, 0, 0]),
     ("src/l4_orchestration/effort/leg.rs", [1, 0, 0, 0, 0, 1]),
-    ("src/l4_orchestration/reseat/request.rs", [1, 0, 0, 0, 0, 1]),
     ("src/lib.rs", [2, 0, 0, 0, 0, 0]),
     ("src/l4_orchestration/lifecycle.rs", [5, 0, 5, 4, 0, 0]),
     ("src/l4_orchestration/lifecycle/end.rs", [3, 0, 3, 1, 0, 0]),
