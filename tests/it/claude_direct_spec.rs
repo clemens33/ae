@@ -722,7 +722,7 @@ fn an_agent_message_reaches_a_claude_seat_without_a_key() {
     let ask = unsigned(&claims[1].0, &claims[1].1);
     let command = ask.lines().last().unwrap_or_default();
     assert!(
-        command.contains(" reply ") && command.contains(&asked),
+        command.contains("reply --as ") && command.contains(&asked),
         "{ask}"
     );
     assert!(
