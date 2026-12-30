@@ -590,6 +590,11 @@ updates and conversation capture can finish after the login job exits.
 at mode 0600. A refresh checks ownership again before `store::publish_private_with` replaces
 the file. No new process or environment read site is needed. ae never calls `launchctl`.
 
+The Codex queue uses the transport process door. `QueueServer` runs the seat executable with
+the single argument `app-server` and its recorded `CODEX_HOME`. Only `deliver/direct.rs`
+opens the local duplex stream. It sends JSON lines under a deadline and drops the server
+after each operation. The transport closes the stream, kills a stalled child and reaps it.
+
 | Door | Decides | Read in |
 |---|---|---|
 | `HOME` | where ae state lives | both shapes |
@@ -905,6 +910,7 @@ sol61x = sol62x            # same [clients] label, harness and served provider, 
                            # ignored with one note on resume and in ae doctor; ae list shows "resumes on"
 
 [features]                 # global only. Run ae features for the list. Only lean defaults to on.
+direct = off               # agent messages to a live Codex queue
 compose = off              # exact lowercase on or off
 slim = off                 # admit spawn --slim and --slim=bare
 

@@ -199,6 +199,19 @@ the human-opened ask a `bound` relay copied its quoted words from, and the
 type or duplicate key invalidates the record, and an older core steps over both
 additive keys as unknown data.
 
+### Direct delivery
+
+Before a Codex queue add, ae appends one `direct-pending` row in the recipient session.
+The `outcome` field holds the generated client message id. The `summary` holds the conversation id.
+`target_session_id`, `target_slot` and `target_launch_id` identify the seat at submission.
+`ref` identifies the request when present. Older cores must ignore the row. It records ownership
+and gives no proof of acceptance or delivery.
+
+Before the same conversation resumes, ae matches the listed client ids to these rows.
+Only a positive delete can close a pending request through `retire-request`.
+A `direct-cleanup` row tells the lead which message ae removed or which one can still arrive.
+A row missing from the queue can already have reached the conversation.
+
 ## Actions
 
 | Action | Emitted by | Meaning |

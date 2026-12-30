@@ -2071,6 +2071,8 @@ Only `lean` defaults to `on`. Every other switch defaults to `off`.
 Each command reads the global config again.
 
 - `compose` lets `ae fleet run --using` accept a composed seat.
+- `direct` lets agents deliver `send`, `ask`, `reply` and `review` to a live Codex conversation through its queue.
+  Run `ae features direct on` to enable it. See [delivery receipts](helpers.md#how-send-delivers).
 - `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
   spawn workers when to use the pool.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.

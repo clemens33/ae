@@ -235,6 +235,18 @@ Only one path touches tmux. Only one path mints request ids. Only one path valid
 
 ### How `send` delivers
 
+**Codex queue.** With `ae features direct on`, agent `send`, `ask`, `review` and `reply` can reach a busy Codex window without touching its draft.
+ae checks the live process, launch marker and conversation. It lists the queue before it adds the framed message.
+If the proof or the protocol check fails before submission, the ordinary pane rules apply.
+
+After an add attempt ae never types the same message. A matching client id in the conversation proves `sent`.
+If Codex acknowledges the add and ae sees no receipt within 15 seconds, the result is `queued`.
+A lost answer gives `uncertain`. Both outcomes can still deliver. Do not repeat the message.
+
+Before a resume, relaunch or refresh of the same conversation, ae tries to remove its own waiting messages.
+A confirmed removal closes the local request as `not delivered`. If removal fails, the lead can see which ids may still arrive in the journal.
+Cleanup continues for earlier submissions after you disable the switch.
+
 **Long messages.** In a modelled input box, ae saves a framed message over 8192 bytes and pastes a `LONG BODY` pointer.
 Read the whole file. For requests, use the reply command inside. The pointer has a **300-byte limit** at every pane width.
 With your own helper across sessions, your session appears twice, in the header and in `../<session>/messages/<file>`.
