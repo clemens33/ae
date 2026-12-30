@@ -95,7 +95,7 @@ pub(crate) use overrides::{approved_pair, split_profile_client};
 use overrides::{recorded_solo_identity, resolve_spawn_pair, split_seat_override};
 pub use plan::{Env, LaunchPlan, Mode, Plan, Starter, is_bound_resume, launch_plan, parse_plan};
 use plan::{EnvError, read_env};
-pub(crate) use plan::{parse_plan_with_attach, parse_seat_plan};
+pub(crate) use plan::{bound_solo, parse_plan_with_attach, parse_seat_plan};
 
 use crate::spawn::colead_drop;
 pub(crate) use caller::{

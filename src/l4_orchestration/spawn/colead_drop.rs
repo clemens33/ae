@@ -14,7 +14,10 @@
 //! the ordinary `--solo` launch, unless the launch carries the continuation
 //! token of a client prompt, which is only ever a drop and never a launch.
 //!
-//! The rules, each with the stage that keeps it:
+//! The bound owner form enters through [`prepare_owner`] and exits after
+//! [`execute`]. It never takes the launch or client paths.
+//!
+//! The rules for the human form, each with the stage that keeps it:
 //!
 //! - inside an ae session (a complete `TMUX` and `TMUX_PANE`), the drop ALWAYS
 //!   asks the attached human through the tmux client, `-y` or not, and the
@@ -81,9 +84,8 @@ pub(crate) struct Request<'a> {
     pub(crate) yes: Option<&'a str>,
     /// When the drop is asked.
     pub(crate) now: Timestamp,
-    /// Whether the caller is a human's own act: the owner's terminal or a
-    /// pane of tmux. The orchestrator seat, its restart and a reboot's child
-    /// are not, and none of them drops a colead.
+    /// The human path asks for consent. Only the proved dispatcher can
+    /// instead supply a stored owner approval and reach execution.
     pub(crate) human: bool,
     /// Whether the launch carries no option besides `--solo`, `-y` and the
     /// attach choice. The continuation of a client prompt can carry no other.
@@ -373,7 +375,7 @@ fn read(dir: &Path, session: &str, now: Timestamp) -> Result<Read, String> {
             "the record in '{session}' does not name exactly one session '{session}'"
         ));
     }
-    let session_id = meta::session_id_in(dir);
+    let session_id = meta::session_id_of(&bytes);
     let recorded = crate::archive::canonical_uuid(&session_id);
     if recorded.is_empty() {
         return Err(format!("'{session}' records no canonical session uuid"));
@@ -609,6 +611,54 @@ fn gone(req: &Request<'_>, err: &mut impl Write) -> io::Result<Verdict> {
             req.session
         ),
     )
+}
+
+/// Refuse a stopped session, an alias or an ambiguous UUID, on both sides of the lock.
+pub(crate) fn prove_running(req: &Request<'_>, uuid: &str) -> Result<(), String> {
+    use crate::lifecycle::bound::{Proof, prove};
+    match prove(req.dir, req.session, uuid, "solo") {
+        Proof::Proven { .. } => Ok(()),
+        Proof::Absent { .. } => Err(format!("'{}' is stopped", req.session)),
+        Proof::Refused(line) => Err(line),
+    }
+}
+
+/// Before the lifecycle lock, bind the owner's answer to a running session and
+/// this exact launch. The empty acceptance list also bars every later debt.
+pub(crate) fn prepare_owner(req: &Request<'_>, uuid: &str) -> Result<Armed, String> {
+    prove_running(req, uuid)?;
+    let current = read(req.dir, req.session, req.now)?;
+    if current.seen.session_id != uuid || current.seen.stamp.is_none() {
+        return Err(format!("'{}' is not running with uuid {uuid}", req.session));
+    }
+    if !current.owed.is_empty() {
+        return Err(owed_refusal(&current.seen.name, &current.owed));
+    }
+    owner_guard(req.dir, &current)?;
+    Ok(Armed {
+        seen: current.seen,
+        accepted: Vec::new(),
+        implicit: false,
+    })
+}
+
+/// The owner covers an unproved idle state, including a draft or an unreadable
+/// screen. Positive evidence of work always wins, even behind a draft.
+fn owner_guard(dir: &Path, current: &Read) -> Result<(), String> {
+    let PaneState::Held(pane) = &current.seen.pane else {
+        return Ok(());
+    };
+    let server = &current.facts.server;
+    let Some(screen) = transport::capture_screen(server, &pane.id, crate::tmux::Styling::Plain)
+    else {
+        return Ok(());
+    };
+    let binary = meta_value(dir, &format!("agent_bin.{SLOT}")).unwrap_or_default();
+    if crate::harness_state::running_turn(&screen, &binary) {
+        return Err("the colead has a running turn".to_owned());
+    }
+    let tool = crate::tool::ToolKind::from_binary_name(&binary);
+    background_gap(Some(&screen), tool).map_or(Ok(()), |why| Err(why.to_owned()))
 }
 
 /// Prove, classify, ask: the stage before the lifecycle lock. Nothing is
@@ -919,6 +969,14 @@ pub(crate) fn execute(
         .collect();
     if !late.is_empty() {
         writeln!(err, "{}", owed_refusal(name, &late))?;
+        return Ok(EXIT_FAILED);
+    }
+    // Only the stored approval reaches execution without a human. The
+    // identity comparison above binds this reading to the approved uuid.
+    if !req.human
+        && let Err(why) = owner_guard(dir, &now)
+    {
+        writeln!(err, "Error: {why}. {NOTHING}")?;
         return Ok(EXIT_FAILED);
     }
     let pane_gone = match take_pane(&now.facts, session, armed, err)? {

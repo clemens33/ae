@@ -151,6 +151,8 @@ Usage:
                          on stdin, print the attach command. Otherwise attach in tmux.
   ae <name> --tmux       Start or reattach a named session in the tmux view, never the app
   ae <name> --solo       lead only, no colead
+  ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>
+                         Orchestrator only: drop another running session's colead on the owner's stored words
   ae <name> --dir <path> Start or reattach using an explicit origin directory
   ae <name> --no-attach  Start or reattach without attaching; print attach command
   ae <name> --resume     Resume an existing session, never create one (a stopped session

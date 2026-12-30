@@ -199,6 +199,10 @@ the human-opened ask a `bound` relay copied its quoted words from, and the
 type or duplicate key invalidates the record, and an older core steps over both
 additive keys as unknown data.
 
+A bound colead drop records `solo <name>` in the orchestrator's `dispatch-request` and its outcome
+in the paired `dispatch-result`. Both carry `owner_input` and `target_session_uuid`. The request
+spends the ask for this session, even on failure. Only solo requests for distinct sessions may share it.
+
 ### Direct delivery
 
 Before a Codex queue add, ae appends one `direct-pending` row in the recipient session.

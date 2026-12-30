@@ -361,6 +361,9 @@ When it leads, `ae list --needs-attn`, `ae next` and `ae brief` name the pane to
 The seat's messages leave the mark in place. The watchdog can close the episode.
 A new tool start or retirement also ends it.
 
+Only the proved orchestrator main may run `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.
+The stored ask admits one drop per named running session. See [the drop rules](commands.md#modes).
+
 From the orchestrator seat's proved main pane (`relay::seat_class` = `Dispatcher`), `send`, `ask`,
 `review` and `interrupt` reach `<session>:<agent>` in another session without `--cross-session`,
 rendered from `ae/orchestrator`. Each delivery to a pane address writes a `dispatch-request` row

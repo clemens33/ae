@@ -503,7 +503,7 @@ overrides that colead's profile.
 `ae <name> --solo` on a recorded lead pair drops the colead: it kills the colead pane, removes its
 `worker.0` seat rows, closes what it owed as retired and leaves the lead and every spawned seat
 running. The record keeps `layout = lead-pair`, and the lead's instructions are re-rendered as a solo
-card at the next owed refresh. It is the owner's own action, never an agent's, and it works only on a
+card at the next owed refresh. The plain form is the owner's own action. A drop works only on a
 `lead-pair` session whose one fixed worker is `worker.0`; any other roster refuses before anything
 changes.
 
@@ -523,6 +523,15 @@ changes.
   failed, the command says `Partial outcome` and tells you to run it again; a dead colead pane
   counts as idle on the rerun.
 - `-y` belongs to `--solo` and is refused anywhere else.
+
+Only the proved orchestrator seat can run `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.
+This form drops the colead of another running pair without asking, attaching or moving a client.
+The stored ask must name the exact session and say `solo`, or say `colead`, `co-lead`, `coleads` or
+`co-leads` with `end`, `drop`, `remove`, `retire`, `disable`, `stop`, `close`, `beende`, `beenden`, `entferne`
+or `entfernen`. Actions ignore ASCII case. A final period follows the bound stop rule.
+A colead word bars owner approval for stop, end and rename. The approval covers an unreadable
+screen or a draft. A running turn, background work or an owed reply still refuses. One ask can
+authorize one drop in each named session.
 
 See [Configuration → copy modes](../getting-started/config.md#copy-modes) for the trade-offs.
 
@@ -3796,7 +3805,7 @@ prompt names, then declares state, and the turn carries no owner authority.
 The seat is the owner's chief of staff: it runs the owner's ae work on the other sessions itself.
 Its `send`, `ask`, `review` and `interrupt` helpers reach `<session>:<agent>` directly, without
 `--cross-session`. The recipient sees `ae/orchestrator` as the sender. The seat uses `relay`
-for an owner instruction. For another session its ae admits six lifecycle forms: the start `ae <name> --no-attach`, the create
+for an owner instruction. For another session its ae admits the owner-approved colead drop and six other lifecycle forms: the start `ae <name> --no-attach`, the create
 `ae <name> --dir <path> --local|--copy|--worktree [--lead/--colead/--seat <profile>] --no-attach`,
 the bound resume `ae <name> --resume --no-attach --expect-uuid <uuid>`, the
 [bound rename](#the-bound-rename-ae-rename-old-new---expect-uuid-uuid)

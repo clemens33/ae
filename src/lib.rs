@@ -2928,6 +2928,13 @@ fn run_entry(
             entry::EXIT_USAGE
         }
         entry::Route::Launch(user) => {
+            if user.iter().any(|word| word == "--solo")
+                && user
+                    .iter()
+                    .any(|word| matches!(word.as_str(), "--expect-uuid" | "--owner-input"))
+            {
+                return run_bound_solo(&preamble.home, &user, out, err);
+            }
             // The bound resume of a stopped session other than the seat, which
             // the launch owner proves under the target's lifecycle lock, runs
             // for every caller; the proved seat's is audited.
@@ -3775,6 +3782,94 @@ fn session_uuid(dir: &std::path::Path) -> String {
                 .map(archive::canonical_uuid)
         })
         .unwrap_or_default()
+}
+
+/// A stored approval can only remove a colead. Return before any launch or client routing.
+fn run_bound_solo(
+    root: &std::path::Path,
+    user: &[String],
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<u8> {
+    use lifecycle::bound::{Verb, owner_approval};
+    use spawn::colead_drop::{Request, execute, prepare_owner};
+    const SOLO: Verb = Verb {
+        word: "solo",
+        gerund: "dropping the colead of",
+        nothing: "Nothing was dropped.",
+    };
+    let Some((name, uuid, input)) = session_launch::bound_solo(user) else {
+        writeln!(
+            err,
+            "Usage: ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>"
+        )?;
+        return Ok(entry::EXIT_USAGE);
+    };
+    let seat = match calling_class(observe_calling_pane(), Some(root), err)? {
+        Err(code) => return Ok(code),
+        Ok(Some(relay::SeatClass::Dispatcher(seat))) => Some(seat),
+        Ok(_) => None,
+    };
+    let approved = owner_approval(seat.as_ref(), SOLO, name, Some(input), err)?;
+    let (Some(true), Some(seat)) = (approved, seat) else {
+        return Ok(entry::EXIT_FAILED);
+    };
+    if name == orchestrator::ORCHESTRATOR_SESSION || seat.session == name || seat.uuid == uuid {
+        writeln!(
+            err,
+            "ae: solo REFUSED — the orchestrator never drops its own colead. {}",
+            SOLO.nothing
+        )?;
+        return Ok(entry::EXIT_FAILED);
+    }
+    let dir = lifecycle::sessions_dir(root).join(name);
+    let req = Request {
+        dir: &dir,
+        session: name,
+        yes: None,
+        now: time::Timestamp::now(),
+        human: false,
+        bare: true,
+    };
+    let armed = match prepare_owner(&req, &uuid) {
+        Ok(armed) => armed,
+        Err(why) => {
+            writeln!(err, "Error: {why}. {}", SOLO.nothing)?;
+            return Ok(entry::EXIT_FAILED);
+        }
+    };
+    let Ok(held) = lifecycle::lock(root, name) else {
+        writeln!(
+            err,
+            "Error: another lifecycle operation holds '{name}'. {}",
+            SOLO.nothing
+        )?;
+        return Ok(entry::EXIT_FAILED);
+    };
+    if let Err(why) = spawn::colead_drop::prove_running(&req, &uuid) {
+        writeln!(err, "Error: {why}. {}", SOLO.nothing)?;
+        return Ok(entry::EXIT_FAILED);
+    }
+    let mut dispatch = seat_dispatch(&seat, SOLO.word, name, name, &uuid);
+    dispatch.owner_input = Some(input.to_owned());
+    if let Err(why) = dispatch.request() {
+        writeln!(
+            err,
+            "ae: solo REFUSED — ae could not record the dispatch in the orchestrator's journal ({why}). {}",
+            SOLO.nothing
+        )?;
+        return Ok(entry::EXIT_FAILED);
+    }
+    let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
+    let code = execute(&req, &armed, &held, &mut held_out, &mut held_err);
+    finish_dispatch(
+        Some(dispatch),
+        code.map_err(Into::into),
+        &held_out,
+        held_err,
+        out,
+        err,
+    )
 }
 
 /// A dispatch of the proved seat `seat`: `verb` on `target`, in session

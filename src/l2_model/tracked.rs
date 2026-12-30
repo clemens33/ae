@@ -4369,9 +4369,41 @@ impl Dispatch {
         render_event_line(&fields, false, None, None, &extra)
     }
 
+    /// When the journal `bytes` record a [`DISPATCH_REQUEST`] that carries owner
+    /// input `id`: its timestamp. A row that names the id and does not parse
+    /// fails closed.
+    fn spent_owner_input(&self, bytes: &[u8], id: &str) -> Result<Option<String>, String> {
+        let text = String::from_utf8_lossy(bytes);
+        for line in text.lines().filter(|line| line.contains(id)) {
+            let event = crate::events::Event::parse_line(line).map_err(|why| {
+                format!("a journal row that names owner input {id} does not parse ({why:?})")
+            })?;
+            if event.action == DISPATCH_REQUEST && event.owner_input.as_deref() == Some(id) {
+                // Only solo requests for distinct sessions may share an ask.
+                // A missing UUID or a different action keeps the global refusal.
+                if self.verb == "solo"
+                    && event.target_session_uuid.as_deref().is_some_and(|uuid| {
+                        crate::archive::is_canonical_uuid(uuid) && uuid != self.target_uuid
+                    })
+                    && let Some(name) = event.target_session.value()
+                    && name != self.target_session
+                    && event
+                        .summary
+                        .as_deref()
+                        .and_then(|line| line.strip_prefix("solo "))
+                        == Some(name)
+                {
+                    continue;
+                }
+                return Ok(Some(event.ts.to_string()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Write the request row before any effect, under the seat journal's
     /// lock. With an owner input, the same hold first proves no earlier
-    /// request row used it: one stored owner word authorizes one action.
+    /// request row spent it. A solo ask admits one drop per session.
     ///
     /// # Errors
     ///
@@ -4391,9 +4423,9 @@ impl Dispatch {
                     return Err(format!("the orchestrator's journal is unreadable: {why}"));
                 }
             };
-            if let Some(when) = spent_owner_input(&journal, id)? {
+            if let Some(when) = self.spent_owner_input(&journal, id)? {
                 return Err(format!(
-                    "owner input {id} already authorized the dispatch recorded at {when}; one stored owner word authorizes one action"
+                    "owner input {id} already authorized the dispatch recorded at {when}"
                 ));
             }
         }
@@ -4423,22 +4455,6 @@ pub(crate) fn dispatch_outcome(code: u8) -> String {
     } else {
         format!("failed (exit {code})")
     }
-}
-
-/// When the journal `bytes` record a [`DISPATCH_REQUEST`] that carries owner
-/// input `id`: its timestamp. A row that names the id and does not parse
-/// fails closed.
-fn spent_owner_input(bytes: &[u8], id: &str) -> Result<Option<String>, String> {
-    let text = String::from_utf8_lossy(bytes);
-    for line in text.lines().filter(|line| line.contains(id)) {
-        let event = crate::events::Event::parse_line(line).map_err(|why| {
-            format!("a journal row that names owner input {id} does not parse ({why:?})")
-        })?;
-        if event.action == DISPATCH_REQUEST && event.owner_input.as_deref() == Some(id) {
-            return Ok(Some(event.ts.to_string()));
-        }
-    }
-    Ok(None)
 }
 
 /// A bare seat needs its physical session when the reader is elsewhere.

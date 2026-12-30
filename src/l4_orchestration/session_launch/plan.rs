@@ -158,6 +158,22 @@ pub fn is_bound_resume(user: &[String]) -> bool {
         })
 }
 
+/// The one owner-approved drop. It is never a launch, even for a missing record.
+pub(crate) fn bound_solo(user: &[String]) -> Option<(&str, String, &str)> {
+    let [name, solo, expect, raw, owner, input] = user else {
+        return None;
+    };
+    let uuid = crate::archive::canonical_uuid(raw);
+    (crate::config::is_session_name(name)
+        && solo == "--solo"
+        && expect == "--expect-uuid"
+        && !uuid.is_empty()
+        && owner == "--owner-input"
+        && crate::tracked::is_request_id(input)
+        && input.starts_with(crate::tracked::Kind::Ask.id_prefix()))
+    .then_some((name, uuid, input))
+}
+
 /// Parse the user's launch argv.
 ///
 /// # Errors

@@ -901,7 +901,7 @@ pub(crate) fn stored_owner_words(dir: &Path, uuid: &str, id: &str) -> Result<Str
 fn sentence_word<'a>(piece: &'a str, verb: &str) -> (&'a str, &'a str) {
     let token = piece.trim_end_matches(word_break);
     let boundary = piece.ends_with('.') || piece.ends_with(char::is_whitespace);
-    let sentence = boundary && matches!(verb, "stop" | "end");
+    let sentence = boundary && matches!(verb, "stop" | "end" | "solo");
     let bare = token.strip_suffix('.').filter(|_| sentence);
     (token, bare.unwrap_or(token))
 }
@@ -929,6 +929,7 @@ pub(crate) fn words_name<'a>(
 ) -> Result<OwnerName<'a>, String> {
     let (mut said_verb, mut said_target) = (false, false);
     let (mut starte, mut neu) = (false, false);
+    let (mut colead, mut ending) = (false, false);
     let mut dotted = None;
     for piece in words.split_inclusive(word_break) {
         let (token, bare) = sentence_word(piece, verb);
@@ -938,6 +939,24 @@ pub(crate) fn words_name<'a>(
         }
         let action = bare.to_ascii_lowercase();
         said_verb |= action == verb;
+        colead |= matches!(
+            action.trim_end_matches('.'),
+            "colead" | "co-lead" | "coleads" | "co-leads"
+        );
+        ending |= matches!(
+            action.as_str(),
+            "end"
+                | "drop"
+                | "remove"
+                | "retire"
+                | "disable"
+                | "stop"
+                | "close"
+                | "beende"
+                | "beenden"
+                | "entferne"
+                | "entfernen"
+        );
         match (verb, action.as_str()) {
             ("stop", "stopp" | "stoppe" | "stoppen" | "restart" | "neustart" | "neustarten")
             | ("end", "beende" | "beenden") => said_verb = true,
@@ -945,6 +964,13 @@ pub(crate) fn words_name<'a>(
             ("stop", "neu") => neu = true,
             _ => {}
         }
+    }
+    if verb == "solo" {
+        said_verb |= colead && ending;
+    } else if colead {
+        return Err(format!(
+            "the words name a colead. Use ae {target} --solo --expect-uuid <uuid> --owner-input <ask-id>"
+        ));
     }
     if !(said_verb || (starte && neu)) {
         return Err(format!("the owner's words do not say {verb} {target}"));

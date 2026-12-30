@@ -240,7 +240,7 @@ pub(super) fn run(
 /// A bound lifecycle verb as its refusals spell it.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Verb {
-    /// The canonical action: `stop`, `end` or `rename`.
+    /// The canonical action: `stop`, `end`, `rename` or `solo`.
     pub(crate) word: &'static str,
     /// Its gerund in an owner-input refusal.
     pub(crate) gerund: &'static str,
