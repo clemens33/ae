@@ -408,3 +408,48 @@ fn r4_world_clock_read_positions_and_observation_order_stay_explicit() {
         calls
     );
 }
+
+// N5: every listing answers R4_MODE on stderr; the wrapped shim keeps every other question.
+const SAYS: &str = "#!/bin/sh\ncase \" $* \" in *' list-sessions '*) printf '%s\\n' \"$R4_MODE\" >&2; exit 1;; esac\nexec \"$0-r4\" \"$@\"\n";
+
+/// The list's words when `line` is all that tmux says: for ae's own server recorded by name and by
+/// its exact path (`OWN`), and for a server that is not ae's.
+fn own_server_reads(tag: &str, line: &str) -> [String; 3] {
+    let f = Fixture::new(tag);
+    let (Ok(root), Ok(node)) = (fs::canonicalize(&f.home), fs::metadata(&f.home)) else {
+        panic!("SETUP: the private socket root");
+    };
+    let uid = std::os::unix::fs::MetadataExt::uid(&node);
+    let own = format!("{}/tmux-{uid}/ae", root.display());
+    let ready = fs::create_dir(own.trim_end_matches("/ae")).is_ok()
+        && std::os::unix::net::UnixListener::bind(&own).is_ok()
+        && fs::copy(f.bin.join("tmux"), f.bin.join("tmux-r4")).is_ok()
+        && fs::write(f.bin.join("tmux"), SAYS).is_ok();
+    assert!(ready, "SETUP: a stale {own} and the scripted line");
+    f.record("by-name", "name", "ae", "");
+    f.record("by-path", "socket", &own, "");
+    f.record("other", "socket", "/r4/dead", "");
+    let (document, _) = f.run(&line.replace("OWN", &own), "invalid");
+    ["by-name", "by-path", "other"].map(|name| status(&document, name).to_owned())
+}
+
+#[test]
+fn n5_the_exact_line_of_ae_s_own_server_reads_it_as_stopped() {
+    // Mutations: know one spelling of the own server only; trust the line for any server.
+    let read = own_server_reads("n5own", "no server running on OWN");
+    assert_eq!(read, ["stopped", "stopped", "unknown"]);
+}
+
+#[test]
+fn n5_any_other_tmux_line_leaves_ae_s_own_server_unknown() {
+    // Neutral. Mutations: skip the path or its root; match a part; read any failure as empty.
+    for (tag, line) in [
+        ("n5arb", "no server running on /r4/dead"),
+        ("n5root", "no server running on /r4OWN"),
+        ("n5tail", "no server running on OWN.old"),
+        ("n5head", "tmux: no server running on OWN"),
+        ("n5deny", "error connecting to OWN (Permission denied)"),
+    ] {
+        assert_eq!(own_server_reads(tag, line), ["unknown"; 3], "{line}");
+    }
+}

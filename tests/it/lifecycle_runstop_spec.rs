@@ -286,3 +286,97 @@ fn runstop_public_all_counts_each_failure_and_continues_to_the_live_target() {
     );
     assert!(rig.tmux(&["has-session", "-t", "=keepalive"]).0);
 }
+
+/// Two live sessions on ae's own server, `-L ae` below the rig's private socket root: `n5name` is
+/// recorded by the server's name, `n5path` by its exact socket path, which is answered last. The
+/// scratch owner drops before the rig and ends the server.
+fn own_sessions(tag: &str) -> (AmbientRig, OwnedScratch, String) {
+    let rig = AmbientRig::new(tag);
+    let cleanup = OwnedScratch::absent(rig.home.clone());
+    let mut socket = String::new();
+    for (name, digit, kind) in [("n5name", "1", "name"), ("n5path", "2", "socket")] {
+        let start = format!("-L ae new-session -d -e AE_SESSION={name} -s {name} sleep 600");
+        let argv: Vec<&str> = start.split(' ').collect();
+        assert!(rig.tmux(&argv).0, "SETUP: {name} starts");
+        let (_, path) = rig.tmux(&["-L", "ae", "display-message", "-p", "#{socket_path}"]);
+        path.trim().clone_into(&mut socket);
+        assert!(socket.contains(tag), "SETUP: {socket} is the rig's own");
+        let server: &str = if kind == "name" { "ae" } else { &socket };
+        let dir = rig.home.join("sessions").join(name);
+        let id = UUID.replace('3', digit);
+        let meta = format!(
+            "schema=2\nsession={name}\nsession_id={id}\nmode=local\nlayout=vertical\nseat.main=lead\nprofile.main=fake\nagent_bin.main=sh\ntmux_server_kind={kind}\ntmux_server={server}\n"
+        );
+        assert!(std::fs::create_dir_all(&dir).is_ok(), "SETUP: {name}");
+        assert!(std::fs::write(dir.join("meta"), meta).is_ok(), "SETUP");
+    }
+    (rig, cleanup, socket)
+}
+
+/// SETUP, asked of tmux and not of ae: `line` is all it says about ae's own server at `OWN`.
+fn own_server_says(rig: &AmbientRig, socket: &str, line: &str) {
+    let line = line.replace("OWN", socket);
+    evidence("SETUP: tmux's own words", || {
+        let _ = rig.tmux(&["-L", "ae", "list-sessions"]);
+        let said = std::fs::read_to_string(rig.home.join("t-err")).unwrap_or_default();
+        (said.trim_end() == line).then_some(()).ok_or(said)
+    });
+}
+
+/// `ae list --all --json` in short: whether the inventory is whole, then both statuses.
+fn own_list(rig: &AmbientRig) -> String {
+    let (code, out, err) = rig.run(&["list", "--all", "--json"]);
+    let document = ae::json::parse(out.trim()).unwrap_or(ae::json::Value::Null);
+    let Some(ae::json::Value::Arr(rows)) = document.get("sessions") else {
+        panic!("no JSON list: {code:?} {out}{err}");
+    };
+    let whole = document.get("inventory_complete") == Some(&ae::json::Value::Bool(true));
+    let said = ["n5name", "n5path"].map(|name| {
+        let row = rows.iter().find(|row| row.get_str("name") == Some(name));
+        row.and_then(|row| row.get_str("status")).unwrap_or("none")
+    });
+    format!("whole={whole} {}", said.join(" "))
+}
+
+/// N5, red before the product. Absence needs the server's own word (contract.md), and tmux's exact
+/// clean-exit line for ae's own socket is that word.
+#[test]
+fn n5_the_last_stop_on_ae_s_own_server_lists_its_sessions_as_stopped() {
+    use std::os::unix::fs::FileTypeExt as _;
+    let (rig, _cleanup, socket) = own_sessions("n5last");
+    assert_eq!(rig.run(&["_stop", "n5path"]).0, Some(0), "SETUP");
+    assert_eq!(own_list(&rig), "whole=true running stopped", "CONTROL");
+    assert_eq!(rig.run(&["_stop", "n5name"]).0, Some(0), "SETUP");
+    own_server_says(&rig, &socket, "no server running on OWN");
+    let stale = std::fs::symlink_metadata(&socket).is_ok_and(|node| node.file_type().is_socket());
+    assert!(stale, "SETUP: tmux leaves {socket} behind");
+
+    assert_eq!(own_list(&rig), "whole=true stopped stopped");
+    let (_, out, err) = rig.run(&["list", "--stopped"]);
+    assert!(!err.contains("inventory incomplete"), "{err}");
+    for name in ["n5name", "n5path"] {
+        let back = [name, "<name>"].map(|who| format!("ae {who} resumes it"));
+        let shown = out.contains(name) && back.iter().any(|line| out.contains(line));
+        assert!(shown, "{name} and its way back: {out}");
+    }
+}
+
+/// N5, neutral: the same server LIVES, but its socket file is gone from its place. tmux then names
+/// a missing file, which proves nothing: the list does not know, and a stop still refuses.
+#[test]
+fn n5_a_live_own_server_without_its_socket_file_stays_unknown() {
+    let (rig, _cleanup, socket) = own_sessions("n5live");
+    let aside = rig.home.join("aside");
+    assert!(std::fs::rename(&socket, &aside).is_ok(), "SETUP: it leaves");
+    let missing = "error connecting to OWN (No such file or directory)";
+    own_server_says(&rig, &socket, missing);
+    assert_eq!(own_list(&rig), "whole=false unknown unknown");
+    let (code, _, err) = rig.run(&["_stop", "n5name"]);
+    let refused = code == Some(1) && err.contains("cannot verify session 'n5name'");
+    assert!(refused, "the strict stop: {code:?} {err}");
+    assert!(
+        std::fs::rename(&aside, &socket).is_ok(),
+        "SETUP: it returns"
+    );
+    assert_eq!(own_list(&rig), "whole=true running running", "it lived");
+}
