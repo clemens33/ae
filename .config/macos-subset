@@ -93,6 +93,7 @@ history transport # 332
 # Before dropping a pin, compare test names from `just test-macos print=yes` with and
 # without the pin. Its test can disappear from the Mac run.
 # Keep explicit smoke pins. An ignored test or another helper row cannot replace a pin.
+helper tests/it/anywin_spec.rs::flight = anywin_spec::controls_real_flight_holds_both_locks_then_releases_on_delivery
 helper tests/it/apistall_spec.rs::Told::is_booked = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
 helper tests/it/apistall_spec.rs::Watchdog::step = apistall_spec::draftturn_spec::a_turn_behind_typed_text_proves_the_try_without_its_echo
 helper tests/it/apistall_spec.rs::Watchdog::steps = apistall_spec::a_held_lead_that_is_alone_is_told_to_the_owner
