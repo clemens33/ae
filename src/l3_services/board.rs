@@ -1073,7 +1073,7 @@ pub(crate) fn stream_transcript(
 /// [`stream_transcript`] over `[from, until)` only, `until` at most the
 /// located length: the same open and the same proof, a bounded read. A
 /// line the span cuts reads as a torn tail.
-pub(crate) fn stream_span(
+fn stream_span(
     path: &Path,
     expected: &std::fs::Metadata,
     from: u64,
@@ -1184,7 +1184,7 @@ pub(crate) struct RolloutCursor {
     head: u64,
     head_witness: u64,
     /// The byte after the last complete line: the first one a receipt reads.
-    pub(crate) at: u64,
+    at: u64,
     /// Where the witness bytes start: `[witness_from, at)` ends in a newline.
     witness_from: u64,
     /// FNV-1a of `[witness_from, at)`, so a file truncated and regrown under
@@ -1415,6 +1415,68 @@ fn newest_turn(
     (codex::TurnState::Unknown, None)
 }
 
+/// Pin the conversation before a queue add. Only the first 4 MiB of
+/// developer context can prove that this seat launched the conversation.
+pub(crate) fn launch_cursor(
+    entry: &crate::meta::RosterEntry,
+    launch: &str,
+) -> Option<RolloutCursor> {
+    let home = crate::doors::home();
+    let cursor = rollout_cursor(entry, home.as_deref()).ok()?;
+    let (path, metadata) = reopen(&cursor, entry, home.as_deref()).ok()?;
+    let marker = format!("AE_CODEX_LAUNCH_ID={launch}");
+    let mut proved = false;
+    stream_span(
+        &path,
+        &metadata,
+        0,
+        cursor.at.min(4 * 1024 * 1024),
+        FNV_BASIS,
+        &mut |line| {
+            if !proved
+                && let LineBody::Full(bytes) = line.body
+                && let Ok(text) = std::str::from_utf8(&bytes)
+            {
+                proved = codex::developer_record_carries(text, &marker);
+            }
+        },
+    )
+    .ok()?;
+    proved.then_some(cursor)
+}
+
+/// Only new receipts count after an add. Before resume, read the whole
+/// conversation once to check every waiting id against the same snapshot.
+pub(crate) fn rollout_clients(
+    entry: &crate::meta::RosterEntry,
+    thread: &str,
+    since: Option<&RolloutCursor>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let home = crate::doors::home();
+    let home = home.as_deref();
+    let current;
+    let (cursor, from) = if let Some(cursor) = since {
+        (cursor, cursor.at)
+    } else {
+        current = rollout_cursor(entry, home).ok()?;
+        (&current, 0)
+    };
+    let (path, metadata) = reopen(cursor, entry, home).ok()?;
+    let mut clients = std::collections::BTreeSet::new();
+    stream_transcript(&path, &metadata, from, FNV_BASIS, &mut |line| {
+        if let LineBody::Full(bytes) = line.body
+            && let Ok(text) = std::str::from_utf8(&bytes)
+            && (since.is_some() || text.contains("client_id"))
+            && let Ok(event) = crate::json::parse(text)
+            && let Some(client) = codex::landed(&event, thread)
+        {
+            clients.insert(client.to_owned());
+        }
+    })
+    .ok()?;
+    Some(clients)
+}
+
 /// The steer receipt of the ask `payload`, request id `id`, in the seat
 /// `entry`'s rollout after `cursor`. The seat is located again and must
 /// name the same file, unshrunk and grown by at most [`RECEIPT_SPAN`], whose
@@ -1479,7 +1541,7 @@ pub(crate) fn rollout_receipt(
 /// most [`RECEIPT_SPAN`], whose first record is still the cursor's byte for
 /// byte. Every other answer is why not. The receipt and [`assess_since`] read
 /// only a file this proved.
-pub(crate) fn reopen(
+fn reopen(
     cursor: &RolloutCursor,
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,

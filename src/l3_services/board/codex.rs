@@ -671,6 +671,23 @@ pub fn developer_record_carries(line: &str, marker: &str) -> bool {
         )
 }
 
+/// The client id of a completed user item in this conversation.
+pub(super) fn landed<'a>(event: &'a crate::json::Value, thread: &str) -> Option<&'a str> {
+    use crate::refresh_facts::{only, only_str};
+
+    let payload = only(event, "payload")?;
+    let item = only(payload, "item")?;
+    if only_str(event, "type")? == "event_msg"
+        && only_str(payload, "type")? == "item_completed"
+        && only_str(payload, "thread_id")? == thread
+        && only_str(item, "type")? == "UserMessage"
+    {
+        only_str(item, "client_id")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::read;

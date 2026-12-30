@@ -2,7 +2,7 @@
 //! return to the pane path. A lost answer cannot authorize a second submit.
 
 use super::{DeliveryVerification, Request, Unverifiable, receipt};
-use crate::board::{self, LineBody};
+use crate::board;
 use crate::json::{self, Value as V};
 use crate::meta::{RecordedConfigHome, RosterEntry};
 use crate::refresh_facts::{only, only_str};
@@ -183,20 +183,6 @@ impl Target {
     }
 }
 
-fn landed<'a>(event: &'a V, thread: &str) -> Option<&'a str> {
-    let payload = only(event, "payload")?;
-    let item = only(payload, "item")?;
-    if only_str(event, "type")? == "event_msg"
-        && only_str(payload, "type")? == "item_completed"
-        && only_str(payload, "thread_id")? == thread
-        && only_str(item, "type")? == "UserMessage"
-    {
-        only_str(item, "client_id")
-    } else {
-        None
-    }
-}
-
 impl Target {
     fn live(&self, seat: receipt::Seat<'_>) -> Option<receipt::SeatStart> {
         let start = receipt::look(seat).ok()?;
@@ -206,71 +192,6 @@ impl Target {
             && meta.launch_id(seat.slot)? == self.launch
             && meta.roster().iter().find(|row| row.slot == seat.slot)? == &self.entry)
             .then_some(start)
-    }
-
-    fn cursor(&self) -> Option<board::RolloutCursor> {
-        let home = crate::doors::home();
-        let cursor = board::rollout_cursor(&self.entry, home.as_deref()).ok()?;
-        let (path, metadata) = board::reopen(&cursor, &self.entry, home.as_deref()).ok()?;
-        let marker = format!("AE_CODEX_LAUNCH_ID={}", self.launch);
-        let mut proved = false;
-        // The launch context is near the header. Bound the preflight even for
-        // a multi-day conversation whose launch marker is missing.
-        board::stream_span(
-            &path,
-            &metadata,
-            0,
-            cursor.at.min(4 * 1024 * 1024),
-            board::FNV_BASIS,
-            &mut |line| {
-                if !proved
-                    && let LineBody::Full(bytes) = line.body
-                    && let Ok(text) = std::str::from_utf8(&bytes)
-                {
-                    proved = board::codex::developer_record_carries(text, &marker);
-                }
-            },
-        )
-        .ok()?;
-        proved.then_some(cursor)
-    }
-
-    /// One pass for the entire backlog, even when the queue server cannot list.
-    fn delivered(&self) -> BTreeSet<String> {
-        let home = crate::doors::home();
-        let mut seen = BTreeSet::new();
-        if let Ok(cursor) = board::rollout_cursor(&self.entry, home.as_deref())
-            && let Ok((path, metadata)) = board::reopen(&cursor, &self.entry, home.as_deref())
-        {
-            let _ = board::stream_transcript(&path, &metadata, 0, board::FNV_BASIS, &mut |line| {
-                if let LineBody::Full(bytes) = line.body
-                    && let Ok(text) = std::str::from_utf8(&bytes)
-                    && text.contains("client_id")
-                    && let Ok(event) = json::parse(text)
-                    && let Some(client) = landed(&event, &self.thread)
-                {
-                    seen.insert(client.to_owned());
-                }
-            });
-        }
-        seen
-    }
-
-    fn arrived(&self, cursor: &board::RolloutCursor, client: &str) -> Option<bool> {
-        let home = crate::doors::home();
-        let (path, metadata) = board::reopen(cursor, &self.entry, home.as_deref()).ok()?;
-        let mut found = false;
-        board::stream_transcript(&path, &metadata, cursor.at, board::FNV_BASIS, &mut |line| {
-            if let LineBody::Full(bytes) = line.body
-                && let Ok(text) = std::str::from_utf8(&bytes)
-            {
-                found |= json::parse(text)
-                    .ok()
-                    .is_some_and(|event| landed(&event, &self.thread) == Some(client));
-            }
-        })
-        .ok()?;
-        Some(found)
     }
 }
 
@@ -335,7 +256,7 @@ pub(super) fn attempt(request: &Request<'_>, framed: &str) -> Option<DeliveryVer
     };
     let target = Target::read(&dir, seat.slot)?;
     let start = target.live(seat)?;
-    let cursor = target.cursor()?;
+    let cursor = board::launch_cursor(&target.entry, &target.launch)?;
     let (mut queue, _) = target.queue()?;
     let client = crate::launch::generate_uuid();
     remember(&dir, request, &target, &client)?;
@@ -352,7 +273,8 @@ pub(super) fn attempt(request: &Request<'_>, framed: &str) -> Option<DeliveryVer
         ));
     }
     while Instant::now() < until {
-        if target.arrived(&cursor, &client) == Some(true)
+        if board::rollout_clients(&target.entry, &target.thread, Some(&cursor))
+            .is_some_and(|ids| ids.contains(&client))
             && target.live(seat).as_ref() == Some(&start)
         {
             return Some(DeliveryVerification::Verified);
@@ -458,7 +380,7 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     };
     let key = crate::events::SessionKey::new(session, &target.session_id);
     let open = crate::requests::ledger::open_requests(&drain.events, key);
-    let delivered = target.delivered();
+    let delivered = board::rollout_clients(&target.entry, &target.thread, None).unwrap_or_default();
     let mut waiting = owned
         .filter(|row| {
             row.outcome.as_deref().is_some_and(|client| {
