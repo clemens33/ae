@@ -142,8 +142,8 @@ fn wttrust_the_import_question_is_named_with_yes_and_in_a_narrow_pane() {
         refused(&rig, case, (ae::cli::SEND, &["tui", BODY]), &NAMED);
         refused(&rig, case, (ae::cli::INTERRUPT, &["tui"]), &NAMED);
         let reason = reason(&rig);
-        for words in [NAMED[1], "root folder of the checkout"] {
-            assert!(reason.contains(words), "{case}: {words:?} in {reason:?}");
+        for part in &NAMED[1..] {
+            assert!(reason.contains(part), "{case}: {part:?} in {reason:?}");
         }
     }
 }

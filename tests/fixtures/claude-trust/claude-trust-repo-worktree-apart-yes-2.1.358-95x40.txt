@@ -1,0 +1,14 @@
+
+───────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ │ /private/tmp/wttrust/a-long-project-name-for-the-other-layout-of-the-rows
+ │ Opened from
+ │ /private/tmp/wttrust/a-long-project-name-for-the-other-layout-of-the-rows-wt/bob
+
+ Files here can run code without asking. Learn more
+
+   No, exit
+ ❯ Yes, I trust this repository
+
+ enter to confirm · esc to cancel

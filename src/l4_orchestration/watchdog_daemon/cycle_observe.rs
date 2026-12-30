@@ -1770,13 +1770,14 @@ mod tests {
     }
 
     /// FROZEN (slice wttrust): the overview is due again when the advice of a seat changes. So it
-    /// compares the words that list and brief show: for a worker before its first turn, and for each
-    /// seat with a named question on its screen.
+    /// compares the words that list and brief show: for a worker before its first turn, and for the
+    /// seat that has a named question on its screen.
     ///
     /// RED on `a620a86d2`: `a fresh conversation; or ae stop work; ae work --resume, then /compact
     /// (ae cannot confirm it)`.
     ///
-    /// Kills: a question that only list and brief read, and one that only a new worker gets.
+    /// Kills: a question that only list and brief read, one that only a new worker gets, and one that
+    /// changes the advice of every seat.
     #[test]
     #[allow(
         clippy::disallowed_methods,
@@ -1803,17 +1804,18 @@ mod tests {
             std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
         }
         std::fs::write(dir.join("meta"), meta).expect("a meta");
-        let advice = |asked: Option<&str>| -> Vec<String> {
+        let advice = |asks: &str| -> Vec<String> {
             let mut entry = SessionEntry::new("work", Status::Running);
             entry.agents = seats
                 .map(|(_, name, _, _)| AgentEntry {
                     name: name.to_owned(),
                     alive: Some(true),
-                    observed_attention: asked.map(|question| ObservedAttention {
+                    observed_attention: (name == asks).then(|| ObservedAttention {
                         reason: crate::attention::Reason::Blocked,
                         record: Some(ObservedAttentionRecord {
                             action: "human-prompt".to_owned(),
-                            summary: format!("{question} — press: enter — answer it in the pane"),
+                            summary: "Trust this folder? — press: enter — answer it in the pane"
+                                .to_owned(),
                             at: Timestamp::from_epoch(2),
                             seat_unreachable: false,
                             unreachable_lead: false,
@@ -1827,14 +1829,14 @@ mod tests {
                 .map(|owed| owed.recover.unwrap_or_default())
                 .collect()
         };
-        let quiet = advice(None);
+        let wait = "wait for its first turn, or answer a question in its pane";
+        let answer = "answer the question in its pane first";
+        let quiet = advice("nobody");
         assert_eq!(quiet.len(), 2, "SETUP: both seats owe: {quiet:?}");
-        assert_eq!(
-            quiet[1],
-            "wait for its first turn, or answer a question in its pane"
-        );
-        let asked = advice(Some("Allow external CLAUDE.md file imports?"));
-        assert_eq!(asked, ["answer the question in its pane first"; 2]);
+        assert_eq!(quiet[1], wait, "bob before its first turn");
+        assert_ne!(quiet[0], answer, "control: nobody asks");
+        assert_eq!(advice("lead"), [answer, wait], "the lead asks");
+        assert_eq!(advice("bob"), [quiet[0].as_str(), answer], "bob asks");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

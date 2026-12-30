@@ -58,10 +58,12 @@ fuzz_target!(|data: &[u8]| {
                 TrustVariant::Settings | TrustVariant::HomeSettings
             );
             assert_eq!(settings, !prompt.warnings.is_empty());
-            // Only a question that names a second folder also carries text: that folder.
             if settings {
                 assert!(!trust.block.is_empty());
-            } else if !trust.block.is_empty() {
+            } else if matches!(trust.variant, TrustVariant::Plain | TrustVariant::Home) {
+                assert!(trust.block.is_empty());
+            } else {
+                // The question about a repository names a second folder.
                 assert!(matches!(bin, "claude" | "codex"));
                 assert!(trust.block.contains('/'));
             }
