@@ -85,13 +85,18 @@ impl Phone {
             let chat = Outgoing(words);
             let busy = Busy::default();
             let cycle = inbox.poll(&inbound.api(), &policy, phone, &busy, &chat, phone.clock);
-            assert!(cycle.failure.is_none(), "{ask}: {cycle:?}");
+            assert!(cycle.failure.is_none(), "{text}: {cycle:?}");
             drop(chat);
             log.join().expect("the log")
         });
         let log = String::from_utf8(log).expect("a log in UTF-8");
-        for secret in [CHAT, &CHAT[1..], FAKE_TOKEN, "secret"] {
-            assert!(!log.contains(secret), "{log}");
+        // A failure names the kind of the leak and never prints it.
+        for (kind, secret) in [
+            ("the chat id", &CHAT[1..]),
+            ("the token", FAKE_TOKEN),
+            ("words of the owner or the name of the bot", "secret"),
+        ] {
+            assert!(!log.contains(secret), "the log has {kind}");
         }
         let number = self.update.to_string();
         let lines: Vec<&str> = log
@@ -273,28 +278,28 @@ fn onetap_the_log_names_why_a_command_sent_nothing() {
         assert_eq!(code_of(&phone.card()), code);
         let tap = format!("{start}_2_{code}@secretbot");
         let mut lines = vec![
-            ("forwarded", phone.logged(&tap, FORWARD)),
-            ("", phone.logged(&tap, "")),
-            ("", phone.logged(&tap.replace("_2_", "_7_"), "")),
+            ("forwarded", "2", phone.logged(&tap, FORWARD)),
+            ("", "2", phone.logged(&tap, "")),
+            ("", "7", phone.logged(&tap.replace("_2_", "_7_"), "")),
         ];
         assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
-        lines.push(("answered", phone.logged(&tap, "")));
+        lines.push(("answered", "2", phone.logged(&tap, "")));
         phone.board(&[SWAPPED]);
-        lines.push(("changed", phone.logged(&tap, "")));
+        lines.push(("changed", "2", phone.logged(&tap, "")));
         phone.board(&[]);
-        lines.push(("closed", phone.logged(&tap, "")));
+        lines.push(("closed", "2", phone.logged(&tap, "")));
         let record = phone.dir(ORCH.0).join(desk::RECORD_FILE);
         fs::write(record, "broken\n").expect("the damaged board");
-        lines.push(("", phone.logged(&tap, "")));
+        lines.push(("", "2", phone.logged(&tap, "")));
         phone.seat = Seat::Vacant;
-        lines.push(("", phone.logged(&tap, "")));
+        lines.push(("", "2", phone.logged(&tap, "")));
 
         let mut reasons = BTreeSet::new();
-        for (class, line) in &lines {
+        for (class, option, line) in &lines {
             let words = tokens(line);
             let has = |word: &str| words.iter().any(|known| known == word);
             assert!(has("d33"), "the decision: {line}");
-            assert!(has("2") || has("7"), "the option: {line}");
+            assert!(has(option), "the option {option}: {line}");
             assert!(class.is_empty() || has(class), "{class}: {line}");
             reasons.insert(line.replace('7', "2"));
         }
