@@ -5,8 +5,9 @@ use super::{
     only, only_str, receipt,
 };
 use crate::board::claude::proof;
-use crate::events::Event;
+use crate::events::{Cursor, Event, EventLog, SessionKey};
 use crate::store::{self, SourceRead};
+use crate::tracked::event_line;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -143,9 +144,7 @@ pub(crate) fn settle(dir: &Path, closing: Option<&str>, events: &[Event]) {
         if store::publish_private_in(&root, slot, b"closed").is_err() {
             return;
         }
-        let Ok(all) =
-            crate::events::EventLog::discover(dir).drain_all(crate::events::Cursor::default())
-        else {
+        let Ok(all) = EventLog::discover(dir).drain_all(Cursor::default()) else {
             return;
         };
         snapshot = all.events;
@@ -223,6 +222,7 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
         .value()
         .filter(|s| crate::config::is_session_name(s))?;
     let sender = dir.parent()?.join(session);
+    let _peer = store::binding::peer(&sender);
     let meta = crate::session::read_meta(&sender).ok()?;
     if meta.session_id()? != row.actor_session_id.value()? {
         return None;
@@ -249,39 +249,45 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
         "",
     );
     fields.target_session_id = meta.session_id()?;
-    let db = store::open(&sender);
-    let journal = db.hold_events().ok()?;
-    let SourceRead::Ready(bytes) = journal.read() else {
-        return None;
-    };
-    let prior =
-        crate::events::EventLog::parse_bytes(&bytes, crate::events::Cursor::default()).events;
-    if !prior
-        .iter()
-        .any(|e| e.action == "direct-cleanup" && e.summary.as_deref() == Some(&summary))
-    {
-        journal
-            .append_event(&crate::tracked::event_line(&fields))
-            .ok()?;
-    }
-    let key = crate::events::SessionKey::new(session, meta.session_id()?);
-    if lost
-        && !reference.is_empty()
-        && let Some(open) = crate::requests::ledger::open_requests(&prior, key)
+    let source = SessionKey::new(session, fields.target_session_id);
+    let target = SessionKey::new(row.target_session.value()?, row.target_session_id.value()?);
+    // Release one journal before taking the next. On retry each fold sees its own closure.
+    for (path, key) in [(sender.as_path(), source), (dir, target)] {
+        let journal = store::open(path).hold_events_for(Duration::ZERO).ok()?;
+        let SourceRead::Ready(bytes) = journal.read() else {
+            return None;
+        };
+        let prior = EventLog::parse_bytes(&bytes, Cursor::default()).events;
+        if path == sender
+            && !prior
+                .iter()
+                .any(|e| e.action == "direct-cleanup" && e.summary.as_deref() == Some(&summary))
+        {
+            journal.append_event(&event_line(&fields)).ok()?;
+        }
+        if !lost || reference.is_empty() {
+            break;
+        }
+        if let Some(open) = crate::requests::ledger::open_requests(&prior, key)
             .into_iter()
             .find(|ask| {
                 ask.reference.as_deref() == Some(reference)
                     && crate::requests::ledger::dropped_by_retire(ask, row)
             })
-    {
-        fields.action = crate::events::RETIRE_REQUEST;
-        fields.target = open.target.as_deref()?;
-        fields.target_slot = open.target_slot.value()?;
-        fields.target_session = open.target_session.value().unwrap_or(session);
-        fields.target_session_id = open.target_session_id.value().unwrap_or_default();
-        journal
-            .append_event(&crate::tracked::event_line(&fields))
-            .ok()?;
+        {
+            let close = EventFields {
+                action: crate::events::RETIRE_REQUEST,
+                target: open.target.as_deref()?,
+                target_slot: open.target_slot.value()?,
+                target_session: open.target_session.value().unwrap_or(key.name),
+                target_session_id: open.target_session_id.value().unwrap_or_default(),
+                ..fields
+            };
+            journal.append_event(&event_line(&close)).ok()?;
+        }
+        if path == dir {
+            break;
+        }
     }
     Some(())
 }
