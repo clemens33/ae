@@ -522,7 +522,9 @@ the line's id, because only a paused line needs one:
 - `queued (<n> ahead, waiting: <why>)`: it waits. `<why>` is the first thing
   that holds it, for example `held` (another window holds the writer lease or
   the admission), `cap-full` (ten asks are open), `busy`, `draft`, `prompt` or
-  `not-running`. A `held` row that waits for an `ae app`'s writer lease adds
+  `not-running`. For `not-running`, the row adds `— waits for relaunch`.
+  If the relaunch changes the launch identity, the line comes back.
+  Read the returned line before you send it again. A `held` row that waits for an `ae app`'s writer lease adds
   ` · held at <session>:<window>` when that app left a record that reads, as in
   `queued (0 ahead, waiting: held) · held at work:0`. Only the writer lease's own
   refusal names it: a held admission alone, or a record that does not read, leaves

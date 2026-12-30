@@ -62,6 +62,10 @@ recorded config first.
   says `stopped <age>`, a running one with no seats `no agents`, one whose
   seats are unknown `?`). No row number is drawn; `1`-`9` still select the Nth
   session of the list.
+  A stopped session has a dim `■` (`#` with icons off). Its age in both the
+  header and the list starts at the latest verified stop since launch.
+  Without that proof the list says `stopped`. The header can still name the
+  last activity, as in `stopped · active 3d`. Press `s` to start the session.
   Stopped sessions are hidden behind one line after the running ones,
   `▸ Stopped (3)` (`> Stopped (3)` with `icons = off`): `z` or a click opens
   them as rows (`▾`, `v`) with the start and resume controls they always had,
@@ -82,7 +86,8 @@ recorded config first.
   this order: the sessions your `[workspace]
   fleet_order` names (the pins), then the rest by their newest AI answer to
   you, newest first, and a session with none after them in creation order;
-  stopped ones come last. The orchestrator is never a row, running or
+  stopped ones come last, newest stop first. A session with no verified stop
+  takes its place by its last start. The orchestrator is never a row, running or
   stopped, and no count, digit, cue or pin reaches it: it has its own
   [entry](#sidebar-entry) above the summary and its own panel
   ([Orchestrator panel](#orchestrator-panel)). The orchestrator is the session
@@ -193,7 +198,11 @@ sidebar and its rules. A smaller pane limits the sizes temporarily. The dragged
 and stepped sizes are part of the saved view: a fresh `ae app` draws them again
 ([What survives a quit](#what-survives-a-quit)).
 
-Below 90x20 the sidebar goes and the chat takes the pane. Below 40x8 the app
+Below 90x20 the sidebar goes and the chat takes the pane. When the sidebar
+is hidden, the second row counts agents who need you across sessions, including
+the orchestrator. `⚠ 3 need you · ! goes there` means press `!` to visit the next
+session. While writing or held, press `Esc` first. If everyone who needs you
+is here, the row says so. Below 40x8 the app
 shows the size it needs. Below 40 columns it also suggests `ae chat`.
 Colours come from the session's own look
 (home first, then the selected session, then the default palette); with
@@ -1091,15 +1100,23 @@ changes ([Owner standing rules](../contrib/aeorchestrator/README.md#owner-standi
 While browsing, `m` opens a menu on the selected session's card; a right press
 opens it on the card under the pointer, also while writing or held; the draft
 or the held reason is still there when it closes. The safe rows come first:
-`Start` on a stopped session, then `Activity…` and `Memos…` on either. A rule
+`Start` on a stopped session or `Relaunch <seat>` for a dead agent with a pane,
+then `Activity…` and `Memos…` on either. A rule
 separates them from the destructive rows below it: `Stop…` (`Stop...` with
 `icons = off`) on a running session, and `End…` on either. The orchestrator has
 no menu. The first row is focused when the menu opens, so `Enter` right away
-never asks a destructive question. `s`, `a`, `o` or `e` or a click acts,
+never asks a destructive question. `s`, `r`, `a`, `o` or `e` or a click acts,
 `Enter` chooses, and `Esc`, `^C`, `m`, a right press or a press outside close
 it. Opening it makes no choice for you and selects no card. Browsing, `s` does the Start-or-Stop item at
 once on the selected session: it starts a stopped session, and on a running one
 asks the Stop question below.
+
+If an agent dies in its pane, press `m` then `r` to relaunch it at once.
+The menu names the highlighted dead agent or the first dead agent with a pane.
+The app checks the session record again. The command refuses a living agent.
+If the agent stays dead, run `ae @<session> relaunch <seat>` to see why.
+A line that says `waits for relaunch` can go to the same launch only.
+If the agent gets a new launch, the line comes back. Read it before you send it again.
 
 `Activity…` and `Memos…` open the same two read-only dialogs the tmux session
 menu draws, with the same rows: the newest 30 curated journal records
@@ -1420,7 +1437,8 @@ refused with a hint to use the fold row.
 
 ## Day separators
 
-A turn's header shows its time as `HH:MM`, in the viewer's zone as tmux reports it, else UTC. A dim
+A turn's header shows its time as `HH:MM`, in the last zone the app read from tmux for the session.
+If the app has no usable zone, the rule above the turns says `times in UTC` or `UTC`. A dim
 row `── Tue 2026-11-03 ──` (weekday and ISO date, same zone) stands above a turn whose day differs
 from the turn before it, and above the lane's first turn unless that turn is from today. The row
 belongs to no turn: a click on it marks nothing, and it never counts in a turn's rows.
@@ -1580,9 +1598,9 @@ the gear closes it like `Esc`, `j` / `k` and `↓` / `↑` scroll a line, the
 wheel three rows per notch, `PgUp` / `PgDn` a page, everything else is
 swallowed (every other click too), and a draft being written is kept untouched
 until it closes. Six
-tabs: Keys lists what each of the eight marks means (`✖` dead, `⚠` needs you,
+tabs: Keys lists what each of the nine marks means (`✖` dead, `⚠` needs you,
 `◌` unknown, `●` working, `◉` background, `◔` waiting on an agent, `✓` finished,
-`·` no current status; the `icons = off` letters when icons are off) and then every key of
+`·` no current status, `■` stopped; the `icons = off` letters when icons are off) and then every key of
 browsing, writing, a held composer, Settings and the mouse
 (`?` opens it while browsing); Quota draws the same table as the tmux quota dialog from one formatter — a column
 header, a head per scope, then per window a name, an 8-cell bar, `USED`, `COUNTS`, `NOTE`,
@@ -1884,7 +1902,7 @@ of the selection — replaced or gone, stopped, no `session_id`, a lead pair
 unreadable or changed, a meta that is gone — and stays held. After `Esc` the
 composer reads `read-only · <why>` until a read proves the
 session again; `<why>` names only what works for that reason, so a stopped
-session reads `<name> is stopped; ae <name> resumes it`.
+session reads `<name> is stopped; s starts it`.
 
 Each session keeps its own draft in memory, per incarnation, so
 moving between sessions keeps it. Its lead pair is fixed the first time this
