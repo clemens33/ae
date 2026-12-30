@@ -75,6 +75,7 @@ mod trimopen_spec;
 #[cfg(test)]
 mod watch_spec;
 
+pub use crate::board::codex::developer_record_carries;
 #[cfg(test)]
 use crate::run::pair_judge::{
     RecordedSelection, refuse_recorded_client_conflict, refuse_store_conflict,
@@ -84,7 +85,6 @@ use crate::run::pair_judge::{
     SeatOverrideRefusal, different_label_refusal, global_authority, invalid_client_refusal,
     is_labeled_spawned, known_names, recorded_selection,
 };
-pub use capture::developer_record_carries;
 use overrides::{
     SeatOverrideSnapshot, apply_seat_overrides, blocked_seats, create_roster, launch_identity,
     reserved_launch_actor, restore_saved_roster, resume_successor_notes, running_override_refusal,

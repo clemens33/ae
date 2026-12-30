@@ -1102,38 +1102,7 @@ fn find_codex_by_launch_id_in_days(
 /// Whether a rollout's text carries the launch's own developer record.
 fn rollout_proves(text: &str, marker: &str) -> bool {
     text.lines()
-        .any(|line| developer_record_carries(line, marker))
-}
-
-/// Whether one rollout line is a developer message whose content text carries
-/// `marker`. Codex writes the launch context it was started with as exactly
-/// that record, before any turn. The same bytes also appear in a tool output
-/// that printed another seat's context, in a compaction that replays it, and
-/// in a pasted user turn, and none of those say whose rollout this is — so the
-/// line is read as JSON and the shape decides, never the substring.
-#[must_use]
-pub fn developer_record_carries(line: &str, marker: &str) -> bool {
-    if marker.is_empty() || !line.contains(marker) {
-        return false;
-    }
-    let Ok(record) = crate::json::parse(line) else {
-        return false;
-    };
-    if record.get_str("type") != Some("response_item") {
-        return false;
-    }
-    let Some(payload) = record.get("payload") else {
-        return false;
-    };
-    payload.get_str("type") == Some("message")
-        && payload.get_str("role") == Some("developer")
-        && matches!(
-            payload.get("content"),
-            Some(crate::json::Value::Arr(items))
-                if items
-                    .iter()
-                    .any(|item| item.get_str("text").is_some_and(|text| text.contains(marker)))
-        )
+        .any(|line| crate::board::codex::developer_record_carries(line, marker))
 }
 
 /// Every rollout under `root` whose file name carries `id`, within `depth`

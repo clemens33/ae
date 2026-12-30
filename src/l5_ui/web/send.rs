@@ -1824,7 +1824,9 @@ fn settled(outcome: submit::Outcome, receipt: Option<Receipt>, said: &str) -> (W
                 };
                 (Word::Refused, words_of(why))
             }
-            Some(Receipt::Sent | Receipt::Uncertain) => (Word::Unknown, UNKNOWN.to_owned()),
+            Some(Receipt::Sent | Receipt::Queued | Receipt::Uncertain) => {
+                (Word::Unknown, UNKNOWN.to_owned())
+            }
         },
     }
 }

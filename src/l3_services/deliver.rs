@@ -4,6 +4,7 @@
 //! per-target lock, the busy/human-presence deferral, the bracketed paste, the
 //! oversize notice with its on-screen proof, and the submit verification.
 
+pub(crate) mod direct;
 pub(crate) mod first_turn;
 pub mod notice;
 mod payload;
@@ -277,6 +278,8 @@ pub enum SubmitState {
 /// Why a submit observation could not be made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unverifiable {
+    /// Codex accepted the submission but its rollout has no receipt yet.
+    Queued,
     /// ae has no grammar for this tool's input box.
     Unmodelled,
     /// tmux did not return a screen capture.
@@ -289,6 +292,10 @@ pub enum Unverifiable {
 }
 
 impl Unverifiable {
+    pub(crate) const fn queued(self) -> bool {
+        matches!(self, Self::Queued)
+    }
+
     /// Stable marker spelling for the event ledger.
     #[must_use]
     pub const fn event_marker(self) -> &'static str {
@@ -296,6 +303,7 @@ impl Unverifiable {
             Self::Unmodelled => "unmodelled-input",
             Self::CaptureUnreadable => "unreadable-capture",
             Self::PaneUnparseable => "unparseable-input",
+            Self::Queued => "queued",
             Self::Unconfirmed => "unconfirmed-input",
         }
     }
@@ -843,6 +851,24 @@ fn held_until_return(
     }
 }
 
+/// Only regular agent turns are eligible. Steers and unattended retries
+/// already have their own delivery contract.
+fn queue_candidate(
+    request: &Request<'_>,
+    policy: Policy,
+    tool: Option<ToolKind>,
+    mode: &notice::Mode,
+    guard: Option<&crate::tracked::AddressGuard<'_>>,
+) -> bool {
+    !policy.queued
+        && direct(request)
+        && tool == Some(ToolKind::queued())
+        && matches!(mode, notice::Mode::Direct)
+        && guard
+            .and_then(crate::tracked::AddressGuard::steering)
+            .is_none()
+}
+
 /// [`deliver_checked`] under `policy`.
 fn deliver_with(
     request: &Request<'_>,
@@ -875,6 +901,15 @@ fn deliver_with(
         Ok(mode) => mode,
         Err(failure) => return Ok(Err(failure)),
     };
+    if queue_candidate(request, policy, tool, &mode, guard)
+        && let Some(verification) = direct::attempt(request, &framed)
+    {
+        return Ok(Ok(Delivered {
+            body_file,
+            framed,
+            verification,
+        }));
+    }
     if let Err(failure) = quiet_or_abandoned(request, (input.model, tool), guard, &body_file, err)?
     {
         return Ok(Err(failure));

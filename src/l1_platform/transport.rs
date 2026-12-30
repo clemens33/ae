@@ -2112,6 +2112,90 @@ fn spawn_sidecar(args: &[String]) -> Option<(std::process::Child, std::os::unix:
     Some((child?, ours))
 }
 
+/// One local Codex queue client. The caller owns the deadline for both directions.
+pub(crate) struct QueueServer {
+    child: std::process::Child,
+    stream: std::io::BufReader<std::os::unix::net::UnixStream>,
+}
+
+impl QueueServer {
+    /// Only the executable and pinned store come from the seat. No prompt or
+    /// resume arguments can enter this command.
+    pub(crate) fn open(program: &str, home: &Path) -> std::io::Result<Self> {
+        use std::os::fd::OwnedFd;
+        use std::process::Stdio;
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+        let mut command = command_for(program, &["app-server"], &[], false);
+        command.env("CODEX_HOME", home);
+        command.stdin(Stdio::from(OwnedFd::from(theirs.try_clone()?)));
+        command.stdout(Stdio::from(OwnedFd::from(theirs)));
+        command.stderr(Stdio::null());
+        let child = command.spawn()?;
+        Ok(Self {
+            child,
+            stream: std::io::BufReader::new(ours),
+        })
+    }
+
+    pub(crate) fn write(&mut self, line: &str, until: std::time::Instant) -> Option<()> {
+        use std::io::Write as _;
+        let socket = self.stream.get_mut();
+        let mut bytes = line.as_bytes();
+        while !bytes.is_empty() {
+            socket
+                .set_write_timeout(Some(
+                    until.checked_duration_since(std::time::Instant::now())?,
+                ))
+                .ok()?;
+            let written = socket.write(bytes).ok()?;
+            if written == 0 {
+                return None;
+            }
+            bytes = &bytes[written..];
+        }
+        Some(())
+    }
+
+    pub(crate) fn read(&mut self, until: std::time::Instant) -> Option<String> {
+        use std::io::BufRead as _;
+        let mut line = Vec::new();
+        loop {
+            self.stream
+                .get_ref()
+                .set_read_timeout(Some(
+                    until.checked_duration_since(std::time::Instant::now())?,
+                ))
+                .ok()?;
+            let bytes = self.stream.fill_buf().ok()?;
+            let end = bytes.iter().position(|byte| *byte == b'\n');
+            let count = end.unwrap_or(bytes.len());
+            if bytes.is_empty() || line.len() + count > 32 * 1024 * 1024 {
+                return None;
+            }
+            line.extend_from_slice(&bytes[..count]);
+            self.stream.consume(count + usize::from(end.is_some()));
+            if end.is_some() {
+                return String::from_utf8(line).ok();
+            }
+        }
+    }
+}
+
+impl Drop for QueueServer {
+    fn drop(&mut self) {
+        let _ = self.stream.get_ref().shutdown(std::net::Shutdown::Both);
+        let start = std::time::Instant::now();
+        while start.elapsed() < Duration::from_millis(100) {
+            if matches!(self.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 pub(crate) mod fleet;
 
 /// The dictation sidecar's owner: [`sidecar::Sidecar`].

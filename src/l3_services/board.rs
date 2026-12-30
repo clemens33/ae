@@ -1073,7 +1073,7 @@ pub(crate) fn stream_transcript(
 /// [`stream_transcript`] over `[from, until)` only, `until` at most the
 /// located length: the same open and the same proof, a bounded read. A
 /// line the span cuts reads as a torn tail.
-fn stream_span(
+pub(crate) fn stream_span(
     path: &Path,
     expected: &std::fs::Metadata,
     from: u64,
@@ -1184,7 +1184,7 @@ pub(crate) struct RolloutCursor {
     head: u64,
     head_witness: u64,
     /// The byte after the last complete line: the first one a receipt reads.
-    at: u64,
+    pub(crate) at: u64,
     /// Where the witness bytes start: `[witness_from, at)` ends in a newline.
     witness_from: u64,
     /// FNV-1a of `[witness_from, at)`, so a file truncated and regrown under
@@ -1479,7 +1479,7 @@ pub(crate) fn rollout_receipt(
 /// most [`RECEIPT_SPAN`], whose first record is still the cursor's byte for
 /// byte. Every other answer is why not. The receipt and [`assess_since`] read
 /// only a file this proved.
-fn reopen(
+pub(crate) fn reopen(
     cursor: &RolloutCursor,
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,

@@ -211,6 +211,12 @@ struct FreshRecord {
 }
 
 impl Plan {
+    fn clear_queue_on_resume(&self, dir: &Path, slot: &str) {
+        if self.mode == Mode::Resume && self.fresh.is_none() && self.tool == ToolKind::queued() {
+            crate::deliver::direct::before_resume(dir, slot);
+        }
+    }
+
     /// What a start says before the exec about a recorded model, an effort move
     /// and a saved `OpenCode` variant, then a refused owner rules file, in that
     /// order.
@@ -718,6 +724,7 @@ pub fn run(
     // still starts fresh, and still says so.
     let recorded = record_resume(dir, slot, &plan, err)?;
     drop(claim);
+    plan.clear_queue_on_resume(dir, slot);
     if plan.fresh.is_some() && recorded.is_err() {
         // No meta row holds the fresh id, so the record names none.
         launch::PENDING.clone_into(&mut choice.0.id);

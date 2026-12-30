@@ -508,6 +508,18 @@ fn run_agy_quota_has_exactly_one_product_caller_and_no_pipe() {
     );
 }
 
+/// The queue door starts only a local app server, never a resumed conversation.
+#[test]
+fn one_codex_queue_door() {
+    let path = "src/l1_platform/transport.rs";
+    assert_eq!(
+        sorted(src_holders("QueueServer::open(")),
+        sorted(["src/l3_services/deliver/direct.rs"])
+    );
+    let raw = tree_text(path);
+    assert!(raw.contains("command_for(program, &[\"app-server\"], &[], false)"));
+}
+
 /// Fleet needs a guard, a registered group leader, its exec and group signals.
 /// All four use the transport constructor. The only external utility is kill.
 #[test]

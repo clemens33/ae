@@ -2144,7 +2144,7 @@ fn address_mode(actor: &str) -> AddressMode<'static> {
 }
 
 /// Physical caller proof shared by entry, bound replies and refusal auditing.
-fn proven_caller(
+pub(crate) fn proven_caller(
     dir: &Path,
 ) -> Result<(crate::tmux::ObservedViewer, ServerId, PathBuf, String), String> {
     let (viewer, server) = crate::actual_calling_pane().ok_or("caller pane unproven")?;
@@ -3900,6 +3900,8 @@ pub fn run(
 /// relay's transport outcome, apart from whether a request was recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Receipt {
+    /// Codex holds the message until a turn accepts it.
+    Queued,
     /// The submit was proved: the input box read clear after Enter.
     Sent,
     /// Text may have reached the input and its submit is unproved.
@@ -3912,6 +3914,7 @@ impl Receipt {
     /// The word a relay prints and journals for it.
     pub(crate) const fn word(self) -> &'static str {
         match self {
+            Self::Queued => "queued",
             Self::Sent => "sent",
             Self::Uncertain => "uncertain",
             Self::NotDelivered => "not-delivered",
@@ -3928,6 +3931,7 @@ impl Receipt {
         match delivery {
             Ok(delivered) => match delivered.verification {
                 DeliveryVerification::Verified => Self::Sent,
+                DeliveryVerification::Unverifiable(reason) if reason.queued() => Self::Queued,
                 DeliveryVerification::Unverifiable(_) => Self::Uncertain,
             },
             Err(
@@ -5305,7 +5309,13 @@ pub(crate) fn record_told<D, F: FailedFault>(
     let landed = delivery.is_ok() || staged || reached == Some(Stage::Pasted);
     let mut said = Vec::new();
     let code = record(delivery, &mut said)?;
-    let quiet = !landed || (receipt == Receipt::Sent && code == 0);
+    if landed && code == 0 && receipt == Receipt::Queued && matches!(action, "ask" | "review") {
+        writeln!(
+            err,
+            "ae: {action} {what} queued. Codex holds the message until the active turn ends. Do not send it again."
+        )?;
+    }
+    let quiet = !landed || (matches!(receipt, Receipt::Sent | Receipt::Queued) && code == 0);
     // On exit 0 an uncertain paste's `said` is the advice replaced below.
     if direct.is_none() || quiet || code != 0 {
         err.write_all(&said)?;
@@ -5922,6 +5932,27 @@ mod failed_carry {
     impl FailedFault for Busy {
         fn fault(&self) -> Fault {
             Fault::Class(ReasonClass::PaneBusy)
+        }
+    }
+
+    #[test]
+    fn a_queued_question_keeps_the_request_id_on_stdout_and_warns_on_stderr() {
+        for action in ["ask", "review"] {
+            let mut err = Vec::new();
+            let code = super::record_told(
+                None,
+                (action, "request-id"),
+                super::Receipt::Queued,
+                Ok::<(), Busy>(()),
+                |_, _| Ok(0),
+                &mut err,
+            );
+            assert_eq!(code.ok(), Some(0));
+            let words = String::from_utf8_lossy(&err);
+            assert!(
+                words.contains("queued") && words.contains("Do not send it again"),
+                "{words}"
+            );
         }
     }
 

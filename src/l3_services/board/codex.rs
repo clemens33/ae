@@ -640,6 +640,37 @@ fn text_of<'v>(value: &'v crate::json::Value, key: &str) -> Result<Option<&'v st
     Ok(sole(value, key)?.and_then(crate::json::Value::as_str))
 }
 
+/// Whether one rollout line is a developer message whose content text carries
+/// `marker`. Codex writes the launch context it was started with as exactly
+/// that record, before any turn. The same bytes also appear in a tool output
+/// that printed another seat's context, in a compaction that replays it, and
+/// in a pasted user turn, and none of those say whose rollout this is — so the
+/// line is read as JSON and the shape decides, never the substring.
+#[must_use]
+pub fn developer_record_carries(line: &str, marker: &str) -> bool {
+    if marker.is_empty() || !line.contains(marker) {
+        return false;
+    }
+    let Ok(record) = crate::json::parse(line) else {
+        return false;
+    };
+    if record.get_str("type") != Some("response_item") {
+        return false;
+    }
+    let Some(payload) = record.get("payload") else {
+        return false;
+    };
+    payload.get_str("type") == Some("message")
+        && payload.get_str("role") == Some("developer")
+        && matches!(
+            payload.get("content"),
+            Some(crate::json::Value::Arr(items))
+                if items
+                    .iter()
+                    .any(|item| item.get_str("text").is_some_and(|text| text.contains(marker)))
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::read;

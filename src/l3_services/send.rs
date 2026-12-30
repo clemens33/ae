@@ -89,7 +89,12 @@ pub(crate) fn outcome_line(
     outcome: &str,
 ) {
     let pane = pane.map_or_else(String::new, |pane| format!(" (pane {pane})"));
-    let _ = writeln!(out, "{verb} to {target}{pane}: outcome: {outcome}");
+    let advice = if outcome == crate::tracked::Receipt::Queued.word() {
+        " Codex holds the message in its queue until the active turn ends. Do not send it again."
+    } else {
+        ""
+    };
+    let _ = writeln!(out, "{verb} to {target}{pane}:{advice} outcome: {outcome}");
 }
 
 /// Machine-readable stdout for watchdog turns proven refused before input.

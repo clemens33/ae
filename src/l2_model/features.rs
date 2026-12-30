@@ -17,16 +17,19 @@ pub enum Feature {
     Lean,
     /// Create a branch and linked worktree at spawn.
     Worktree,
+    /// Queue agent messages in the proven Codex conversation.
+    Direct,
 }
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Compose,
         Self::Fleet,
         Self::Lean,
         Self::Worktree,
         Self::Slim,
+        Self::Direct,
     ];
 
     /// Global config key and command argument.
@@ -35,6 +38,7 @@ impl Feature {
         match self {
             Self::Compose => "compose",
             Self::Slim => "slim",
+            Self::Direct => "direct",
             Self::Fleet => "fleet",
             Self::Lean => "lean",
             Self::Worktree => "worktree",
@@ -54,6 +58,7 @@ impl Feature {
             Self::Compose | Self::Fleet | Self::Lean => "2026.12.123",
             Self::Worktree => "2026.12.131",
             Self::Slim => "2026.12.137",
+            Self::Direct => "2026.12.151",
         }
     }
 
@@ -68,6 +73,7 @@ impl Feature {
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
+            Self::Direct => "Queue agent messages in a live Codex conversation",
         }
     }
 }

@@ -2766,6 +2766,12 @@ impl ToolKind {
         Self::Codex
     }
 
+    /// The adapter whose local queue accepts proven client identifiers.
+    #[must_use]
+    pub(crate) const fn queued() -> Self {
+        Self::Codex
+    }
+
     /// Canonical diagnostic and metadata spelling.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
