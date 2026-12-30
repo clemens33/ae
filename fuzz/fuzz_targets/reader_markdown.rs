@@ -32,8 +32,8 @@ fuzz_target!(|data: &[u8]| {
     if r.refusal().is_some() {
         assert_eq!(r.rows(), 0);
     }
-    // The chat lane's mode: its own budget, and every row is its cut's blank gap
-    // and the exact slice of a displayed line it names, less trailing blanks.
+    // Check byte offsets against the drawn text. Grid pieces have padding
+    // and borders between them, and a row separator has no logical text.
     let opts = markdown::Opts {
         soft_break_row: true,
     };
@@ -42,15 +42,22 @@ fuzz_target!(|data: &[u8]| {
     assert!(lane.cells() <= markdown::Budget::LANE.cells);
     for row in 0..lane.rows() {
         let text = lane.text(row).unwrap_or_default();
-        match lane.cut(row) {
-            Some(cut) => {
-                let piece =
-                    (lane.lines().get(cut.line)).and_then(|l| l.get(cut.from..cut.from + cut.len));
-                assert!(piece.is_some());
-                let drawn = format!("{}{}", " ".repeat(cut.gap), piece.unwrap_or_default());
-                assert_eq!(text, drawn.trim_end_matches(' '));
-            }
-            None => assert!(text.trim().is_empty()),
+        let mut end = 0;
+        for cut in lane.cuts(row) {
+            let line = &lane.lines()[cut.line];
+            let piece = &line[cut.from..cut.from + cut.len];
+            let start = cut.gap.min(text.len());
+            assert!(text[end..start].chars().all(|ch| matches!(ch, ' ' | '|')));
+            end = (cut.gap + cut.len).min(text.len());
+            assert_eq!(
+                text[start..end].trim_end_matches(' '),
+                piece.trim_end_matches(' ')
+            );
+        }
+        if lane.cuts(row).is_empty() {
+            assert!(text.trim().chars().all(|ch| ch == '-'));
+        } else {
+            assert!(text[end..].chars().all(|ch| matches!(ch, ' ' | '|')));
         }
     }
     assert!(lane.retained_bytes() >= lane.lines().iter().map(String::len).sum::<usize>());

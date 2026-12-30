@@ -51,7 +51,7 @@ pub struct Opts {
 }
 
 /// Where a row's piece sits in [`Rendered::lines`]: the line, the byte it
-/// starts at, its length and the blank cells drawn before it.
+/// starts at, its length and the byte offset on the drawn row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cut {
     pub line: usize,
@@ -94,7 +94,7 @@ struct Row {
     text: String,
     marks: Vec<(usize, Marks)>,
     line: usize,
-    cut: Option<Cut>,
+    cuts: Vec<Cut>,
 }
 
 /// Output owns only budgeted rows; a global refusal discards all of them.
@@ -153,11 +153,20 @@ impl Rendered {
     pub fn lines(&self) -> &[String] {
         &self.lines
     }
-    /// Where `row`'s piece sits in [`Rendered::lines`]; `None` for a blank
-    /// separator row.
+    /// The origin of a row with one piece.
     #[must_use]
     pub fn cut(&self, row: usize) -> Option<Cut> {
-        self.rows.get(row).and_then(|r| r.cut)
+        match self.cuts(row) {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// The slices of logical lines in display order. A wrapped grid row
+    /// can carry a piece of each column, with padding and borders between.
+    #[must_use]
+    pub fn cuts(&self, row: usize) -> &[Cut] {
+        self.rows.get(row).map_or(&[], |r| r.cuts.as_slice())
     }
     /// The blanks that end `row`: a code row's padding to its width.
     #[must_use]
@@ -171,14 +180,18 @@ impl Rendered {
         self.rows.get(row).map_or(&[], |r| r.marks.as_slice())
     }
     /// Bytes this value keeps allocated, counting capacity: the rows, their
-    /// text and mark runs, and the displayed lines.
+    /// text, marks, origin slices and the displayed lines.
     #[must_use]
     pub fn retained_bytes(&self) -> usize {
         use std::mem::size_of;
         let rows: usize = self
             .rows
             .iter()
-            .map(|r| r.text.capacity() + r.marks.capacity() * size_of::<(usize, Marks)>())
+            .map(|r| {
+                r.text.capacity()
+                    + r.marks.capacity() * size_of::<(usize, Marks)>()
+                    + r.cuts.capacity() * size_of::<Cut>()
+            })
             .sum();
         let lines: usize = self.lines.iter().map(String::capacity).sum();
         size_of::<Self>()
@@ -318,21 +331,13 @@ impl Document {
                 })
                 .max()
                 .unwrap_or(0);
-            let mapped = if deepest > MAX_DEPTH || columns > MAX_COLUMNS {
-                Mapped::default()
-            } else {
-                Mapper::new(self, block, opts)
-                    .coloured(syntax.then_some(&runs))
-                    .map()
-            };
             let reason = if deepest > MAX_DEPTH {
                 Some("nested deeper than 32".to_owned())
             } else if columns > MAX_COLUMNS {
                 Some(format!("table has {columns} columns (limit 32)"))
             } else {
-                mapped.table_reason()
+                None
             };
-            let raw = reason.is_some() || mapped.too_wide(width);
             if let Some(reason) = reason {
                 let marks = Marks {
                     note: true,
@@ -349,8 +354,6 @@ impl Document {
                     return out;
                 }
                 out.notes += 1;
-            }
-            if raw {
                 for (step, text) in self.source[block.range.clone()]
                     .trim_end_matches('\n')
                     .split('\n')
@@ -367,7 +370,11 @@ impl Document {
                         return out;
                     }
                 }
-            } else if !mapped.layout(&mut out, width) {
+            } else if !Mapper::new(self, block, opts)
+                .coloured(syntax.then_some(&runs))
+                .map()
+                .layout(&mut out, width)
+            {
                 return out;
             }
             out.separate();
@@ -395,6 +402,27 @@ fn cells(text: &str) -> usize {
 }
 
 impl Row {
+    /// Carry the active style and the changes inside this slice. Hits in
+    /// the lane use byte positions, even after a double-width character.
+    fn piece(&mut self, text: &str, marks: &[(usize, Marks)], line: usize, from: usize) {
+        let gap = self.text.len();
+        self.cuts.push(Cut {
+            line,
+            from,
+            len: text.len(),
+            gap,
+        });
+        let at = marks.partition_point(|(start, _)| *start <= from);
+        let (before, after) = marks.split_at(at);
+        self.add(text, before.last().map_or_else(Marks::default, |(_, m)| *m));
+        self.marks.extend(
+            after
+                .iter()
+                .take_while(|(start, _)| *start < from + text.len())
+                .map(|(start, m)| (gap + (start - from), *m)),
+        );
+    }
+
     fn add(&mut self, text: &str, marks: Marks) {
         if self.marks.last().is_none_or(|(_, old)| *old != marks) {
             self.marks.push((self.text.len(), marks));
@@ -440,28 +468,13 @@ impl Rendered {
             let offset = text.len() - rest.len();
             let mut row = Row {
                 line,
-                cut: Some(Cut {
-                    line: logical,
-                    from: offset,
-                    len: piece.len(),
-                    gap,
-                }),
+                cuts: Vec::with_capacity(1),
                 ..Row::default()
             };
-            row.add(&" ".repeat(gap), Marks::default());
-            let at = marks.partition_point(|(at, _)| *at <= offset);
-            row.add(
-                piece,
-                at.checked_sub(1)
-                    .map_or_else(Marks::default, |at| marks[at].1),
-            );
-            row.marks.extend(
-                marks
-                    .iter()
-                    .skip(at)
-                    .take_while(|(at, _)| *at < offset + piece.len())
-                    .map(|(at, mark)| (gap + at - offset, *mark)),
-            );
+            if gap > 0 {
+                row.add(&" ".repeat(gap), Marks::default());
+            }
+            row.piece(piece, marks, logical, offset);
             if !self.finish_row(row, gap + cells(piece), width, code) {
                 return false;
             }
@@ -596,25 +609,13 @@ struct Table {
 }
 
 impl Mapped {
-    fn tables(&self) -> impl Iterator<Item = &Table> {
-        self.items.iter().filter_map(|item| match item {
-            Item::Table(table) => Some(table),
-            _ => None,
-        })
-    }
-    fn table_reason(&self) -> Option<String> {
-        self.tables().find_map(Table::reason)
-    }
-    fn too_wide(&self, width: usize) -> bool {
-        self.tables().any(|table| table.width() > width)
-    }
     fn layout(self, out: &mut Rendered, width: usize) -> bool {
         self.items.into_iter().all(|item| match item {
             Item::Line(row, hang, code) => {
                 out.wrap(&row.text, &row.marks, row.line, width, hang, code)
             }
             Item::Rule(line) => out.wrap(&"-".repeat(width), &[], line, width, 0, false),
-            Item::Table(table) => table.layout(out),
+            Item::Table(table) => table.layout(out, width),
             Item::Gap => {
                 out.separate();
                 true
@@ -642,56 +643,147 @@ impl Table {
             })
             .collect()
     }
-    fn width(&self) -> usize {
-        self.widths().iter().sum::<usize>() + self.align.len() * 3 + 1 + self.hang
-    }
-    fn reason(&self) -> Option<String> {
-        if self.align.len() > MAX_COLUMNS {
-            Some(format!("table has {} columns (limit 32)", self.align.len()))
-        } else if self.width() > MAX_TABLE_WIDTH {
-            Some("table wider than 240 cells".to_owned())
-        } else {
-            None
+    fn layout(self, out: &mut Rendered, width: usize) -> bool {
+        let width = width.min(MAX_TABLE_WIDTH);
+        let mut widths = self.widths();
+        let borders = self.hang + 3 * widths.len() + 1;
+        let natural = borders + widths.iter().sum::<usize>();
+        let room = width.saturating_sub(borders);
+        if borders + widths.iter().map(|n| (*n).min(6)).sum::<usize>() > width {
+            return self.list(out, width);
         }
+        let shrunk = natural > width;
+        if shrunk {
+            shrink(&mut widths, room);
+        }
+        for (index, record) in self.rows.iter().enumerate() {
+            if index > 0 && shrunk {
+                let rule = format!("{}{}", " ".repeat(self.hang), "-".repeat(width - self.hang));
+                if !out.push(
+                    Row {
+                        text: rule,
+                        ..Row::default()
+                    },
+                    width,
+                ) {
+                    return false;
+                }
+            }
+            if !self.grid_row(out, record, &widths, shrunk) {
+                return false;
+            }
+        }
+        true
     }
-    fn layout(self, out: &mut Rendered) -> bool {
-        let widths = self.widths();
-        for table_row in self.rows {
+
+    fn grid_row(&self, out: &mut Rendered, record: &[Row], widths: &[usize], shrunk: bool) -> bool {
+        let line = record.first().map_or(0, |cell| cell.line);
+        let base = out.lines.len();
+        if shrunk {
+            out.lines
+                .extend(record.iter().map(|cell| cell.text.clone()));
+        }
+        let mut tails: Vec<_> = record.iter().map(|cell| cell.text.as_str()).collect();
+        loop {
             let mut row = Row {
-                line: table_row.first().map_or(0, |r| r.line),
+                line,
                 ..Row::default()
             };
             row.add(&format!("{}|", " ".repeat(self.hang)), Marks::default());
-            for (col, cell) in table_row.iter().enumerate() {
-                let pad = widths[col].saturating_sub(cells(&cell.text));
+            for (col, (cell, rest)) in record.iter().zip(&mut tails).enumerate() {
+                let width = widths[col];
+                let (piece, tail) = split_row(rest, width);
+                let pad = width.saturating_sub(cells(piece));
                 let left = match self.align[col] {
                     Alignment::Right => pad,
                     Alignment::Center => pad / 2,
                     _ => 0,
                 };
                 row.add(&" ".repeat(left + 1), Marks::default());
-                let base = row.text.len();
-                row.text.push_str(&cell.text);
-                row.marks
-                    .extend(cell.marks.iter().map(|(at, mark)| (base + at, *mark)));
+                row.piece(piece, &cell.marks, base + col, cell.text.len() - rest.len());
                 row.add(
                     &format!("{}|", " ".repeat(pad - left + 1)),
                     Marks::default(),
                 );
+                *rest = tail;
+            }
+            // A fitting grid keeps the single logical line of the old reader.
+            if !shrunk {
+                row.cuts = vec![Cut {
+                    line: base,
+                    from: 0,
+                    len: row.text.len(),
+                    gap: 0,
+                }];
+                out.lines.push(row.text.clone());
             }
             let count = cells(&row.text);
-            row.cut = Some(Cut {
-                line: out.lines.len(),
-                from: 0,
-                len: row.text.len(),
-                gap: 0,
-            });
-            out.lines.push(row.text.clone());
             if !out.push(row, count) {
                 return false;
             }
+            if tails.iter().all(|rest| rest.is_empty()) {
+                return true;
+            }
+        }
+    }
+
+    fn list(&self, out: &mut Rendered, width: usize) -> bool {
+        let Some((head, body)) = self.rows.split_first() else {
+            return true;
+        };
+        let indent = " ".repeat(self.hang.min(width.saturating_sub(2)));
+        if body.is_empty() {
+            return head.iter().filter(|h| !h.text.is_empty()).all(|h| {
+                let mut row = Row::default();
+                row.add(&indent, Marks::default());
+                row.piece(&h.text, &h.marks, 0, 0);
+                out.wrap(&row.text, &row.marks, h.line, width, self.hang + 2, false)
+            });
+        }
+        for record in body {
+            // The parser pads short records with cells anchored past the newline.
+            let line = record.first().map_or(0, |cell| cell.line);
+            let mut drawn = false;
+            for (label, value) in head.iter().zip(record) {
+                let mut row = Row::default();
+                row.add(&indent, Marks::default());
+                if !label.text.is_empty() {
+                    row.piece(&label.text, &label.marks, 0, 0);
+                    row.add(
+                        if value.text.is_empty() { ":" } else { ": " },
+                        Marks::default(),
+                    );
+                } else if value.text.is_empty() {
+                    continue;
+                }
+                row.piece(&value.text, &value.marks, 0, 0);
+                if !out.wrap(&row.text, &row.marks, line, width, self.hang + 2, false) {
+                    return false;
+                }
+                drawn = true;
+            }
+            if drawn {
+                out.separate();
+            }
         }
         true
+    }
+}
+
+/// Cap the widest columns together. Any cells left after a full round
+/// go to the first columns that still need them.
+fn shrink(widths: &mut [usize], room: usize) {
+    let used = |cap: usize| widths.iter().map(|n| (*n).min(cap)).sum::<usize>();
+    let cap = (6..=room)
+        .take_while(|&n| used(n) <= room)
+        .last()
+        .unwrap_or(6);
+    let mut extra = room - used(cap);
+    for width in widths {
+        if *width > cap {
+            *width = cap + usize::from(extra > 0);
+            extra = extra.saturating_sub(1);
+        }
     }
 }
 
