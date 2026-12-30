@@ -154,8 +154,17 @@ the warning and repair for an old prompt appear only in the upgrade log.
 
 ### Running leads and coleads
 
-When an upgrade changes the instructions for a lead or colead, the watchdog compares
-the new text with the fingerprint recorded for that seat. It sends an
+Only the `lean` default changes. A lead can now work alone or delegate.
+Without a global setting for `lean`, `ae features` shows `lean on default`.
+An invalid value such as `lean = false` now falls back to `on`. It used to fall back to `off`.
+Both `ae features` and `ae doctor` warn about it. Run `ae features lean off` to keep the earlier rules.
+ae restarts no session for this change. Each seat gets the new text at its next start.
+Idle Claude Code or Codex workers can also get it through `ae refresh`.
+On Claude Code or Codex, the orchestrator can get an update only after `done` or `waiting-user`.
+It must also pass the same checks as a lead or colead.
+
+When an upgrade changes the instructions for a lead or colead on Claude Code or Codex,
+the watchdog compares the new text with the fingerprint recorded for that seat. It can send an
 [instructions update](reference/commands.md#instructions-update) once per change,
 even if the seat declared `working` or has never declared a state. Before the claim
 and again before the paste, ae must see an idle tool, an empty input box and no prompt.

@@ -1,5 +1,6 @@
 # Delegation — leads, tiers, and spawned workers
 
+With `lean` on by default, a lead can work alone or delegate. Run `ae features lean off` to restore the earlier rules.
 With `lean` off, leads stay on judgment-tier models. They give bounded tasks
 to workers on cheaper or faster tiers and retire them after review.
 The orchestrator seat has [its own rule](#the-tiers).
@@ -13,7 +14,8 @@ spawns a seat on another provider for it and retires that seat after its verdict
 Under the `lead-pair` layout the two standing seats — `lead` and
 `colead` — are **equal leadership peers**: interchangeable, same level, no
 implicit seniority. Both interface with the human, triage, decide, delegate,
-gate, and review; neither builds slices. Every decision gets one explicitly
+gate, and review. With `lean` off, both leave implementation to workers.
+Every decision gets one explicitly
 assigned owner (whoever opens a topic proposes its owner); the other peer
 challenges once, concretely, with evidence — then the owner rules and both
 commit. Escalate to the human only when ownership itself is unclear or
@@ -65,8 +67,8 @@ instructions`) and the configured profiles, never from this page.
 
 ## With the flag lean
 
-Run `ae features lean on` to let each seat choose its setup. A lead can write
-product code. Start alone and add seats for independent checks, files or sources.
+With `lean` on, a lead can write product code. Instructions vary by role.
+Start alone and add seats for independent checks, files or sources.
 Each worker may spawn up to three helpers for its own brief and must retire them.
 Leads have no such limit. The orchestrator chooses the setup to ask a lead for.
 It never spawns or retires workers. The existing review gates apply.
@@ -74,8 +76,8 @@ You may use internal subagents for short work on one provider. Use `ae spawn` fo
 that needs another provider, that the human should see or that outlives the turn.
 A review that counts as the second provider always needs an ae seat.
 
-When you change `lean`, the watchdog can update running leads and orchestrators on
-Claude Code or Codex. Workers need a refresh. The same applies to leads and workers
+When `lean` changes, the watchdog can update leads, coleads and the orchestrator on Claude Code or Codex.
+Other seats get it at their next start. You can also refresh idle Claude Code or Codex workers. The same applies to leads and workers
 when you change `fleet`. See [Instructions update](commands.md#instructions-update).
 
 ## Shared session notes

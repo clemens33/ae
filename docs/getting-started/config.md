@@ -367,7 +367,9 @@ Old seat files that still carry `[profiles]`/`[roster]` are ignored for identity
 
 In the global config, set `compose = on` under `[features]` or run `ae features compose on`.
 Use lowercase `on` or `off`. Each command reads these settings when it starts.
-Run `ae features` to list the switches and their sources. Every switch defaults to `off`.
+Run `ae features` to list the switches and their sources. Only `lean` defaults to `on`.
+Every other switch defaults to `off`. To keep the earlier delegation rules,
+set `lean = off` under `[features]` in the global config.
 A project config cannot override these settings.
 
 ## `[workspace]`
@@ -1080,7 +1082,7 @@ configured [profiles]):** such a profile ranks by the model it serves, not by th
 client. A strong served model is a peer of the strong build profiles for build
 slices and judgment work; a fast served model is the fast alternative for bounded
 build slices and review lanes. A shared OpenCode scope proves nothing about
-provider — declare the served provider for rule 11. Chores still go to the
+provider — declare the served provider for rule 11. With `lean` off, chores still go to the
 chore-tier profile; simple work never takes a judgment-tier profile.
 
 ## Where state lives

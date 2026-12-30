@@ -2067,12 +2067,13 @@ ae doctor --refresh my-fix  # one session
 ## `ae features`
 
 Run `ae features` to see each switch, its current value, its source and a short summary.
-All switches default to `off`. Each command reads the global config again.
+Only `lean` defaults to `on`. Every other switch defaults to `off`.
+Each command reads the global config again.
 
 - `compose` lets `ae fleet run --using` accept a composed seat.
 - `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
   spawn workers when to use the pool.
-- `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean)
+- `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
   Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.

@@ -904,7 +904,7 @@ opus56x = good=design,judge avoid=build checked=2026-11-30 note="strong on lifec
 sol61x = sol62x            # same [clients] label, harness and served provider, one hop; a refused row is
                            # ignored with one note on resume and in ae doctor; ae list shows "resumes on"
 
-[features]                 # global only; ae features lists the switches, all off by default
+[features]                 # global only. Run ae features for the list. Only lean defaults to on.
 compose = off              # exact lowercase on or off
 slim = off                 # admit spawn --slim and --slim=bare
 
