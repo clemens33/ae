@@ -1044,6 +1044,25 @@ fn a_sign_wider_than_its_column_is_cut_and_not_lost() {
 }
 
 #[test]
+fn a_wide_sign_that_starts_with_a_space_is_cut_and_not_lost() {
+    // The marks join the space before them: one sign, 11 cells wide.
+    let marks = "\u{FF9E}".repeat(10);
+    let source = format!("| Zeichen | Bedeutung |\n|:---|:---|\n| abc {marks} | ein Zeichen |\n");
+    for width in 19..=37 {
+        let r = markdown::render(&source, width);
+        assert!(r.refusal().is_none(), "at {width}: {} rows", r.rows());
+        let count = dump(&r).matches('\u{FF9E}').count();
+        assert_eq!(count, 10, "at {width}\n{}", dump(&r));
+        let b = panel(&r, u16::try_from(width).unwrap_or(u16::MAX));
+        let first = borders(&b, 1);
+        assert_eq!(first.len(), 3, "at {width}\n{}", dump(&r));
+        for (y, text) in (1..b.area.height).zip(texts(&r)) {
+            assert!(is_line(text) || borders(&b, y) == first, "{text:?}");
+        }
+    }
+}
+
+#[test]
 fn the_chat_lane_draws_the_same_borders_in_line() {
     for width in [100, 80, 60] {
         let mut a = app(vec![said(&source_of(&SIGNS, ":---"))]);
