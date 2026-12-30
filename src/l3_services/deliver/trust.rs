@@ -250,6 +250,7 @@ fn read(seat: &Seat<'_>) -> Frame {
                 found.kind,
                 crate::watchdog::DialogKind::Autocompact
                     | crate::watchdog::DialogKind::BypassPermissions
+                    | crate::watchdog::DialogKind::ExternalImports
             ) =>
         {
             Frame::OwnerQuestion

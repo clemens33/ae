@@ -58,7 +58,7 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
             return None;
         }
         return Some(HumanPrompt {
-            kind: super::DialogKind::BypassPermissions,
+            kind: spec.kind,
             warnings: Vec::new(),
             question: spec.title.to_owned(),
             keys: spec.hint.to_owned(),
@@ -137,12 +137,13 @@ struct SettingsRead {
 fn consent_options<'a>(
     buf: &'a str,
     adapter: &ToolAdapter,
-) -> Option<(crate::tool::BypassConsent, Vec<&'a str>)> {
-    let spec = adapter.kind.bypass_consent()?;
-    let last = buf.trim_end().lines().next_back()?.trim();
-    if !spec.hint.ends_with(last) {
+) -> Option<(&'static crate::tool::Consent, Vec<&'a str>)> {
+    let specs = adapter.kind.consents();
+    if specs.is_empty() {
         return None;
     }
+    let last = buf.trim_end().lines().next_back()?.trim();
+    let spec = specs.iter().find(|spec| spec.hint.ends_with(last))?;
     let window = bottom_window(buf, 32)?;
     let mut groups = window
         .rsplit(|row| row.trim().is_empty())
@@ -533,6 +534,175 @@ fn trust_warnings(
 }
 
 pub(super) const NARROW_FOLDER: &str = "the pane is too narrow for the folder path, widen it";
+const PROJECT_SCOPE: &str = "a yes would trust the whole project ";
+
+pub(crate) fn project_scope(project: &str) -> String {
+    format!("{PROJECT_SCOPE}{project}")
+}
+
+/// At 39 to 41 columns the note moves the Codex heading one row above
+/// the usual window. Only that layout can borrow the extra row.
+pub(super) fn prompt_window<'a>(
+    buf: &'a str,
+    spec: &crate::tool::PromptSpec,
+) -> Option<Vec<&'a str>> {
+    let Some(crate::tool::FolderAt::Codex { note, window }) = spec.trust.map(|s| s.folder) else {
+        return bottom_window(buf, spec.window);
+    };
+    let mut rows = bottom_window(buf, spec.window)?;
+    if rows.len() == spec.window
+        && let [worker, gap, rest @ ..] = rows.as_slice()
+        && worker.starts_with("  /")
+        && gap.trim().is_empty()
+        && after(rest, note).is_some()
+    {
+        rows = bottom_window(buf, window)?;
+    }
+    // The watchdog's -J capture preserves the padding on both folder
+    // rows and even on otherwise empty rows. The screen read strips it.
+    if rows.iter().any(|row| {
+        let line = row.trim();
+        !line.is_empty() && note.starts_with(line)
+    }) {
+        for row in &mut rows {
+            *row = row.trim_end_matches(' ');
+        }
+    }
+    Some(rows)
+}
+
+/// Two absolute paths on separate rows. The question grants access to
+/// the project. The worker's path identifies the seat that may answer.
+pub(super) struct Repository<'a> {
+    worker: &'a str,
+    project: &'a str,
+    start: usize,
+    body: usize,
+}
+
+impl Repository<'_> {
+    /// Keep the exact layout across the arrow. Only the selection may move.
+    pub(super) fn sighting(
+        &self,
+        window: &[&str],
+        hint: usize,
+        spec: TrustSpec,
+        glyph: char,
+    ) -> Result<TrustSighting, String> {
+        let changed = "the repository question changed";
+        let [paragraph @ .., "", first, second, "", keys] =
+            window.get(self.body..).ok_or(changed)?
+        else {
+            return Err(changed.to_owned());
+        };
+        let [expected] = spec.paragraphs else {
+            return Err(changed.to_owned());
+        };
+        if hint + 1 != window.len()
+            || ![self.worker, self.project]
+                .iter()
+                .all(|path| path.starts_with('/') && drawn_text(path))
+            || joined(paragraph) != *expected
+        {
+            return Err(changed.to_owned());
+        }
+        check_trust_hint(keys, spec.hints)?;
+        let selected = trust_choices(&[first, second], spec.options, glyph).ok_or(changed)?;
+        let yes = spec
+            .options
+            .iter()
+            .position(|&s| s == spec.yes)
+            .ok_or(changed)?;
+        let layout = window[self.start..self.body + paragraph.len()].join("\n");
+        let choices = [first, second]
+            .map(|row| row.replacen(glyph, " ", 1))
+            .join("\n");
+        Ok(TrustSighting {
+            folder: self.worker.to_owned(),
+            wrapped: None,
+            toward_yes: toward(yes, selected),
+            variant: TrustVariant::Repository,
+            block: format!("{}\n{layout}\n{choices}\n{keys}", self.project),
+        })
+    }
+}
+
+/// A wrapped path can push the heading out of the window. Even then the
+/// note identifies the reason to widen the pane. Never join path rows.
+pub(super) fn codex_paths<'a>(
+    above: &[&'a str],
+    heading: &str,
+    note: &str,
+) -> Result<Option<Repository<'a>>, String> {
+    let [rows @ .., ""] = above else {
+        return Ok(None);
+    };
+    let Some(at) = rows.iter().rposition(|row| row.is_empty()) else {
+        return Ok(None);
+    };
+    let Some(paths) = after(&rows[at + 1..], note) else {
+        return Ok(None);
+    };
+    let ([before @ .., title, worker], [project]) = (&rows[..at], paths) else {
+        return Err(NARROW_FOLDER.to_owned());
+    };
+    if title.trim() != heading {
+        if worker.starts_with("  /") && before.ends_with(&[""]) {
+            return Err(format!("expected the heading \"{heading}\""));
+        }
+        return Err(NARROW_FOLDER.to_owned());
+    }
+    Ok(Some(Repository {
+        worker: worker.strip_prefix("  ").ok_or("no worker folder")?,
+        project: project.strip_prefix("  ").ok_or("no project folder")?,
+        start: before.len(),
+        body: above.len(),
+    }))
+}
+
+/// Claude draws a gutter on every path row when the label and the
+/// worker's folder do not fit together. A subfolder has no second path.
+pub(super) fn claude_paths<'a>(
+    window: &[&'a str],
+    question: usize,
+    heading: &str,
+    opened_from: &str,
+) -> Result<Repository<'a>, String> {
+    let changed = "the repository folders are not drawn as measured";
+    let start = question.checked_sub(1).ok_or(changed)?;
+    let [rule, title, "", rest @ ..] = &window[start..] else {
+        return Err(changed.to_owned());
+    };
+    if title.trim() != heading || !rule_covers(rule, &window[question..], observed_columns) {
+        return Err(changed.to_owned());
+    }
+    let end = rest.iter().position(|row| row.is_empty()).ok_or(changed)?;
+    let paths = &rest[..end];
+    let (project, worker) = match paths {
+        [project] if project.starts_with(" /") && drawn_text(project) => {
+            return Err(project_scope(project.trim()));
+        }
+        [project, from] if !project.starts_with(" │ ") => (
+            project.strip_prefix(' ').ok_or(changed)?,
+            from.strip_prefix(' ')
+                .and_then(|row| row.strip_prefix(opened_from))
+                .and_then(|row| row.strip_prefix(' '))
+                .ok_or(changed)?,
+        ),
+        [project, from, worker] if from.strip_prefix(" │ ") == Some(opened_from) => (
+            project.strip_prefix(" │ ").ok_or(changed)?,
+            worker.strip_prefix(" │ ").ok_or(changed)?,
+        ),
+        [first, ..] if first.starts_with(" │ ") => return Err(NARROW_FOLDER.to_owned()),
+        _ => return Err(changed.to_owned()),
+    };
+    Ok(Repository {
+        worker,
+        project,
+        start,
+        body: question + 3 + end,
+    })
+}
 
 /// Codex cuts two cells before the edge or drops a space before a word
 /// that would not fit. Both drawings can hide a space. Explain the wrap
@@ -574,6 +744,9 @@ pub(super) fn differs(measured: &str, why: &str) -> String {
         return why.to_owned();
     }
     let why = crate::event_text::clip_head(why, NOTICE_CELLS);
+    if why.starts_with(PROJECT_SCOPE) {
+        return why;
+    }
     format!("dialog differs from the measured one ({measured}): {why}")
 }
 

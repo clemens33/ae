@@ -477,6 +477,8 @@ pub enum DialogKind {
     Autocompact,
     /// The harness asks to run without permission checks.
     BypassPermissions,
+    /// The project wants to read instructions outside the working folder.
+    ExternalImports,
     /// A tool action needs the person's permission.
     Permission,
     /// The model asks the person to choose or type an answer.
@@ -497,6 +499,7 @@ impl DialogKind {
             Self::ModelQuestion => "model question",
             Self::Autocompact => "Claude Code's Autocompact question",
             Self::BypassPermissions => "Bypass Permissions consent",
+            Self::ExternalImports => "Claude Code's question about CLAUDE.md imports",
         }
     }
 
@@ -513,6 +516,9 @@ impl DialogKind {
             Self::InformationPanel => "attach to review the panel",
             Self::ResumeQuestion => "Esc keeps the full conversation",
             Self::Autocompact => "Enter to confirm your choice or Esc to close",
+            Self::ExternalImports => {
+                "answer it in the pane, or start the worker in the root folder of the checkout"
+            }
             Self::AccountSession => {
                 "stopped at the account-consent dialog: attach to answer it in the pane, or undo \
                  the move"
@@ -606,6 +612,8 @@ pub enum TrustVariant {
     Settings,
     /// The home-folder block with such settings warnings.
     HomeSettings,
+    /// Trust applies to the main checkout, shown separately from the worker.
+    Repository,
 }
 
 /// What a measured folder-trust block shows. Reading it sends nothing.
@@ -624,9 +632,9 @@ pub struct TrustSighting {
     pub toward_yes: Option<crate::tmux::Key>,
     /// Which measured shape was drawn.
     pub variant: TrustVariant,
-    /// The raw warning paragraphs of a settings block, joined as drawn and
-    /// never sanitized; empty for the plain and home blocks. Two reads, and
-    /// the read after the arrow, must carry the same text.
+    /// The raw warnings for settings, or the project path on its own line
+    /// followed by the repository layout. Empty for plain and home blocks.
+    /// Two reads and the read after the arrow must carry the same text.
     pub block: String,
 }
 
@@ -815,7 +823,7 @@ fn prompt_shown(
     input: crate::tool::InputSpec,
     spec: &crate::tool::PromptSpec,
 ) -> Vec<HumanPrompt> {
-    let Some(rows) = bottom_window(buf, spec.window) else {
+    let Some(rows) = startup::prompt_window(buf, spec) else {
         return Vec::new();
     };
     let window = rows.as_slice();
@@ -962,8 +970,8 @@ fn fills(body: &str, whole: &str, max: usize) -> bool {
 
 /// The trust block bound to the ONE match [`human_prompt_class`] chose — its
 /// question row at `question`, its hint row at `hint` — or, in plain words,
-/// why the window does not hold one measured block whole: heading, one
-/// absolute folder, on one row or wrapped as measured, every paragraph of one
+/// why the window does not hold one measured block whole: heading, absolute
+/// paths on separate rows or a measured folder wrap, every paragraph of one
 /// measured variant, exactly the measured options with one selected, the
 /// hint, and no more rows below it than the tool draws. A third option, a
 /// reordered pair, an unmeasured row, or a live prompt drawn under a quoted
@@ -975,13 +983,24 @@ fn trust_block(
     spec: crate::tool::TrustSpec,
     glyph: char,
 ) -> Result<TrustSighting, String> {
+    use crate::tool::FolderAt;
+
     let filled = |row: &&&str| !row.trim().is_empty();
     let (folder, wrapped, body) = match spec.folder {
-        crate::tool::FolderAt::UnderHeading => {
+        FolderAt::UnderHeading | FolderAt::Codex { .. } => {
+            if let FolderAt::Codex { note, .. } = spec.folder
+                && let Some(paths) = startup::codex_paths(&window[..question], spec.heading, note)?
+            {
+                return paths.sighting(window, hint, spec, glyph);
+            }
             let (folder, wrapped) = folder_above(window, question, spec)?;
             (folder, wrapped, question)
         }
-        crate::tool::FolderAt::UnderQuestion => folder_below(window, question, hint, spec)?,
+        FolderAt::UnderQuestion => folder_below(window, question, hint, spec)?,
+        FolderAt::Repository { opened_from } => {
+            let paths = startup::claude_paths(window, question, spec.heading, opened_from)?;
+            return paths.sighting(window, hint, spec, glyph);
+        }
     };
     startup::check_trust_hint(window[hint], spec.hints)?;
     if window[hint + 1..].iter().filter(filled).count() > spec.trailer {

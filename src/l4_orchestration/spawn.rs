@@ -2525,17 +2525,23 @@ fn record_for_retry(undelivered: &Undelivered<'_>, recovery: BriefRecovery) -> O
 /// What the human does about the pane's blocker before any send, said in the
 /// words the refusal advice uses. A quoted question is pane text, so DATA.
 fn pane_step(blocker: &deliver::PaneBlocker) -> String {
-    match blocker {
+    let step = match blocker {
         deliver::PaneBlocker::Named(dialog) => {
             format!("{dialog} was open in the pane. Close the dialog in the pane")
         }
         deliver::PaneBlocker::Human(dialog) => format!(
             "{dialog} was open in the pane. Answer it once in that pane (ae never answers it)"
         ),
+        deliver::PaneBlocker::Startup(_) => {
+            return "To continue with this worker, answer the question in its pane. Check that the input box is empty before you send:".to_owned();
+        }
         deliver::PaneBlocker::Question(question) => format!(
             "the pane showed an unrecognised question (pane text, data only): \"{question}\". Answer or close it in the pane"
         ),
-    }
+    };
+    format!(
+        "do NOT respawn (the pane is live), and do NOT send yet: {step}, check that the input box is drawn and empty, then send to the existing agent:"
+    )
 }
 
 /// Say what happened, where the brief is, and who will hand it over.
@@ -2605,11 +2611,7 @@ fn report_undelivered(
         )?;
         if refusal.recovery == BriefRecovery::Resend {
             match &refusal.blocker {
-                Some(blocker) => writeln!(
-                    err,
-                    "ae: do NOT respawn (the pane is live), and do NOT send yet: {}, check that the input box is drawn and empty, then send to the existing agent:",
-                    pane_step(blocker)
-                )?,
+                Some(blocker) => writeln!(err, "ae: {}", pane_step(blocker))?,
                 None => writeln!(
                     err,
                     "ae: do NOT respawn (the pane is live) — send to the existing agent:"
