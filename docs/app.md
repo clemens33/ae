@@ -348,10 +348,10 @@ your own `Enter`. On a read-only session or with the composer held it takes
 nothing, and the hint row says why for a few seconds (`paste not taken: …`);
 the Settings overlay swallows a paste silently.
 
-Writing: the draft is the chat's own input — a plain line asks the session's lead, or its colead when [routing](#routing-a-line) says the lead cannot take it,
-`@<seat> text` either lead-pair seat for that line only, `/close` withdraws your newest open ask,
-`!<command>` runs that line as your own command ([Running a command](#running-a-command)),
-ten asks open at most (an eleventh waits, `waiting: cap-full`); see [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
+While you write, the app [routes a plain line](#routing-a-line) to the session's lead or colead.
+Use `@<seat> text` to pick either seat for one line. `/close` withdraws your newest open ask.
+`!<command>` runs that line as your own command ([Running a command](#running-a-command)).
+You can have ten open asks. An eleventh waits (`waiting: cap-full`). See [Input](chat.md#input). `Alt+Enter` and `^J` put a line break in the draft, `Enter` sends, and Shift+Enter is `Enter` (tmux hands the app a plain CR for it). A refusal keeps the line in the composer. When the app takes your send, the chat returns to the bottom and follows new turns. Writing stays on after a send. `PgUp` and `PgDn` scroll the chat one page while you write. `End` moves the draft cursor. The composer shows the
 whole draft as the chat does — the same wrap, each pasted line break its own
 row, all of it under the address row from the column's left edge, and past its rows the window
 around the cursor with `… +N lines above` and `… +N lines below` among them
@@ -1785,26 +1785,32 @@ ask reaches the pane returns the draft to its composer. If delivery is
 uncertain, recovery stays in the recipient's session. Check the orchestrator's
 pane before resending.
 
-A plain line goes to the session's lead. When the lead cannot take it — the same
-verdict `ae list` shows: not running, out of quota, blocked, in error, or busy on a
-turn that is not your open ask — it goes to the colead instead, and the lane gets
-one quiet note (`sent to colead (lead busy)`); the colead's ask opens with one
-line, `(routed to you: lead busy)`, only when it was rerouted. An open ask of yours
-keeps its follow-ups with its seat even while that seat is busy on it. Both seats
-busy: the line waits for the lead (`queued for lead (both busy)`). A leading
-`@lead` or `@colead` picks the seat for that line only. Replies are unchanged.
+A leading `@lead` or `@colead` picks the seat for this line only. For a plain line,
+the app first follows your newest open ask if its seat can take the line,
+even while that seat is busy.
+Next, if exactly one seat of the pair has a current `waiting-user` card, the app
+chooses it even when it looks busy or its quota pressure is high. Both rules
+skip a seat that `ae list` shows as not running, out of quota, blocked or in error.
 
-When both seats can take the line and no open ask of yours pins one, quota breaks
-the tie. Each seat's pressure is the effective percentage `ae quota` judges (never
+If neither rule picks a seat, the lead gets the line by default. Two waiting cards
+have the same effect as none. A free colead takes over for a busy or unavailable
+lead. A busy colead takes over only when the lead is unavailable. In either case
+the lane gives the reason and the ask starts with it. For a busy lead you see
+`sent to colead (lead busy)` and the colead sees `(routed to you: lead busy)`.
+If both are busy, the line waits for the lead (`queued for lead (both busy)`).
+If both are unavailable, the line waits for the lead and the lane gives both reasons.
+Replies are unchanged.
+
+When both seats are free and neither priority applies, quota breaks the tie.
+Each seat's pressure is the effective percentage `ae quota` judges (never
 the raw one) of the worst usable window of its own account proven at least a day
 long, per window its newest usable reading; an account whose spend cap is reached reads 100%. The lead keeps the line
 unless that reads 80% or more (the doctrine's step-down line) and the colead's
 reads at least 20 points lower; then the colead takes it, with the same quiet note (`sent to colead (lead quota 86%)`) and the same
 opening line (`(routed to you: lead quota 86%)`). A quota ae cannot read — no
 proven account, no usable long window, `quota = off`, a read not landed yet — is no
-evidence, and the lead keeps the line. Busy, out-of-quota, an open ask and a
-leading `@lead` or `@colead` all outrank it. The read is the app's own, at most
-once a minute per session, and starts no process.
+evidence, and the lead keeps the line. The app reads quota at most
+once a minute per session and starts no process.
 
 ## Running a command
 
@@ -1842,10 +1848,12 @@ session, in no promised order, and the ten-open cap counts every window's
 asks. The holding app writes `1 <session> <window index>` into the lease while
 it holds it, which is what a refusal names. No key or
 wheel notch moves the selection while writing; a click on a session row leaves
-writing first. The composer names its target on its own row: `to <session> ·
-<seat> (auto)`, or `(named)` once the draft names a seat with `@`, the seat a
-line written now would reach, at home or anywhere else (the seat is chosen per
-line, [Routing a line](#routing-a-line)). A stopped session,
+writing first. The composer shows `to <session> · <seat> (auto)` or `(named)`
+when you pick the seat with `@<seat>` ([Routing a line](#routing-a-line)).
+For a plain line, the app keeps the seat shown when it reads `Enter`, even if
+the route changes before it handles the key. If the route changes and that seat
+can no longer take the line, the chat shows why and keeps your draft. Check the
+new address and press `Enter` again to send there. A stopped session,
 one with no recorded `session_id`, one whose lead pair cannot be read and one
 not recorded in this state root are read-only and say why.
 

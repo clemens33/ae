@@ -14,7 +14,7 @@
 - Runs as a background tmux session named `ae-telegram`.
 - **Reply to a forwarded message in Telegram** to ask the shared chat it came from — the two-way loop.
 
-**Inbound (chat → ae):** enabled only when `allowed_user_ids` is set (see [Inbound commands](#inbound-commands-chat--ae)). An authorized message is one more writer of the session's shared chat: it becomes a chat ask exactly as one typed in the chat or the `ae app`, and is never pasted into a seat directly. With no `allowed_user_ids`, the bridge stays outbound-only.
+**Inbound (chat → ae):** enabled only when `allowed_user_ids` is set (see [Inbound commands](#inbound-commands-chat--ae)). The bridge submits each authorized message as an ask in the session's shared chat. It never pastes a message directly into a seat. With no `allowed_user_ids`, the bridge stays outbound-only.
 
 See the [bridge protocol](../internals/bridge-protocol.md) for the substrate it builds on.
 
@@ -92,7 +92,7 @@ The bridge mentions the caption if any item has one. Each album gets one reply p
 The same rule covers voice, audio, video, video notes, documents, stickers, locations, contacts, polls, animations, dice, stories, checklists, rich messages, paid media, games and invoices.
 The bridge ignores service messages and other unlisted content.
 
-The bridge asks each question in **one session's shared chat** — admitted, capped at ten open asks and routed between the lead pair exactly as a line typed in the [chat](../chat.md#telegram). Plain text with no selection goes to the orchestrator seat and to no other session, not even when only one is running:
+The bridge asks each question in **one session's shared chat** — admitted, capped at ten open asks and routed between the lead pair under the [Telegram rules](../chat.md#telegram). Plain text with no selection goes to the orchestrator seat and to no other session, not even when only one is running:
 
 1. **Reply-to-routing.** **Reply** (Telegram swipe-reply) to any message the bridge forwarded and your message is asked in the chat of that message's session (of the seat that spoke it, when it is a lead-pair seat). It wins over `@session` and the selection below. A reply the bridge cannot route — one whose quoted message carries no recognizable session label, such as a photo, a sticker or a message from another chat — is answered `Couldn't tell which session that was a reply to` and never becomes a default ask.
 
@@ -123,7 +123,9 @@ The bridge asks each question in **one session's shared chat** — admitted, cap
 ```
 
 - `<name|id-prefix>` resolves only against **running** sessions (exact name, or a unique `session_id` prefix). Two matches, none, or a stopped session refuse with nothing sent.
-- `[seat]` must be one of the session's **lead pair** (`lead` or `claude:lead` alike); a worker is refused. With no seat the chat's own router chooses between the lead pair, as it does for a line typed in the chat.
+- `[seat]` must be one of the session's **lead pair** (`lead` or `claude:lead` alike); a worker is refused.
+  With no seat specified, the bridge follows your newest open ask if its seat can take the line, even while busy.
+  Otherwise it applies the busy and quota rules. Only `ae app` gives a single current `waiting-user` card priority.
 - An ask is recorded as the chat's own (`human:chat` on screen), so the seat answers it with the reply command it carries, and that answer is forwarded back here.
 
 **Command menu.** When inbound is enabled, the daemon registers the slash commands (`/list`, `/quota`, `/board`, `/use`, `/session`, `/help`, `/orchestrator`) with Telegram (`setMyCommands`) on startup, so they show up in the chat's `/` menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.
@@ -281,7 +283,7 @@ There is **one** bridge implementation: the ae core binary, run in the
 |---|---|
 | `~/.ae/telegram/decide-told` | Chat, decision number and question code for each current decision Telegram accepted. A lost checkpoint or an uncertain send can repeat a message. |
 | `~/.ae/telegram/tg_offset` | Durable inbound `getUpdates` cursor. Advances only *after* an update is durably routed — at-least-once (see **Replay safety**, above) |
-| `~/.ae/telegram/current_target` | The `/use` selection: `<session>\t<seat>`, `*` for the chat's own router |
+| `~/.ae/telegram/current_target` | The `/use` selection: `<session>\t<seat>`, `*` when the bridge chooses the seat |
 | `~/.ae/telegram/bridgeguard.json` | The scan obligation, open Telegram questions, awake time and notice receipts (0600). |
 | `<session-meta>/.watchdog-scan` | The [last completed main scan](../internals/watchdog.md#orchestrator-scan-for-the-telegram-bridge), bound to the session UUID and launch (0600). |
 | `~/.ae/telegram/blocked.json` | The [blocked episodes](#when-your-message-is-not-delivered): target, first and last refusal, the reason and whether the chat was told. A file that does not parse reads as empty |

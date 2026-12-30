@@ -31,8 +31,7 @@ the window on demand. See [Keys](#keys).
 - **Chat-bridge asks and replies** (`telegram:` / `discord:`), every thread
   with its target named. A reply is the journal's 600-character summary,
   tagged `preview (600-char summary)`. The Telegram bridge writes these no
-  more: a phone message is a chat ask, below, admitted and routed exactly as
-  one typed here.
+  more. A [phone message](#telegram) enters the session as a chat ask.
 - **Chat asks** as `you → <seat>`, each ask and each answer whole from its
   stored body (at most 65536 bytes, read only from the session's own
   `messages/`; an ask's file is the delivered message, and its text is what
@@ -706,9 +705,11 @@ always address the current orchestrator, even when you selected another session.
 
 The Telegram bridge (`ae telegram`) is one more writer of this chat. A phone
 message to a selected session (`/use <session>`, `@session`, or a reply to a
-forwarded line) becomes a chat ask exactly as one typed here: the same
-admission, the same lead-pair router and the same cap of ten open asks. A plain
-message with no selection is asked of the orchestrator seat the same way. It
+forwarded line) becomes a chat ask with the same admission and cap of ten open asks.
+If you leave the seat unspecified, the bridge follows your newest open ask
+if its seat can take the line, even while busy. Otherwise it applies the busy
+and quota rules. Only `ae app` gives a single current `waiting-user` card priority.
+A plain message with no selection asks the orchestrator seat the same way. It
 never takes an `ae app`'s writer lease. It sends plain text: a seat's `say` and
 reply go without their [Markdown marks](web.md#formatting), and a human's ask, a
 relayed ask and ae's own lines go as written. By default, the phone receives the
