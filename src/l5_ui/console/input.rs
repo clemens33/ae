@@ -2919,6 +2919,10 @@ mod tests {
         input.put_back(b"first ");
         assert_eq!(input.line().as_deref(), Some("to lead> first later"));
         assert_eq!(asks(&input.chunk(b"\r", at(base, 2))), ["first later"]);
+        // It leads the whole text, not only the line that holds the cursor.
+        let _ = input.chunk(b"\x1b[200~two\nthree\x1b[201~", at(base, 3));
+        input.put_back(b"one ");
+        assert_eq!(asks(&input.chunk(b"!\r", at(base, 4))), ["one two\nthree!"]);
     }
 
     #[test]
@@ -3054,8 +3058,9 @@ mod tests {
 
     #[test]
     fn ctrl_k_takes_the_rest_of_the_line_and_the_break_only_from_its_end() {
-        // Home, then `n` Rights, then ^K.
-        let after = |n: usize| [b"\x01".to_vec(), b"\x1b[C".repeat(n), b"\x0b".to_vec()].concat();
+        // Left to the start of the text, then `n` Rights, then ^K.
+        let start = b"\x1b[D".repeat(16);
+        let after = |n: usize| [start.clone(), b"\x1b[C".repeat(n), b"\x0b".to_vec()].concat();
         assert_eq!(killed(b"one two", &after(3)), b"one");
         assert_eq!(
             killed(b"one\ntwo\nthree", &after(5)),
@@ -3235,7 +3240,7 @@ mod tests {
                 "aéz?".as_bytes(),
             ),
             ("ab", b"\x01\x7f\x1b[D\x05\x1b[3~\x1b[C!", b"ab!"),
-            ("a\nb", b"\x01!\x05?", b"!a\nb?"),
+            ("a\nb", b"\x01!\x05?", b"a\n!b?"),
             (
                 "a\nb",
                 b"\x1b[D\x1b[D\x1b[D!\x1b[C\x1b[C\x1b[C\x1b[C?",
@@ -3314,7 +3319,7 @@ mod tests {
             ("a\nbc", left.repeat(3), (0, "to> a")),
             (
                 "abcdef\nz",
-                format!("\x01{}", "\x1b[C".repeat(6)),
+                format!("{}{}", left.repeat(8), "\x1b[C".repeat(6)),
                 (0, "to> abcdef"),
             ),
             ("中中中中", left.repeat(2), (0, "to> 中中")),
@@ -3338,7 +3343,7 @@ mod tests {
             .map(|n| format!("l{n}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let tall = view(&draft, "\x01");
+        let tall = view(&draft, &left.repeat(draft.len()));
         assert_eq!((tall.cursor_row, tall.rows.len()), (0, 10));
         assert!(
             tall.rows[9].starts_with("    … +11"),
@@ -3361,7 +3366,8 @@ mod tests {
     fn an_interior_cursor_is_where_a_paint_climbs_to_and_a_settle_comes_down_from() {
         let base = Instant::now();
         let mut input = owner(base);
-        let _ = input.chunk(b"\x1b[200~a\nb\nc\x1b[201~\x1b[H", at(base, 1));
+        let first_row = format!("\x1b[200~a\nb\nc\x1b[201~{}", "\x1b[D".repeat(5));
+        let _ = input.chunk(first_row.as_bytes(), at(base, 1));
         let big = size(40, 24);
         let (mut screen, first) = drawn(&input, big);
         assert!(
@@ -3588,7 +3594,11 @@ mod tests {
             ("b", "ask colead b", "colead"),
             ("/close x", "close x", "colead"),
             ("@colead", "refused: nothing to ask @colead", "colead"),
-            ("@zz q", "refused: @zz is not a lead-pair seat", "colead"),
+            (
+                "@zz q",
+                "refused: @zz is not a lead-pair seat; /open zz opens a worker's pane",
+                "colead",
+            ),
             (
                 "@a:b q",
                 "refused: @a:b names another session; this chat asks its own lead pair",
@@ -3596,7 +3606,7 @@ mod tests {
             ),
             (
                 "/w",
-                "refused: unknown command /w; to send it, name a seat: @colead /w (a line starting with ! the same way)",
+                "refused: unknown command /w; /help lists the commands; to send it, name a seat: @colead /w (a line starting with ! the same way)",
                 "colead",
             ),
             (" ", "refused: nothing to ask @colead", "colead"),
@@ -4238,7 +4248,7 @@ mod tests {
             (
                 "/foo",
                 Command::Refused(
-                    "unknown command /foo; to send it, name a seat: @colead /foo (a line starting with ! the same way)"
+                    "unknown command /foo; /help lists the commands; to send it, name a seat: @colead /foo (a line starting with ! the same way)"
                         .to_owned(),
                 ),
             ),

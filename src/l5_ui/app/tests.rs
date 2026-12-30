@@ -39,6 +39,7 @@ mod appneeds_spec;
 mod apporch_spec;
 mod apporch_units;
 mod apporch_web_spec;
+mod apptext_spec;
 mod chatstick_more_spec;
 mod chatstick_spec;
 mod composercopy_app_spec;
@@ -6729,7 +6730,7 @@ fn bang_app_destination_is_none_and_effects_handle_shell_and_write_keys_lists_it
     app.model.show_settings_tab(SettingsTab::Keys);
     // The row sits low in the keys table, so wheel down until the frame
     // shows it, however many rows the table above it grows by.
-    let wanted = "!command    run it: a popup in tmux, else started";
+    let wanted = "!command    run it: a popup in tmux; outside, its output here";
     let mut keys_shown = framed(&mut app);
     for _ in 0..200 {
         if keys_shown.contains(wanted) {
@@ -6838,7 +6839,7 @@ fn bang_app_outside_tmux_runs_in_work_dir_records_nothing_and_unproven_restores_
     for key in [Key::Text(cmd.as_bytes().to_vec()), Key::Enter] {
         assert_eq!(app.compose(key, at), Some(()));
     }
-    let expected_started = format!("! {} - started", &cmd[1..]);
+    let expected_started = format!("! {} - running in {}", &cmd[1..], work.display());
     assert_eq!(
         app.notices.last().map(|(_, item)| item.body.as_str()),
         Some(expected_started.as_str())

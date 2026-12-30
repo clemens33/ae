@@ -497,7 +497,7 @@ fn unsupported_routes_and_commands_refuse_before_any_journal_or_draft_write() {
         ("@scout no", "scout"),
         ("@missing no", "missing"),
         ("@elsewhere:lead no", "elsewhere"),
-        ("/help", "unknown command"),
+        ("/nope", "/help lists the commands"),
         ("/close", "no open ask"),
     ] {
         let before = rig.tool.events();
@@ -511,6 +511,38 @@ fn unsupported_routes_and_commands_refuse_before_any_journal_or_draft_write() {
         assert!(draft_bodies(&rig.tool.dir).is_empty(), "{line}");
         rig.tmux(&["send-keys", "-t", &pane, "C-u"]);
     }
+}
+
+#[test]
+fn help_in_the_chat_names_the_commands_and_records_nothing() {
+    let rig = ConsoleRig::new("spechelp");
+    let pane = rig.toggle();
+    let mut output = Output::attach(&rig, &pane, "w1");
+    rig.ready(&pane, &mut output);
+    let before = rig.tool.events();
+    output.clear();
+    rig.type_line(&pane, "/help");
+    output.wait("/help names every command", |text| {
+        text.contains("commands: @<seat> text")
+            && [
+                "/open",
+                "/close",
+                "/retry",
+                "/board",
+                "/more",
+                "/quit",
+                "!<command>",
+            ]
+            .iter()
+            .all(|word| text.contains(word))
+    });
+    output.clear();
+    rig.type_line(&pane, "@scout no");
+    output.wait("a line to a worker says how to reach it", |text| {
+        text.contains("/open scout")
+    });
+    assert_eq!(rig.tool.events(), before);
+    assert!(rig.asks().is_empty() && draft_bodies(&rig.tool.dir).is_empty());
 }
 
 #[test]

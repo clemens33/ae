@@ -618,11 +618,7 @@ fn doubt_never_steals_a_held_or_unreadable_record() {
 }
 
 #[test]
-fn the_lines_name_the_requester_the_pane_or_the_reason_and_nothing_else() {
-    assert_eq!(
-        instance::took_over_line(REQUESTER),
-        "ae app: 5151 took over\n"
-    );
+fn the_lines_name_the_pane_or_the_reason_and_nothing_else() {
     assert_eq!(
         instance::focused_line("%7", None),
         "ae app is already open at %7; switched to it\n"
@@ -661,7 +657,6 @@ fn the_lines_name_the_requester_the_pane_or_the_reason_and_nothing_else() {
         "ae app: 4242 is not the app that holds the record\n"
     );
     for text in [
-        instance::took_over_line(REQUESTER),
         instance::focused_line("%7", None),
         instance::focused_line("%7", Some("web")),
         instance::timeout_line(PID),

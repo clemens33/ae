@@ -124,6 +124,22 @@ pub(crate) fn assert_no_kept_draft(dir: &Path) {
     );
 }
 
+/// No record in `dir` holds a line on its way (`@<seat> <text>`). A text that
+/// still stands in a composer may be saved there: it never left the window.
+#[track_caller]
+pub(crate) fn assert_no_line_on_its_way(dir: &Path) {
+    let waiting: Vec<Vec<u8>> = draft_bodies(dir)
+        .into_iter()
+        .filter(|body| body.starts_with(b"@"))
+        .collect();
+    assert_eq!(
+        waiting,
+        Vec::<Vec<u8>>::new(),
+        "no record holds a line on its way in {}",
+        dir.display()
+    );
+}
+
 /// Exactly `want` (order-free) are the kept draft bodies in `dir`.
 #[track_caller]
 pub(crate) fn assert_kept_drafts(dir: &Path, want: &[&[u8]]) {
@@ -682,7 +698,7 @@ fn controls_plain_and_failed_sends_behave_as_today() {
         |s| s.contains("refused") && rig.draft_row(s).contains("dc-control-failed"),
     );
     assert_eq!(rig.asks().len(), 1, "the failure recorded no ask");
-    assert_no_kept_draft(&rig.tool.dir);
+    assert_no_line_on_its_way(&rig.tool.dir);
 }
 
 /// Invariants 1, 2, 6: window A's uncertain line stays A's while A lives

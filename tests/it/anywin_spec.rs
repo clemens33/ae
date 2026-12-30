@@ -14,7 +14,9 @@
 
 use super::app_mode::writing;
 use super::app_writer_spec::{Hold, Rig};
-use super::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, draft_bodies};
+use super::draftclaim_spec::{
+    assert_kept_drafts, assert_no_kept_draft, assert_no_line_on_its_way, draft_bodies,
+};
 use ae::events::Event;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::Path;
@@ -214,7 +216,7 @@ fn two_windows_compose_without_a_lease_and_b_sends_while_a_keeps_typing() {
     compose(&rig, &b);
     rig.typed(&b, "aw-B-send");
     assert!(is_free(&rig, WRITER), "two composers hold no lease");
-    assert_no_kept_draft(&rig.tool.dir);
+    assert_no_line_on_its_way(&rig.tool.dir);
     rig.key(&b, "Enter");
     complete(&rig, &b, "aw-B-send", 1);
     rig.typed(&a, "-still-A");
@@ -223,7 +225,7 @@ fn two_windows_compose_without_a_lease_and_b_sends_while_a_keeps_typing() {
             .contains("aw-A-draft-still-A")
     );
     assert!(rig.draft_row(&rig.screen(&b)).trim().is_empty());
-    assert_no_kept_draft(&rig.tool.dir);
+    assert_no_line_on_its_way(&rig.tool.dir);
 }
 
 #[test]
@@ -276,7 +278,7 @@ fn send_queues_and_open_ask_close_refuses_without_waiting_for_either_lock() {
                 "failed admission releases acquired writer lease"
             );
         }
-        assert_no_kept_draft(&rig.tool.dir);
+        assert_no_line_on_its_way(&rig.tool.dir);
         rig.key(&b, "C-u");
         rig.typed(&b, "/close");
         refused(&rig, &b, "/close");
@@ -288,7 +290,7 @@ fn send_queues_and_open_ask_close_refuses_without_waiting_for_either_lock() {
         }
         assert!(cancel_events(&rig).is_empty());
         assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
-        assert_no_kept_draft(&rig.tool.dir);
+        assert_no_line_on_its_way(&rig.tool.dir);
         drop(held);
         // Still the same command: Enter retries, and reaches the journal's
         // ordinary no-open-ask answer only after both locks are free.
@@ -482,7 +484,7 @@ fn every_window_reproves_its_original_incarnation_pair_and_recorded_server_at_su
             });
         }
         assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
-        assert_no_kept_draft(&rig.tool.dir);
+        assert_no_line_on_its_way(&rig.tool.dir);
         assert!(is_free(&rig, WRITER) && is_free(&rig, ADMISSION));
     }
 }

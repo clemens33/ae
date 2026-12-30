@@ -12,7 +12,8 @@
 
 use crate::app_mode::writing;
 use crate::draftclaim_spec::{
-    assert_kept_drafts, assert_no_kept_draft, draft_bodies, offer_line_count, offer_shown,
+    assert_kept_drafts, assert_no_kept_draft, assert_no_line_on_its_way, draft_bodies,
+    offer_line_count, offer_shown,
 };
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -745,7 +746,7 @@ fn a_nonregular_lease_refuses_only_submit_and_keeps_the_draft() {
     });
     assert!(writing(&screen));
     assert!(rig.draft_row(&screen).contains("nonregular-kept"));
-    assert_no_kept_draft(&rig.tool.dir);
+    assert_no_line_on_its_way(&rig.tool.dir);
     assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
 }
 

@@ -1,0 +1,350 @@
+//! Frozen acceptance for apptext: the input works like people know it, and an
+//! unknown key, a command and a narrow pane say what helps.
+//! Oracle: `.local/journey/apptext.md` rows 6, 7 and 9 to 13 (lead ruling
+//! 2026-12-30). Every check reads the draft, the notices or the drawn frame.
+
+use super::*;
+use crate::console::lane::Via;
+
+const UNKNOWN: &str = "that key does nothing here · ? lists the keys";
+
+fn typed(text: &str) -> Key {
+    Key::Text(text.as_bytes().to_vec())
+}
+
+/// Write `text` into `app`'s composer, a line break as its own key.
+fn write(app: &mut App, at: Instant, text: &str) {
+    for (row, line) in text.split('\n').enumerate() {
+        if row > 0 {
+            assert_eq!(app.compose(Key::Newline, at), Some(()));
+        }
+        assert_eq!(app.compose(typed(line), at), Some(()));
+    }
+}
+
+/// The draft after `keys` over `text`, each key behind a drawn frame.
+fn edited(text: &str, keys: &[Key]) -> String {
+    let root = Root::new("apptext-edit");
+    let (mut app, _reader) = housed(&root);
+    let at = writing(&mut app);
+    write(&mut app, at, text);
+    for key in keys {
+        let _ = framed(&mut app);
+        assert_eq!(app.compose(key.clone(), at), Some(()));
+    }
+    drafted(&app)
+}
+
+/// The human's ask of `body` to `to`, the `at`th of its lane.
+fn ask(to: &str, body: &str, at: i64) -> Item {
+    Item {
+        kind: Kind::Asked {
+            to: to.to_owned(),
+            id: format!("ae-{at}"),
+            uncertain: false,
+            gap: None,
+            via: None,
+        },
+        ..said(body, at)
+    }
+}
+
+/// A home whose lane holds `items`, writing with an empty composer.
+fn recalling(root: &Root, items: Vec<Item>) -> (App, Instant) {
+    let (mut app, _reader) = housed(root);
+    let Answer::View(mut read) = view("api", ID, 1, "") else {
+        unreachable!("a view answers a view")
+    };
+    read.lane.items = items;
+    app.answer(Answer::View(read));
+    let at = writing(&mut app);
+    let _ = framed(&mut app);
+    (app, at)
+}
+
+/// The draft after one `key`.
+fn step(app: &mut App, at: Instant, key: Key) -> String {
+    let _ = framed(app);
+    assert_eq!(app.compose(key, at), Some(()));
+    drafted(app)
+}
+
+/// The newest notice of ae in the chat.
+fn told(app: &App) -> &str {
+    app.notices
+        .last()
+        .map_or("", |(_, item)| item.body.as_str())
+}
+
+#[test]
+fn up_and_down_move_the_cursor_between_the_lines_of_the_text() {
+    let text = "first\nsecond\nthird";
+    assert_eq!(
+        edited(text, &[Key::Up, typed("X")]),
+        "first\nseconXd\nthird",
+        "one line up, in the same column"
+    );
+    assert_eq!(
+        edited(text, &[Key::Up, Key::Up, typed("X")]),
+        "firstX\nsecond\nthird"
+    );
+    assert_eq!(
+        edited(text, &[Key::Up, typed("X"), Key::Down, typed("Y")]),
+        "first\nseconXd\nthirdY",
+        "a shorter line takes the cursor at its end"
+    );
+    assert_eq!(
+        edited("\u{e9}\nab", &[Key::Up, typed("X")]),
+        "\u{e9}X\nab",
+        "a letter of two bytes: after it, never inside it"
+    );
+}
+
+#[test]
+fn up_on_the_first_line_and_down_on_the_last_move_nothing() {
+    assert_eq!(edited("abc", &[Key::Left, Key::Up, typed("X")]), "abXc");
+    assert_eq!(edited("abc", &[Key::Left, Key::Down, typed("X")]), "abXc");
+}
+
+#[test]
+fn home_and_end_go_to_the_ends_of_the_cursors_own_line() {
+    let text = "first\nsecond\nthird";
+    assert_eq!(
+        edited(text, &[Key::Home, typed("X")]),
+        "first\nsecond\nXthird"
+    );
+    assert_eq!(
+        edited(
+            text,
+            &[Key::Up, Key::Home, typed("X"), Key::End, typed("Y")]
+        ),
+        "first\nXsecondY\nthird"
+    );
+}
+
+#[test]
+fn up_in_an_empty_input_brings_back_the_sent_texts_and_down_goes_forward() {
+    let root = Root::new("apptext-recall");
+    let items = (0..25)
+        .map(|at| ask("lead", &format!("text {at:02}"), at))
+        .collect();
+    let (mut app, at) = recalling(&root, items);
+    for back in 0..20 {
+        assert_eq!(
+            step(&mut app, at, Key::Up),
+            format!("text {:02}", 24 - back),
+            "{back} steps back"
+        );
+    }
+    for forward in 6..25 {
+        assert_eq!(step(&mut app, at, Key::Down), format!("text {forward:02}"));
+    }
+    assert_eq!(step(&mut app, at, Key::Down), "", "then the empty input");
+    assert_eq!(step(&mut app, at, Key::Down), "", "and nothing after it");
+    assert!(app.queued.is_empty(), "no step sends");
+}
+
+#[test]
+fn a_changed_recalled_text_stays_and_the_arrows_move_in_it() {
+    let root = Root::new("apptext-recall-edit");
+    let items = vec![
+        ask("lead", "older", 0),
+        ask("lead", "top\nbottom", 1),
+        ask("lead", "newest", 2),
+    ];
+    let (mut app, at) = recalling(&root, items);
+    assert_eq!(step(&mut app, at, Key::Up), "newest");
+    assert_eq!(step(&mut app, at, Key::Up), "top\nbottom");
+    assert_eq!(
+        step(&mut app, at, Key::Up),
+        "older",
+        "an untouched text of two lines steps on"
+    );
+    assert_eq!(step(&mut app, at, Key::Down), "top\nbottom");
+    assert_eq!(step(&mut app, at, typed("!")), "top\nbottom!");
+    assert_eq!(step(&mut app, at, Key::Up), "top\nbottom!");
+    assert_eq!(
+        step(&mut app, at, typed("X")),
+        "topX\nbottom!",
+        "after an edit the arrow moves in the text"
+    );
+}
+
+#[test]
+fn a_recalled_text_keeps_its_seat_and_never_turns_into_a_command() {
+    let root = Root::new("apptext-recall-seat");
+    let items = vec![
+        ask("lead", "/quit is a word here", 0),
+        ask("lead", "!ls is a word here", 1),
+        ask("gone", "for a seat that left", 2),
+        ask("colead", "(routed to you: lead busy)\nrouted words", 3),
+        ask("colead", "named words", 4),
+        ask("lead", "plain words", 5),
+    ];
+    let (mut app, at) = recalling(&root, items);
+    for want in [
+        "plain words",
+        "@colead named words",
+        "routed words",
+        "for a seat that left",
+        "@lead !ls is a word here",
+        "@lead /quit is a word here",
+    ] {
+        assert_eq!(step(&mut app, at, Key::Up), want);
+    }
+}
+
+#[test]
+fn only_whole_texts_of_the_human_come_back() {
+    let root = Root::new("apptext-recall-whole");
+    let mut cut = ask("lead", "a summary that was cut", 1);
+    if let Kind::Asked { gap, .. } = &mut cut.kind {
+        *gap = Some("the text cannot be read".to_owned());
+    }
+    let mut relayed = ask("lead", "the words of a relay", 2);
+    if let Kind::Asked { via, .. } = &mut relayed.kind {
+        *via = Some(Via::Named("dispatch".to_owned()));
+    }
+    let items = vec![
+        ask("lead", "my own words", 0),
+        cut,
+        relayed,
+        ask("lead", "look at [Image #1]", 3),
+        said("the words of a seat", 4),
+    ];
+    let (mut app, at) = recalling(&root, items);
+    assert_eq!(step(&mut app, at, Key::Up), "my own words");
+    assert_eq!(step(&mut app, at, Key::Up), "my own words", "the oldest");
+}
+
+#[test]
+fn an_arrow_over_a_typed_text_never_replaces_it() {
+    let root = Root::new("apptext-recall-typed");
+    let (mut app, at) = recalling(&root, vec![ask("lead", "sent before", 0)]);
+    write(&mut app, at, "being typed");
+    assert_eq!(step(&mut app, at, Key::Up), "being typed");
+    assert_eq!(step(&mut app, at, Key::Down), "being typed");
+}
+
+/// The frame after one browse key.
+fn pressed(app: &mut App, key: &str) -> String {
+    assert!(take_keys(app, vec![(typed(key), Instant::now())]).is_some());
+    framed(app)
+}
+
+#[test]
+fn an_unknown_key_names_the_key_list_once() {
+    for key in ["x", "7"] {
+        let root = Root::new("apptext-unknown");
+        let (mut app, _reader) = housed(&root);
+        let first = pressed(&mut app, key);
+        assert!(first.contains(UNKNOWN), "{key}: {first}");
+        app.flash = None;
+        for again in [key, "x", "b"] {
+            let shown = pressed(&mut app, again);
+            assert!(!shown.contains(UNKNOWN), "once per app: {shown}");
+        }
+    }
+}
+
+#[test]
+fn a_listed_key_never_counts_as_unknown() {
+    for key in [
+        "1", "j", "k", "W", "!", "o", "O", "F", "X", "T", "D", "a", "z", "Z", "v", "r", "n", "p",
+        "<", ">", "[", "]", "y", "G", ",", "?", "q",
+    ] {
+        let root = Root::new("apptext-listed");
+        let (mut app, _reader) = housed(&root);
+        let shown = pressed(&mut app, key);
+        assert!(!shown.contains(UNKNOWN), "{key}: {shown}");
+    }
+}
+
+#[test]
+fn help_opens_the_key_list_and_the_writing_stays() {
+    let root = Root::new("apptext-help");
+    let (mut app, _reader) = housed(&root);
+    let at = writing(&mut app);
+    write(&mut app, at, "/help");
+    assert_eq!(app.compose(Key::Enter, at), Some(()));
+    assert!(app.model.settings_open(), "{}", told(&app));
+    let shown = framed(&mut app);
+    assert!(shown.contains("select the Nth session"), "{shown}");
+    app.close_settings();
+    assert!(app.composing(), "the writing stays");
+    assert_eq!(drafted(&app), "");
+}
+
+#[test]
+fn a_line_to_a_worker_says_how_to_reach_it() {
+    let root = Root::new("apptext-worker");
+    let (mut app, _reader) = housed(&root);
+    let at = writing(&mut app);
+    write(&mut app, at, "@scout hi");
+    assert_eq!(app.compose(Key::Enter, at), Some(()));
+    assert_eq!(
+        told(&app),
+        "refused: @scout is not a lead-pair seat; /open scout opens a worker's pane"
+    );
+    assert_eq!(drafted(&app), "@scout hi", "the line stays");
+}
+
+/// Every row of the key list, from its first frame to its last.
+fn key_list(app: &mut App) -> Vec<String> {
+    app.open_settings();
+    app.model.show_settings_tab(SettingsTab::Keys);
+    let mut rows: Vec<String> = Vec::new();
+    for _ in 0..200 {
+        for row in framed(app).lines() {
+            let row = row.trim().trim_matches('│').trim().to_owned();
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+        app.model.settings_wheel(1);
+    }
+    rows
+}
+
+#[test]
+fn the_key_list_names_the_newest_turn_the_long_turn_and_the_arrows() {
+    let root = Root::new("apptext-keys");
+    let (mut app, _reader) = housed(&root);
+    let rows = key_list(&mut app);
+    for (key, does) in [
+        ("G End", "newest"),
+        ("Enter", "long turn"),
+        ("Up Down", "line"),
+        ("/help", "keys"),
+        ("!command", "outside, its output here"),
+    ] {
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(key) && row.contains(does)),
+            "no row for {key:?} with {does:?}: {rows:#?}"
+        );
+    }
+    assert!(rows.iter().any(|row| row.contains("quit: twice within")));
+}
+
+#[test]
+fn a_narrow_pane_keeps_the_writing_keys_before_the_version() {
+    let root = Root::new("apptext-narrow");
+    let (mut app, _reader) = housed(&root);
+    let at = writing(&mut app);
+    write(&mut app, at, "words");
+    let version = crate::shape::version_line();
+    for width in 40..=110 {
+        let shown = framed_at(&mut app, width);
+        let row = shown.lines().last().unwrap_or_default().trim_end();
+        assert!(row.contains("Enter sends"), "{width}: {row:?}");
+        assert!(row.contains("Esc browses"), "{width}: {row:?}");
+        assert!(row.ends_with(['\u{2699}', '*']), "{width}: {row:?}");
+    }
+    let wide = framed_at(&mut app, 160);
+    let row = wide.lines().last().unwrap_or_default();
+    assert!(
+        row.contains("Enter sends · Alt+Enter ^J newline · Esc browses") && row.contains(&version),
+        "wide as before: {row:?}"
+    );
+}

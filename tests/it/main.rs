@@ -41,6 +41,7 @@ mod app_writer_spec;
 mod appfanout_spec;
 mod appsingle_live_spec;
 mod appsingle_spec;
+mod apptext_spec;
 mod archive;
 mod archive_from;
 mod archive_harness_spec;

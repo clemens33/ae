@@ -265,8 +265,7 @@ fn imgtoken_app_file_paste_is_independent_of_read_boundaries() {
     }
     let mut input = owner(at);
     feed(&mut input, &mut Keys::default(), paste, at, 1);
-    key(&mut input, at, Key::Home);
-    key(&mut input, at, Key::Text(b"look ".to_vec()));
+    input.put_back(b"look ");
     assert_eq!(
         sent(&mut input, at).1,
         "look /tmp/alpha.png\n'/tmp/report one.pdf'"
@@ -322,8 +321,7 @@ fn imgtoken_oversized_paste_remains_plain_in_later_fragments() {
         feed(&mut input, &mut Keys::app(), stream.as_bytes(), at, chunk);
         assert!(!input.draft().contains("[File:"));
         assert!(!input.draft().contains("[Image #"));
-        key(&mut input, at, Key::Home);
-        key(&mut input, at, Key::Text(b"look ".to_vec()));
+        input.put_back(b"look ");
         assert_eq!(sent(&mut input, at).1, format!("look {text}"));
     }
 }

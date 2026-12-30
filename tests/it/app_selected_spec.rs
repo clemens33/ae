@@ -10,7 +10,8 @@
 
 use crate::app_mode::writing;
 use crate::draftclaim_spec::{
-    assert_kept_drafts, assert_no_kept_draft, draft_bodies, offer_line_count, offer_shown,
+    assert_kept_drafts, assert_no_kept_draft, assert_no_line_on_its_way, draft_bodies,
+    offer_line_count, offer_shown,
 };
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
@@ -587,8 +588,8 @@ impl Rig {
 
     fn no_writes(&self, target: &Target) {
         assert!(self.asks(target).is_empty(), "no target ask");
-        // S1 migration: no instance record published for the target (inv. 1).
-        assert_no_kept_draft(&target.dir);
+        // No line left a composer here; a text that stands in one may be saved.
+        assert_no_line_on_its_way(&target.dir);
         assert!(
             !target.dir.join("messages").exists(),
             "no body directory written"
@@ -1739,8 +1740,15 @@ fn a_positive_absent_name_drops_its_draft_once_and_a_new_incarnation_never_inher
         fs::read_to_string(outside.join("events.jsonl")).expect("old journal"),
         ""
     );
-    // S1 migration: the dropped memory draft never became a record (inv. 1).
-    assert_no_kept_draft(&outside);
+    // The dropped draft never became a line on its way. The text saved while it
+    // was typed left with its directory: a new incarnation has a new one, which
+    // this fixture plays with the old directory, so the saved text goes first.
+    assert_no_line_on_its_way(&outside);
+    for entry in fs::read_dir(&outside).expect("old directory").flatten() {
+        if (entry.file_name().to_string_lossy()).starts_with("console.draft.") {
+            fs::remove_file(entry.path()).expect("saved text leaves with the old incarnation");
+        }
+    }
     assert!(!outside.join("messages").exists());
     fs::rename(&outside, &rig.t.dir).expect("same name returns with a new identity");
     rig.meta(&rig.t, NEW_ID, "colead");

@@ -203,6 +203,12 @@ impl Rig {
         self.tmux(&["send-keys", "-t", &self.pane, key]);
     }
 
+    /// `key`, `count` times in one send.
+    fn keys(&self, key: &str, count: usize) {
+        let count = count.to_string();
+        self.tmux(&["send-keys", "-N", &count, "-t", &self.pane, key]);
+    }
+
     fn cursor(&self) -> (usize, usize) {
         let at = self.tmux(&[
             "display-message",
@@ -673,7 +679,7 @@ fn left_right_insert_delete_and_backspace_edit_utf8_at_the_cursor() {
 }
 
 #[test]
-fn home_end_and_control_a_e_move_across_the_whole_multiline_draft() {
+fn home_end_and_control_a_e_move_in_the_line_of_a_multiline_draft() {
     for (home, end) in [
         (b"\x1b[H".as_slice(), b"\x1b[F".as_slice()),
         (b"\x01", b"\x05"),
@@ -682,7 +688,7 @@ fn home_end_and_control_a_e_move_across_the_whole_multiline_draft() {
     ] {
         assert_eq!(
             edited(&[b"\x1b[200~alpha\nbeta\x1b[201~", home, b">", end, b"?"]),
-            ask(">alpha\nbeta?")
+            ask("alpha\n>beta?")
         );
     }
 }
@@ -714,10 +720,10 @@ fn cursor_boundaries_are_noops_and_motions_cross_a_pasted_newline_as_one_unit() 
     assert_eq!(
         edited(&[
             b"\x1b[200~ab\ncd\x1b[201~",
-            b"\x1b[H",
+            b"\x1b[D\x1b[D\x1b[D\x1b[D\x1b[D",
             b"\x1b[D",
             b"\x7f",
-            b"\x1b[F",
+            b"\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C",
             b"\x1b[C",
             b"\x1b[3~",
             b"\x1b[D",
@@ -732,7 +738,7 @@ fn cursor_boundaries_are_noops_and_motions_cross_a_pasted_newline_as_one_unit() 
 }
 
 #[test]
-fn home_keeps_a_cursor_above_the_tail_visible_and_insertion_edits_that_row() {
+fn a_cursor_above_the_tail_stays_visible_and_insertion_edits_that_row() {
     let rig = Rig::new("p36homewindow", 40, 30);
     let body = (0..14)
         .map(|n| format!("edit-row-{n:02}"))
@@ -742,8 +748,8 @@ fn home_keeps_a_cursor_above_the_tail_visible_and_insertion_edits_that_row() {
     rig.wait("initial tail window", |screen| {
         screen.contains("lines above") && screen.contains("edit-row-13")
     });
-    rig.key("Home");
-    let screen = rig.wait("home reveals first row and below marker", |screen| {
+    rig.keys("Left", body.len());
+    let screen = rig.wait("the start reveals first row and below marker", |screen| {
         screen.contains("to lead> edit-row-00") && screen.contains("lines below")
     });
     assert!(
@@ -757,14 +763,14 @@ fn home_keeps_a_cursor_above_the_tail_visible_and_insertion_edits_that_row() {
     assert_eq!(
         rig.cursor(),
         (9, prompt_y),
-        "Home terminal cursor at first draft byte"
+        "terminal cursor at first draft byte"
     );
     rig.paste(">");
     rig.wait("insertion at first row", |screen| {
         screen.contains("to lead> >edit-row-00")
     });
-    rig.key("End");
-    rig.wait("end reveals edited draft tail", |screen| {
+    rig.keys("Right", body.len());
+    rig.wait("the end reveals edited draft tail", |screen| {
         screen.contains("lines above") && screen.contains("edit-row-13")
     });
     rig.submit(&format!(">{body}"));

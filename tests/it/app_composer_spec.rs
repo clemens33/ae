@@ -506,7 +506,7 @@ fn cursor_before_a_break_after_a_full_row_stays_on_its_last_physical_cell() {
     let width = 98 - rig.composer(&blank).0;
     let first = "x".repeat(width);
     rig.paste(&pane, &format!("{first}\nbreak-tail"), "break-tail");
-    rig.send(&pane, &format!("\x01{}", "\x1b[C".repeat(width)));
+    rig.send(&pane, &"\x1b[D".repeat("\nbreak-tail".len()));
     let frame = rig.wait(
         &pane,
         FRAME,
@@ -532,7 +532,7 @@ fn interior_cursor_window_names_both_cut_counts() {
     let pane = rig.open();
     rig.writing(&pane);
     rig.paste(&pane, &lines(20), "L19");
-    rig.send(&pane, &format!("\x01{}", "\x1b[C".repeat(40)));
+    rig.send(&pane, &"\x1b[D".repeat(lines(20).len() - 40));
     let frame = rig.wait(&pane, FRAME, "GUARD cursor moved to L10", |f| {
         f.text.contains("L10") && !f.text.contains("L19")
     });
@@ -548,7 +548,7 @@ fn home_cursor_window_keeps_nine_rows_and_the_below_marker() {
     let pane = rig.open();
     rig.writing(&pane);
     rig.paste(&pane, &lines(20), "L19");
-    rig.send(&pane, "\x01");
+    rig.send(&pane, &"\x1b[D".repeat(lines(20).len()));
     let frame = rig.wait(&pane, FRAME, "GUARD cursor reached first hard row", |f| {
         f.text.contains("L00")
     });
