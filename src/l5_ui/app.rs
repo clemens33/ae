@@ -1045,4 +1045,7 @@ fn forward(reads: Receiver<(Instant, Vec<u8>)>, wake: Sender<Wake>) -> std::io::
 }
 
 #[cfg(test)]
+#[path = "app/table_spec.rs"]
+mod table_spec;
+#[cfg(test)]
 mod tests;

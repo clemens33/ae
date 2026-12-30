@@ -124,21 +124,26 @@ fn sibling_block_kinds_have_exactly_one_separator() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Slice apptable: a table over the width wraps or lists its cells, never raw.
 #[test]
-fn raw_table_fallback_is_separated_from_its_rendered_neighbors() {
+fn a_reshaped_table_is_separated_from_its_rendered_neighbors() {
     let source = "before\n\n| abcdefghi | jklmnopqr |\n|---|---|\n| x | y |\n\nafter\n";
-    let r = render(source, 20);
-    let rows = texts(&r);
-    assert_eq!(r.refusal(), None);
-    assert_eq!(r.notes(), 0, "viewport fallback has no refusal note");
-    assert_eq!(rows[0], "before");
-    assert_eq!(rows[1], "");
-    assert_eq!(rows[rows.len() - 2], "");
-    assert_eq!(rows[rows.len() - 1], "after");
-    assert!(
-        rows.iter().any(|row| row.contains("---")),
-        "raw delimiter remains"
-    );
+    // Two columns of six cells and seven of borders are 19.
+    for width in [20, 18] {
+        let r = render(source, width);
+        let rows = texts(&r);
+        assert_eq!(r.refusal(), None);
+        assert_eq!(r.notes(), 0, "a narrow width has no refusal note");
+        assert_eq!(rows[..2], ["before", ""]);
+        assert_eq!(rows[rows.len() - 2..], ["", "after"]);
+        let table = &rows[2..rows.len() - 2];
+        if width == 20 {
+            assert!(table[0].starts_with("| abcdef"), "{table:?}");
+        } else {
+            assert_eq!(table, ["abcdefghi: x", "jklmnopqr: y"]);
+        }
+        assert!(!rows.contains(&"|---|---|"), "no source row remains");
+    }
 }
 
 #[test]

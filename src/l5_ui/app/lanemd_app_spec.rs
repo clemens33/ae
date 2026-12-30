@@ -11,10 +11,10 @@ fn item(kind: Kind, body: &str) -> Item {
         record: None,
     }
 }
-fn said(body: &str) -> Item {
+pub(super) fn said(body: &str) -> Item {
     item(Kind::Said { who: "lead".into() }, body)
 }
-fn app(items: Vec<Item>) -> App {
+pub(super) fn app(items: Vec<Item>) -> App {
     let mut a = App::new(Some("api".into()), None, None, None);
     (a.fleeted, a.loading) = (true, false);
     a.fleet = fleet::Fleet {
@@ -44,7 +44,7 @@ fn app(items: Vec<Item>) -> App {
     });
     a
 }
-fn frame(a: &mut App, width: u16, height: u16) -> Buffer {
+pub(super) fn frame(a: &mut App, width: u16, height: u16) -> Buffer {
     let mut b = Buffer::empty(Rect::new(0, 0, width, height));
     a.frame(&mut b);
     b
@@ -76,7 +76,7 @@ fn click(a: &mut App, p: Position) {
         });
     }
 }
-fn paths(a: &mut App) -> Vec<String> {
+pub(super) fn paths(a: &mut App) -> Vec<String> {
     mark(a);
     a.open_reader();
     a.reader.files.iter().map(|f| f.path.clone()).collect()
@@ -354,7 +354,7 @@ fn one_wrapped_path_has_one_ordinal_and_every_segment_opens_the_same_file() {
 }
 
 #[test]
-fn table_paths_keep_order_through_raw_width_fallback_and_markdown_resume() {
+fn table_paths_keep_order_through_a_narrow_frame_and_back() {
     let body = "| left | right |\n|---|---|\n| src/a.rs | src/b_with_a_very_long_filename.rs |\n";
     let mut a = app(vec![said(body)]);
     for width in [80, 40, 80] {

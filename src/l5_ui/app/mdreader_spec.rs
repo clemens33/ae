@@ -421,15 +421,12 @@ fn a_table_that_fits_is_an_aligned_grid() {
 }
 
 #[test]
-fn a_table_wider_than_the_viewport_is_raw_rows_with_no_note() {
+fn a_table_wider_than_the_viewport_wraps_its_cells_with_no_note() {
     let src = "| aaaaaaaaaaaaaaaa | bbbbbbbbbbbbbbbbbbbb |\n|:---|---:|\n| c | d |\n\nafter\n";
     let r = render(src, 30);
-    assert!(
-        has(&r, "|:---|---:|"),
-        "the source rows are shown\n{}",
-        dump(&r)
-    );
-    assert_eq!(r.notes(), 0, "an ordinary fallback says nothing");
+    assert!(!has(&r, ":---"), "no source row is shown\n{}", dump(&r));
+    assert_eq!(dump(&r).matches('b').count(), 20, "{}", dump(&r));
+    assert_eq!(r.notes(), 0, "an ordinary narrow width says nothing");
     assert!(!has(&r, "raw:"));
     assert_eq!(row_text(&r, "after"), "after", "the next block renders");
     let wide = render(src, 80);
@@ -484,7 +481,7 @@ fn past_the_column_budget_a_table_is_raw_after_one_note() {
 }
 
 #[test]
-fn past_the_padded_width_budget_a_table_is_raw_after_one_note() {
+fn past_the_padded_width_budget_a_table_wraps_inside_it() {
     let cell = |n: usize, ch: char| std::iter::repeat_n(ch, n).collect::<String>();
     let table = |n: usize| {
         format!(
@@ -497,14 +494,17 @@ fn past_the_padded_width_budget_a_table_is_raw_after_one_note() {
     let fits = render(&table(60), 4096);
     assert_eq!(fits.notes(), 0, "{}", dump(&fits));
     assert!(!has(&fits, "|---|"));
-    let over = render(&table(100), 4096);
-    assert_eq!(over.notes(), 1, "{}", dump(&over));
-    assert_eq!(row_text(&over, "raw:"), "raw: table wider than 240 cells");
-    assert!(has(&over, "|---|---|---|"));
-    // The budget is judged before the viewport: a narrow column still names it.
-    let narrow = render(&table(100), 100);
-    assert_eq!(narrow.notes(), 1, "{}", dump(&narrow));
-    assert_eq!(row_text(&narrow, "raw:"), "raw: table wider than 240 cells");
+    // The budget bounds the drawn row (ruling of slice apptable), so a wider
+    // table wraps at it, and at the viewport when that is narrower.
+    for width in [4096, 100] {
+        let over = render(&table(100), width);
+        assert_eq!(over.notes(), 0, "{}", dump(&over));
+        assert!(!has(&over, "|---|---|---|"));
+        assert!(texts(&over).iter().all(|row| cells(row) <= width.min(240)));
+        for ch in ['p', 'q', 'r'] {
+            assert_eq!(dump(&over).matches(ch).count(), 100, "{}", dump(&over));
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
