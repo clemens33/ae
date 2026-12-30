@@ -6,16 +6,16 @@
 //! box. An Enter is allowed only while one capture shows the whole payload and
 //! nothing else. Pure: it takes a capture and answers.
 //!
-//! Text is compared row by row. A payload newline starts a new row; a row also
-//! ends where the harness soft-wraps, and a soft wrap is accepted only where
-//! the next piece would not have fitted the box, so a row break a person made
-//! inside a row is not one. Blanks at a row's end are never drawn, so nothing
-//! can be proved about them.
+//! Every hard line starts a new row. The client's measured wrap determines
+//! all other breaks, including empty rows. Compare only what the box draws:
+//! blanks at a row's end can disappear.
 
-use crate::event_text::{terminal_cell_width, terminal_cells};
+use crate::event_text::terminal_cell_width;
 use crate::tool::{InputModel, PasteChip};
 
 use super::region;
+
+mod wrap;
 
 /// Evidence scoped to one ordinary paste into a box just observed empty.
 /// A clipped draft can authorize this key, never a later recovery.
@@ -300,103 +300,15 @@ const fn spare_columns(model: InputModel) -> usize {
     }
 }
 
-/// Whether `rows` are `payload`'s lines in order, each on one row or on the
-/// rows a soft wrap at `wrap`'s edge makes of it, and nothing more.
+/// The complete box must agree with the drawing, including empty rows.
 fn spells(rows: &[String], payload: &str, wrap: (InputModel, Option<usize>)) -> bool {
-    let mut rows = rows.iter();
-    for line in payload.split('\n') {
-        let mut rest = line;
-        loop {
-            let Some((row, after)) = rows
-                .next()
-                .and_then(|row| Some((row, rest.strip_prefix(row.as_str())?)))
-            else {
-                return false;
-            };
-            let next = after.trim_start_matches(' ');
-            if next.is_empty() {
-                break;
-            }
-            if row.is_empty() || !soft_wraps(row, after.len() - next.len(), next, wrap) {
-                return false;
-            }
-            rest = next;
-        }
-    }
-    rows.next().is_none()
+    wrap::rows(payload, wrap.0, wrap.1)
+        .is_some_and(|drawn| drawn.into_iter().eq(rows.iter().map(String::as_str)))
 }
 
-/// Whether the harness ends `row` here by itself, `blanks` dropped, because
-/// what comes next does not fit beside it.
-fn soft_wraps(
-    row: &str,
-    blanks: usize,
-    next: &str,
-    (model, edge): (InputModel, Option<usize>),
-) -> bool {
-    let Some(edge) = edge else {
-        return false;
-    };
-    let used = terminal_cells(row);
-    let overflows = |cells: usize| used + blanks + cells > edge;
-    if blanks > 0 {
-        return overflows(terminal_cells(piece(next, model)));
-    }
-    // Inside a word: the row is full, or codex broke after a hyphen, a slash
-    // or an em dash because the next piece did not fit.
-    next.chars()
-        .next()
-        .is_some_and(|first| overflows(terminal_cell_width(first)))
-        || (breaks_after(model, row.chars().next_back())
-            && overflows(terminal_cells(piece(next, model))))
-}
-
-/// The unbreakable piece `text` starts with: up to a blank, or, where the
-/// harness breaks inside words, up to and with the character it breaks after.
-fn piece(text: &str, model: InputModel) -> &str {
-    let word = text.split(' ').next().unwrap_or_default();
-    word.char_indices()
-        .find(|(_, ch)| breaks_after(model, Some(*ch)))
-        .map_or(word, |(at, ch)| &word[..at + ch.len_utf8()])
-}
-
-/// The rows `payload` takes in `model`'s box `edge` columns wide, by the wrap
-/// [`spells`] proves: every line on its own rows, a soft wrap before each
-/// piece that no longer fits beside the row, and a piece wider than the box cut
-/// at its edge. An estimate a fit check reads, never a proof.
+/// If we cannot prove the wrap, the fit check must withhold the paste too.
 pub(super) fn rows_needed(payload: &str, model: InputModel, edge: usize) -> usize {
-    let edge = edge.max(1);
-    payload
-        .split('\n')
-        .map(|line| {
-            let (mut rows, mut used, mut rest) = (1, 0, line);
-            loop {
-                let next = rest.trim_start_matches(' ');
-                if next.is_empty() {
-                    break rows;
-                }
-                let blanks = rest.len() - next.len();
-                let piece = piece(next, model);
-                let cells = terminal_cells(piece);
-                if used > 0 && used + blanks + cells > edge {
-                    rows += 1;
-                    used = cells;
-                } else {
-                    used += blanks + cells;
-                }
-                rows += used.saturating_sub(1) / edge;
-                used = used.saturating_sub(1) % edge + 1;
-                rest = &next[piece.len()..];
-            }
-        })
-        .sum()
-}
-
-/// Whether `model`'s harness ends a row after `ch` inside a word. Measured on
-/// codex 0.172.0: a hyphen, a slash and an em dash. claude 2.1.332 breaks at
-/// blanks only.
-fn breaks_after(model: InputModel, ch: Option<char>) -> bool {
-    model == InputModel::StyleDelimited && matches!(ch, Some('-' | '/' | '—'))
+    wrap::rows(payload, model, Some(edge)).map_or(usize::MAX, |rows| rows.len())
 }
 
 #[cfg(test)]
