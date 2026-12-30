@@ -485,7 +485,8 @@ pub(super) fn browse_byte(app: &mut App, byte: u8, origin: Instant) -> Option<bo
     let keys = model::browse_keys(&Key::Text(vec![byte]));
     let unknown = match byte {
         b'1'..=b'9' => usize::from(byte - b'0') > app.fleet.rows.len(),
-        b'W' | b'T' | b'D' | b'a' => false,
+        // Panel and menu keys, plus the retired board keys, stay quiet.
+        b'W' | b'T' | b'D' | b'a' | b'c' | b'e' | b'b' | b'B' => false,
         _ => byte.is_ascii_graphic() && keys.is_empty(),
     };
     if unknown && !app.key_hint_shown {
