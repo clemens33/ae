@@ -910,10 +910,9 @@ fn word_break(c: char) -> bool {
     !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-/// Match the seat separately so that spaces and Unicode dashes never
-/// change how we read a session name or a verb.
-fn names_colead(words: &str, target: &str) -> bool {
-    let boundary = |c| word_break(c) && !matches!(c, '‐' | '‑' | '–');
+/// Match both readings of a Unicode dash. It can join co and lead,
+/// or separate a session name from a seat word as in `end X–colead`.
+fn names_colead(words: &str, target: &str, boundary: fn(char) -> bool) -> bool {
     let mut after_co = false;
     for piece in words.split_inclusive(boundary) {
         let token = piece.trim_end_matches(boundary).trim_end_matches('.');
@@ -922,13 +921,11 @@ fn names_colead(words: &str, target: &str) -> bool {
             continue;
         }
         let word = token.to_ascii_lowercase().replace(['‐', '‑', '–'], "-");
-        let lead = if after_co {
-            word.as_str()
-        } else {
-            word.strip_prefix("co-")
-                .or_else(|| word.strip_prefix("co"))
-                .unwrap_or_default()
-        };
+        let lead = word
+            .strip_prefix("co-")
+            .or_else(|| word.strip_prefix("co"))
+            .or_else(|| after_co.then_some(word.as_str()))
+            .unwrap_or_default();
         let stem = lead.split('-').next().unwrap_or_default();
         if token != target && matches!(stem, "lead" | "leads") {
             return true;
@@ -989,7 +986,8 @@ pub(crate) fn words_name<'a>(
             _ => {}
         }
     }
-    let colead = names_colead(words, target);
+    let joined = |c| word_break(c) && !matches!(c, '‐' | '‑' | '–');
+    let colead = names_colead(words, target, word_break) || names_colead(words, target, joined);
     if verb == "solo" {
         said_verb |= colead && ending;
     } else if colead {
