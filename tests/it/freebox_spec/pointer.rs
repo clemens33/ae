@@ -379,3 +379,48 @@ fn a_receipt_that_an_older_ae_left_for_a_long_ask_stays_good() {
     assert_eq!(seat.enters(), lost + 1, "one more Enter");
     assert_eq!(seat.received(), older);
 }
+
+// Kills: the short name, the name twice, a lost word, a wrong path, a weaker proof.
+#[test]
+fn a_review_from_another_session_names_it_in_full_or_stays_unsent() {
+    let text = "Compare the two designs. ".repeat(4500);
+    let mut faults = Vec::new();
+    // In 39 columns 16 and 30 letters fit, but 20 to 29 do not, because of where rows break.
+    // With 32 letters the words take 212 cells at least, and that box has 210.
+    for (letters, columns) in [(16, 39), (16, 40), (30, 39), (32, 39)] {
+        let seat = pair(&format!("fbfar{columns}x{letters}"), columns);
+        let (root, sock) = (seat.rig.root.clone(), seat.rig.socket.clone());
+        let world = super::ManuallyDrop::new(super::World { root, sock });
+        let (session, to) = ("s".repeat(letters), format!("{}:colead", seat.rig.home));
+        let far = world.session(&session, "lead", "");
+        let (scope, fits) = (format!("@{session}"), letters < 32);
+        seat.lose_enters();
+        let words: [&str; 5] = [&scope, "review", "--cross-session", &to, &text];
+        let told = world.run(Some(&far.pane), &words, &[]);
+        let receipts = seat.rows("paste-receipt");
+        assert_eq!(receipts.len(), 1, "SETUP: one receipt: {told:?}");
+        let [id, paste, file] =
+            ["ref", "paste_pointer", "body_file"].map(|key| member(&receipts[0], key));
+        let (name, file) = (format!("{scope}:lead"), Path::new(file));
+        let body = read(file);
+        let size = format!("[{id}] LONG BODY {} B", body.len());
+        let whole = paste.contains(&size) && paste.contains("read it") && paste.ends_with("⟧-⟧");
+        let (lost, unsent) = (seat.enters(), told.2.contains("Nothing was submitted"));
+        seat.take_enters();
+        seat.helper(&["resubmit", seat.agent]);
+        let checks = [
+            ("name", paste.starts_with(&format!("⟦ae:msg from {name}⟧"))),
+            ("name once", paste.matches(&name).count() == 1),
+            ("words", whole),
+            ("path", leads_to(paste, &seat.rig.tool.dir, file)),
+            ("body", body.contains(&format!("{id} from {name}: {text}"))),
+            ("refusal", unsent != fits),
+            ("Enter", (lost > 0) == fits),
+            ("Enter of resubmit", (seat.enters() > lost) == fits),
+            ("turn", (seat.received() == paste) == fits),
+        ];
+        let failed = checks.iter().filter(|(_, met)| !met).map(|(what, _)| *what);
+        faults.extend(failed.map(|what| format!("{letters} in {columns}, {what}: {paste}")));
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
