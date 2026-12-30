@@ -118,7 +118,7 @@ fn withdraw(rig: &Rig, pane: &str, draft: &str) {
 
 /// A target lock stalls the real delivery AFTER admission. A live app's
 /// sending hint plus both independently held locks attest an actual Flight.
-fn flight(rig: &Rig, pane: &str, text: &str) -> File {
+pub(crate) fn flight(rig: &Rig, pane: &str, text: &str) -> File {
     let locks = rig.root.join("sessions/.locks");
     fs::create_dir_all(&locks).expect("private target locks");
     let pane_id: String = rig

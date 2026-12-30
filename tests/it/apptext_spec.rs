@@ -9,8 +9,9 @@
     reason = "acceptance owns private terminal fixtures and reads their effects"
 )]
 
+use super::anywin_spec::flight;
 use super::app_mode::writing;
-use super::app_writer_spec::Rig;
+use super::app_writer_spec::{Hold, Rig};
 use super::draftclaim_spec::{assert_no_kept_draft, draft_bodies, offer_shown};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
@@ -207,12 +208,46 @@ fn a_takeover_names_a_terminal_and_the_new_app_has_the_text() {
     assert!(rig.asks().is_empty());
 }
 
+/// The queue holds a line of its own while the old app hands over: the text in
+/// the composer beside it is still free for the new app at once.
+#[test]
+fn a_takeover_during_a_delivery_hands_over_the_text_and_ends_the_delivery() {
+    let rig = Rig::new("txtakesend");
+    let (old, _) = rig.outside("a");
+    keep_pane(&rig, &old);
+    enter(&rig, &old);
+    let held = flight(&rig, &old, "tx-in-flight");
+    rig.typed(&old, "tx-beside-it");
+    let _ = returned(&rig, "b", "tx-beside-it");
+    assert!(!ended(&rig, &old), "GUARD the old app still delivers");
+    assert!(rig.tool.submitted().is_empty(), "GUARD the delivery stands");
+    drop(held);
+    let words = last_words(&rig, &old);
+    assert!(words.contains(&kept_line(&rig)), "{words}");
+    let asks = rig.asks();
+    assert_eq!(asks.len(), 1, "only the sent line was sent");
+    assert_eq!(asks[0].summary.as_deref(), Some("tx-in-flight"));
+}
+
 #[test]
 fn a_shell_line_never_reaches_the_disk_and_the_exit_says_so() {
     let rig = Rig::new("txbang");
     let (pane, _) = rig.outside("a");
     enter(&rig, &pane);
-    rig.typed(&pane, "!tx-secret-line");
+    // The words are saved while they are a text; a `!` in front makes them a
+    // command, and then no copy of them may stay.
+    rig.typed(&pane, "tx-secret-line");
+    saved(&rig, "tx-secret-line");
+    rig.key(&pane, "Home");
+    rig.raw(&pane, "!");
+    rig.wait(&pane, "GUARD the text is a command now", |s| {
+        stands(&rig, s, "!tx-secret-line")
+    });
+    let until = Instant::now() + SAVED;
+    while !draft_bodies(&rig.tool.dir).is_empty() {
+        assert!(Instant::now() < until, "the saved copy goes after the edit");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     std::thread::sleep(Duration::from_secs(4));
     assert_no_kept_draft(&rig.tool.dir);
     let words = quit(&rig, &pane);
@@ -228,13 +263,13 @@ fn a_text_that_cannot_be_saved_is_named_at_the_exit() {
     let rig = Rig::new("txfail");
     let (pane, _) = rig.outside("a");
     enter(&rig, &pane);
-    let open = fs::metadata(&rig.tool.dir)
-        .expect("session directory")
-        .permissions();
-    fs::set_permissions(&rig.tool.dir, fs::Permissions::from_mode(0o500)).expect("read-only");
+    // Every change of a record takes this guard. A directory in its place fails
+    // for every user, root too.
+    let guard = rig.tool.dir.join(".console-draft-mutation.lock");
+    fs::remove_file(&guard).expect("the app opened its record under the guard");
+    fs::create_dir(&guard).expect("a directory in place of the guard");
     rig.typed(&pane, "tx-cannot-save");
     let words = quit(&rig, &pane);
-    fs::set_permissions(&rig.tool.dir, open).expect("writable again");
     let line = format!("ae app: could not keep the unsent text for {}: ", rig.home);
     assert!(words.contains(&line), "{words}");
     assert!(!words.contains("unsent text kept"), "{words}");
@@ -256,8 +291,16 @@ fn a_paste_that_starts_writing_follows_the_returned_text() {
 fn the_keys_that_start_writing_never_send_the_returned_text() {
     let rig = Rig::new("txsameread");
     fs::write(rig.tool.dir.join(LEFT), "tx-not-sent").expect("record of an ended app");
-    let (pane, _) = rig.outside("a");
-    rig.raw(&pane, "i\r");
+    let (pane, gates) = rig.outside("a");
+    // Both keys are read before the first one acts, however the reads split.
+    let keys = Hold::new(&gates, "@app-keys");
+    rig.raw(&pane, "i");
+    keys.held();
+    let second = Hold::new(&gates, "@app-read");
+    rig.raw(&pane, "\r");
+    second.held();
+    drop(second);
+    drop(keys);
     rig.wait(&pane, "the text stands in the composer", |s| {
         stands(&rig, s, "tx-not-sent")
     });
@@ -370,9 +413,9 @@ fn a_shell_line_outside_tmux_shows_its_output() {
 #[test]
 fn a_shell_line_that_fails_says_failed_and_why() {
     let (rig, pane, _) = shell_rig("txshellfail");
-    run(&rig, &pane, "!tx-no-such-command");
+    run(&rig, &pane, "!expr 40 + 2 >&2; exit 127");
     let screen = rig.wait(&pane, "the failure shows with its reason", |s| {
-        s.contains("- failed (exit 127)") && s.contains("not found")
+        s.contains("- failed (exit 127)") && has_row(s, "42")
     });
     assert!(
         !screen.contains("- started") && !screen.contains("- done"),
@@ -382,14 +425,18 @@ fn a_shell_line_that_fails_says_failed_and_why() {
 
 #[test]
 fn a_shell_line_that_runs_on_says_where_and_the_app_stays_usable() {
-    let (rig, pane, _) = shell_rig("txshellrun");
-    run(&rig, &pane, "!sleep 5; expr 40 + 2");
+    let (rig, pane, work) = shell_rig("txshellrun");
+    // It waits for the file `go`, at most about 30 s.
+    let line =
+        "!n=0; while [ ! -e go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; expr 40 + 2";
+    run(&rig, &pane, line);
     let screen = rig.wait(&pane, "a running line names its place", |s| {
         s.contains("- running in")
     });
     assert!(!has_row(&screen, "42"), "{screen}");
     rig.typed(&pane, "tx-typed-meanwhile");
     assert!(!has_row(&rig.screen(&pane), "42"), "typed while it ran");
+    fs::write(work.join("go"), "").expect("let the command end");
     let screen = rig.wait(&pane, "then its output shows by itself", |s| {
         s.contains("- done") && has_row(s, "42")
     });

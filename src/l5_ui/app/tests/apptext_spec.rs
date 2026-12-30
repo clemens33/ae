@@ -289,6 +289,23 @@ fn a_line_to_a_worker_says_how_to_reach_it() {
     assert_eq!(drafted(&app), "@scout hi", "the line stays");
 }
 
+/// The live twin holds the reads apart; here both keys share one read.
+#[test]
+fn an_enter_in_the_read_that_starts_writing_sends_no_returned_text() {
+    let root = Root::new("apptext-same-read");
+    let left = "sessions/api/console.draft.0199c0de-eeee-4890-abcd-ef0123456789";
+    std::fs::write(root.0.join(left), "not sent yet").expect("record of an ended app");
+    let (mut app, _reader) = housed(&root);
+    app.take(Reading::Owner, Instant::now());
+    let read = Instant::now();
+    let keys = vec![(typed("i"), read), (Key::Enter, read)];
+    assert_eq!(take_keys(&mut app, keys), Some(true));
+    assert!(app.composing(), "GUARD writing started");
+    assert_eq!(drafted(&app), "not sent yet");
+    let _ = framed(&mut app);
+    assert!(app.queued.is_empty() && app.recovery.queued().is_none());
+}
+
 /// Every row of the key list, from its first frame to its last.
 fn key_list(app: &mut App) -> Vec<String> {
     app.open_settings();
