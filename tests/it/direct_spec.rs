@@ -1,27 +1,28 @@
-//! FROZEN ACCEPTANCE (slice A, switch `direct`): ae hands a message for a Codex seat to the queue of
-//! its conversation, through `codex app-server` over standard input and output, and types nothing.
+//! FROZEN ACCEPTANCE (slice A, switch `direct`): ae hands a `send`, an `ask`, a `reply` and a `review`
+//! for a Codex seat to the queue of its conversation, through `codex app-server` over standard input
+//! and output, and types nothing. Every other text for that seat stays typed.
 //!
-//! ORACLE: the plan `.local/direct/plan.md` with the rulings of 30 December 2026, and the behaviour
-//! of codex 0.180.0 as measured that day (`.local/direct/measure/README.md`). The real client takes
-//! a row of the queue every 10 s. The answers and the rollout rows of the stub are the measured ones.
+//! ORACLE: the plan `.local/direct/plan.md` with its smaller first slice of 30 December 2026, and
+//! codex 0.180.0 as measured that day (`.local/direct/measure/README.md`). The real client takes a
+//! row of the queue every 10 s. The answers and the rollout rows of the stub are the measured ones.
 //!
 //! * The order is `thread/queue/list`, then `thread/queue/add` with an own client id. Without a good
 //!   answer before the add ae types as before. After the add it never types this message.
-//! * The receipt is the own client id in the rollout of the proven conversation: `sent`. Without it
-//!   the answer is `queued` after at most 15 s.
-//! * Before a resume and a retire ae removes its own rows and tells the sender. A row that it cannot
-//!   remove stops no resume, and the lead hears which message can still arrive.
-//! * A row older than 60 s is typed only when its removal is confirmed.
+//! * The receipt is the own client id of a user message in the rollout of the proven conversation:
+//!   `sent`. Without it the answer is `queued` after at most 15 s.
+//! * Before a resume and a relaunch of the conversation ae removes its own rows and says so. A row
+//!   that it cannot remove stops nothing, and the lead hears which message can still arrive.
 //!
 //! The queue is a folder of the account with one file for each row, so a removal and the window that
 //! takes a row exclude each other, as measured (30 of 30 races). A word in a message picks the fault:
-//! `MUTE` is stored without an answer, `DENIED` is refused, `STUCK` cannot be removed, `RACED` is
-//! taken by the window just before its removal, `ELSEWHERE` lands in another conversation.
+//! `MUTE` is stored without an answer, `HANG` too and the server stays, `DENIED` is refused, `STUCK`
+//! cannot be removed, `RACED` is taken by the window just before its removal, `ELSEWHERE` lands in
+//! another conversation and leaves only traces of its id in the own one.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ae::json::{Value, parse};
@@ -29,15 +30,16 @@ use ae::json::{Value, parse};
 use super::{Rig, ae, helper, pane_command, skip};
 use crate::cli::Runner;
 use crate::support::is_shell;
-use crate::watchdog_step::Stepper;
 
 const PEER: &str = "peer";
 const SLOT: &str = "spawned.0";
+const LIST: &str = "thread/queue/list";
+const ADD: &str = "thread/queue/add";
 const OTHER_THREAD: &str = "01a2c754-e794-7c73-961e-b48b1ba7e1bc";
 /// Rows of a person at the window and of another tool. The last name begins almost like one of ae.
 const FOREIGN: [&str; 2] = ["1d23ba79-9bc8-4fa0-b13c-9549f523d8ba", "aerial-tool-7"];
 
-/// What the stub does before it is a window: serve the queue, or take one row as the window does.
+/// What the stub does before it is a window: serve the queue, and take a row as the window does.
 const SERVER: &str = r#"
 {
     use Time::HiRes ();
@@ -54,10 +56,9 @@ const SERVER: &str = r#"
     }
     sub q_cells { return split /\t/, q_read($_[0]) // '', 4; }
     sub q_rollout { return (glob("$home/sessions/*/*/*/*-$_[0].jsonl"))[0]; }
-    sub q_take {
-        my (undef, $thread, $client, $text) = q_cells($_[0]);
-        unlink($_[0]) or return;
-        $thread = '__OTHER__' if $text =~ /ELSEWHERE/;
+    # A message lands in the rollout of $into, and its rows name the conversation $of.
+    sub q_land {
+        my ($into, $of, $client, $text) = @_;
         my @now = gmtime;
         my $at = sprintf('%04d-%02d-%02dT%02d:%02d:%02d.000Z', $now[5] + 1900, $now[4] + 1, @now[3, 2, 1, 0]);
         my $turn = sprintf('01a2c754-%04x-7000-8000-%012x', $$ & 0xffff, Time::HiRes::time() * 1000);
@@ -66,14 +67,32 @@ const SERVER: &str = r#"
         for my $row (
             qq("event_msg","payload":{"type":"task_started","turn_attribution":{"turn_id":"$turn","turn_trigger":"queue","parent_turn_id":null,"initiating_agent_path":null,"root_turn_id":"$turn"},$ids,"model_context_window":475000,"collaboration_mode_kind":"default"}),
             qq("response_item","payload":{"type":"message","id":"msg_$turn","role":"user","content":[{"type":"input_text","text":"$text"}],"internal_chat_message_metadata_passthrough":{"turn_id":"$turn","content_item_kinds":["user.text"]}}),
-            qq("event_msg","payload":{"type":"item_completed","thread_id":"$thread","turn_id":"$turn","item":{"type":"UserMessage","id":"$turn","client_id":"$client","content":[{"type":"text","text":"$text","text_elements":[]}]}}),
+            qq("event_msg","payload":{"type":"item_completed","thread_id":"$of","turn_id":"$turn","item":{"type":"UserMessage","id":"$turn","client_id":"$client","content":[{"type":"text","text":"$text","text_elements":[]}]}}),
             qq("event_msg","payload":{"type":"task_complete",$ids,"last_agent_message":"Noted."}),
         ) { $rows .= qq({"timestamp":"$at","type":$row}\n); }
-        my $file = q_rollout($thread) // die "no rollout of $thread";
+        my $file = q_rollout($into) // die "no rollout of $into";
         open(my $fh, '>>:raw', $file) or die "$file: $!";
         syswrite($fh, $rows) == length($rows) or die "$file: $!";
     }
-    if (($ARGV[0] // '') eq 'take') { q_take($_) for q_rows(); exit 0; }
+    sub q_take {
+        my (undef, $thread, $client, $text) = q_cells($_[0]);
+        unlink($_[0]) or return;
+        return q_land($thread, $thread, $client, $text) if $text !~ /ELSEWHERE/;
+        q_land('__OTHER__', '__OTHER__', $client, $text);
+        q_land($thread, '__OTHER__', $client, $text);
+        q_land($thread, $thread, 'typed-by-a-person', qq(I saw \\"client_id\\":\\"$client\\" there));
+    }
+    # A server that hangs: it keeps its pipes open, and its number tells whether ae ended it.
+    sub q_hang { q_log('hung', "$$\n"); sleep(120); exit 0; }
+    # Somebody starts another client in the pane while ae waits for the list.
+    sub q_swap {
+        my $words = q_read("$home/hook") // return;
+        unlink("$home/hook");
+        my $before = -s "$home/starts";
+        delete local @ENV{qw(TMUX TMUX_PANE)};
+        system(split /\n/, $words) == 0 or die "the other client: $?";
+        for (1 .. 500) { last if -s "$home/starts" > $before; Time::HiRes::sleep(0.02); }
+    }
     if (grep { $_ eq 'app-server' } @ARGV) {
         q_log('servers', join(' ', @ARGV) . "\n");
         my $fault = q_read("$home/fault") // '';
@@ -82,7 +101,7 @@ const SERVER: &str = r#"
         my ($open, $count) = (0, 0);
         while (my $line = <STDIN>) {
             $line =~ s/\s*\z//;
-            q_log('calls', "$line\n");
+            q_log('calls', "$$\t$line\n");
             my $field = sub { return $line =~ /"$_[0]"\s*:\s*"((?:[^"\\]|\\.)*)"/ ? $1 : ''; };
             my ($id) = $line =~ /"id"\s*:\s*("[^"]*"|\d+)/ or next;
             my ($method, $thread) = ($field->('method'), $field->('threadId'));
@@ -90,6 +109,7 @@ const SERVER: &str = r#"
             my $bad = sub { print qq({"error":{"code":$_[0],"message":"$_[1]"},"id":$id}\n); };
             if ($method eq 'initialize') {
                 $open = $line =~ /"experimentalApi"\s*:\s*true/;
+                q_hang() if $fault eq 'hang';
                 if ($fault eq 'closed') { $bad->(-32600, 'not now'); }
                 else { $good->(qq({"codexHome":"$home","platformFamily":"unix","platformOs":"macos","userAgent":"codex/0.180.0"})); }
             } elsif ($method !~ m{\Athread/queue/(?:list|add|delete)\z} || $fault eq 'nolist') {
@@ -97,6 +117,7 @@ const SERVER: &str = r#"
             } elsif (!$open) {
                 $bad->(-32600, "$method requires experimentalApi capability");
             } elsif ($method eq 'thread/queue/list') {
+                q_swap();
                 my @found;
                 for my $cells (map { [q_cells($_)] } q_rows()) {
                     my ($row, $of, $client, $text) = @$cells;
@@ -119,6 +140,7 @@ const SERVER: &str = r#"
                 close($fh) or die "queue: $!";
                 rename("$home/queue/.$at", $file) or die "queue: $!";
                 exit 0 if $text =~ /MUTE/;
+                q_hang() if $text =~ /HANG/;
                 $good->(qq({"queuedSubmission":{"id":"$row","input":[{"type":"text","text":"$text","text_elements":[]}],"clientUserMessageId":"$client","responsesapiClientMetadata":null}}));
                 # The window has its own beat, and it outlives this server.
                 if (-s "$home/window" && !(fork() // die "fork: $!")) {
@@ -233,7 +255,8 @@ impl Bench {
         };
         bench.start();
         let words = [PEER, "--using", "peerp", "--", "first task"];
-        let spawned = bench.run("spawn", &words, None);
+        let spawn = helper(&bench.rig.dir(session).join("spawn"));
+        let spawned = Said::of(&mut bench.outside(spawn, &words));
         assert_eq!(spawned.code, Some(0), "SETUP: the worker: {spawned:?}");
         // The first task is an argument of the client, so no turn is typed for it.
         bench.until("the worker runs", || bench.log("starts").len() == 1);
@@ -304,27 +327,29 @@ impl Bench {
         command
     }
 
-    /// A helper of the session, from the pane of `agent` or from a shell outside ae.
-    fn run(&self, verb: &str, words: &[&str], agent: Option<&str>) -> Said {
+    /// A helper of the session, from the pane of `agent`.
+    fn inside(&self, verb: &str, words: &[&str], agent: &str) -> Runner {
         let verb = self.rig.dir(self.session).join(verb);
         let mut command = self.outside(helper(&verb), words);
-        if let Some(agent) = agent {
-            command
-                .env("TMUX", format!("{},1,0", self.rig.sock.display()))
-                .env("TMUX_PANE", self.pane(agent));
-        }
-        Said::of(&mut command)
+        command
+            .env("TMUX", format!("{},1,0", self.rig.sock.display()))
+            .env("TMUX_PANE", self.pane(agent));
+        command
+    }
+
+    fn run(&self, verb: &str, words: &[&str], agent: &str) -> Said {
+        Said::of(&mut self.inside(verb, words, agent))
     }
 
     /// The lead sends `text` to the worker.
     fn send(&self, text: &str) -> Said {
-        self.run("send", &[PEER, text], Some("lead"))
+        self.run("send", &[PEER, text], "lead")
     }
 
     /// The lead asks the worker, and the answer is the id of the request.
     #[track_caller]
     fn ask(&self, text: &str) -> String {
-        let said = self.run("ask", &[PEER, text], Some("lead"));
+        let said = self.run("ask", &[PEER, text], "lead");
         assert_eq!(said.code, Some(0), "the ask: {said:?}");
         let id = said.out.lines().next().unwrap_or_default().trim();
         assert!(ae::tracked::is_request_id(id), "an id: {said:?}");
@@ -333,12 +358,12 @@ impl Bench {
 
     /// Whether `id` is still open for the lead, and all that ae says about it.
     fn request(&self, id: &str) -> (bool, String) {
-        let mine = self.run("requests", &["mine"], Some("lead"));
+        let mine = self.run("requests", &["mine"], "lead");
         let open = mine
             .out
             .lines()
             .any(|line| line.contains(id) && line.starts_with("pending"));
-        let shown = self.run("requests", &["--show", id], Some("lead"));
+        let shown = self.run("requests", &["--show", id], "lead");
         (open, shown.text().to_lowercase().replace('-', " "))
     }
 
@@ -371,18 +396,18 @@ impl Bench {
         all
     }
 
-    /// Whether the last typed turn of a window has these words.
-    fn typed(&self, words: &str) -> bool {
-        let frames = fs::read_dir(self.rig.scratch.join("codex-frames"));
-        frames.into_iter().flatten().flatten().any(|entry| {
-            let turn = fs::read_to_string(entry.path().join("codex.turn"));
-            turn.is_ok_and(|text| text.contains(words))
-        })
-    }
-
     fn turns(&self) -> usize {
         let keys = self.keys();
         keys.iter().filter(|key| key.starts_with("turn ")).count()
+    }
+
+    /// Whether the last typed turn of a window of the worker has these words.
+    fn typed(&self, words: &str) -> bool {
+        let windows = fs::read_dir(self.rig.scratch.join("codex-frames"));
+        windows.into_iter().flatten().flatten().any(|window| {
+            let turn = fs::read_to_string(window.path().join("codex.turn"));
+            turn.is_ok_and(|turn| turn.contains(words))
+        })
     }
 
     fn log(&self, name: &str) -> Vec<String> {
@@ -390,15 +415,43 @@ impl Bench {
         text.lines().map(str::to_owned).collect()
     }
 
-    /// The parameters of every call of this method, in order.
-    fn calls(&self, method: &str) -> Vec<Value> {
-        let calls = self.log("calls");
-        calls
-            .iter()
-            .map(|line| parse(line).unwrap_or_else(|why| panic!("one JSON a line: {why:?} {line}")))
-            .filter(|call| call.get_str("method") == Some(method))
-            .filter_map(|call| call.get("params").cloned())
-            .collect()
+    /// Every message to a server, in order: the server, the method and the parameters.
+    fn calls(&self) -> Vec<(String, String, Value)> {
+        let read = |line: &String| {
+            let (server, call) = line.split_once('\t')?;
+            let call = parse(call).unwrap_or_else(|why| panic!("one JSON a line: {why:?} {call}"));
+            let method = call.get_str("method")?.to_owned();
+            let given = call
+                .get("params")
+                .cloned()
+                .unwrap_or(Value::Arr(Vec::new()));
+            Some((server.to_owned(), method, given))
+        };
+        self.log("calls").iter().filter_map(read).collect()
+    }
+
+    /// The client id of every add so far, in order.
+    fn adds(&self) -> Vec<String> {
+        let calls = self.calls();
+        let adds = calls.iter().filter(|call| call.1 == ADD);
+        adds.map(|(_, _, given)| {
+            let client = given.get_str("clientUserMessageId");
+            client.unwrap_or_default().to_owned()
+        })
+        .collect()
+    }
+
+    /// ae ended every server that hung, `count` so far.
+    #[track_caller]
+    fn ended(&self, count: usize) {
+        let hung = self.log("hung");
+        assert_eq!(hung.len(), count, "SETUP: the servers that hung");
+        self.until("no server is left", || {
+            hung.iter().all(|server| {
+                let probe = helper(Path::new("/bin/kill")).args(["-0", server]).output();
+                probe.is_ok_and(|probe| !probe.status.success())
+            })
+        });
     }
 
     /// The client id of every row that waits, in order.
@@ -417,12 +470,17 @@ impl Bench {
             .collect()
     }
 
-    /// The client ids in the conversation of the worker.
+    /// The client id of every user message in the conversation of the worker.
     fn arrived(&self) -> Vec<String> {
         let text = fs::read_to_string(&self.rollout).unwrap_or_default();
-        let ids = text.split("\"client_id\":\"").skip(1);
-        ids.filter_map(|rest| rest.split('"').next().map(str::to_owned))
-            .collect()
+        let read = |line: &str| {
+            let row = parse(line).unwrap_or_else(|why| panic!("SETUP: a row: {why:?} {line}"));
+            let payload = row.get("payload")?;
+            let own = payload.get_str("thread_id") == Some(self.thread.as_str());
+            let client = payload.get("item")?.get_str("client_id")?;
+            own.then(|| client.to_owned())
+        };
+        text.lines().filter_map(read).collect()
     }
 
     /// Steer the stub. `window` = `open`: every row is taken soon after it came. `fault`: how the
@@ -444,6 +502,18 @@ impl Bench {
         }
     }
 
+    /// All that the journal says so far.
+    fn journal(&self) -> String {
+        let file = self.rig.dir(self.session).join("events.jsonl");
+        fs::read_to_string(file).unwrap_or_default()
+    }
+
+    /// Whether `said`, or a row for the lead after the first `known` bytes, names the request `id`.
+    fn told(&self, id: &str, known: usize, said: &Said) -> bool {
+        let row = |row: &str| row.contains(id) && row.contains("\"target\":\"lead\"");
+        said.text().contains(id) || self.journal()[known..].lines().any(row)
+    }
+
     #[track_caller]
     fn stop(&self) {
         let said = Said::of(&mut self.outside(ae(), &["stop", self.session]));
@@ -463,8 +533,8 @@ impl Bench {
 /// RED on f5fcfbecf: the messages are typed.
 ///
 /// Kills: a message that is typed although the queue took it, the queue of the wrong account or
-/// conversation, an add without the list before it, a text on a command line, a changed text, and a
-/// client id that ae uses twice.
+/// conversation, an add without its own list or without the whole greeting of the protocol, a text
+/// on a command line, a changed text, and a client id that ae uses twice.
 #[test]
 fn a_message_reaches_a_codex_seat_without_a_key() {
     if skip() {
@@ -476,34 +546,44 @@ fn a_message_reaches_a_codex_seat_without_a_key() {
     let body = "line one\nline \"two\" $HOME `x` 'q' \\n\n\n  indented ü 🙂";
     bench.send(body).outcome("sent");
     let asked = bench.ask("a question");
-    let review = bench.run("review", &[PEER, "a review"], Some("lead"));
+    let review = bench.run("review", &[PEER, "a review"], "lead");
     assert_eq!(review.code, Some(0), "{review:?}");
-    let owed = bench.run("ask", &["lead", "a question back"], Some(PEER));
+    let owed = bench.run("ask", &["lead", "a question back"], PEER);
     assert_eq!(owed.code, Some(0), "SETUP: the worker asks: {owed:?}");
     let reply = [owed.out.trim(), "an answer"];
-    bench.run("reply", &reply, Some("lead")).outcome("sent");
+    bench.run("reply", &reply, "lead").outcome("sent");
     assert_eq!(bench.keys(), before, "no key reached the pane");
 
-    let adds = bench.calls("thread/queue/add");
-    let ids: Vec<&str> = adds
-        .iter()
-        .filter_map(|add| add.get_str("clientUserMessageId"))
-        .collect();
+    let ids = bench.adds();
     assert_eq!(bench.arrived(), ids, "each arrives once and in order");
-    let unique: BTreeSet<&&str> = ids.iter().collect();
+    let unique: BTreeSet<&String> = ids.iter().collect();
     assert_eq!((ids.len(), unique.len()), (4, 4), "{ids:?}");
     let words = [body, asked.as_str(), "a review", "an answer"];
-    for (add, words) in adds.iter().zip(words) {
-        assert_eq!(add.get_str("threadId"), Some(bench.thread.as_str()));
+    let calls = bench.calls();
+    let adds = calls.iter().enumerate().filter(|(_, call)| call.1 == ADD);
+    for ((at, (server, _, add)), words) in adds.zip(words) {
+        let thread = Some(bench.thread.as_str());
+        assert_eq!(add.get_str("threadId"), thread);
+        let queue = |call: &&(String, String, Value)| call.1.starts_with("thread/queue/");
+        let asked = calls[..at].iter().rfind(queue);
+        assert!(
+            asked.is_some_and(|call| call.1 == LIST && call.2.get_str("threadId") == thread),
+            "a list of this conversation comes before each add: {asked:?}"
+        );
+        let hello: Vec<&str> = calls[..at]
+            .iter()
+            .filter(|call| call.0 == *server)
+            .map(|call| call.1.as_str())
+            .take(2)
+            .collect();
+        assert_eq!(hello, ["initialize", "initialized"], "{words}");
         let Some(Value::Arr(input)) = add.get("input") else {
             panic!("an input: {add:?}");
         };
-        let texts: Vec<&str> = input.iter().filter_map(|it| it.get_str("text")).collect();
-        assert!(texts.len() == 1 && texts[0].contains(words), "{texts:?}");
+        assert!(input.len() == 1 && input[0].get_str("type") == Some("text"));
+        let text = input[0].get_str("text").unwrap_or_default();
+        assert!(text.contains(words), "{text}");
     }
-    let calls = bench.log("calls");
-    let first = calls.iter().find(|line| line.contains("thread/queue/"));
-    assert!(first.is_some_and(|line| line.contains("thread/queue/list")));
     let argv = bench.log("servers").join("\n");
     assert!(
         !argv.contains("line one") && !argv.contains(&asked),
@@ -515,8 +595,9 @@ fn a_message_reaches_a_codex_seat_without_a_key() {
 /// RED on f5fcfbecf: nobody asks the queue before the message is typed.
 ///
 /// Kills: a route that is on without its switch, a message that is lost when Codex has no queue, an
-/// add after a list that failed, an add to a conversation that nobody proved, an interrupt that waits
-/// in the queue, and a message in the queue of a window that is gone: it fires at the next resume.
+/// add after a list that failed, a server that hangs for ever, an add to a conversation that nobody
+/// proved, a first task, a nudge or an interrupt that waits in the queue, and a message in the queue
+/// of a window that is gone: it fires at the next resume.
 #[test]
 fn what_the_queue_cannot_take_is_typed() {
     if skip() {
@@ -539,29 +620,74 @@ fn what_the_queue_cannot_take_is_typed() {
         bench.mark("fault", what);
         typed(&bench, what);
     }
-    for fault in ["closed", "nolist", "shape"] {
+    for fault in ["closed", "nolist", "shape", "hang"] {
         bench.mark("fault", fault);
         let asked = bench.log("servers").len();
         assert!(asked > 0, "ae asked before {fault}");
         typed(&bench, fault);
         assert!(bench.log("servers").len() > asked, "{fault}: ae asked");
     }
+    bench.ended(1);
     bench.mark("fault", "none");
     let before = bench.turns();
-    let said = bench.run("interrupt", &[PEER, "stop that"], Some("lead"));
+    let mut nudge = bench.inside("send", &[PEER, "a nudge"], "lead");
+    let said = Said::of(nudge.env("_AE_EVENT_ACTION", "nudge"));
     assert_eq!(said.code, Some(0), "{said:?}");
-    assert_eq!(bench.turns(), before + 1, "{said:?}");
+    assert_eq!(bench.turns(), before + 1, "a nudge is typed: {said:?}");
+    let said = bench.run("interrupt", &[PEER, "stop that"], "lead");
+    assert_eq!(said.code, Some(0), "{said:?}");
+    assert_eq!(bench.turns(), before + 2, "an interrupt is typed: {said:?}");
 
     bench.end_tool();
     let said = bench.send("nobody is there");
     assert!(said.code == Some(1) && said.out.is_empty(), "{said:?}");
     assert!(said.err.contains("REFUSED"), "{said:?}");
-    assert_eq!(bench.calls("thread/queue/add").len(), 0, "never an add");
+    assert_eq!(bench.adds(), Vec::<String>::new(), "never an add");
+}
+
+/// RED on f5fcfbecf: nobody asks for the list, so nobody changes the client.
+///
+/// The recorded conversation belongs to the client that ae started. Somebody starts another one in
+/// the same pane, first while ae waits for the list, and the second message finds it there.
+///
+/// Kills: a proof that is older than the add, and an old conversation as the proof of a new client.
+#[test]
+fn another_client_in_the_pane_never_gets_the_old_conversation() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("directswap");
+    let (home, bin) = (bench.home.display(), bench.rig.bin.display());
+    let client = format!("exec env CODEX_HOME={home} {bin}/codex");
+    let (sock, pane) = (bench.rig.sock.display().to_string(), bench.pane(PEER));
+    let words = [
+        "tmux",
+        "-S",
+        &sock,
+        "respawn-pane",
+        "-k",
+        "-t",
+        &pane,
+        &client,
+    ];
+    bench.mark("hook", &words.join("\n"));
+    let said = bench.send("the client changes under this one");
+    assert_eq!(bench.log("starts").len(), 2, "ae asked: {said:?}");
+    assert!(!said.out.contains("outcome: queued"), "{said:?}");
+    assert_eq!(bench.adds(), Vec::<String>::new(), "{said:?}");
+
+    let before = bench.turns();
+    bench
+        .send("the old proof is still recorded")
+        .outcome("sent");
+    assert_eq!(bench.turns(), before + 1, "{:?}", bench.keys());
+    assert_eq!(bench.adds(), Vec::<String>::new(), "never an add");
 }
 
 /// RED on f5fcfbecf: both messages are typed.
 ///
-/// Kills: a second way after an unknown result, and a result that sounds like a delivery.
+/// Kills: a second way after an unknown result, a result that sounds like a delivery, and a server
+/// that hangs: ae waits for ever, or leaves it behind.
 #[test]
 fn a_message_without_an_answer_is_never_typed() {
     if skip() {
@@ -570,24 +696,32 @@ fn a_message_without_an_answer_is_never_typed() {
     let bench = Bench::new("directmute");
     let before = bench.keys();
     let mute = bench.send("MUTE: stored without an answer");
-    let words = mute.text();
-    assert!(
-        words.contains("uncertain") || words.contains("unknown"),
-        "ae says that it does not know: {mute:?}"
-    );
+    let begun = Instant::now();
+    let hang = bench.send("HANG: stored, and the server stays");
+    let took = begun.elapsed();
+    assert!(took < Duration::from_secs(60), "a bounded wait: {took:?}");
+    bench.ended(1);
+    for said in [&mute, &hang] {
+        let words = said.text();
+        assert!(
+            words.contains("uncertain") || words.contains("unknown"),
+            "ae says that it does not know: {said:?}"
+        );
+    }
     let denied = bench.send("DENIED: refused after the add");
-    for said in [&mute, &denied] {
+    for said in [&mute, &hang, &denied] {
         assert!(!said.out.contains("outcome: sent"), "{said:?}");
         assert!(!said.out.contains("outcome: queued"), "{said:?}");
     }
     assert_eq!(bench.keys(), before, "nothing is typed");
-    assert_eq!(bench.queue().len(), 1, "one row, and no second add of it");
+    assert_eq!(bench.queue().len(), 2, "one row each, and no second add");
 }
 
 /// RED on f5fcfbecf: the messages are typed.
 ///
-/// Kills: a receipt by the text (two equal bodies), by the client id in any conversation, by the
-/// answer to the add alone, a wait without an end, and a queued message that is typed as well.
+/// Kills: a receipt by the text (two equal bodies), by the client id in any conversation, in a row
+/// that names another one or in the words of a person, by the answer to the add alone, a wait
+/// without an end, and a queued message that is typed as well.
 #[test]
 fn a_receipt_is_the_own_row_in_the_proven_conversation() {
     if skip() {
@@ -608,43 +742,44 @@ fn a_receipt_is_the_own_row_in_the_proven_conversation() {
     bench
         .send("ELSEWHERE: another conversation")
         .outcome("queued");
-    assert_eq!(bench.arrived().len(), 1, "only the first one arrived");
+    let (adds, arrived) = (bench.adds(), bench.arrived());
+    assert_eq!(arrived[..], [adds[0].as_str(), "typed-by-a-person"]);
     assert_eq!(bench.keys(), before, "nothing is typed");
 }
 
 /// A message waits, `restart` runs, and the next window finds only the rows that are not from ae.
 #[track_caller]
-fn taken_back(session: &'static str, starts: usize, restart: fn(&Bench)) {
+fn taken_back(session: &'static str, restart: fn(&Bench) -> Said) {
     let bench = Bench::new(session);
     let id = bench.ask("do this later");
     assert_eq!(bench.queue().len(), 1, "the message waits");
     bench.plant();
-    let before = bench.log("starts").len();
-    restart(&bench);
-    let seen = bench.log("starts").split_off(before);
+    let known = bench.journal().len();
+    let said = restart(&bench);
+    bench.until("the worker is back", || bench.log("starts").len() == 2);
     let clean = format!(". {}", FOREIGN.join(" "));
-    assert_eq!(seen, vec![clean; starts], "what the next window found");
+    assert_eq!(bench.log("starts")[1], clean, "what the next window found");
     assert_eq!(bench.queue(), FOREIGN, "only the own row is removed");
-    let told = || {
-        let (open, shown) = bench.request(&id);
-        !open && shown.contains("not delivered")
-    };
-    bench.until("the asker is told", told);
+    let (_, shown) = bench.request(&id);
+    assert!(
+        shown.contains("not delivered") || bench.told(&id, known, &said),
+        "ae says that {id} did not arrive: {said:?} {shown}"
+    );
+    assert!(!bench.typed("do this later"), "never typed after an add");
 }
 
 /// RED on f5fcfbecf: the message is typed and does not wait.
 ///
 /// Kills: a message that fires at the resume, in front of the resume turn, a removal of the row of a
-/// person or of another tool, and a sender who still waits for an answer.
+/// person or of another tool, and a removal that nobody hears of.
 #[test]
 fn a_resume_takes_a_waiting_message_back() {
     if skip() {
         return;
     }
-    taken_back("directresume", 1, |bench| {
+    taken_back("directresume", |bench| {
         bench.stop();
-        bench.start();
-        bench.until("the worker is back", || bench.log("starts").len() == 2);
+        bench.start()
     });
 }
 
@@ -656,46 +791,12 @@ fn a_relaunch_takes_a_waiting_message_back() {
     if skip() {
         return;
     }
-    taken_back("directrelaunch", 1, |bench| {
+    taken_back("directrelaunch", |bench| {
         bench.end_tool();
         let session = format!("@{}", bench.session);
         let said = Said::of(&mut bench.outside(ae(), &[&session, "relaunch", PEER]));
         assert_eq!(said.code, Some(0), "{said:?}");
-    });
-}
-
-/// RED on f5fcfbecf, as [`a_resume_takes_a_waiting_message_back`]. The refresh goes on with a
-/// checkpoint that this stub never answers, so the test ends it after the new start.
-///
-/// Kills: a refresh that keeps the conversation and its old message.
-#[test]
-fn a_refresh_takes_a_waiting_message_back() {
-    if skip() {
-        return;
-    }
-    taken_back("directrefresh", 1, |bench| {
-        let config = fs::read_to_string(&bench.rig.config).unwrap_or_default();
-        let config = format!("{config}\n[prompt]\ninstructions = \"A new rule.\"\n");
-        let written = fs::write(&bench.rig.config, config);
-        assert!(written.is_ok(), "SETUP: a new rule");
-        let words = ["refresh", bench.session, PEER];
-        let refresh = bench.outside(ae(), &words).spawn();
-        assert!(refresh.is_ok(), "SETUP: the refresh runs");
-        bench.until("the worker is back", || bench.log("starts").len() == 2);
-    });
-}
-
-/// RED on f5fcfbecf, as [`a_resume_takes_a_waiting_message_back`].
-///
-/// Kills: a message that stays in the conversation of a retired worker.
-#[test]
-fn a_retire_takes_a_waiting_message_back() {
-    if skip() {
-        return;
-    }
-    taken_back("directretire", 0, |bench| {
-        let said = bench.run("retire", &[PEER, "--drop-owed", "over"], Some("lead"));
-        assert_eq!(said.code, Some(0), "{said:?}");
+        said
     });
 }
 
@@ -716,9 +817,7 @@ fn a_resume_reports_only_a_proved_removal() {
     let stuck = bench.ask("STUCK: it cannot be removed");
     let waiting = bench.queue();
     assert_eq!(waiting.len(), 2, "both wait");
-    let journal = bench.rig.dir(bench.session).join("events.jsonl");
-    let rows = || fs::read_to_string(&journal).unwrap_or_default();
-    let known = rows().len();
+    let known = bench.journal().len();
     bench.stop();
     let resumed = bench.start();
     bench.until("the worker is back", || bench.log("starts").len() == 2);
@@ -728,65 +827,11 @@ fn a_resume_reports_only_a_proved_removal() {
         let (open, shown) = bench.request(id);
         assert!(open && !shown.contains("not delivered"), "{id}: {shown}");
     }
-    let all = rows();
-    let noted = all[known..]
-        .lines()
-        .any(|row| row.contains(&stuck) && row.contains("\"target\":\"lead\""));
+    for words in ["the window is faster", "it cannot be removed"] {
+        assert!(!bench.typed(words), "never typed after an add: {words}");
+    }
     assert!(
-        noted || resumed.text().contains(&stuck),
+        bench.told(&stuck, known, &resumed),
         "the lead hears that {stuck} can still arrive: {resumed:?}"
     );
-}
-
-/// RED on f5fcfbecf: the messages are typed at once.
-///
-/// The race of a parked queue: after `Esc` the window reads no row until somebody types. The clock
-/// is the real one, because the 60 s are the contract.
-///
-/// Kills: a message that waits for ever, one that is typed too early, typed twice or typed beside
-/// its row, and one that is typed although the window took it just before the removal.
-#[test]
-fn a_parked_message_is_typed_only_after_a_proved_removal() {
-    if skip() {
-        return;
-    }
-    let bench = Bench::new("directpark");
-    let turns = bench.turns();
-    let begun = Instant::now();
-    bench.send("parked words").outcome("queued");
-    bench.send("RACED: the window is faster").outcome("queued");
-    let waiting = bench.queue();
-    assert_eq!(waiting.len(), 2, "both wait");
-
-    let log = fs::File::create(bench.rig.scratch.join("watch.err"));
-    let log = log.unwrap_or_else(|why| panic!("SETUP: the log of the watchdog: {why}"));
-    let mut command = ae();
-    command
-        .arg(ae::cli::WATCHDOG_RUN)
-        .arg(bench.rig.dir(bench.session))
-        .args(["--interval", "60", "--step-channel", "directsteps"])
-        .args(["--idle-nudge-secs", "0", "--tg-supervise-secs", "0"])
-        .env("HOME", &bench.rig.scratch)
-        .env("AE_HOME", &bench.rig.home)
-        .env("CONFIG_FILE", &bench.rig.config)
-        .stdout(std::process::Stdio::null())
-        .stderr(log);
-    let _watchdog = command
-        .spawn()
-        .unwrap_or_else(|why| panic!("SETUP: the watchdog: {why}"));
-    let mut steps = Stepper::new(&bench.rig.sock, "directsteps");
-    steps.ready();
-    steps.steps(1);
-    let early = bench.turns();
-    if begun.elapsed() < Duration::from_secs(55) {
-        assert_eq!(early, turns, "nothing is typed before 60 s");
-    }
-
-    let bound = Duration::from_secs(120);
-    let done = steps.step_until_within(bound, || bench.turns() > turns && bench.queue().is_empty());
-    assert!(done.is_some(), "{:?} {:?}", bench.keys(), bench.queue());
-    steps.steps(2);
-    assert_eq!(bench.turns(), turns + 1, "typed once: {:?}", bench.keys());
-    assert!(bench.typed("parked words"), "the parked one is typed");
-    assert_eq!(bench.arrived(), waiting[1..], "the other one arrived");
 }
