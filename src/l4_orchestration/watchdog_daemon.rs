@@ -4302,6 +4302,8 @@ mod activity225_spec;
 #[path = "watchdog_daemon/banked_notice_spec.rs"]
 mod banked_notice_spec;
 #[cfg(test)]
+mod earlydeath_spec;
+#[cfg(test)]
 #[path = "watchdog_daemon/holdend315_spec.rs"]
 mod holdend315_spec;
 #[cfg(test)]
