@@ -82,6 +82,11 @@ const CLAUDE_TRANSIENT: &[&str] = &[
     "API Error: Overloaded",
     "API Error: Can not reach the API server",
     "API Error: Connection to the API was lost (ECONNRESET)",
+    "API Error: 529 Overloaded",
+    "API Error: Can't reach the API server",
+    "API Error: Connection refused",
+    "API Error: Connection dropped",
+    "API Error: Connection lost mid-response",
 ];
 const CODEX_TRANSIENT: &[&str] = &[
     "rate limit exceeded",
@@ -137,10 +142,11 @@ const OPENCODE_LIMIT: &[&str] = &["Free usage exceeded"];
 const AGY_LIMIT: &[&str] = &["Individual quota reached"];
 
 /// How a tool draws one of its OWN rows — its usage-limit notice or its
-/// transient error — data only; the one reader is [`newest_row`]. The row
-/// starts with `lead` exactly, sits within `window` rows of the capture's last
-/// non-blank row, and after the lead and its blanks its text starts with one of
-/// `phrases`. A transcript quoting the same words is indented under the tool's
+/// transient error. The row starts with `lead` exactly. After the lead and
+/// its blanks its text starts with one of `phrases`. [`newest_row`] looks
+/// within `window` rows of the last non-blank row. With a Claude box in
+/// view, [`claude_error`] checks the last cell above it instead.
+/// A transcript quoting the same words is indented under the tool's
 /// own furniture, or says something first, so it never matches. A tool without
 /// a measured row has no `Banner` for it and books nothing of that class.
 struct Banner {
@@ -210,11 +216,10 @@ const AGY_BANNER: Banner = Banner {
     window: 12,
     phrases: AGY_LIMIT,
 };
-/// Claude 2.1.281 draws an API error as a message row whose glyph sits at
-/// column 0 — `⏺` on macOS, `●` elsewhere — with its wrap at column 2; the
-/// row sits over the same chrome as its notice.
+/// Claude draws an API error at column 0 with its wrap at column 2.
+/// Version 2.1.358 draws `∷` where older versions drew `⏺` or `●`.
 const CLAUDE_ERROR: Banner = Banner {
-    lead: Lead::Marks(&["⏺", "●"]),
+    lead: Lead::Marks(&["⏺", "●", "∷"]),
     window: 20,
     phrases: CLAUDE_TRANSIENT,
 };
@@ -1335,31 +1340,35 @@ fn error_row_for(agent_bin: &str) -> Option<&'static Banner> {
     }
 }
 
-/// The text after the lead when `row` is `banner`'s row.
-fn row_text<'a>(banner: &Banner, row: &'a str) -> Option<&'a str> {
-    let text = match &banner.lead {
+/// The text after the tool's own marker at the start of a row.
+fn after_lead<'a>(lead: &Lead, row: &'a str) -> Option<&'a str> {
+    match lead {
         Lead::Marks(marks) => marks
             .iter()
-            .find_map(|mark| row.strip_prefix(mark))?
-            .trim_start_matches([' ', '\u{a0}']),
+            .find_map(|mark| row.strip_prefix(mark))
+            .map(|text| text.trim_start_matches([' ', '\u{a0}'])),
         Lead::Spinner { indent, glyphs } => {
             let run = row.strip_prefix(indent)?;
             let after = run.trim_start_matches(|ch| glyphs.contains(&ch));
             let text = after.trim_start_matches([' ', '\u{a0}']);
             // At least one glyph, and at least one blank before the words.
-            (after.len() < run.len() && text.len() < after.len()).then_some(text)?
+            (after.len() < run.len() && text.len() < after.len()).then_some(text)
         }
-    };
-    banner
-        .phrases
-        .iter()
-        .any(|phrase| text.starts_with(phrase))
-        .then_some(text)
+    }
+}
+
+fn measured_head(banner: &Banner, text: &str) -> bool {
+    banner.phrases.iter().any(|phrase| text.starts_with(phrase))
+}
+
+/// The text after the lead when `row` is `banner`'s row.
+fn row_text<'a>(banner: &Banner, row: &'a str) -> Option<&'a str> {
+    let text = after_lead(&banner.lead, row)?;
+    measured_head(banner, text).then_some(text)
 }
 
 /// `banner`'s bottom window of `buf`, and the newest row in it that is
-/// `banner`'s row, by its index there and its text — the ONE row reader both
-/// halves of [`throttle_class`] share.
+/// `banner`'s row, by its index there and its text.
 fn newest_row<'a>(buf: &'a str, banner: &Banner) -> Option<(Vec<&'a str>, usize, &'a str)> {
     let window = bottom_window(buf, banner.window)?;
     let (at, text) = window
@@ -1516,17 +1525,22 @@ pub(crate) fn failed_turn(buf: &str, bin: &str) -> bool {
     })
 }
 
-/// Retain the exact tag for the comparison with the journal reservation.
-fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
-    use crate::harness_state::{claude_border, draft_box, empty_composer_row, running_turn};
-    let banner = error_row_for(bin)?;
-    let tool = crate::tool::ToolKind::from_binary_name(bin);
-    let mark = empty_composer_row(tool)?.chars().next()?;
-    let rows = if mark == '❯' {
-        crate::harness_state::claude_rows(buf)
-    } else {
-        buf.lines().collect()
-    };
+/// A tall pane can leave more than 20 blank rows between an error and
+/// the box. Only the last cell counts. Its head can wrap before the code.
+fn claude_error(buf: &str, rows: &[&str]) -> Option<(usize, String)> {
+    let at = rows
+        .iter()
+        .rposition(|row| !row.starts_with("  ") || row.trim().is_empty())?;
+    let head = after_lead(&CLAUDE_ERROR.lead, rows[at])?;
+    let cell = error_cell(head, &rows[at + 1..])?;
+    if !measured_head(&CLAUDE_ERROR, &cell) || crate::harness_state::running_turn(buf, "claude") {
+        return None;
+    }
+    Some((at, cell))
+}
+
+fn window_error(rows: &[&str], banner: &Banner, mark: char) -> Option<(usize, String)> {
+    use crate::harness_state::claude_border;
     // Only the error is bounded by the banner window. Work can separate
     // the last user input from that error by many rows.
     let end = rows.iter().rposition(|row| !row.trim().is_empty())?;
@@ -1536,14 +1550,17 @@ fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
         .rev()
         .take(banner.window)
         .find_map(|(at, row)| Some((at, row_text(banner, row)?)))?;
-    if limit_notice(buf, bin).is_some() || running_turn(buf, bin) || !draft_box(buf, tool) {
-        return None;
-    }
     let prompt = rows.iter().rposition(|row| row.starts_with(mark))?;
     let mut below = rows.get(at + 1..prompt)?;
     if below.last().is_some_and(|row| claude_border(row.trim())) {
         below = &below[..below.len() - 1];
     }
+    Some((at, error_cell(head, below)?))
+}
+
+/// Join only consecutive wrap rows belonging to the error. A later
+/// message, answer or turn timer ends the failure for both readers.
+fn error_cell(head: &str, below: &[&str]) -> Option<String> {
     let mut cell = head.trim_end().to_owned();
     let mut ended = false;
     for row in below {
@@ -1555,6 +1572,30 @@ fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
             cell.push(' ');
             cell.push_str(row.trim());
         }
+    }
+    Some(cell)
+}
+
+/// Retain the exact tag for the comparison with the journal reservation.
+fn api_tail(buf: &str, bin: &str) -> Option<(String, Option<String>)> {
+    use crate::harness_state::{claude_transcript, draft_box, empty_composer_row, running_turn};
+    let banner = error_row_for(bin)?;
+    let tool = crate::tool::ToolKind::from_binary_name(bin);
+    let mark = empty_composer_row(tool)?.chars().next()?;
+    let (rows, at, cell) = if mark == '❯' {
+        let rows = claude_transcript(buf)?;
+        let (at, cell) = claude_error(buf, &rows)?;
+        (rows, at, cell)
+    } else {
+        let rows: Vec<_> = buf.lines().collect();
+        let (at, cell) = window_error(&rows, banner, mark)?;
+        if running_turn(buf, bin) {
+            return None;
+        }
+        (rows, at, cell)
+    };
+    if limit_notice(buf, bin).is_some() || !draft_box(buf, tool) {
+        return None;
     }
     let tag = rows[..at]
         .iter()
@@ -2673,12 +2714,10 @@ pub fn limit_menu_idle(buf: &str, agent_bin: &str) -> bool {
     })
 }
 
-/// Which class of upstream trouble `buf` shows for `agent_bin`, if any — the
-/// ONE classifier, of which [`shows_throttle`] is the union answer. Both
-/// classes are read from the tool's OWN rows alone, by one reader: its
-/// usage-limit notice ([`limit_notice`]) wins, because the limit outlives the
-/// cycle, then its transient error row. A tool with no measured row books
-/// nothing of that class, and a transcript quoting one never matches it.
+/// A tool's usage limit ([`limit_notice`]) outlives the cycle and takes
+/// priority over its transient error. For Claude with a visible box,
+/// [`claude_error`] checks the same last message as the retry. Otherwise
+/// [`newest_row`] looks for the tool's own error in its bottom window.
 #[must_use]
 pub fn throttle_class(buf: &str, agent_bin: &str) -> Option<Throttle> {
     if buf.is_empty() {
@@ -2687,9 +2726,15 @@ pub fn throttle_class(buf: &str, agent_bin: &str) -> Option<Throttle> {
     if limit_notice(buf, agent_bin).is_some() {
         return Some(Throttle::LimitReached);
     }
-    error_row_for(agent_bin)
-        .and_then(|banner| newest_row(buf, banner))
-        .map(|_| Throttle::Throttled)
+    let banner = error_row_for(agent_bin)?;
+    if agent_bin == "claude"
+        && let Some(above) = crate::harness_state::claude_transcript(buf)
+    {
+        claude_error(buf, &above)?;
+    } else {
+        newest_row(buf, banner)?;
+    }
+    Some(Throttle::Throttled)
 }
 
 /// Whether the captured pane buffer shows upstream throttling of EITHER class

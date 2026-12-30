@@ -2448,6 +2448,17 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     rows
 }
 
+/// Claude's output above the live box, even while the user types. A draft
+/// and a personal status line can both quote a whole error message.
+pub(crate) fn claude_transcript(capture: &str) -> Option<Vec<&str>> {
+    let mut rows: Vec<_> = capture.lines().collect();
+    let _ = claude_furniture(&mut rows, true);
+    let (prompt, _) = claude_box(&rows)?;
+    // Drop the same notices and blank rows as the turn reader.
+    rows.truncate(claude_output(&rows[..prompt - 1]).len());
+    Some(rows)
+}
+
 /// Display only, including a busy box or a draft. The seat's tool selects
 /// the grammar, so a quoted Claude box in another tool cannot supply a value.
 pub(crate) fn context_counter(capture: &str, tool: ToolKind) -> Option<ContextCounter> {
