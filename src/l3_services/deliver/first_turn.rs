@@ -92,7 +92,10 @@ impl<'a> Turn<'a> {
                 Occupancy::Occupied | Occupancy::Unreadable => return Err(Hold::Waiting),
                 Occupancy::Idle => {}
             }
-            if region::initializing(&plain, proof.model) {
+            // History search takes the paste while the box above it stays idle.
+            if region::initializing(&plain, proof.model)
+                || super::history_search(&frame, proof.model)
+            {
                 return Err(Hold::Waiting);
             }
             None
