@@ -4459,6 +4459,20 @@ mod seatinc_spec;
 mod tests {
     use super::*;
 
+    /// The shell of the seat can find another ae first.
+    #[test]
+    fn a_continuation_names_the_core_that_reads_the_brief() {
+        use super::super::Fate;
+        let core = crate::shape::resolved_exe().expect("the test binary has a path");
+        let core = crate::words::shell_word(&core.display().to_string());
+        let named = format!("brief (memo read, {core} brief). ");
+        for fate in [Fate::Carried, Fate::Kept, Fate::Unchecked { kept: true }] {
+            for (text, _) in [continuation(fate), orchestrator_continuation(fate)] {
+                assert!(text.contains(&named), "{text}");
+            }
+        }
+    }
+
     /// A hold a vendor block took part in leads with the first block witness
     /// and keeps the whole stored reason (the record's 200-char cap) in its
     /// durable journal summary, however many candidates came before it. A

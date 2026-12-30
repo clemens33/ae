@@ -1425,14 +1425,31 @@ mod tests {
         }
     }
 
+    /// This core is not installed, so both texts name its full path: the shell of the seat can find
+    /// another ae first. The text of an installed ae is pinned beside `CompactSpec`.
     #[test]
-    fn claudes_dispatch_is_the_text_its_real_compact_frames_carry() {
-        // deliver's COMPACT_DISPATCH, the paste the claude-compact fixtures hold.
+    fn both_texts_of_a_compaction_name_the_core_that_reads_the_brief() {
+        let core = crate::shape::resolved_exe().expect("the test binary has a path");
+        let core = crate::words::shell_word(&core.display().to_string());
+        let spec = ToolKind::Claude.adapter().compact;
         let id = "ae-20260923T190939Z-0a5d2b92";
+        let text = dispatch_text(Mode::Guided, spec, id);
         assert_eq!(
-            dispatch_text(Mode::Guided, ToolKind::Claude.adapter().compact, id),
-            format!("/compact checkpoint {id} saved; compact now, then re-read `ae brief`")
+            text,
+            format!("/compact checkpoint {id} saved; compact now, then re-read `{core} brief`")
         );
+        assert!(spec.is_guided_dispatch(&text), "the board knows it: {text}");
+
+        let prepared = crate::sanitize::prepare_body(b"", b"", "lead", &[]).expect("utf-8");
+        let triple = tracked::IdentityTriple {
+            server: "/sock".to_owned(),
+            pane: "%1".to_owned(),
+            session_uuid: UUID.to_owned(),
+        };
+        let body = compose_body(ID, &prepared, 7, &triple, Path::new("/state/sessions/sess"));
+        let step = body.lines().find(|line| line.starts_with("3. "));
+        let wanted = format!("3. After compaction, re-read `{core} brief` (never `memo read`).");
+        assert_eq!(step, Some(wanted.as_str()));
     }
 
     /// (c) — R4's select: the verb cancels ONLY its own `ae:seats:` pending

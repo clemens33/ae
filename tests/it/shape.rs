@@ -19,6 +19,9 @@
 
 use std::path::{Path, PathBuf};
 
+#[path = "jroot_spec.rs"]
+mod jroot_spec;
+
 /// A fixture install: a HOME with one published version directory under it.
 struct Install {
     scratch: PathBuf,

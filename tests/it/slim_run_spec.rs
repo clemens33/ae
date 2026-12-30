@@ -406,6 +406,23 @@ fn squashed(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The slim text names its helpers by their full path and no plain `ae`, so it needs no line about
+/// that word.
+#[test]
+fn a_slim_seat_gets_no_line_about_the_ae_command() {
+    let rig = worker("thin-core");
+    let line = format!(
+        " --- Use {} for every ae command in this session.",
+        crate::cli::core_word()
+    );
+    for (rows, count) in [(String::new(), 1), (row("on"), 0), (row("bare"), 0)] {
+        seat(&rig, "claude", &rows);
+        let started = start(&rig);
+        let text = started.seat_text();
+        assert_eq!(text.matches(&line).count(), count, "{rows:?}: {text}");
+    }
+}
+
 /// S8: the core text whole, who the seat is, the way to its lead, and the rules about the first
 /// line of a turn. The rest of the normal worker text stays out.
 #[test]

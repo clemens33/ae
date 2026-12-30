@@ -1955,9 +1955,14 @@ mod tests {
     #[test]
     fn a_requested_moves_continuation_says_the_request_ran_and_names_its_fate() {
         use crate::autoreseat::Fate;
+        let core = crate::shape::resolved_exe().expect("the test binary has a path");
+        let core = crate::words::shell_word(&core.display().to_string());
         let ran = format!(
-            "your requested reseat ran: you moved to the profile you asked for, {}",
-            crate::autoreseat::leg::CONTINUE
+            "your requested reseat ran: you moved to the profile you asked for, and your \
+             conversation came with you. Restore your state first: re-declare it, then check your \
+             pending requests (requests inbox, requests mine) and the session memo and brief (memo \
+             read, {core} brief). Resume only authorized outstanding work. Keep any genuine wait on \
+             a human or an agent, and any parked scope, exactly as it was, and send no request again."
         );
         for (fate, word) in [(Fate::Carried, "carried"), (Fate::Kept, "kept")] {
             let (body, summary) = continuation(fate);

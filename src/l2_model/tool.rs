@@ -4079,4 +4079,50 @@ mod tests {
             assert!(!kind.is_guided_dispatch(&text), "{kind:?}");
         }
     }
+
+    /// A core that is not installed names its full path. The board reads it from another build too,
+    /// but only as the one word that ae writes.
+    #[test]
+    fn a_dispatch_with_the_path_of_a_core_is_recognized_and_a_near_miss_is_not() {
+        let told = |ae: &str| {
+            format!(
+                "/compact checkpoint ae-20260923T190939Z-0a5d2b92 saved; compact now, then re-read `{ae} brief`"
+            )
+        };
+        let missed: Vec<&str> = [
+            "/Users/me/ae/target/debug/ae",
+            "/opt/builds/ae-core-144",
+            "'/Users/me/my builds/ae'",
+            r"'/Users/me/it'\''s mine/ae'",
+        ]
+        .into_iter()
+        .filter(|path| !ToolKind::Claude.is_guided_dispatch(&told(path)))
+        .collect();
+        assert!(missed.is_empty(), "{missed:?}");
+
+        let whole = told("/opt/builds/ae");
+        for near in [
+            told("builds/ae"),
+            told("./ae"),
+            told(""),
+            told("/opt/my builds/ae"),
+            told("'/opt/builds/ae'"),
+            told("\"/opt/my builds/ae\""),
+            told("'/opt/my builds/ae"),
+            told("/opt/builds/ae -x"),
+            told("/opt/builds/ae "),
+            told(" /opt/builds/ae"),
+            told("/opt/builds/ae\n"),
+            told("'/opt/my\tbuilds/ae'"),
+            format!("{whole} "),
+            format!("{whole}\nmore"),
+            whole.replacen("ae-2026", "review-2026", 1),
+            whole.replacen("`/opt", "/opt", 1),
+            whole.replacen(" brief`", " brief --all`", 1),
+            whole.replacen(" brief`", " memo`", 1),
+        ] {
+            assert!(!ToolKind::Claude.is_guided_dispatch(&near), "{near:?}");
+        }
+        assert!(!ToolKind::Codex.is_guided_dispatch(&whole));
+    }
 }

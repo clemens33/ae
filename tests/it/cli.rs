@@ -584,6 +584,14 @@ fn binary(scratch: Option<OwnedScratch>) -> Runner {
     Runner::new(Command::new(env!("CARGO_BIN_EXE_ae")), scratch)
 }
 
+/// How a text of the core under test names itself to an agent: this core is not installed, so by
+/// its full path, as one word of a shell.
+pub(crate) fn core_word() -> String {
+    let path = std::fs::canonicalize(env!("CARGO_BIN_EXE_ae"))
+        .unwrap_or_else(|why| panic!("the core under test: {why}"));
+    ae::words::shell_word(&path.display().to_string())
+}
+
 /// The black-box runner, HERMETIC BY DEFAULT.
 ///
 /// `$HOME` and `$AE_HOME` name a scratch path that does not exist. The runner's

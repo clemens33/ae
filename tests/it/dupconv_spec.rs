@@ -17,7 +17,7 @@
     reason = "acceptance owns its private state root, tool stores and fake tools"
 )]
 
-use super::cli::{OwnedChild, OwnedScratch, Runner, ae, helper};
+use super::cli::{OwnedChild, OwnedScratch, Runner, ae, core_word, helper};
 use ae::conversation::{Record, Verdict, decode};
 use ae::events::Event;
 use std::fmt::Write as _;
@@ -523,8 +523,9 @@ fn the_pane_and_the_seat_are_told_who_has_the_conversation_and_what_can_be_done(
         }
         if matches!(tool, "claude" | "codex") {
             let context = world.argv("mine", "main").join("\n");
+            let core = core_word();
             let told = format!(
-                "{TAKEN} Before any other work run: ae brief 'mine' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done."
+                "{TAKEN} Before any other work run: {core} brief 'mine' --seat 'lead' — it holds your notes and your open requests; do not repeat what it shows as done."
             );
             assert_eq!(context.matches("CONVERSATION:").count(), 1, "{context}");
             assert!(
@@ -550,8 +551,9 @@ fn an_orchestrator_that_yields_is_told_to_inform_the_owner() {
     assert_yielded(&world, "mine", "main", "codex", ID, "orchestrator");
     assert!(said.contains("peer/holder"), "{said}");
     let context = world.argv("mine", "main").join("\n");
+    let core = core_word();
     let told = format!(
-        "{TAKEN} Before any other work re-read the fleet state (ae list, ae brief --all) and tell the owner."
+        "{TAKEN} Before any other work re-read the fleet state ({core} list, {core} brief --all) and tell the owner."
     );
     assert!(context.contains(&told), "expected {told:?} in {context}");
     assert_eq!(world.choices("mine")[0].0, "conversation-lost-taken");

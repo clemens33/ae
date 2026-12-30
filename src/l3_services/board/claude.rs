@@ -740,6 +740,15 @@ mod tests {
     }
 
     #[test]
+    fn a_dispatch_that_names_the_path_of_its_core_is_no_human_turn() {
+        let told = DISPATCH.replacen("`ae ", "`/opt/builds/ae-core-144 ", 1);
+        let (rows, _) = read_one(&user(&format!("\"{told}\"")));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].body, told);
+        assert_eq!(rows[0].role, crate::board::Role::Dispatch);
+    }
+
+    #[test]
     fn a_dispatch_closes_the_window_and_is_not_a_boundary() {
         let lines = [
             user(r#""typed""#),

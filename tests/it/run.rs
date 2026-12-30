@@ -1746,9 +1746,10 @@ fn assert_fresh_is_create(rig: &Rig, recorded: Option<&str>) {
         Some(_) => " 0199c0de was not resumed: it was not found in its store",
         None => " was not resumed: no id was recorded for it",
     };
+    let core = super::cli::core_word();
     let notice = format!(
         " CONVERSATION: your previous conversation{lost}. This start opened a fresh one. \
-         Before any other work run: ae brief 'fixture' --seat 'lead' — it holds your notes \
+         Before any other work run: {core} brief 'fixture' --seat 'lead' — it holds your notes \
          and your open requests; do not repeat what it shows as done."
     );
     let told: usize = planned
