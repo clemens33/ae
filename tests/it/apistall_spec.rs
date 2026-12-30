@@ -1038,6 +1038,8 @@ fn errsign_a_worker_goes_on_after_an_error_under_the_new_sign() {
     let dir = rig.tool.dir.clone();
     seat.write("answer", "⏺ The plan is done.");
     seat.shows(&turn("claude", BROKEN), "Send a message to try again");
+    // The history keeps the cleared first screen, an error under the old sign.
+    rig.tmux(&["clear-history", "-t", &seat.pane]);
     let told = |action: &str| rows(&dir, action, &seat.name).len();
     let mut watch = watchdog(&rig, &dir, MINUTE);
     assert_eq!((told("throttled"), told("throttle-cleared")), (1, 0));
