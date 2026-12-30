@@ -1658,8 +1658,15 @@ pub fn run(
     crate::login_start::doctor_row(&mut document);
     report_pending_renames(root, &mut document);
     teams_row(root, &mut document);
+    let blocked = damaged_rows(root, &mut document);
     if let Some(target) = &args.refresh {
-        refresh(root, target, args.global.as_deref(), &mut document);
+        refresh(
+            root,
+            target,
+            args.global.as_deref(),
+            &blocked,
+            &mut document,
+        );
     }
     let code = document.exit_code();
     crate::error::with_status(code, write!(out, "{}", document.render()))?;
@@ -1901,8 +1908,78 @@ fn append_autoupgrade_status(shape: &crate::shape::Shape, document: &mut Report)
     }
 }
 
+/// Return only metadata paths that refresh must leave alone. A damaged
+/// journal or memo has no bearing on whether helpers can be refreshed.
+fn damaged_rows(root: &Path, report: &mut Report) -> Vec<PathBuf> {
+    use crate::{damage, store};
+    let mut blocked = Vec::new();
+    let before = report.failures();
+    for record in
+        crate::inventory::durable_meta_records(&crate::inventory::Roots::under(root)).records
+    {
+        let dir = &record.path;
+        let label = format!("damaged:{}", record.name.escape_debug());
+        let files = store::open(dir);
+        let mut start = None;
+        damaged_file(report, &label, &files.events_path(), None, |bytes| {
+            let (damage, id) = damage::inspect(bytes, &record.name);
+            start = id;
+            damage
+        });
+        damaged_file(report, &label, &files.memo_path(), None, damage::memo);
+        if damaged_file(
+            report,
+            &label,
+            &files.meta_path(),
+            start.as_deref(),
+            |bytes| crate::meta::diagnosed(bytes).1,
+        ) {
+            blocked.push(record.path);
+        }
+    }
+    if report.failures() > before {
+        report.push(
+            Level::Warn,
+            "damaged-hint",
+            "stop the session if you can, then correct the line in an editor; in memo.tsv and \
+             events.jsonl you can also delete it. The conversations stay.",
+        );
+    }
+    blocked
+}
+
+fn damaged_file(
+    report: &mut Report,
+    label: &str,
+    path: &Path,
+    start: Option<&str>,
+    check: impl FnOnce(&[u8]) -> crate::damage::Damage,
+) -> bool {
+    use crate::store::SourceRead;
+    let detail = match crate::store::read_source(path) {
+        SourceRead::Absent => None,
+        SourceRead::Ready(bytes) => check(&bytes).detail(path, start),
+        SourceRead::Invalid(why) | SourceRead::Unreadable(why) => Some(format!(
+            "{}: cannot be read ({})",
+            crate::damage::display_path(path),
+            crate::event_text::display_cell(&why, 120)
+        )),
+    };
+    if let Some(detail) = detail {
+        report.push(Level::Fail, label, &detail);
+        return true;
+    }
+    false
+}
+
 /// Republish one session's assets, or every session's.
-fn refresh(root: &Path, target: &str, global: Option<&Path>, document: &mut Report) {
+fn refresh(
+    root: &Path,
+    target: &str,
+    global: Option<&Path>,
+    blocked: &[PathBuf],
+    document: &mut Report,
+) {
     let Some(core) = crate::shape::resolved_exe() else {
         document.push(
             Level::Fail,
@@ -1926,11 +2003,14 @@ fn refresh(root: &Path, target: &str, global: Option<&Path>, document: &mut Repo
             return;
         }
         for (name, dir) in found {
-            refresh_one(&name, &dir, &core, global, document);
+            if !blocked.contains(&dir) {
+                refresh_one(&name, &dir, &core, global, document);
+            }
         }
         return;
     }
     match found.into_iter().find(|(name, _)| name == target) {
+        Some((_, dir)) if blocked.contains(&dir) => {}
         Some((name, dir)) => refresh_one(&name, &dir, &core, global, document),
         None => document.push(
             Level::Fail,

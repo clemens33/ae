@@ -723,6 +723,8 @@ impl UnreadRelays {
 /// One entry of the digest's `sessions[]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
+    /// CLI diagnostics for this particular durable record. Outside the JSON contract.
+    pub(crate) file_warnings: Vec<String>,
     /// The session's name.
     pub name: String,
     /// Running or stopped.
@@ -953,6 +955,7 @@ impl SessionEntry {
     #[must_use]
     pub fn new<N: Into<String>>(name: N, status: Status) -> Self {
         Self {
+            file_warnings: Vec::new(),
             name: name.into(),
             status,
             session_uuid: None,

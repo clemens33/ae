@@ -849,9 +849,37 @@ impl RecordSnapshot {
         Self::read_with(dir, || SessionRead::open(dir))
     }
 
+    /// For list, next and brief only. Observe the same bytes whose verdicts
+    /// produce the snapshot. Other commands keep the ordinary quiet read.
+    pub(crate) fn read_noted(dir: &Path, warnings: &mut Vec<String>) -> Self {
+        let files = crate::store::open(dir);
+        let parsed = crate::meta::read_bytes(dir).and_then(|bytes| {
+            let (meta, damage) = crate::meta::diagnosed(&bytes);
+            warnings.extend(damage.warning(&files.meta_path(), meta.is_none()));
+            meta.ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))
+        });
+        Self::from_reads(dir, parsed, || {
+            let log = EventLog::discover(dir);
+            let drain = log.drain_observed(Cursor::default(), |bytes, drain| {
+                warnings.extend(
+                    crate::damage::journal(bytes, drain).warning(&files.events_path(), true),
+                );
+            })?;
+            Ok(SessionRead::from_drain_named(dir, &drain))
+        })
+    }
+
     /// [`Self::read`] with the event stream from `events`, in the same order.
     pub(crate) fn read_with(dir: &Path, events: impl FnOnce() -> io::Result<SessionRead>) -> Self {
-        let (meta, meta_read) = match read_meta(dir) {
+        Self::from_reads(dir, read_meta(dir), events)
+    }
+
+    fn from_reads(
+        dir: &Path,
+        parsed: io::Result<Meta>,
+        events: impl FnOnce() -> io::Result<SessionRead>,
+    ) -> Self {
+        let (meta, meta_read) = match parsed {
             Ok(meta) => (Some(meta), MetaRead::Parsed),
             // The ONE place absent and unreadable are told apart, from the error the
             // read itself returned.

@@ -48,6 +48,7 @@ pub use l2_model::codex_config;
 pub use l2_model::compose;
 pub use l2_model::config;
 pub use l2_model::conversation;
+pub(crate) use l2_model::damage;
 pub use l2_model::desk;
 pub use l2_model::dialog;
 pub use l2_model::digest;
@@ -1335,7 +1336,14 @@ fn run_admitted(
     }
     let wants_world = request_needs_world(request);
     if wants_world && let Some(root) = state_root() {
-        let mut read = fleet_read::world_read(&root, &mut session::RecordSnapshot::read);
+        let mut read = if matches!(
+            request,
+            cli::Request::List(_) | cli::Request::Brief { .. } | cli::Request::Next { .. }
+        ) {
+            diagnosed_world(&root)
+        } else {
+            fleet_read::world_read(&root, &mut session::RecordSnapshot::read)
+        };
         if matches!(request, cli::Request::List(_)) {
             enrich_list_facts(&read.snapshot, &mut read.world, &read.panes);
             enrich_list_seats(&read.snapshot, &mut read.world, &read.pids);
@@ -1348,6 +1356,35 @@ fn run_admitted(
         return run_with(args, Some(&read.world), out, err);
     }
     run_with(args, None, out, err)
+}
+
+/// Match by durable path, not display name. More than one server may
+/// have a session with the same name.
+fn diagnosed_world(root: &std::path::Path) -> fleet_read::WorldRead {
+    let mut notes = std::collections::BTreeMap::new();
+    let mut read = fleet_read::world_read(root, &mut |dir| {
+        let mut warnings = Vec::new();
+        let snapshot = session::RecordSnapshot::read_noted(dir, &mut warnings);
+        if !warnings.is_empty() {
+            notes.insert(dir.to_path_buf(), warnings);
+        }
+        snapshot
+    });
+    for (classified, entry) in read.snapshot.sessions.iter().zip(&mut read.world.sessions) {
+        if let Some(record) = &classified.candidate.durable {
+            entry.file_warnings = notes.remove(&record.path).unwrap_or_default();
+        }
+    }
+    read
+}
+
+fn warn_files(entries: &[&digest::SessionEntry], err: &mut impl Write) -> Result<()> {
+    for entry in entries {
+        for warning in &entry.file_warnings {
+            writeln!(err, "{warning}")?;
+        }
+    }
+    Ok(())
 }
 
 /// `ae list` pays for one roster-fact read per Running session: the JSON
@@ -4636,6 +4673,7 @@ fn run_brief(
     } else {
         filters::Selection::running().select(&world.sessions, world.now)
     };
+    warn_files(&selected, err)?;
     let sessions = inventory::Roots::under(&root);
     let home = doors::home();
     if let (Some(seat), Some(entry)) = (args.seat.as_deref(), selected.first()) {
@@ -4659,6 +4697,7 @@ fn run_brief(
         }
         return Ok(0);
     }
+    let mut warnings = Vec::new();
     let rendered = brief_cards(
         &args,
         &selected,
@@ -4670,7 +4709,11 @@ fn run_brief(
         } else {
             None
         },
+        &mut warnings,
     );
+    for warning in warnings {
+        writeln!(err, "{warning}")?;
+    }
     write!(out, "{rendered}")?;
     if named.is_none()
         && let Some(line) = relay_line
@@ -4690,6 +4733,7 @@ fn brief_cards(
     home: Option<&std::path::Path>,
     now: time::Timestamp,
     relay_line: Option<&str>,
+    warnings: &mut Vec<String>,
 ) -> String {
     let dirty = |entry: &digest::SessionEntry, probe: fn(&[u8]) -> bool| {
         brief::wants_git(entry)
@@ -4703,7 +4747,7 @@ fn brief_cards(
             .iter()
             .map(|entry| {
                 let dir = sessions.join(&entry.name);
-                let mut full = brief::full_card_for(
+                let (mut full, warning) = brief::diagnosed_full(
                     entry,
                     &dir,
                     home,
@@ -4711,6 +4755,7 @@ fn brief_cards(
                     now,
                     args.since_secs,
                 );
+                warnings.extend(warning);
                 brief::read_report_bodies(&mut full.card, &dir);
                 full
             })
@@ -4724,14 +4769,16 @@ fn brief_cards(
         .iter()
         .map(|entry| {
             let dir = sessions.join(&entry.name);
-            let mut card = brief::card_with_reports(
+            let (mut card, warning) = brief::card_from(
                 entry,
                 &dir,
                 home,
                 dirty(entry, git::work_tree_dirty),
                 now,
                 args.since_secs,
+                true,
             );
+            warnings.extend(warning);
             brief::read_report_bodies(&mut card, &dir);
             card
         })
@@ -4752,7 +4799,12 @@ fn run_seat_pack(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
-    match seat_pack(entry, dir, home, now, seat) {
+    let mut warnings = Vec::new();
+    let result = seat_pack_noted(entry, dir, home, now, seat, &mut warnings);
+    for warning in warnings {
+        writeln!(err, "{warning}")?;
+    }
+    match result {
         Ok(pack) => {
             write!(out, "{pack}")?;
             Ok(0)
@@ -4790,6 +4842,35 @@ pub(crate) fn seat_pack(
     home: Option<&std::path::Path>,
     now: time::Timestamp,
     seat: &str,
+) -> std::result::Result<String, String> {
+    seat_pack_noted(entry, dir, home, now, seat, &mut Vec::new())
+}
+
+/// A seat holds its work until it is RETIRED, not until its session stops:
+/// only a running session with a pane proven gone drops a name here.
+fn live_seats(entry: &digest::SessionEntry, meta: &meta::Meta) -> Vec<String> {
+    meta.roster()
+        .iter()
+        .filter(|row| {
+            !(entry.status == digest::Status::Running
+                && entry
+                    .agents
+                    .iter()
+                    .find(|agent| agent.name == row.name)
+                    .and_then(|agent| agent.alive)
+                    == Some(false))
+        })
+        .map(meta::RosterEntry::reference)
+        .collect()
+}
+
+fn seat_pack_noted(
+    entry: &digest::SessionEntry,
+    dir: &std::path::Path,
+    home: Option<&std::path::Path>,
+    now: time::Timestamp,
+    seat: &str,
+    warnings: &mut Vec<String>,
 ) -> std::result::Result<String, String> {
     let snapshot = session::RecordSnapshot::read(dir);
     let Some(meta) = snapshot.meta else {
@@ -4832,22 +4913,7 @@ pub(crate) fn seat_pack(
         seatpack::Journal::Read => brief::agent_lines(entry, &container, now),
         seatpack::Journal::Damaged => Vec::new(),
     };
-    // A seat holds its work until it is RETIRED, not until its session stops:
-    // only a running session with a pane proven gone drops a name here.
-    let live: Vec<String> = meta
-        .roster()
-        .iter()
-        .filter(|row| {
-            !(entry.status == digest::Status::Running
-                && entry
-                    .agents
-                    .iter()
-                    .find(|agent| agent.name == row.name)
-                    .and_then(|agent| agent.alive)
-                    == Some(false))
-        })
-        .map(meta::RosterEntry::reference)
-        .collect();
+    let live = live_seats(entry, &meta);
     // Classified, so a node that is no file reads as unreadable and never as
     // a session without notes.
     let memo = match store::open(dir).memo_source() {
@@ -4855,6 +4921,9 @@ pub(crate) fn seat_pack(
         store::SourceRead::Absent => Some(Vec::new()),
         store::SourceRead::Invalid(_) | store::SourceRead::Unreadable(_) => None,
     };
+    if let Some(bytes) = &memo {
+        warnings.extend(damage::memo(bytes).warning(&store::open(dir).memo_path(), false));
+    }
     let inputs = seatpack::Inputs {
         session: entry.name.clone(),
         session_id: meta::session_id_in(dir),
@@ -5181,6 +5250,10 @@ fn run_next(
         writeln!(err, "ae: {NO_STATE_ROOT}")?;
         return Ok(EXIT_UNAVAILABLE);
     };
+    warn_files(
+        &filters::Selection::running().select(&world.sessions, world.now),
+        err,
+    )?;
     let Some(choice) = next::choose(world) else {
         writeln!(err, "{}", next::NOTHING)?;
         return Ok(next::EXIT_NONE);
@@ -5501,6 +5574,11 @@ fn run_memo(
         Ok(memo::Command::View(view)) => {
             return match store::open(dir).memo_bytes() {
                 Ok(container) => {
+                    if let Some(warning) =
+                        damage::memo(&container).warning(&store::open(dir).memo_path(), false)
+                    {
+                        writeln!(err, "{warning}")?;
+                    }
                     let rendered = memo::view(&container, &view);
                     if rendered.is_empty()
                         && let memo::View::Topic(topic) | memo::View::All(Some(topic)) = &view
@@ -6662,6 +6740,11 @@ fn run_list(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    let scope = filters::Selection {
+        scope: list_args.selection.scope,
+        ..filters::Selection::default()
+    };
+    warn_files(&scope.select(&world.sessions, world.now), err)?;
     if !list_args.json
         && let Some(warning) = listing::diagnostic(world)
     {
@@ -6896,7 +6979,12 @@ pub fn run_with(
         }
         cli::Request::Requests { dir, mode, limit } => {
             let now = time::Timestamp::now();
-            let rendered = requests::render(dir, *mode, &calling_viewer(dir), *limit, now);
+            let mut damage = damage::Damage::default();
+            let rendered =
+                requests::render_noted(dir, *mode, &calling_viewer(dir), *limit, now, &mut damage);
+            if let Some(warning) = damage.warning(&store::open(dir).events_path(), false) {
+                writeln!(err, "{warning}")?;
+            }
             out.write_all(&rendered.stdout)?;
             err.write_all(&rendered.stderr)?;
             rendered.code

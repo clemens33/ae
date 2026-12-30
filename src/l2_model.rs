@@ -14,6 +14,7 @@ pub(crate) mod compose_preset_spec;
 pub(crate) mod compose_spec;
 pub mod config;
 pub mod conversation;
+pub(crate) mod damage;
 pub mod desk;
 pub mod dialog;
 pub mod digest;

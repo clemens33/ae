@@ -1,7 +1,7 @@
 //! The parser of the session meta and every pure reader of it: text, bytes or
 //! a parsed `Meta` in, a fact out. Nothing here touches the filesystem, a lock,
-//! the journal or a door, so this file is the hostile-input surface the
-//! `meta_parse` fuzz target covers.
+//! the journal or a door. The `meta_parse` target exercises the parser.
+//! The diagnostic projection also consumes the locations of refused rows.
 
 use std::path::{Path, PathBuf};
 
@@ -112,6 +112,131 @@ fn append_claim(rows: &mut String, raw: &str) {
     rows.push('\n');
 }
 
+/// Locations come from the normal split, including rows that have no entry
+/// in the typed roster. A broken row can itself explain a missing partner.
+pub(crate) fn diagnosed(bytes: &[u8]) -> (Option<Meta>, crate::damage::Damage) {
+    use std::collections::BTreeMap;
+    let text = String::from_utf8_lossy(bytes);
+    let valid = matches!(text, std::borrow::Cow::Borrowed(_));
+    let mut keys = BTreeMap::new();
+    let mut errors = BTreeMap::new();
+    let mut missing = BTreeMap::new();
+    // Lossy text preserves line boundaries for diagnosis. It must never
+    // authorize a reader to trust a roster it would otherwise reject.
+    if !valid {
+        for (index, row) in bytes.split(|byte| *byte == b'\n').enumerate() {
+            if std::str::from_utf8(row).is_err() {
+                errors.insert(index + 1, crate::damage::ENCODING);
+            }
+        }
+    }
+    let meta = Meta::parse_observed(&text, |line, raw, pair| {
+        if let Some((key, value)) = pair {
+            if let std::collections::btree_map::Entry::Vacant(entry) = keys.entry(key) {
+                entry.insert((line, value));
+            } else {
+                errors
+                    .entry(line)
+                    .or_insert("the same key as an earlier line");
+            }
+        } else if !raw.trim().is_empty() {
+            errors.entry(line).or_insert("no '=' in this line");
+        }
+    });
+    for anomaly in meta.anomalies() {
+        match anomaly {
+            Anomaly::DuplicateName { line, .. } => {
+                errors
+                    .entry(*line)
+                    .or_insert("a second seat with this name");
+            }
+            Anomaly::InconsistentConfigHome { slot } => {
+                if let Some((line, _)) = keys
+                    .get(format!("{CONFIG_HOME_PREFIX}{slot}").as_str())
+                    .or_else(|| keys.get(format!("{CONFIG_HOME_BASE_PREFIX}{slot}").as_str()))
+                {
+                    missing.insert(*line, "config_home and config_home_base do not match");
+                }
+            }
+            Anomaly::MalformedRosterEntry { line, key }
+                if [
+                    SEAT_PREFIX,
+                    CLIENT_PREFIX,
+                    CONFIG_HOME_PREFIX,
+                    CONFIG_HOME_BASE_PREFIX,
+                    SEAT_WORK_DIR_PREFIX,
+                ]
+                .iter()
+                .any(|prefix| key.starts_with(*prefix)) =>
+            {
+                errors.entry(*line).or_insert(INVALID);
+            }
+            _ => {}
+        }
+    }
+    if let Some(&(line, id)) = keys.get("session_id")
+        && !id.is_empty()
+        && crate::archive::canonical_uuid(id).is_empty()
+    {
+        errors.entry(line).or_insert(crate::damage::BAD_ID);
+    }
+    check_server(&meta, &keys, &mut errors, &mut missing);
+    if errors.is_empty() {
+        for (&key, &(line, _)) in &keys {
+            let (slot, partner, reason) = if let Some(slot) = key.strip_prefix(SEAT_PREFIX) {
+                (slot, PROFILE_PREFIX, "this seat has no profile row")
+            } else if let Some(slot) = key.strip_prefix(PROFILE_PREFIX) {
+                (slot, SEAT_PREFIX, "this profile has no seat row")
+            } else {
+                continue;
+            };
+            if !keys.contains_key(format!("{ROSTER_PREFIX}{slot}").as_str())
+                && !keys.contains_key(format!("{partner}{slot}").as_str())
+            {
+                missing.insert(line, reason);
+            }
+        }
+        errors = missing;
+    }
+    let mut damage = crate::damage::Damage::default();
+    for (line, reason) in errors {
+        damage.note(line, reason);
+    }
+    (valid.then_some(meta), damage)
+}
+
+const INVALID: &str = "the value is not valid for this key";
+
+fn check_server(
+    meta: &Meta,
+    keys: &std::collections::BTreeMap<&str, (usize, &str)>,
+    errors: &mut std::collections::BTreeMap<usize, &'static str>,
+    missing: &mut std::collections::BTreeMap<usize, &'static str>,
+) {
+    let value = keys.get(SERVER_KEY).copied();
+    let Some(&(line, kind)) = keys.get(SERVER_KIND_KEY) else {
+        if let Some((at, path)) = value
+            && Path::new(path).is_absolute()
+        {
+            missing.insert(at, "this path has no tmux_server_kind row");
+        }
+        return;
+    };
+    if !matches!(kind, "name" | "socket") {
+        if !kind.is_empty() || value.is_some_and(|(_, server)| !server.is_empty()) {
+            errors
+                .entry(line)
+                .or_insert("tmux_server_kind is neither name nor socket");
+        }
+    } else if let Some((at, _)) = value {
+        if !meta.server_duplicated && meta.server_selector() == ServerSelector::Ambiguous {
+            errors.entry(at).or_insert(INVALID);
+        }
+    } else {
+        missing.insert(line, "this kind has no tmux_server row");
+    }
+}
+
 impl Meta {
     /// Parse meta text.
     ///
@@ -122,6 +247,14 @@ impl Meta {
     /// ```
     #[must_use]
     pub fn parse(text: &str) -> Self {
+        Self::parse_observed(text, |_, _, _| {})
+    }
+
+    /// Keep physical locations for diagnostics before duplicate keys are discarded.
+    fn parse_observed<'a>(
+        text: &'a str,
+        mut observe: impl FnMut(usize, &'a str, Option<(&'a str, &'a str)>),
+    ) -> Self {
         let (role, seat_overlay) = role_and_overlay(text.as_bytes());
         let mut meta = Self {
             role,
@@ -131,6 +264,8 @@ impl Meta {
         let mut seen: Vec<String> = Vec::new();
         for (index, raw) in text.split('\n').enumerate() {
             let line = index + 1;
+            let fields = raw.strip_suffix('\r').unwrap_or(raw).split_once('=');
+            observe(line, raw, fields);
             // The effort family is its reader's, RAW: a CR is that reader's to judge.
             if raw.starts_with(crate::effort::META_PREFIX) {
                 meta.effort_rows.push(raw.to_owned());
@@ -167,7 +302,7 @@ impl Meta {
                 continue;
             }
             // Split on the FIRST equals.
-            let Some((key, value)) = raw.split_once('=') else {
+            let Some((key, value)) = fields else {
                 // A bare `agent.main` / `seat.main` is still a CLAIM on the
                 // slot, so it is noted before the line is refused.
                 meta.note_claim(raw, line, false);

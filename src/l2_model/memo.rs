@@ -312,13 +312,18 @@ impl<'a> Record<'a> {
     /// ```
     #[must_use]
     pub fn parse(record: &'a [u8]) -> Option<Self> {
-        let mut fields = record.split(|byte| *byte == b'\t');
+        let mut fields = Self::fields(record);
         Some(Self {
             ts: fields.next()?,
             author: fields.next()?,
             topic: fields.next()?,
             text: fields.next()?,
         })
+    }
+
+    /// Diagnostics count the fields that the four-column view leaves out.
+    pub(crate) fn fields(record: &'a [u8]) -> impl Iterator<Item = &'a [u8]> {
+        record.split(|byte| *byte == b'\t')
     }
 }
 

@@ -1560,6 +1560,13 @@ impl EventLog {
         Self::parse_records(bytes, cursor, (None, None))
     }
 
+    /// Source positions let doctor compare the last start with the last skip.
+    pub(crate) fn positioned(bytes: &[u8]) -> (Drain, Vec<Cursor>) {
+        let mut ends = Vec::new();
+        let drain = Self::parse_records(bytes, Cursor::default(), (Some(&mut ends), None));
+        (drain, ends)
+    }
+
     /// [`EventLog::parse_bytes`] with the strict [`OriginMember`] of each
     /// event, read from the same parse.
     fn parse_with_origins(bytes: &[u8], cursor: Cursor) -> (Drain, Vec<OriginMember>) {
@@ -1657,6 +1664,15 @@ impl EventLog {
     ///
     /// As [`EventLog::drain`].
     pub fn drain_all(&self, cursor: Cursor) -> io::Result<Drain> {
+        self.drain_observed(cursor, |_, _| {})
+    }
+
+    /// Inspect skipped rows while their source bytes still belong to this read.
+    pub(crate) fn drain_observed(
+        &self,
+        cursor: Cursor,
+        mut observe: impl FnMut(&[u8], &Drain),
+    ) -> io::Result<Drain> {
         let plan = self.traversal_from(cursor.generation)?;
 
         let mut events = Vec::new();
@@ -1672,7 +1688,11 @@ impl EventLog {
             } else {
                 Cursor::start_of(*generation)
             };
-            let mut drain = self.drain(at)?;
+            let (bytes, _) = self.read_bytes(at)?;
+            let mut drain = Self::parse_bytes(&bytes, at);
+            if !drain.skipped.is_empty() {
+                observe(&bytes, &drain);
+            }
             events.append(&mut drain.events);
             skipped.append(&mut drain.skipped);
             last = drain.cursor;

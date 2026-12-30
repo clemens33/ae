@@ -191,20 +191,30 @@ pub(crate) fn show(
     let key = SessionKey::new(name, &own_id);
     let mut opening = None;
     let mut closing = None;
-    let (rows, _) = history(&container, key, None, |reference, first, last, end| {
-        if reference == id.as_bytes() {
-            opening = Some(Part::read(dir, first, id, homes));
-            closing = last
-                .map(|line| Part::read(dir, line, id, homes))
-                .or_else(|| {
-                    end.filter(|event| {
-                        event.action == crate::events::RETIRE_REQUEST && event.summary.is_some()
-                    })
-                    .map(|event| Part::from_event(dir, event, homes))
-                });
-        }
-    });
+    let mut damage = crate::damage::Damage::default();
+    let (rows, _) = history(
+        &container,
+        key,
+        None,
+        &mut damage,
+        |reference, first, last, end| {
+            if reference == id.as_bytes() {
+                opening = Some(Part::read(dir, first, id, homes));
+                closing = last
+                    .map(|line| Part::read(dir, line, id, homes))
+                    .or_else(|| {
+                        end.filter(|event| {
+                            event.action == crate::events::RETIRE_REQUEST && event.summary.is_some()
+                        })
+                        .map(|event| Part::from_event(dir, event, homes))
+                    });
+            }
+        },
+    );
     let Some(row) = rows.iter().find(|row| row.id == id.as_bytes()) else {
+        if let Some(warning) = damage.warning(&store::open(dir).events_path(), false) {
+            writeln!(err, "{warning}")?;
+        }
         writeln!(err, "ae: unknown request {}", heading(id.as_bytes()))?;
         return Ok(crate::state::EXIT_FAILED);
     };

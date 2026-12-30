@@ -938,7 +938,7 @@ fn clip(text: Option<&str>, fallback: &str, max: usize) -> String {
 /// a second chance to disagree with it.
 ///
 /// It holds no report to the orchestrator: the watchdog's cards never need
-/// one. [`card_with_reports`] is the `ae brief` card.
+/// one. The CLI asks for reports and a memo warning in the same read.
 #[must_use]
 pub fn card_for(
     entry: &SessionEntry,
@@ -948,26 +948,11 @@ pub fn card_for(
     now: Timestamp,
     since_secs: Option<i64>,
 ) -> Card {
-    card_from(entry, dir, home, dirty, now, since_secs, false)
-}
-
-/// [`card_for`] with the reports to the orchestrator of the last 24 hours,
-/// read off the same event container, their text still unread
-/// ([`read_report_bodies`]).
-#[must_use]
-pub fn card_with_reports(
-    entry: &SessionEntry,
-    dir: &Path,
-    home: Option<&Path>,
-    dirty: bool,
-    now: Timestamp,
-    since_secs: Option<i64>,
-) -> Card {
-    card_from(entry, dir, home, dirty, now, since_secs, true)
+    card_from(entry, dir, home, dirty, now, since_secs, false).0
 }
 
 /// The card of [`card_for`], with the reports only when `with_reports`.
-fn card_from(
+pub(crate) fn card_from(
     entry: &SessionEntry,
     dir: &Path,
     home: Option<&Path>,
@@ -975,7 +960,7 @@ fn card_from(
     now: Timestamp,
     since_secs: Option<i64>,
     with_reports: bool,
-) -> Card {
+) -> (Card, Option<String>) {
     let store = crate::store::open(dir);
     let container = store.complete_records();
     let agents = agent_lines(entry, &container, now);
@@ -989,7 +974,7 @@ fn card_from(
     if entry.status != Status::Running {
         needs.extend(dialog_needs(&container, session, now));
     }
-    build_card(
+    let card = build_card(
         entry,
         home,
         dirty,
@@ -1013,6 +998,10 @@ fn card_from(
                 Reports::default()
             },
         },
+    );
+    (
+        card,
+        crate::damage::memo(memo.as_deref().unwrap_or_default()).warning(&store.memo_path(), false),
     )
 }
 
@@ -1623,6 +1612,17 @@ pub fn full_card_for(
     now: Timestamp,
     since_secs: Option<i64>,
 ) -> FullCard {
+    diagnosed_full(entry, dir, home, dirty, now, since_secs).0
+}
+
+pub(crate) fn diagnosed_full(
+    entry: &SessionEntry,
+    dir: &Path,
+    home: Option<&Path>,
+    dirty: bool,
+    now: Timestamp,
+    since_secs: Option<i64>,
+) -> (FullCard, Option<String>) {
     let store = crate::store::open(dir);
     let world_uuid = entry.session_uuid.as_deref();
     let meta_bytes = crate::meta::read_bytes(dir).unwrap_or_default();
@@ -1682,12 +1682,16 @@ pub fn full_card_for(
         None if !entry.agent_state_is_exact() => Declarations::Partial,
         None => Declarations::Seats(declarations(entry, meta.as_ref().filter(|_| joined))),
     };
-    FullCard {
+    let full = FullCard {
         card,
         uuid: world_uuid.unwrap_or(UNKNOWN).to_owned(),
         topics_note,
         declarations,
-    }
+    };
+    (
+        full,
+        crate::damage::memo(&memo).warning(&store.memo_path(), false),
+    )
 }
 
 /// A classified source as its bytes plus the reason it could not be read.

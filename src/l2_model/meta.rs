@@ -44,6 +44,7 @@ mod presetreseat_spec;
 mod effort_reseat_spec;
 
 mod parse;
+pub(crate) use parse::diagnosed;
 mod seat_target;
 mod store;
 

@@ -596,6 +596,24 @@ pub fn render(
     limit: Option<usize>,
     now: Timestamp,
 ) -> Output {
+    render_noted(
+        dir,
+        mode,
+        viewer,
+        limit,
+        now,
+        &mut crate::damage::Damage::default(),
+    )
+}
+
+pub(crate) fn render_noted(
+    dir: &Path,
+    mode: Mode,
+    viewer: &Viewer,
+    limit: Option<usize>,
+    now: Timestamp,
+    damage: &mut crate::damage::Damage,
+) -> Output {
     if mode.needs_identity() && !viewer.is_known() {
         return Output {
             stdout: Vec::new(),
@@ -614,8 +632,9 @@ pub fn render(
         ..viewer.clone()
     };
     let key = SessionKey::new(session, &own_id);
+    let rows = noted_rows(&container, key, &viewer, damage);
     Output {
-        stdout: table_in(Some(dir), &container, key, mode, &viewer, limit, now),
+        stdout: table_in(Some(dir), rows, mode, &viewer, limit, now),
         stderr: Vec::new(),
         code: 0,
     }
@@ -627,8 +646,7 @@ pub fn render(
 pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, now: Timestamp) -> Vec<u8> {
     table_in(
         None,
-        container,
-        SessionKey::default(),
+        seat_rows(container, SessionKey::default(), viewer),
         mode,
         viewer,
         Some(0),
@@ -640,8 +658,7 @@ pub fn table(container: &[u8], mode: Mode, viewer: &Viewer, now: Timestamp) -> V
 /// `limit` after the mode filter; `dir` is `None` only when unbounded.
 fn table_in(
     dir: Option<&Path>,
-    container: &[u8],
-    session: SessionKey<'_>,
+    rows: impl Iterator<Item = SeatRow>,
     mode: Mode,
     viewer: &Viewer,
     limit: Option<usize>,
@@ -651,7 +668,7 @@ fn table_in(
     let mut earlier = 0;
     let mut closed = 0_usize;
     let mut shown = Vec::new();
-    for row in seat_rows(container, session, viewer) {
+    for row in rows {
         if !row.request.shown_to(mode, viewer) {
             continue;
         }
@@ -806,7 +823,14 @@ fn retired_summary(opening: &Opening, end: &Event) -> Vec<u8> {
 /// THE request sensor for a known session.
 #[must_use]
 pub(crate) fn states_in(container: &[u8], session: SessionKey<'_>) -> Vec<Request> {
-    history(container, session, None, |_, _, _, _| {}).0
+    history(
+        container,
+        session,
+        None,
+        &mut crate::damage::Damage::default(),
+        |_, _, _, _| {},
+    )
+    .0
 }
 
 /// A request in a personal view. The audience check still decides which end
@@ -834,10 +858,24 @@ pub(crate) fn seat_rows(
     session: SessionKey<'_>,
     viewer: &Viewer,
 ) -> impl ExactSizeIterator<Item = SeatRow> {
+    noted_rows(
+        container,
+        session,
+        viewer,
+        &mut crate::damage::Damage::default(),
+    )
+}
+
+fn noted_rows(
+    container: &[u8],
+    session: SessionKey<'_>,
+    viewer: &Viewer,
+    damage: &mut crate::damage::Damage,
+) -> impl ExactSizeIterator<Item = SeatRow> + use<> {
     let slot = session
         .holds(viewer.identity())
         .then_some(viewer.slot.as_str());
-    let (rows, earlier) = history(container, session, slot, |_, _, _, _| {});
+    let (rows, earlier) = history(container, session, slot, damage, |_, _, _, _| {});
     rows.into_iter()
         .enumerate()
         .map(move |(at, request)| SeatRow {
@@ -854,9 +892,10 @@ fn history(
     container: &[u8],
     session: SessionKey<'_>,
     slot: Option<&str>,
+    damage: &mut crate::damage::Damage,
     mut inspect: impl FnMut(&[u8], &[u8], Option<&[u8]>, Option<&Event>),
 ) -> (Vec<Request>, usize) {
-    let (ledger, cut) = session_ledger(container, session, slot);
+    let (ledger, cut) = session_ledger(container, session, slot, damage);
     let ended = latest_endings(&ledger, session);
     let stream = reversed(container);
     // Every retained record carries its SCAN ORDINAL — its position in the
@@ -1292,7 +1331,13 @@ impl Opening {
 /// The parsed ledger records the session reader judges. Invalid or partial
 /// lines stay outside the ledger, exactly as they do in [`crate::session`].
 fn ledger_events(container: &[u8]) -> Vec<Event> {
-    session_ledger(container, SessionKey::default(), None).0
+    session_ledger(
+        container,
+        SessionKey::default(),
+        None,
+        &mut crate::damage::Damage::default(),
+    )
+    .0
 }
 
 /// A local retire normally carries only the slot. A recorded route must
@@ -1314,15 +1359,20 @@ fn session_ledger(
     container: &[u8],
     session: SessionKey<'_>,
     slot: Option<&str>,
+    damage: &mut crate::damage::Damage,
 ) -> (Vec<Event>, Option<usize>) {
     let lines = read_lines(container);
     let mut cut = None;
     let mut ledger = Vec::new();
     for (at, line) in lines.iter().enumerate() {
-        let Some(event) = std::str::from_utf8(line)
-            .ok()
-            .and_then(|text| Event::parse_line(text).ok())
-        else {
+        let Ok(text) = std::str::from_utf8(line) else {
+            damage.unreadable(at + 1);
+            continue;
+        };
+        let Ok(event) = Event::parse_line(text) else {
+            if !text.trim().is_empty() {
+                damage.unreadable(at + 1);
+            }
             continue;
         };
         if slot.is_some_and(|slot| retires_slot(&event, session, slot)) {
