@@ -26,6 +26,10 @@ fn codexwatch_only_a_ready_box_ends_the_watch() {
         screen!("codex-start/codex-ready-0.180.0-200x50"),
         screen!("codex-start/codex-ready-0.180.0-39x23"),
         screen!("codex-start/codex-ready-default-0.180.0-80x24"),
+        screen!("codex-start/codex-ready-shaded-0.180.0-200x50"),
+        screen!("codex-start/codex-ready-shaded-nova-0.180.0-39x23"),
+        screen!("codex-start/codex-ready-shaded-folder-0.180.0-200x50"),
+        screen!("codex-start/codex-ready-shaded-plain-0.180.0-200x50"),
     ] {
         assert!(trust_composer(screen, ToolKind::Codex), "{name}: {screen}");
     }
@@ -33,6 +37,8 @@ fn codexwatch_only_a_ready_box_ends_the_watch() {
         screen!("codex-start/codex-start-0.180.0-80x24"),
         screen!("codex-start/codex-start-0.180.0-200x50"),
         screen!("codex-start/codex-start-0.180.0-39x23"),
+        screen!("codex-start/codex-start-shaded-0.180.0-200x50"),
+        screen!("codex-start/codex-start-shaded-0.180.0-39x23"),
         screen!("codex-trust/codex-trust-modal-0.180.0-80x24"),
         screen!("codex-trust/codex-trust-modal-0.180.0-200x50"),
         screen!("codex-trust/codex-trust-modal-0.180.0-39x23"),

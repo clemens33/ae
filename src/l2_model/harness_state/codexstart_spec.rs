@@ -26,6 +26,8 @@ fn codexstart_only_the_first_empty_box_is_a_start() {
         screen!("codex-start/codex-start-0.180.0-80x24"),
         screen!("codex-start/codex-start-0.180.0-200x50"),
         screen!("codex-start/codex-start-0.180.0-39x23"),
+        screen!("codex-start/codex-start-shaded-0.180.0-200x50"),
+        screen!("codex-start/codex-start-shaded-0.180.0-39x23"),
         screen!("own-enter/codex-narrow-clear"),
         screen!("own-enter/codex-tall-clear"),
     ] {
@@ -36,6 +38,10 @@ fn codexstart_only_the_first_empty_box_is_a_start() {
         screen!("codex-start/codex-ready-0.180.0-200x50"),
         screen!("codex-start/codex-ready-0.180.0-39x23"),
         screen!("codex-start/codex-ready-default-0.180.0-80x24"),
+        screen!("codex-start/codex-ready-shaded-0.180.0-200x50"),
+        screen!("codex-start/codex-ready-shaded-nova-0.180.0-39x23"),
+        screen!("codex-start/codex-ready-shaded-folder-0.180.0-200x50"),
+        screen!("codex-start/codex-ready-shaded-plain-0.180.0-200x50"),
         screen!("codex-trust/codex-trust-modal-0.180.0-80x24"),
     ] {
         assert!(!codex_starting(&screen), "{name}: {screen}");

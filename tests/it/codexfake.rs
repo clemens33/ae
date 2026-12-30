@@ -42,6 +42,20 @@ const READY_PLAIN_200: &str =
     include_str!("../fixtures/codex-start/codex-ready-plain-0.180.0-200x50.esc");
 const DRAFT_PLAIN_200: &str =
     include_str!("../fixtures/codex-start/codex-draft-plain-0.180.0-200x50.esc");
+const START_SHADED_200: &str =
+    include_str!("../fixtures/codex-start/codex-start-shaded-0.180.0-200x50.esc");
+const START_SHADED_39: &str =
+    include_str!("../fixtures/codex-start/codex-start-shaded-0.180.0-39x23.esc");
+const READY_SHADED_200: &str =
+    include_str!("../fixtures/codex-start/codex-ready-shaded-0.180.0-200x50.esc");
+const READY_SHADED_NOVA_39: &str =
+    include_str!("../fixtures/codex-start/codex-ready-shaded-nova-0.180.0-39x23.esc");
+const READY_SHADED_FOLDER_200: &str =
+    include_str!("../fixtures/codex-start/codex-ready-shaded-folder-0.180.0-200x50.esc");
+const READY_SHADED_PLAIN_200: &str =
+    include_str!("../fixtures/codex-start/codex-ready-shaded-plain-0.180.0-200x50.esc");
+const DRAFT_SHADED_PLAIN_200: &str =
+    include_str!("../fixtures/codex-start/codex-draft-shaded-plain-0.180.0-200x50.esc");
 const QUESTION_200: &str =
     include_str!("../fixtures/codex-trust/codex-trust-modal-0.180.0-200x50.esc");
 
@@ -103,6 +117,27 @@ pub const AT_200_PLAIN: Frames = Frames {
     ready: READY_PLAIN_200,
     filled: DRAFT_PLAIN_200,
     ..AT_200
+};
+/// The same once somebody looks at the session: codex knows the colours of the terminal then, and
+/// draws the box without rules and with a blank row under it.
+pub const AT_200_SHADED: Frames = Frames {
+    start: START_SHADED_200,
+    ready: READY_SHADED_200,
+    ..AT_200
+};
+pub const AT_39_SHADED_NOVA: Frames = Frames {
+    start: START_SHADED_39,
+    ready: READY_SHADED_NOVA_39,
+    ..AT_39
+};
+pub const AT_200_SHADED_FOLDER: Frames = Frames {
+    ready: READY_SHADED_FOLDER_200,
+    ..AT_200_SHADED
+};
+pub const AT_200_SHADED_PLAIN: Frames = Frames {
+    ready: READY_SHADED_PLAIN_200,
+    filled: DRAFT_SHADED_PLAIN_200,
+    ..AT_200_SHADED
 };
 
 /// When the trust question comes.
@@ -216,7 +251,8 @@ sub draw {
         my $shown = box();
         if ($state eq 'start') {
             my $under = $held ? "  \e[1mWaiting for startup\e[0m  \xc2\xb7 \e[1mesc\e[0m cancel" : '';
-            $tail =~ s/  \e\[1m\?\e\[0m for shortcuts/$under/ or die 'the starting hint row';
+            my $style = qr/(?:\e\[[\d;]*m)+/;
+            $tail =~ s/  $style\?$style for shortcuts/$under/ or die 'the starting hint row';
         } else {
             # A draft hides the row under the footer. Where no footer stands, a part of it stays.
             $tail =~ s/\n[^\n]*for agents[^\n]*/$frame{filled}/;

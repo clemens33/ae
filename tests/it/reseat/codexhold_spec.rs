@@ -14,8 +14,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::Rig;
 use crate::codexfake::{
-    self, AT_39, AT_39_NOVA, AT_80, AT_80_DEFAULT, AT_80_FOLDER, AT_80_PROBE, AT_200, AT_200_NOVA,
-    AT_200_PLAIN, Frames, Person, Plan, Question,
+    self, AT_39, AT_39_NOVA, AT_39_SHADED_NOVA, AT_80, AT_80_DEFAULT, AT_80_FOLDER, AT_80_PROBE,
+    AT_200, AT_200_NOVA, AT_200_PLAIN, AT_200_SHADED, AT_200_SHADED_FOLDER, AT_200_SHADED_PLAIN,
+    Frames, Person, Plan, Question,
 };
 
 const UUID: &str = "44444444-4444-4444-8444-444444444444";
@@ -240,6 +241,16 @@ fn codexhold_an_empty_status_line_is_ready_too() {
     one_turn_once_ready("chplain", AT_200_PLAIN);
 }
 
+/// Codex draws the box without rules as soon as somebody looks at the session. A blank row stands
+/// between that box and the row that tells whether codex is ready.
+#[test]
+fn codexhold_a_box_without_rules_is_ready_too() {
+    one_turn_once_ready("chshade", AT_200_SHADED);
+    one_turn_once_ready("chshade39", AT_39_SHADED_NOVA);
+    one_turn_once_ready("chshadef", AT_200_SHADED_FOLDER);
+    one_turn_once_ready("chshadep", AT_200_SHADED_PLAIN);
+}
+
 /// The box was empty while codex started. The footer comes under the draft of a
 /// person: an empty box seen earlier counts for nothing.
 #[test]
@@ -382,6 +393,16 @@ fn codexhold_an_empty_status_line_gets_no_enter_before_codex_is_ready_again() {
         ..ASK_AFTER_PASTE
     };
     one_turn_behind_the_answer("chplainask", plan);
+}
+
+#[test]
+fn codexhold_a_box_without_rules_gets_no_enter_before_codex_is_ready_again() {
+    let plan = Plan {
+        frames: AT_200_SHADED_PLAIN,
+        late: Duration::ZERO,
+        ..ASK_AFTER_PASTE
+    };
+    one_turn_behind_the_answer("chshadeask", plan);
 }
 
 fn one_turn_behind_the_answer(tag: &str, plan: Plan<'_>) {
