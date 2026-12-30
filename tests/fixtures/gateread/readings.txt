@@ -196,10 +196,16 @@ codex-composer/codex-working-goal-0.177.4-199x39.esc codex Idle 0 0 Busy - Unrea
 codex-composer/codex-working-persistent-fast-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
 codex-composer/codex-working-persistent-fast-0.178.0-199x39.esc codex Idle 0 0 Busy - Unread
 codex-composer/codex-working-plan-0.177.4-199x39.esc codex Idle 0 0 Busy - Unread
+codex-start/codex-draft-plain-0.180.0-200x50.esc codex Occupied 12 1 Unknown - Unread
 codex-start/codex-ready-0.180.0-200x50.esc codex Idle 0 0 Idle - Unread
 codex-start/codex-ready-0.180.0-39x23.esc codex Idle 0 0 Idle - Unread
 codex-start/codex-ready-0.180.0-80x24.esc codex Idle 0 0 Idle - Unread
 codex-start/codex-ready-default-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-ready-folder-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-ready-nova-0.180.0-200x50.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-ready-nova-0.180.0-39x23.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-ready-plain-0.180.0-200x50.esc codex Idle 0 0 Unknown - Unread
+codex-start/codex-ready-probe-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread
 codex-start/codex-start-0.180.0-200x50.esc codex Idle 0 0 Unknown - Unread
 codex-start/codex-start-0.180.0-39x23.esc codex Idle 0 0 Unknown - Unread
 codex-start/codex-start-0.180.0-80x24.esc codex Idle 0 0 Unknown - Unread

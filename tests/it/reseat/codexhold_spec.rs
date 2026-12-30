@@ -1,5 +1,5 @@
-//! The first message to a Codex that ae has just started: it waits for the
-//! model footer, never meets a trust question, and is never pasted twice.
+//! The first message to a Codex that ae has just started: it waits until codex
+//! is ready, never meets a trust question, and is never pasted twice.
 //!
 //! The measured facts are in `tests/fixtures/codex-start/README.md`.
 
@@ -13,7 +13,10 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use super::Rig;
-use crate::codexfake::{self, AT_39, AT_80, AT_80_DEFAULT, AT_200, Person, Plan, Question};
+use crate::codexfake::{
+    self, AT_39, AT_39_NOVA, AT_80, AT_80_DEFAULT, AT_80_FOLDER, AT_80_PROBE, AT_200, AT_200_NOVA,
+    AT_200_PLAIN, Frames, Person, Plan, Question,
+};
 
 const UUID: &str = "44444444-4444-4444-8444-444444444444";
 const QUESTION: &str = "Trust this folder?";
@@ -189,32 +192,52 @@ fn waited_the_limit(moved: &Moved) {
     );
 }
 
+/// The seed goes in once and whole, behind the starting frame, and ae calls it submitted.
+fn one_turn_once_ready(tag: &str, frames: Frames) {
+    let seat = Move::new(
+        tag,
+        "on",
+        Plan {
+            frames,
+            ..Plan::KNOWN
+        },
+    );
+    let moved = seat.run(None);
+    seat.sent(&moved);
+    assert_eq!(
+        seat.taken(),
+        ["paste ready", "enter ready draft", "turn sent"],
+        "{tag}"
+    );
+}
+
 /// The starting frame has an empty box too, but no footer. At 39 columns the
 /// footer wraps; without a pinned effort it reads `default`.
 #[test]
 fn codexhold_the_seed_waits_for_the_model_footer() {
-    for (tag, frames) in [
-        ("ch200", AT_200),
-        ("ch80", AT_80),
-        ("ch80d", AT_80_DEFAULT),
-        ("ch39", AT_39),
-    ] {
-        let seat = Move::new(
-            tag,
-            "on",
-            Plan {
-                frames,
-                ..Plan::KNOWN
-            },
-        );
-        let moved = seat.run(None);
-        seat.sent(&moved);
-        assert_eq!(
-            seat.taken(),
-            ["paste ready", "enter ready draft", "turn sent"],
-            "{tag}"
-        );
-    }
+    one_turn_once_ready("ch200", AT_200);
+    one_turn_once_ready("ch80", AT_80);
+    one_turn_once_ready("ch80d", AT_80_DEFAULT);
+    one_turn_once_ready("ch39", AT_39);
+}
+
+/// ae cannot know every model. Its name says nothing about whether codex is ready.
+#[test]
+fn codexhold_a_model_that_ae_does_not_know_is_ready_too() {
+    one_turn_once_ready("chnova", AT_200_NOVA);
+    one_turn_once_ready("chnova39", AT_39_NOVA);
+    one_turn_once_ready("chprobe", AT_80_PROBE);
+}
+
+#[test]
+fn codexhold_a_status_line_that_names_only_the_folder_is_ready_too() {
+    one_turn_once_ready("chfolder", AT_80_FOLDER);
+}
+
+/// The hint row is all that is left under the box. It says more than `? for shortcuts` then.
+#[test]
+fn codexhold_an_empty_status_line_is_ready_too() {
+    one_turn_once_ready("chplain", AT_200_PLAIN);
 }
 
 /// The box was empty while codex started. The footer comes under the draft of a
@@ -336,7 +359,33 @@ fn codexhold_a_question_between_the_paste_and_the_enter_gets_no_enter() {
 
 #[test]
 fn codexhold_an_answered_question_behind_the_paste_is_followed_by_one_turn() {
-    let seat = Move::new("chlateon", "on", ASK_AFTER_PASTE);
+    one_turn_behind_the_answer("chlateon", ASK_AFTER_PASTE);
+}
+
+/// While codex starts again, our text stands in the box and nothing stands under it. An Enter there
+/// is too early, whatever the status line will show.
+#[test]
+fn codexhold_an_unknown_model_gets_no_enter_before_codex_is_ready_again() {
+    let plan = Plan {
+        frames: AT_200_NOVA,
+        late: Duration::ZERO,
+        ..ASK_AFTER_PASTE
+    };
+    one_turn_behind_the_answer("chnovaask", plan);
+}
+
+#[test]
+fn codexhold_an_empty_status_line_gets_no_enter_before_codex_is_ready_again() {
+    let plan = Plan {
+        frames: AT_200_PLAIN,
+        late: Duration::ZERO,
+        ..ASK_AFTER_PASTE
+    };
+    one_turn_behind_the_answer("chplainask", plan);
+}
+
+fn one_turn_behind_the_answer(tag: &str, plan: Plan<'_>) {
+    let seat = Move::new(tag, "on", plan);
     let moved = seat.run(None);
     seat.sent(&moved);
     let taken = seat.taken();
@@ -350,6 +399,7 @@ fn codexhold_an_answered_question_behind_the_paste_is_followed_by_one_turn() {
         !taken.iter().any(|input| input.ends_with("unseen")),
         "each Enter had the text on the screen: {taken:?}"
     );
+    assert_eq!(count("enter start"), 0, "codex was ready: {taken:?}");
 }
 
 /// The box is not what it was before the question: only a read right before the

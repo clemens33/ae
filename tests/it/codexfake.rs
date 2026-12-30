@@ -30,6 +30,18 @@ const READY_200: &str = include_str!("../fixtures/codex-start/codex-ready-0.180.
 const READY_39: &str = include_str!("../fixtures/codex-start/codex-ready-0.180.0-39x23.esc");
 const READY_DEFAULT_80: &str =
     include_str!("../fixtures/codex-start/codex-ready-default-0.180.0-80x24.esc");
+const READY_NOVA_200: &str =
+    include_str!("../fixtures/codex-start/codex-ready-nova-0.180.0-200x50.esc");
+const READY_NOVA_39: &str =
+    include_str!("../fixtures/codex-start/codex-ready-nova-0.180.0-39x23.esc");
+const READY_PROBE_80: &str =
+    include_str!("../fixtures/codex-start/codex-ready-probe-0.180.0-80x24.esc");
+const READY_FOLDER_80: &str =
+    include_str!("../fixtures/codex-start/codex-ready-folder-0.180.0-80x24.esc");
+const READY_PLAIN_200: &str =
+    include_str!("../fixtures/codex-start/codex-ready-plain-0.180.0-200x50.esc");
+const DRAFT_PLAIN_200: &str =
+    include_str!("../fixtures/codex-start/codex-draft-plain-0.180.0-200x50.esc");
 const QUESTION_200: &str =
     include_str!("../fixtures/codex-trust/codex-trust-modal-0.180.0-200x50.esc");
 
@@ -40,6 +52,8 @@ pub struct Frames {
     pub rows: u16,
     start: &'static str,
     ready: &'static str,
+    /// The ready frame with a text in its box, where the row under the box is not the same then.
+    filled: &'static str,
 }
 
 pub const AT_80: Frames = Frames {
@@ -47,6 +61,7 @@ pub const AT_80: Frames = Frames {
     rows: 24,
     start: START_80,
     ready: READY_80,
+    filled: "",
 };
 pub const AT_80_DEFAULT: Frames = Frames {
     ready: READY_DEFAULT_80,
@@ -57,12 +72,37 @@ pub const AT_200: Frames = Frames {
     rows: 50,
     start: START_200,
     ready: READY_200,
+    filled: "",
 };
 pub const AT_39: Frames = Frames {
     columns: 39,
     rows: 23,
     start: START_39,
     ready: READY_39,
+    filled: "",
+};
+/// Two model names that ae does not know.
+pub const AT_200_NOVA: Frames = Frames {
+    ready: READY_NOVA_200,
+    ..AT_200
+};
+pub const AT_39_NOVA: Frames = Frames {
+    ready: READY_NOVA_39,
+    ..AT_39
+};
+pub const AT_80_PROBE: Frames = Frames {
+    ready: READY_PROBE_80,
+    ..AT_80
+};
+/// The status line is a setting of the user: here it names the folder alone, or nothing.
+pub const AT_80_FOLDER: Frames = Frames {
+    ready: READY_FOLDER_80,
+    ..AT_80
+};
+pub const AT_200_PLAIN: Frames = Frames {
+    ready: READY_PLAIN_200,
+    filled: DRAFT_PLAIN_200,
+    ..AT_200
 };
 
 /// When the trust question comes.
@@ -139,7 +179,7 @@ sub note {
     open(my $fh, '>>:raw', "$dir/codex.log") or die;
     printf $fh "%d %s\n", time * 1000, $_[0]; close($fh) or die;
 }
-my %frame = map { $_ => slurp("codex.$_") } qw(start ready question);
+my %frame = map { $_ => slurp("codex.$_") } qw(start ready question filled);
 my $words = 'my own words';
 my $typed = '';
 my $placeholder = "\e[2mAsk Codex to do anything\e[0m";
@@ -178,8 +218,8 @@ sub draw {
             my $under = $held ? "  \e[1mWaiting for startup\e[0m  \xc2\xb7 \e[1mesc\e[0m cancel" : '';
             $tail =~ s/  \e\[1m\?\e\[0m for shortcuts/$under/ or die 'the starting hint row';
         } else {
-            # A draft hides the row under the footer.
-            $tail =~ s/\n[^\n]*for agents[^\n]*//;
+            # A draft hides the row under the footer. Where no footer stands, a part of it stays.
+            $tail =~ s/\n[^\n]*for agents[^\n]*/$frame{filled}/;
         }
         $body = $head . $shown . $tail;
     }
@@ -282,10 +322,13 @@ $columns = undef;"#,
 
 fn script(dir: &Path, plan: Plan<'_>, private_state: &str) -> String {
     let question = QUESTION_200.replace("/tmp/codex-trust-probe", plan.folder);
+    let filled = plan.frames.filled.lines().last();
+    let filled = filled.map_or_else(String::new, |row| format!("\n{row}"));
     for (name, text) in [
         ("codex.start", plan.frames.start),
         ("codex.ready", plan.frames.ready),
         ("codex.question", question.as_str()),
+        ("codex.filled", filled.as_str()),
         ("codex.log", ""),
     ] {
         std::fs::write(dir.join(name), text).unwrap_or_else(|why| panic!("{name}: {why}"));

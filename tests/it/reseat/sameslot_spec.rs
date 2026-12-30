@@ -109,6 +109,8 @@ fn each_agent_gets_the_text_of_its_own_session(tool: &str) {
         both.map(|rig| scope.spawn(move || moved(rig, first, tool)))
             .map(|run| run.join().expect("a finished move"))
     });
+    let loaded = std::fs::read_to_string(first.join("loaded")).unwrap_or_default();
+    assert_eq!(loaded, "..", "both launches met behind their loads");
     for (rig, (code, said)) in both.into_iter().zip(moves) {
         assert_eq!(code, Some(0), "{}: {said}", rig.session);
         assert!(said.contains("seed submitted"), "{}: {said}", rig.session);
