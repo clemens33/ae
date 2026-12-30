@@ -580,6 +580,31 @@ fn each_drawn_row_keeps_the_source_line_of_its_table_row() {
 }
 
 #[test]
+fn a_short_row_keeps_its_own_source_line_for_the_cells_it_leaves_out() {
+    let source = "| aaaaaaaaaa | bbbbbbbbbb | cccccccccc |\n|:---|:---|:---|\n\
+                  | one |\n| two | x | y |\n";
+    // Three columns of six cells and ten of borders are 28.
+    let r = render(source, 27);
+    let lines: Vec<(&str, usize)> = (0..r.rows())
+        .map(|row| (r.text(row).unwrap_or_default(), r.line_of(row)))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("aaaaaaaaaa: one", 2),
+            ("bbbbbbbbbb:", 2),
+            ("cccccccccc:", 2),
+            ("", 2),
+            ("aaaaaaaaaa: two", 3),
+            ("bbbbbbbbbb: x", 3),
+            ("cccccccccc: y", 3),
+        ]
+    );
+    // A jump to line 4 for a person lands on the words of that line.
+    assert_eq!(r.text(r.row_of(4)), Some("aaaaaaaaaa: two"));
+}
+
+#[test]
 fn a_table_in_a_quote_or_an_item_keeps_its_indent_in_both_forms() {
     let table = source_of(&STEPS, ":---");
     let indented = |by: &str| -> String {
