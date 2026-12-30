@@ -153,6 +153,14 @@ pub(crate) struct ClippedTrust {
     pub(crate) choices: [&'static str; 2],
 }
 
+/// The warning before a tool starts without permission checks.
+pub(crate) struct BypassConsent {
+    pub(crate) title: &'static str,
+    pub(crate) choices: [&'static str; 2],
+    pub(crate) selected: char,
+    pub(crate) hint: &'static str,
+}
+
 /// The choice between a saved summary and the full conversation on resume.
 /// The age setting prevents the question. The screen only warrants a notice.
 pub(crate) struct ResumeQuestion {
@@ -2551,6 +2559,19 @@ impl ToolKind {
                 question: "Do you trust the contents of this directory?",
                 shortest: "Do you trust the",
                 choices: ["Yes, proceed y", "No, quit n"],
+            }),
+            _ => None,
+        }
+    }
+
+    /// Claude Code 2.1.358, 39 to 120 columns. Only a person may consent.
+    pub(crate) const fn bypass_consent(self) -> Option<BypassConsent> {
+        match self {
+            Self::Claude => Some(BypassConsent {
+                title: "WARNING: Claude Code running in Bypass Permissions mode",
+                choices: ["No, exit", "Yes, I accept"],
+                selected: '❯',
+                hint: "enter to confirm · esc to cancel",
             }),
             _ => None,
         }

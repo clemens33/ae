@@ -470,6 +470,8 @@ pub enum DialogKind {
     ResumeQuestion,
     /// The harness offers a new default compaction threshold.
     Autocompact,
+    /// The harness asks to run without permission checks.
+    BypassPermissions,
     /// A tool action needs the person's permission.
     Permission,
     /// The model asks the person to choose or type an answer.
@@ -489,6 +491,7 @@ impl DialogKind {
             Self::Permission => "permission request",
             Self::ModelQuestion => "model question",
             Self::Autocompact => "Claude Code's Autocompact question",
+            Self::BypassPermissions => "Bypass Permissions consent",
         }
     }
 
@@ -497,9 +500,10 @@ impl DialogKind {
     #[must_use]
     pub const fn action(self) -> &'static str {
         match self {
-            Self::FolderTrust | Self::Permission | Self::ModelQuestion => {
-                "attach to review and answer"
-            }
+            Self::FolderTrust
+            | Self::Permission
+            | Self::ModelQuestion
+            | Self::BypassPermissions => "attach to review and answer",
             Self::Login => "attach to complete sign-in",
             Self::InformationPanel => "attach to review the panel",
             Self::ResumeQuestion => "Esc keeps the full conversation",

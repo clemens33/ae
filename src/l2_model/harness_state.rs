@@ -374,7 +374,7 @@ pub(crate) fn standing_limit(capture: &str, agent_bin: &str) -> bool {
 fn claude_box(rows: &[&str]) -> Option<(usize, usize)> {
     let lower = rows
         .iter()
-        .rposition(|row| claude_border(row.trim()) || claude_scroll_border(row.trim(), '↓'))?;
+        .rposition(|row| claude_box_bottom(row.trim_end()))?;
     let upper = rows[..lower].iter().rposition(|row| {
         claude_border(row.trim_end()) || claude_scroll_border(row.trim_end(), '↑')
     })?;
@@ -630,6 +630,9 @@ pub fn read_frame(capture: &str, tool: ToolKind) -> Option<FrameReading> {
         // read comes first: a voice row the frame grammar rejects still reads
         // as the dictation it shows.
         InputModel::BorderDelimited => {
+            if !observable(tool) {
+                return read_muse(capture);
+            }
             let frame = read_claude(capture);
             if !dictation(capture, tool).active() {
                 return frame;
@@ -913,6 +916,12 @@ pub fn has_human_draft(capture: &str, tool: ToolKind) -> bool {
                     .strip_prefix('›')
                     .is_some_and(|input| !crate::deliver::region::is_furniture(input))
         }
+        InputModel::BorderDelimited if observable(tool) => {
+            ClaudePane::read(capture).is_some_and(|pane| {
+                pane.input()
+                    .is_some_and(|row| row != "❯" && !claude_failure_hint_row(row))
+            })
+        }
         InputModel::BorderDelimited => {
             let lines = claude_lines(capture);
             lines
@@ -1027,6 +1036,13 @@ pub fn styled_dictation(capture: &str, tool: ToolKind) -> Dictation {
 /// [`dictation`] on the printed rows `capture`, with the styled runs they were
 /// printed from when the capture had any.
 fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
+    // Keep status text, including another ❯ or voice words, out of both
+    // reads. A scrolled box or paste chip still has its own footer below.
+    if let Some(pane) = ClaudePane::read(capture) {
+        return measured_upper(&pane.rows[..=pane.lower], styled)
+            .or_else(|| voice_row(pane.mode()))
+            .unwrap_or(Dictation::Clear);
+    }
     let lines = claude_lines(capture);
     let Some(top) = claude_box_anchor(&lines) else {
         return Dictation::Unread;
@@ -1043,7 +1059,7 @@ fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
     else {
         return Dictation::Unread;
     };
-    if let Some(state) = measured_upper(capture, styled) {
+    if let Some(state) = measured_upper(&claude_rows(capture), styled) {
         return state;
     }
     let footer: Vec<&str> = lines[bottom + 1..]
@@ -1051,12 +1067,17 @@ fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
         .map(AsRef::as_ref)
         .filter(|row: &&str| !row.starts_with('🧠'))
         .collect();
-    if let Some(state) = footer.iter().find_map(|row| voice_row(row)) {
+    if let Some(state) = footer
+        .iter()
+        .rev()
+        .find(|row| claude_mode(row) || row.starts_with("-- "))
+        .and_then(|row| voice_row(row))
+    {
         return state;
     }
     let readable = footer
-        .iter()
-        .any(|row| row.starts_with('⏵') || *row == CLAUDE_PASTE_HINT)
+        .last()
+        .is_some_and(|row| claude_mode(row) || *row == CLAUDE_PASTE_HINT)
         && footer
             .iter()
             .all(|row| claude_chrome(row) || claude_limit_footer(row) || *row == CLAUDE_PASTE_HINT);
@@ -1094,9 +1115,8 @@ fn printed_dictation(capture: &str, styled: Option<&[Segment]>) -> Dictation {
 ///   one-glyph draft in such a capture is the accepted false positive.
 ///
 /// `None` when the rows show none of these, so the footer rules decide.
-fn measured_upper(capture: &str, styled: Option<&[Segment]>) -> Option<Dictation> {
-    let rows = claude_rows(capture);
-    let (prompt, top) = box_top(&rows)?;
+fn measured_upper(rows: &[&str], styled: Option<&[Segment]>) -> Option<Dictation> {
+    let (prompt, top) = box_top(rows)?;
     let bottom = rows[prompt + 1..]
         .iter()
         .position(|row| claude_box_bottom(&normalized_row(row)))
@@ -2406,7 +2426,7 @@ fn claude_token_count(text: &str) -> bool {
 /// proved it before.
 pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
     let mut rows: Vec<&str> = capture.lines().collect();
-    let _ = claude_furniture(&mut rows);
+    let _ = claude_furniture(&mut rows, false);
     rows
 }
 
@@ -2415,7 +2435,7 @@ pub(crate) fn claude_rows(capture: &str) -> Vec<&str> {
 pub(crate) fn context_counter(capture: &str, tool: ToolKind) -> Option<ContextCounter> {
     match tool.adapter().identity {
         IdentitySpec::BorderComposer if capture.contains("auto-compact") => {
-            claude_furniture(&mut capture.lines().collect::<Vec<_>>())
+            claude_furniture(&mut capture.lines().collect::<Vec<_>>(), true)
         }
         IdentitySpec::StyleFooter if capture.contains("Context") => {
             codex_usage(capture).map(ContextCounter::Used)
@@ -2498,8 +2518,16 @@ fn codex_usage_items(status: &str) -> Option<u8> {
 }
 
 /// Normalize the box and return the counter before its row becomes a blank.
-fn claude_furniture(rows: &mut [&str]) -> Option<ContextCounter> {
-    let prompt = claude_prompt(rows)?;
+/// The stock reader admits a personal status line that can itself start
+/// with ❯. Read its prompt above the closing rule. The other readers,
+/// including Muse, keep their original prompt and slot grammar.
+fn claude_furniture(rows: &mut [&str], stock: bool) -> Option<ContextCounter> {
+    let prompt = if stock {
+        let end = rows.iter().rposition(|row| claude_border(drawn(row)))?;
+        claude_prompt(&rows[..end])?
+    } else {
+        claude_prompt(rows)?
+    };
     let lower = rows[prompt + 1..]
         .iter()
         .copied()
@@ -2508,17 +2536,25 @@ fn claude_furniture(rows: &mut [&str]) -> Option<ContextCounter> {
     if claude_title_rule(rows[top], lower) {
         rows[top] = lower;
     }
-    let furniture =
-        |at: usize| claude_counter(rows[at], lower) || claude_clear_hint(rows[at], lower);
+    let furniture = |at: usize| {
+        claude_counter(rows[at], lower)
+            || claude_clear_hint(rows[at], lower)
+            || (stock && claude_box_notice(rows[at], lower))
+    };
     let above = top
         .checked_sub(1)
         .filter(|&at| claude_border(drawn(rows[top])) && furniture(at));
+    let mode = |row: &str| {
+        if stock {
+            claude_mode(row.trim())
+        } else {
+            normalized_row(row).starts_with('⏵')
+        }
+    };
     let below = rows
         .iter()
         .rposition(|row| !normalized_row(row).is_empty())
-        .filter(|&at| {
-            at > prompt && furniture(at) && normalized_row(rows[at - 1]).starts_with('⏵')
-        });
+        .filter(|&at| at > prompt && furniture(at) && mode(rows[at - 1]));
     if let (Some(at), None) | (None, Some(at)) = (above, below) {
         let counter = counter_in_slot(rows[at], lower);
         rows[at] = "";
@@ -2527,6 +2563,94 @@ fn claude_furniture(rows: &mut [&str]) -> Option<ContextCounter> {
         }
     }
     None
+}
+
+/// The mode is the first cell of the last row, below any personal status
+/// lines. An arrow alone can be part of a status line.
+fn claude_mode(row: &str) -> bool {
+    [
+        "⏵⏵ bypass permissions on",
+        "⏵⏵ accept edits on",
+        "⏵⏵ auto mode on",
+        "⏵⏵ don't ask on",
+        "⏸ manual mode on",
+        "⏸ plan mode on",
+    ]
+    .iter()
+    .any(|&mode| {
+        row.strip_prefix(mode).is_some_and(|tail| {
+            tail.is_empty()
+                || tail.starts_with(" (")
+                || tail.starts_with(" ·")
+                || tail.starts_with("  ")
+        })
+    })
+}
+
+/// Claude Code 2.1.358 cuts the interrupt cell to `esc to i…` at 40 columns.
+fn interrupt_offered(mode: &str) -> bool {
+    let offer = "esc to interrupt";
+    mode.split(" · ").skip(1).any(|cell| {
+        cell.starts_with(offer)
+            || cell
+                .strip_suffix('…')
+                .is_some_and(|part| !part.is_empty() && offer.starts_with(part))
+    })
+}
+
+/// Additional occupants of the counter slot, measured in both renderers.
+fn claude_box_notice(row: &str, lower: &str) -> bool {
+    let Some(text) = claude_slot_text(row, lower) else {
+        return false;
+    };
+    matches!(
+        text,
+        "○ low · /effort"
+            | "◐ medium · /effort"
+            | "● high · /effort"
+            | "◉ xhigh · /effort"
+            | "◈ max · /effort"
+            | "ctrl+y to paste deleted text"
+    ) || count_of(text) == Some("tokens")
+}
+
+/// The same physical boundaries for activity, drafts, dictation and limits.
+/// Keep row numbers intact for the styled dictation read. Only Claude draws
+/// this frame. Muse shares the input model but keeps its original grammar.
+struct ClaudePane<'a> {
+    rows: Vec<&'a str>,
+    prompt: usize,
+    lower: usize,
+    mode: usize,
+}
+
+impl<'a> ClaudePane<'a> {
+    fn read(capture: &'a str) -> Option<Self> {
+        let mut rows: Vec<_> = capture.lines().collect();
+        let _ = claude_furniture(&mut rows, true);
+        let (prompt, lower) = claude_box(&rows)?;
+        let top = prompt.checked_sub(1)?;
+        let rule = drawn(rows[lower]);
+        if !claude_border(rule) || drawn(rows[top]) != rule {
+            return None;
+        }
+        let mode = rows.iter().rposition(|row| !drawn(row).is_empty())?;
+        (mode > lower && claude_mode(rows[mode].trim())).then_some(Self {
+            rows,
+            prompt,
+            lower,
+            mode,
+        })
+    }
+
+    fn mode(&self) -> &str {
+        self.rows[self.mode].trim()
+    }
+
+    /// Only a whole, single-row prompt can prove an empty box or a draft.
+    fn input(&self) -> Option<&str> {
+        (self.prompt + 1 == self.lower).then(|| drawn(self.rows[self.prompt]))
+    }
 }
 
 /// Whether the mode row under the box of `rows` offers to interrupt a turn.
@@ -2541,8 +2665,8 @@ fn claude_interruptible(rows: &[&str]) -> bool {
 
 /// Whether only [`claude_rows`] admits the box of `capture` while its mode row
 /// offers to interrupt a turn. No proof of rest may stand on such a frame, so
-/// without a spinner [`read_claude`] reads none. What only observes (a draft, a
-/// recording, the armed resume, a spinner) still reads.
+/// the limit and login readers refuse it. A draft, a recording, the armed
+/// resume and a spinner are observations and still read.
 pub(crate) fn claude_rest_refused(capture: &str) -> bool {
     let rows = claude_rows(capture);
     claude_interruptible(&rows) && !rows.iter().copied().eq(capture.lines())
@@ -2626,7 +2750,8 @@ pub(crate) fn claude_address(cell: &str) -> bool {
         })
 }
 
-fn read_claude(capture: &str) -> Option<FrameReading> {
+/// Muse still uses the original bordered input grammar.
+fn read_muse(capture: &str) -> Option<FrameReading> {
     let lines = claude_lines(capture);
     let prompt_index = lines.iter().rposition(|line| *line == "❯")?;
     if !claude_input_frame(&lines, prompt_index) {
@@ -2652,70 +2777,200 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
     })
 }
 
-/// The state a hold dictation may start from in the plain frame `capture`:
-/// [`classify`], and where that has no verdict on a Claude frame, the
-/// verdict [`claude_start_state`] reads past the measured startup notices.
-/// Only the dictation start reads a frame this way, in the panel's preflight
-/// and in the controller's last read before the first Space. Every other
-/// reader keeps [`classify`], which has no verdict for a frame before any
-/// turn.
+/// A hold dictation starts from the same frame the watchdog reads.
 #[must_use]
 pub fn dictation_start_state(capture: &str, tool: ToolKind) -> HarnessState {
-    match classify(capture, tool) {
-        HarnessState::Unknown if tool.dictates() => claude_start_state(capture),
-        state => state,
-    }
+    classify(capture, tool)
 }
 
-/// The Claude Code 2.1.332 verdict of the plain frame `capture` when the
-/// measured startup notices (`claude-voice-startup-effort-2.1.332-120x40.txt`
-/// and `claude-voice-startup-notices-2.1.332-120x41.txt`) sit below the row
-/// that tells the state. Apart from chrome, the rows above the box are read
-/// from the box upwards: the trailing notices say nothing, and the row behind
-/// them tells the state as [`classify`] reads it (a spinner is busy, a
-/// finished or compacted turn is idle). Otherwise the frame is idle only as
-/// the measured fresh start: the three banner rows first, then the notices
-/// alone. Any other row, above the banner too, leaves the frame unknown.
-fn claude_start_state(capture: &str) -> HarnessState {
-    let lines = claude_lines(capture);
-    let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
-        return HarnessState::Unknown;
+fn read_claude(capture: &str) -> Option<FrameReading> {
+    let pane = ClaudePane::read(capture)?;
+    if pane.input()? != "❯" {
+        return None;
+    }
+    let above = &pane.rows[..pane.prompt - 1];
+    let output = claude_output(above);
+    let spinner = claude_turn(output);
+    let current = spinner
+        .or_else(|| output.last().copied())
+        .map(|line| normalized_row(line).into_owned());
+    let state = if spinner.is_some() {
+        HarnessState::Busy
+    } else if interrupt_offered(pane.mode()) {
+        return None;
+    } else if above.iter().all(|row| drawn(row).is_empty())
+        || claude_finished(output)
+        || claude_end_notice(output, pane.rows[pane.lower])
+        || current.as_deref().is_some_and(claude_compacted)
+        || claude_banner(output)
+        || claude_rest_notice(&pane.rows[..=pane.prompt])
+        || claude_restored(&pane.rows[..=pane.prompt])
+    {
+        HarnessState::Idle
+    } else {
+        HarnessState::Unknown
     };
-    if claude_rest_refused(capture) || !claude_input_frame(&lines, prompt_index) {
-        return HarnessState::Unknown;
+    Some(FrameReading { state, current })
+}
+
+/// Stop at the nearest output behind the measured notices. Keep the
+/// physical indents and gaps of the other blocks.
+fn claude_output<'a>(mut rows: &'a [&'a str]) -> &'a [&'a str] {
+    while let Some(last) = rows.iter().rposition(|row| !drawn(row).is_empty()) {
+        rows = &rows[..=last];
+        let notice = (last.saturating_sub(3)..=last).rev().find(|&start| {
+            let text: Vec<_> = rows[start..]
+                .iter()
+                .map(|row| normalized_row(row))
+                .collect();
+            claude_startup_notice(&text.join(" "))
+        });
+        if let Some(start) = notice {
+            rows = &rows[..start];
+            continue;
+        }
+        return rows;
     }
-    let rows: Vec<&Cow<'_, str>> = lines[..prompt_index]
-        .iter()
-        .filter(|line| !claude_chrome(line))
-        .collect();
-    let notices = rows
-        .iter()
-        .rev()
-        .take_while(|line| claude_startup_notice(line))
-        .count();
-    let behind = &rows[..rows.len() - notices];
-    match behind {
-        [.., line] if claude_spinner(line) => HarnessState::Busy,
-        [.., line] if claude_done(line) || claude_compacted(line) => HarnessState::Idle,
-        [name, model, place] if claude_banner(name, model, place) => HarnessState::Idle,
-        _ => HarnessState::Unknown,
+    &[]
+}
+
+/// Only a spinner may own a trailing tip. The status in parentheses can
+/// include a hook message over several rows. Its first closing row ends it.
+fn claude_turn<'a>(rows: &[&'a str]) -> Option<&'a str> {
+    let mut end = rows.len().checked_sub(1)?;
+    let mut tip = end;
+    while tip > 0
+        && rows[tip]
+            .strip_prefix("     ")
+            .is_some_and(|part| part.starts_with(|c: char| !c.is_whitespace()))
+    {
+        tip -= 1;
+    }
+    if rows[tip].starts_with("  ⎿") && normalized_row(rows[tip]).starts_with("⎿  Tip:") {
+        end = tip.checked_sub(1)?;
+    }
+    let last = drawn(rows[end]);
+    if last.ends_with(')') {
+        for (offset, &row) in rows[..=end].iter().rev().enumerate() {
+            let row = drawn(row);
+            if row.is_empty() || (offset > 0 && row.ends_with(')')) {
+                break;
+            }
+            if claude_spinner(row.trim_start()) {
+                return Some(row);
+            }
+        }
+        return None;
+    }
+    // Before the counter, Claude draws only the glyph and a verb.
+    let word = last
+        .strip_prefix(['✻', '✽', '✶', '✳', '✢', '·'])?
+        .strip_prefix(' ')?
+        .strip_suffix('…')?;
+    (!word.is_empty() && !word.starts_with("Compacting") && !word.contains('…')).then_some(last)
+}
+
+/// After text the interruption wraps. After a tool it ends at the edge
+/// of the pane. A running tool at the moment of Esc can already have an
+/// empty box and no spinner, so only the end notice itself proves rest.
+fn claude_end_notice(rows: &[&str], rule: &str) -> bool {
+    const STOP: &str = "Interrupted · What should Claude do instead?";
+    let Some((last, before)) = rows.split_last() else {
+        return false;
+    };
+    let line = drawn(last).replace('\u{a0}', " ");
+    let previous = || before.last().map(|row| drawn(row).replace('\u{a0}', " "));
+    match line.as_str() {
+        "  instead?" => previous().as_deref() == Some("∷ Interrupted · What should Claude do"),
+        "     summary)" => previous().as_deref() == Some("  ⎿  Compacted (ctrl+o to see full"),
+        _ if line.strip_prefix("∷ ") == Some(STOP) => true,
+        _ => line.strip_prefix("  ⎿  ").is_some_and(|message| {
+            message == STOP
+                || message.strip_suffix('…').is_some_and(|head| {
+                    head.starts_with("Interrupted · ")
+                        && head.len() < STOP.len()
+                        && STOP.starts_with(head)
+                        && terminal_cells(&line) == terminal_cells(drawn(rule))
+                })
+        }),
     }
 }
 
-/// Whether `name`, `model` and `place` are the three-row banner Claude Code
-/// draws at startup: the logo with `Claude Code v…`, the model row, the
-/// working directory.
-fn claude_banner(name: &str, model: &str, place: &str) -> bool {
-    name.starts_with("▐▛███▛█   Claude Code v")
-        && model.starts_with("▝▜██████▀  ")
-        && place.starts_with("▝▝   ▝▝   ")
+/// A continuation must complete the clock or the background job count,
+/// with exactly two leading spaces and no intervening blank row.
+fn claude_finished(rows: &[&str]) -> bool {
+    let Some((last, before)) = rows.split_last() else {
+        return false;
+    };
+    if claude_done(last.trim_start()) {
+        return true;
+    }
+    let Some(part) = drawn(last).strip_prefix("  ") else {
+        return false;
+    };
+    let Some(head) = before.last().filter(|row| row.starts_with("✻ ")) else {
+        return false;
+    };
+    if part.is_empty() || part.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let line = format!("{} {part}", drawn(head));
+    let Some((_, tail)) = line.split_once(" · done ") else {
+        return false;
+    };
+    let time = if let Some((time, running)) = tail.split_once(" · ") {
+        let Some(counts) = running.strip_suffix(" still running") else {
+            return false;
+        };
+        if !counts.split(", ").all(|count| {
+            matches!(
+                count_of(count),
+                Some("shell" | "shells" | "monitor" | "monitors")
+            )
+        }) {
+            return false;
+        }
+        time
+    } else {
+        tail
+    };
+    let Some((clock, "AM" | "PM")) = time.rsplit_once(' ') else {
+        return false;
+    };
+    let clock = match clock.split_once(' ') {
+        Some((day, clock)) if day.ends_with("day") => clock,
+        _ => clock,
+    };
+    clock.split_once(':').is_some_and(|(hour, minute)| {
+        (1..=2).contains(&hour.len())
+            && minute.len() == 2
+            && hour
+                .bytes()
+                .chain(minute.bytes())
+                .all(|b| b.is_ascii_digit())
+    })
 }
 
-/// The rows Claude Code 2.1.332 draws between its startup banner and the box,
-/// in the measured shapes only (`claude-voice-startup-effort-2.1.332-120x40.txt`
-/// and `claude-voice-startup-notices-2.1.332-120x41.txt`): the effort row, the
-/// expiring-login notice and the weekly-limit notice. None is a state. Any
-/// other row stays a row that tells the state, so it can never hide one.
+/// On a narrow pane the version moves to its own row above the logo.
+/// History above a complete banner can still show the preceding dialog.
+fn claude_banner(rows: &[&str]) -> bool {
+    let [older @ .., name, model, place] = rows else {
+        return false;
+    };
+    let Some(first) = name.trim().strip_prefix("▐▛███▛█   ") else {
+        return false;
+    };
+    let version = |text: &str| {
+        text.strip_prefix("Claude Code v")
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+    };
+    (version(first) || older.last().is_some_and(|row| version(row.trim())))
+        && model.trim().starts_with("▝▜██████▀  ")
+        && place.trim().starts_with("▝▝   ▝▝   ")
+}
+
+/// Measured notices after a banner or turn, including the update notice on
+/// resume. The effort notice needs the geometry of the counter slot.
 fn claude_startup_notice(line: &str) -> bool {
     /// `text` as a run of ASCII digits, then `rest`.
     fn counted<'a>(text: &'a str, rest: &str) -> Option<&'a str> {
@@ -2741,7 +2996,10 @@ fn claude_startup_notice(line: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'.')
         });
-    line == "◐ medium · /effort" || login || weekly
+    line == "✔ Update installed · Restart to update"
+        || line == "✉ You've got mail · a letter from the Claude Code team · /letter to open"
+        || login
+        || weekly
 }
 
 fn claude_input_frame(lines: &[Cow<'_, str>], prompt_index: usize) -> bool {
@@ -2840,49 +3098,31 @@ fn claude_limit_footer(line: &str) -> bool {
     line.starts_with(CLAUDE_LIMIT_FOOTER) || line.starts_with(CLAUDE_AUTO_CONTINUE)
 }
 
-/// Whether the tool's OWN resume is armed on this frame: Claude Code, at a
-/// usage limit, draws `Continuing automatically at …` in the footer BELOW its
-/// box and continues the turn itself at the reset. Only the live footer of a
-/// positively read frame counts — the bare prompt between its two rules, then
-/// footer furniture only ([`read_claude`]'s anchors) — so the same words in the
-/// transcript above the box (history, or the row left after the human pressed
-/// Esc) never read armed, and an unread frame never reads armed either. Only a tool whose own frame is the
-/// bordered composer is read; every other tool answers `false`.
+/// Whether Claude Code will continue the turn itself at the usage reset.
+/// Only `Continuing automatically at …` between the empty box and the mode
+/// row counts. The same words can remain in the transcript after Esc.
 #[must_use]
 pub fn auto_continue_armed(capture: &str, tool: ToolKind) -> bool {
-    if tool.input_model() != InputModel::BorderDelimited || !observable(tool) {
-        return false;
-    }
-    let lines = claude_lines(capture);
-    let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
-        return false;
-    };
-    claude_input_frame(&lines, prompt_index)
-        && lines[prompt_index + 1..]
-            .iter()
-            .any(|line| line.starts_with(CLAUDE_AUTO_CONTINUE))
+    claude_live_footer(capture, tool, CLAUDE_AUTO_CONTINUE)
 }
 
-/// Whether the tool's LIVE footer draws its `⚠ Usage limit reached` row — the
-/// limit Claude Code 2.1.353 still draws after its `/rate-limit-options` dialog
-/// was answered, when the transcript above the box carries no limit row of its
-/// own (measured 2026-12-21). The anchors are
-/// [`auto_continue_armed`]'s: the bare prompt between its two rules, then
-/// footer furniture only, so the same words above the box, a box with text and
-/// a footer with no box never read. A running turn is the caller's to refuse.
+/// Whether the same live footer as [`auto_continue_armed`] shows a usage limit.
+/// Claude Code 2.1.353 still draws it after the person answers the
+/// `/rate-limit-options` dialog, even when the transcript has no limit row.
+/// A running turn is the caller's to refuse.
 #[must_use]
 pub fn claude_limit_footer_live(capture: &str, tool: ToolKind) -> bool {
-    if tool.input_model() != InputModel::BorderDelimited || !observable(tool) {
-        return false;
-    }
-    let lines = claude_lines(capture);
-    let Some(prompt_index) = lines.iter().rposition(|line| *line == "❯") else {
-        return false;
-    };
-    claude_input_frame(&lines, prompt_index)
-        && lines[prompt_index + 1..]
-            .iter()
-            .any(|line| line.starts_with(CLAUDE_LIMIT_FOOTER))
+    claude_live_footer(capture, tool, CLAUDE_LIMIT_FOOTER)
+}
+
+fn claude_live_footer(capture: &str, tool: ToolKind, prefix: &str) -> bool {
+    tool.adapter().identity == IdentitySpec::BorderComposer
+        && ClaudePane::read(capture).is_some_and(|pane| {
+            pane.input() == Some("❯")
+                && pane.rows[pane.lower + 1..pane.mode]
+                    .iter()
+                    .any(|row| normalized_row(row).starts_with(prefix))
+        })
 }
 
 /// The live footer's limit row, as Claude Code 2.1.296 to 2.1.353 draw it.

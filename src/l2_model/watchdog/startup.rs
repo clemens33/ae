@@ -47,6 +47,26 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
     if let Some(prompt) = clipped_trust(buf, adapter) {
         return Some(prompt);
     }
+    if let Some((spec, window)) = consent_options(buf, adapter) {
+        let rule = window.iter().rposition(|row| row.starts_with('─'))?;
+        let body = &window[rule + 1..];
+        let title = body.split(|row| row.trim().is_empty()).next()?;
+        if joined(title) != spec.title
+            || !rule_covers(window[rule], body, observed_columns)
+            || has_composer(&window[rule..], adapter.input)
+        {
+            return None;
+        }
+        return Some(HumanPrompt {
+            kind: super::DialogKind::BypassPermissions,
+            warnings: Vec::new(),
+            question: spec.title.to_owned(),
+            keys: spec.hint.to_owned(),
+            trust: None,
+            dismiss: false,
+            differs: None,
+        });
+    }
     let spec = adapter
         .kind
         .autocompact_question()
@@ -112,6 +132,28 @@ struct SettingsRead {
     differs: Option<String>,
 }
 
+/// At 39 columns the warning fills 26 rows. The last two paragraphs survive
+/// even on a short screen. The hint alone also occurs on the resume question.
+fn consent_options<'a>(
+    buf: &'a str,
+    adapter: &ToolAdapter,
+) -> Option<(crate::tool::BypassConsent, Vec<&'a str>)> {
+    let spec = adapter.kind.bypass_consent()?;
+    let last = buf.trim_end().lines().next_back()?.trim();
+    if !spec.hint.ends_with(last) {
+        return None;
+    }
+    let window = bottom_window(buf, 32)?;
+    let mut groups = window
+        .rsplit(|row| row.trim().is_empty())
+        .filter(|group| !group.is_empty());
+    if joined(groups.next()?) != spec.hint {
+        return None;
+    }
+    trust_choices(groups.next()?, &spec.choices, spec.selected)?;
+    Some((spec, window))
+}
+
 /// The on-screen footer can survive after the ruled title has scrolled. Ask
 /// for short history only for a measured modal that has this geometry.
 pub(crate) fn needs_history(buf: &str, adapter: &ToolAdapter) -> bool {
@@ -121,7 +163,7 @@ pub(crate) fn needs_history(buf: &str, adapter: &ToolAdapter) -> bool {
                 .lines()
                 .rfind(|row| !row.trim().is_empty())
                 .is_some_and(|row| same_row(row, spec.footer))
-    })
+    }) || consent_options(buf, adapter).is_some()
 }
 
 fn same_row(row: &str, expected: &str) -> bool {
