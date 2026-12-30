@@ -14,6 +14,12 @@ const TOO_NARROW: &str = "folder trust: the pane is too narrow for the folder pa
                           attach to answer it in the pane";
 /// How the question of the measured Claude screen begins.
 const CLAUDE_ASKS: &str = "Quick safety check";
+/// Looks at a starting Codex before its question comes. A launch that takes the empty box for ready
+/// makes two in all. The last look has eight, so only the watch before it gets to the larger number.
+const LAST_LOOKS: usize = 4;
+const WATCH_LOOKS: usize = 12;
+/// Longer than any launch looks: only the question ends this start.
+const STARTS_LONG: Duration = Duration::from_mins(1);
 
 /// A stand-in for a Codex 0.180.0 in a folder too long for one row. It draws what the real one drew
 /// in a pane of about its own width.
@@ -84,8 +90,9 @@ fn claude_asks(rig: &Rig, script: &str) -> PathBuf {
 }
 
 /// A lead that runs a real process named `codex`: ae answers only in front of one live process of
-/// the tool. The question names `folder`. The window is 200x50 on every ae, as the frames are.
-fn codex_asks(rig: &Rig, question: Question, folder: &Path) {
+/// the tool. The question names `folder` and comes when the test asks for it, else the tool is
+/// ready after `starting`. The window is 200x50 on every ae, as the frames are.
+fn codex_asks(rig: &Rig, folder: &Path, starting: Duration) {
     let native = rig.scratch.join("native");
     let (tool, script) = (native.join("codex"), rig.scratch.join("codex.pl"));
     assert!(
@@ -101,9 +108,9 @@ fn codex_asks(rig: &Rig, question: Question, folder: &Path) {
         &script,
         &rig.scratch,
         Plan {
-            question,
+            question: Question::OnAsk,
             folder: &folder.display().to_string(),
-            starting: Duration::from_millis(300),
+            starting,
             ..Plan::KNOWN
         },
     );
@@ -393,7 +400,7 @@ fn a_launch_answers_its_own_question_that_comes_late() {
     let rig = Rig::idle("heldown");
     let session = "heldown";
     let folder = std::fs::canonicalize(&rig.project).expect("the seat's folder");
-    codex_asks(&rig, Question::OnAsk, &folder);
+    codex_asks(&rig, &folder, Duration::from_millis(300));
     let late = codexfake::ask_before_the_last_look(&rig.scratch);
 
     let (code, out, err) = launch_alone(&rig, session, Some(&late));
@@ -413,10 +420,14 @@ fn a_launch_answers_its_own_question_that_comes_late() {
     assert!(marks.is_empty(), "{marks:?}");
 }
 
-/// Control for row 3: the question names another folder, and ae refuses it while it waits for the
-/// seat. The last look tells the person, and does not try again.
+/// Row 3 for a question that names another folder: ae refuses it while it waits for the seat. The
+/// last look tells the person, and does not try again. The real Codex draws its empty box first and
+/// asks up to 6 s later, so the question comes only behind [`WATCH_LOOKS`] at that box.
 ///
-/// Kills: a second try in the same launch, and an Enter for a folder that is not the seat's.
+/// RED on `cb66a93e4`: the launch takes that box for ready, looks twice in all and tells nobody.
+///
+/// Kills: a watch that ends while Codex still starts and leaves the wait to the last look, a second
+/// try in the same launch, and an Enter for a folder that is not the seat's.
 #[test]
 fn a_question_that_ae_refused_is_told_once_and_not_tried_again() {
     if skip() {
@@ -424,9 +435,10 @@ fn a_question_that_ae_refused_is_told_once_and_not_tried_again() {
     }
     let rig = Rig::idle("heldother");
     let other = std::fs::canonicalize(rig.scratch.path()).expect("another folder");
-    codex_asks(&rig, Question::AfterStart, &other);
+    codex_asks(&rig, &other, STARTS_LONG);
+    let late = codexfake::ask_after_looks(&rig.scratch, WATCH_LOOKS);
 
-    let (code, out, err) = launch_alone(&rig, "heldother", None);
+    let (code, out, err) = launch_alone(&rig, "heldother", Some(&late));
 
     assert_eq!(code, Some(0), "{out}\n{err}");
     for (words, text) in [
@@ -437,6 +449,37 @@ fn a_question_that_ae_refused_is_told_once_and_not_tried_again() {
     }
     let taken = codexfake::taken(&rig.scratch);
     assert!(taken.is_empty(), "no key: {taken:?}");
+}
+
+/// Row 4 with `auto_trust` off: nothing waits for the seat, so only the last look can tell the
+/// person about a Codex that still starts.
+///
+/// RED on `cb66a93e4`: the last look takes the first empty box for ready and tells nobody.
+///
+/// Kills: a launch that waits for a starting Codex only where it may answer.
+#[test]
+fn without_auto_trust_the_last_look_waits_for_a_starting_codex() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::idle("heldoff");
+    let session = "heldoff";
+    let folder = std::fs::canonicalize(&rig.project).expect("the seat's folder");
+    codex_asks(&rig, &folder, STARTS_LONG);
+    let settings = std::fs::read_to_string(&rig.config).expect("the rig's settings");
+    std::fs::write(&rig.config, settings + "auto_trust = off\n").expect("the settings");
+    let late = codexfake::ask_after_looks(&rig.scratch, LAST_LOOKS);
+
+    let (code, out, err) = launch_alone(&rig, session, Some(&late));
+
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    let told = "needs a human — folder trust";
+    assert_eq!(out.matches(told).count(), 1, "{out}\n{err}");
+    assert!(!err.contains("auto_trust"), "{err}");
+    let taken = codexfake::taken(&rig.scratch);
+    assert!(taken.is_empty(), "no key: {taken:?}");
+    let mark = marked(&rig, session, "lead", 1);
+    assert!(mark.contains("Trust this folder?"), "{mark}");
 }
 
 /// Row 4 for the line that a resume prints about another account.

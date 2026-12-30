@@ -376,7 +376,14 @@ pub fn ask_before_the_last_look(dir: &Path) -> PathBuf {
     )
 }
 
-/// The wrapper of both: the question comes right after the first call that
+/// [`ask_before_paste`], with the question behind the `looks`th read of the
+/// screen on which the fake still starts. Such a test needs no clock.
+pub fn ask_after_looks(dir: &Path, looks: usize) -> PathBuf {
+    let read = r"(grep { $_ eq 'capture-pane' } @ARGV) && drawn() =~ /\Astart/";
+    ask_after(dir, &format!("{read} && looks() >= {looks}"))
+}
+
+/// The wrapper of these: the question comes right after the first call that
 /// `moment`, a Perl condition, holds for.
 fn ask_after(dir: &Path, moment: &str) -> PathBuf {
     let path = std::env::var_os("PATH").expect("fixture PATH");
@@ -392,6 +399,12 @@ use strict;
 use warnings;
 my ($real, $dir) = ('__REAL__', '__DIR__');
 sub drawn { open(my $fh, '<', "$dir/codex.state") or return ''; return <$fh> // ''; }
+sub looks {
+    open(my $fh, '>>', "$dir/codex.looks") or die "looks: $!";
+    print $fh '.';
+    close($fh) or die "looks: $!";
+    return -s "$dir/codex.looks";
+}
 if (!-e "$dir/codex.ask" && __MOMENT__) {
     system { $real } $real, @ARGV;
     die "tmux: $?" if $?;

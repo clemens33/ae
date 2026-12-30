@@ -173,7 +173,16 @@ impl Pair {
     /// The `needs you:` section of `ae brief`, with one space between its words.
     fn brief(&self) -> String {
         let card = ae::brief::card_for(&self.entry(), &self.dir, None, false, now(), None);
-        let shown = ae::brief::render(&[card]);
+        Self::needs(&ae::brief::render(&[card]))
+    }
+
+    /// The same section of `ae brief --full`.
+    fn full_brief(&self) -> String {
+        let card = ae::brief::full_card_for(&self.entry(), &self.dir, None, false, now(), None);
+        Self::needs(&ae::brief::render_full(&[card]))
+    }
+
+    fn needs(shown: &str) -> String {
         let (_, section) = shown
             .split_once("\n  needs you:")
             .unwrap_or_else(|| panic!("the section of needs: {shown}"));
@@ -563,5 +572,7 @@ fn a_damaged_journal_line_silences_no_unreadable_screen() {
     assert!(needy.starts_with("demo "), "the session needs you: {needy}");
     let seat = pair.seat_row();
     assert!(seat.contains(&format!(" · {UNREADABLE}")), "{seat}");
-    assert_eq!(pair.brief(), format!("colead blocked 5m {UNREADABLE}"));
+    for said in [pair.brief(), pair.full_brief()] {
+        assert_eq!(said, format!("colead blocked 5m {UNREADABLE}"));
+    }
 }
