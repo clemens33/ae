@@ -206,10 +206,14 @@ reports only the first slow step. Wait for its final result before you retry.
   mark can miss that draft. Every send checks the styled box again, including reminders.
   An unfamiliar hint still holds delivery. Check the colors with
   `tmux capture-pane -e -p -t <pane>` on the seat's server and report the hint's escape codes.
-- **A trust prompt was named, not answered, with `auto_trust` on** — `auto_trust` answers only the
-  measured claude/agy/codex folder-trust block for the seat's own recorded folder, once per tool start; a
-  folder or seat it cannot prove, or a start already answered, is only named, and the
-  `human-prompt` summary says why (`auto_trust did not answer: <why>`). A dialog that differs from
+- **A trust prompt stays open with `auto_trust` on.** ae answers a known Claude, Agy or Codex
+  question for the seat's recorded folder once per tool start. The `human-prompt` summary
+  explains a refusal (`auto_trust did not answer: <why>`).
+  In a linked worktree, Yes in Claude or Codex trusts the main checkout.
+  If ae says `a yes would trust the whole project <path>`, check the path and answer in the pane.
+  For automatic trust, start the worker with `--worktree` from a local session in the main checkout.
+  If ae says `the pane is too narrow for the folder path, widen it`, give each path room for one row.
+  A dialog that differs from
   the measured one reads `folder trust: dialog differs from the measured one (claude <version>):
   <reason>; attach to answer it in the pane`: the vendor changed its text, or the dialog loads more than
   `.claude/settings.json` (an `.mcp.json` row), so answer it yourself. For a claude block,
@@ -219,7 +223,7 @@ reports only the first slow step. Wait for its final result before you retry.
   that compact form too, only whole: the folder between heading and question, every paragraph on its own
   rows, at most 25 rows from the rule to the hint (a compact settings block may add its wrapped folder's
   further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38, where
-  claude 2.1.337 wraps it taller). A folder too long for one row of the pane is answered only when ae can prove claude
+  claude 2.1.337 wraps it taller). For a single folder too long for one row, ae answers only when it can prove Claude
   stands in the seat's folder (claude in the pane's foreground, and tmux, on Linux also `/proc`, naming
   that folder). If the proof fails, ae reports `the folder row is not one row under "Accessing workspace:"`
   for a folder above the question, `the folder rows are not one wrapped path` for a settings block, or

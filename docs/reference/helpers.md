@@ -507,9 +507,18 @@ spawn scout --using myprofile --worktree topic --base HEAD
 
 Both options also take `=value`. Choose either `--worktree` or an existing `--dir`.
 Git runs the repository's hooks and filters. Uncommitted changes stay in the original directory.
-A client can ask you to trust the directory. Approve access in the pane to continue the pending brief.
 Submodules can put a checkout inside the Git store, SHA-256 repositories fail verification,
 and a hook process that keeps stderr open can delay spawn.
+
+**A Yes in a linked worktree can trust the whole project.** Codex shows the worktree
+and then the repository root. Claude Code shows the root first and then `Opened from`.
+With `auto_trust` on, ae can answer for scout if the session runs in `/code/project`
+and Git lists `/code/project-wt/scout` as its linked worktree. Both paths must match
+the recorded folders exactly. An existing worktree at that path also qualifies with `--dir`.
+If a path wraps, widen the pane. If the question stays, review it in the pane.
+
+Only you can answer `Allow external CLAUDE.md file imports?`. Escape disables the imports
+for the project. You can also start the worker in the root folder of the checkout.
 
 If spawn fails, inspect the reported path and branch. The printed `--dir` command starts
 the same profile and client without the task. Assign the task separately.
