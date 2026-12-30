@@ -267,7 +267,7 @@ fn a_state_for_another_session_is_refused_and_written_nowhere() {
     let role =
         "ae-orchestrator decides this; evidence .local/plan.md; I need the release answer now";
     let to_role = declare(&["waiting-agent", "--on", "@orchestrator", role]);
-    assert_eq!(to_role.0, Some(1), "as before: {to_role:?}");
+    assert_eq!(to_role.0, Some(2), "as before: {to_role:?}");
     assert!(
         to_role
             .2
