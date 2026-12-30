@@ -57,6 +57,7 @@ use crate::harness_state::HarnessState;
 use crate::inventory::ServerId;
 use crate::procs::{self, Descendancy};
 use crate::seat_relaunch::{Proven, RESEAT_VERB, Started, Target};
+use crate::session_launch::SeatWait;
 use crate::session_tmux::Op;
 use crate::state::{EXIT_FAILED, EXIT_USAGE};
 use crate::telegram::bridge::Census;
@@ -1748,6 +1749,7 @@ fn stop_running_tool(
     parsed: &Parsed,
     hook: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
+    progress: Option<&mut SeatWait<'_>>,
 ) -> io::Result<Stop> {
     let policy = parsed.stop;
     let agent_bin = crate::deliver::recorded_binary(dir, &target.slot);
@@ -2179,7 +2181,12 @@ fn stop_running_tool(
         transport::observe_pane_probe(&target.server, &target.pane)
             .map(|probe| (probe, procs::snapshot()))
     };
-    if wait_back_at_shell(tick, read) {
+    let wait = || wait_back_at_shell(tick, read);
+    let idle = match progress {
+        Some(progress) => progress.during(": checking that its shell is idle", wait),
+        None => wait(),
+    };
+    if idle {
         return Ok(Stop::Stopped(agent_bin));
     }
     // PAST THE KILL and still not idle: say what holds the pane, because this
@@ -2271,7 +2278,7 @@ pub(crate) fn restart_locked(
         expect: None,
         ended: std::cell::RefCell::default(),
     };
-    match stop_running_tool(dir, target, &locked, &parsed, hook, err)? {
+    match stop_running_tool(dir, target, &locked, &parsed, hook, err, None)? {
         Stop::Stopped(_) => {}
         Stop::NotRespawned => return Ok(Restarted::NotRespawned),
         Stop::Failed => return Ok(Restarted::NotStarted),
@@ -3336,6 +3343,7 @@ fn move_seat(
         .as_ref()
         .map(|guard| guard.successor.as_str())
         .or(prepared.successor.as_deref());
+    let mut progress = SeatWait::new(&seat.target.agent, &seat.target.slot);
     let mut staging = Vec::new();
     let stopped = {
         let mut last_word = || {
@@ -3346,7 +3354,7 @@ fn move_seat(
                             .is_ok()
                     }))
         };
-        stop_and_prove_dead(ask, &seat, locked, &at, &mut last_word, err)
+        stop_and_prove_dead(ask, &seat, locked, &at, &mut last_word, err, &mut progress)
     };
     err.write_all(&staging)?;
     let (before, broke) = stopped?;
@@ -3364,8 +3372,9 @@ fn move_seat(
         err,
     )?;
     choice::published(ask.parsed, prepared.choice, out)?;
-    let started =
-        crate::seat_relaunch::start(&seat.dir, &seat.target, &after, ask.now, RESEAT_VERB, err)?;
+    let started = progress.during(": its tool has not started yet", || {
+        crate::seat_relaunch::start(&seat.dir, &seat.target, &after, ask.now, RESEAT_VERB, err)
+    })?;
     // PAST THE LOCK before any readiness wait: a gated turn blocks up to 45s,
     // and nothing else may be held out of the session's lifecycle for that.
     // An orchestrator's chat admission goes with it: the new tool has started.
@@ -3404,6 +3413,7 @@ fn move_seat(
             }),
             out,
             err,
+            &mut progress,
         )?),
     }
 }
@@ -4558,6 +4568,7 @@ fn stop_and_prove_dead(
     at: &Record<'_>,
     hook: &mut dyn FnMut() -> bool,
     err: &mut impl Write,
+    progress: &mut SeatWait<'_>,
 ) -> Result<(PriorPane, Ended), Halt> {
     let (dir, target) = (&seat.dir, &seat.target);
     if seat.discard() {
@@ -4572,7 +4583,16 @@ fn stop_and_prove_dead(
         ask.parsed.ended.borrow_mut().left = Some(false);
         return Ok((PriorPane::Discarded(work_dir), past_the_stop(false)));
     }
-    let stopped = match stop_running_tool(dir, target, locked, ask.parsed, &mut *hook, err)? {
+    let stop = stop_running_tool(
+        dir,
+        target,
+        locked,
+        ask.parsed,
+        &mut *hook,
+        err,
+        Some(progress),
+    )?;
+    let stopped = match stop {
         Stop::Refused(class) => return Err(Halt::End(Ended::Refused(class))),
         Stop::NotRespawned | Stop::Failed => return Err(Halt::End(Ended::Failed)),
         // The record goes in only once the pane is PROVEN back at its shell:
@@ -5435,12 +5455,16 @@ fn finish(
     change: &str,
     out: &mut impl Write,
     err: &mut impl Write,
+    progress: &mut SeatWait<'_>,
 ) -> io::Result<Ended> {
     use crate::session_launch::TurnOutcome;
 
     let tool = proven.seat.tool;
     let launch = proven.seat.launch_id.as_str();
-    let Some(copied) = consent(dir, target, tool, at, (&parsed.profile, launch), err)? else {
+    let Some(copied) = progress.during(": checking for an account question", || {
+        consent(dir, target, tool, at, (&parsed.profile, launch), err)
+    })?
+    else {
         return Ok(Ended::Held);
     };
     let expected = at.carry.travelled().then_some(at.prior);
@@ -5463,21 +5487,31 @@ fn finish(
     // rollout does not exist until a user turn, and the registration handshake
     // it carries must not be buried under a 24 KB seed.
     let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
+    let mut deliver = |text: &str| {
+        let submit = || {
+            crate::session_launch::deliver_launch_turn(
+                dir,
+                &target.server,
+                &target.slot,
+                &target.pane,
+                tool,
+                text,
+                crate::session_launch::OnHumanPrompt::FailFast,
+                err,
+            )
+        };
+        if tool.input_model() == crate::tool::InputModel::StyleDelimited {
+            progress.turn(submit)
+        } else {
+            progress.during(": it has not accepted the start text yet", submit)
+        }
+    };
     let launch_turn = if prompt.is_empty()
         || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
     {
         None
     } else {
-        Some(crate::session_launch::deliver_launch_turn(
-            dir,
-            &target.server,
-            &target.slot,
-            &target.pane,
-            tool,
-            &prompt,
-            crate::session_launch::OnHumanPrompt::FailFast,
-            err,
-        )?)
+        Some(deliver(&prompt)?)
     };
     // THE SEED, as ae's own setup turn: `deliver_launch_turn` pastes its text
     // verbatim, so the marker is put on here by the ONE owner that spells it.
@@ -5485,16 +5519,7 @@ fn finish(
     // pack recounting what it already remembers would be noise on its first
     // turn.
     let seed_turn = match seed.filter(|_| launch_turn != Some(TurnOutcome::Stopped)) {
-        Some(seed) => Some(crate::session_launch::deliver_launch_turn(
-            dir,
-            &target.server,
-            &target.slot,
-            &target.pane,
-            tool,
-            seed,
-            crate::session_launch::OnHumanPrompt::FailFast,
-            err,
-        )?),
+        Some(seed) => Some(deliver(seed)?),
         None => None,
     };
     if seed.is_some() && seed_turn.is_none() {

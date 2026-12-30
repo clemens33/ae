@@ -2874,7 +2874,7 @@ fn open_views(
     Ok(chat)
 }
 
-/// A command can wait for the same seat twice (tool, then input).
+/// A command can wait for the same seat more than once.
 /// Only the first wait to reach three seconds names the seat.
 pub(crate) struct SeatWait<'a> {
     name: &'a str,
@@ -2891,8 +2891,8 @@ impl<'a> SeatWait<'a> {
         }
     }
 
-    /// Only a Codex resume pastes the start text. Its 30 seconds include
-    /// the send lock and the proof that the text went in.
+    /// A Codex gets 30 seconds for each text. They include the send lock
+    /// and the proof that the text went in.
     pub(crate) fn turn<T>(&mut self, wait: impl FnOnce() -> T) -> T {
         self.during(", up to 30s: it has not accepted the start text yet", wait)
     }

@@ -49,8 +49,16 @@ fn a_copy_that_appears_right_before_the_kill_refuses_once_with_nothing_stopped()
             asked += 1;
             false
         };
-        let ended = stop_running_tool(&dir, &target, locked, &parsed, &mut last_word, &mut err)
-            .expect("a stream");
+        let ended = stop_running_tool(
+            &dir,
+            &target,
+            locked,
+            &parsed,
+            &mut last_word,
+            &mut err,
+            None,
+        )
+        .expect("a stream");
         assert!(matches!(ended, Stop::Refused(CauseClass::Other)));
         (String::from_utf8(err).expect("words"), asked)
     };
@@ -220,8 +228,16 @@ fn a_reseat_waits_for_the_first_conversation_row_after_clear() {
             asked += 1;
             false
         };
-        let ended = stop_running_tool(&dir, &target, &locked, &parsed, &mut refuse_kill, &mut err)
-            .expect("a stream");
+        let ended = stop_running_tool(
+            &dir,
+            &target,
+            &locked,
+            &parsed,
+            &mut refuse_kill,
+            &mut err,
+            None,
+        )
+        .expect("a stream");
         assert!(matches!(ended, Stop::Refused(CauseClass::Other)));
         assert!(seat.records(OLD) && seat.lives());
         assert!(!crate::run::must_resume_marker(&dir, "main").exists());
