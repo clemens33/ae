@@ -222,8 +222,9 @@ ae end <name> --keep-history                      # archive the session
   repaired. A fresh launch shares 15 waits across its turnless seats. Each wait costs about
   one second plus the time to read the pane. A ready seat costs no wait. While Codex shows only
   `? for shortcuts` under its empty box, ae waits for it to be ready within that budget.
-  After 15 s the next read
-  prints `still reading` and the seat name once per launch. After 2 minutes no new read starts.
+  On a terminal, ae names each seat that it has watched for 3 s, once:
+  `ae: waiting for <agent> (<slot>): checking for a folder trust question`. After 2 minutes no new
+  read starts.
   An answer in progress finishes. A resumed launch with no watchdog pastes no turn to
   claude or agy, so nothing answers there. With a watchdog, the first ATTEMPT follows the block's
   first sight, at most one watchdog cycle (60 s) after it draws; a hold above still delays it.

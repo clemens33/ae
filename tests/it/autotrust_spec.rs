@@ -1218,10 +1218,11 @@ fn a_fresh_launch_answers_its_turnless_claude_seat_with_no_watchdog() {
 /// PINS (#346, "a fixed number of screen reads per launch"): the same launch on
 /// a machine that stands still for longer than the 15 s it once watched for.
 /// The lag is the wrapper's: the first read of the pane takes 16 s, and the
-/// question is drawn two whole reads later. The launch still answers it, and
-/// because it reads on past 15 s it says so, once, with the seat it waits for.
+/// question is drawn two whole reads later. The launch still answers it. Its
+/// stderr is a file here, so it says nothing of its wait: only a terminal names
+/// the seat (`session_launch::seatwait_launch_spec`).
 #[test]
-fn a_launch_on_a_machine_that_stands_still_says_it_reads_on_and_answers() {
+fn a_launch_on_a_machine_that_stands_still_reads_on_and_answers() {
     launch_answers_its_turnless_seat("launch-stall", true);
 }
 
@@ -1410,12 +1411,18 @@ fn launch_answers_its_turnless_seat(tag: &str, stalled: bool) {
         "only Down then Enter"
     );
     if stalled {
+        // The watch begins right after the start row. So the journal proves that
+        // the watch itself went past the 15 s, and not a step before it.
+        let at = |action: &str| {
+            let row = events.iter().find(|e| e.action == action);
+            row.unwrap_or_else(|| panic!("no {action}: {events:?}"))
+                .ts
+                .epoch()
+        };
+        let watched = at("auto-trust-reserved") - at("session-start");
+        assert!(watched > 15, "answered after {watched} s of the watch");
         let said = text(root.join("launch.err"));
-        let waits: Vec<&str> = (said.lines())
-            .filter(|line| line.contains("still reading"))
-            .collect();
-        assert_eq!(waits.len(), 1, "one line for the whole launch: {said}");
-        assert!(waits[0].contains("lead"), "it names the seat: {said}");
+        assert!(!said.contains("lead"), "no word of the wait: {said}");
     }
 }
 
