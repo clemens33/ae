@@ -455,21 +455,19 @@ pub(super) fn hint_row(
         (true, false) => keys.to_owned(),
         (false, false) => format!(" · {keys}"),
     };
-    let fits = |rest: &str| {
-        cells(Span::raw(rest).width())
-            <= end
-                .saturating_sub(at)
-                .min(buf.area.width.saturating_sub(at.saturating_add(3)))
+    let writing = matches!(&ctx.screen.composer, Composer::Home { view: Some(_), .. });
+    let limit = if writing {
+        end.min(buf.area.width.saturating_sub(3))
+    } else {
+        end
     };
+    let fits = |rest: &str| cells(Span::raw(rest).width()) <= limit.saturating_sub(at);
     // The clear key is named only over text, and only where it fits whole.
     let text = matches!(&ctx.screen.composer, Composer::Home { view: Some(_), draft, .. } if !draft.is_empty());
     let long = rest_of(&format!("{keys} · ^C clears"));
     let rest = if text && !keys.is_empty() && fits(&long) {
         long
-    } else if !keys.is_empty()
-        && matches!(&ctx.screen.composer, Composer::Home { view: Some(_), .. })
-        && !fits(&rest_of(keys))
-    {
+    } else if !keys.is_empty() && writing && !fits(&rest_of(keys)) {
         rest_of("Enter sends · Esc browses")
     } else {
         rest_of(keys)

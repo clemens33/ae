@@ -417,7 +417,7 @@ const SETTINGS_KEYS: [(&str, &str); 13] = [
     ("any other", "swallowed; a paste too"),
 ];
 
-/// What each of the eight marks means, in the glyph vocabulary being drawn.
+/// What each of the nine marks means, in the glyph vocabulary being drawn.
 /// The words are the ones a seat row prints ([`crate::theme::seat_word`]); the
 /// rest says what the mark rests on, so a finished seat is only ever one that
 /// declared it and an empty input box is never read as completion.

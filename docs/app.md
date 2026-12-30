@@ -324,13 +324,15 @@ closed frame's hint row carries the composer's hint and the mode's keys
 takes every key), and at its right end `ae <version>` and the gear. A
 pending line — an armed key, a refused paste, an ask on its way —
 replaces the composer's hint in full ink; the `·` separator and the
-mode's keys follow only when the whole of it fits.
+mode's keys follow only when they fit in full. While writing, the app keeps
+room for the gear. If the full list is too wide, it shows
+`Enter sends · Esc browses` when that fits.
 Settings and a viewed seat keep one footer row with the mode word
 (`settings`, `viewing`), its hint (`Esc close` in Settings, `Esc chat`
 while viewing), the version and the gear (no gear while viewing). The
 gear's click covers the gear and the blank before it, as the status
 line's settings button pads its glyph. Narrowing drops the version first,
-then the gear.
+then the gear. While browsing, the app keeps `? keys` as long as it fits.
 
 `^V` does nothing while browsing. While writing it reads an image without
 blocking typing. During the read, the app ignores another `^V`. Enter and
