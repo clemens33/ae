@@ -274,7 +274,7 @@ The owner chat, `ae app` and `ae web` keep each sent line until its seat takes i
 Error: request 'ae-…' is assigned to slot 'worker.0'@'my-feature', current pane is slot 'main'@'my-feature'
 ```
 
-Replies are verified by the request's **slot** (the routing key), not the display name — you're replying from the wrong pane. Run the exact `reply` command from the agent the request was addressed to. `--as` sets the displayed sender only; it cannot satisfy the slot check.
+Run the exact `reply` command in the assigned pane. ae checks its **slot** and session against the request. `--as` cannot bypass the slot or session check or replace the [verified cross-session sender](reference/helpers.md#cross-session). If the name differs from the stored target, ae warns or refuses the reply under strict role checks.
 
 ## Watchdog keeps nudging an agent that's done
 

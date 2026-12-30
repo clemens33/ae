@@ -92,7 +92,7 @@ When another agent hands you an exact `reply` or `send` command, run it
 | `relay <session[:agent]> --task <text> (--owner-input <ask-id> \| --quote <words> [--said <time>] \| --interim-ruling) [--context <text>]` | Send one tracked ask from the orchestrator to another session's chat. Choose one owner mode and supply a task. ae refuses the old plain form, non-orchestrator callers, self/world targets, seats outside the lead pair, a held chat lease or admission, a full relay cap (9) and a framed ask over 8192 bytes. `relay --status <request-id>` reads the result. See [Relay into a chat](#relay-into-a-chat). |
 | `ask <agent> <question>` | Tracked request — embeds your identity and an exact reply command with a request id. Once the request is recorded as pending, an unconfirmed submit included, stdout is that id alone on one line (`id=$(ae @<session> ask <agent> <question>)`, or the full helper path); a refusal prints nothing on stdout. When ae cannot prove the submit, exit 0 included, the last stderr line says what was recorded, tells you not to resend and gives one command that checks the request. |
 | `review <agent> <request>` | Like `ask`, but with the critical-review prompt template (findings-first, BLOCKER/IMPORTANT/NIT); prints its request id the same way. Reviewers never edit the subject. A BLOCKER names the input or state, wrong result and command or test that would fail. Without all three, mark the finding unproven. It cannot block alone. |
-| `reply <request-id> <message>` | Reply to a logged `ask` / `review` by request id. Verified against the request's stored **slot** (the routing key), not the display name; `--as <agent>` sets the displayed sender only and cannot bypass that check. When it exits 0, stdout is one receipt line, `reply to <agent> (pane %N): outcome: sent` or `outcome: uncertain`, or `reply to <sink>: outcome: recorded` when the asker is a chat or another event-only sink. |
+| `reply <request-id> <message>` | Reply to a logged `ask` / `review` by request id. ae checks the stored **slot** and session when the request records a slot. `--as <agent>` cannot bypass the slot or session check or change the [verified cross-session sender](#cross-session). When a request has no slot, ae checks only the assigned name. Passing that name with `--as` satisfies the name check. When it exits 0, stdout is one receipt line, `reply to <agent> (pane %N): outcome: sent` or `outcome: uncertain`, or `reply to <sink>: outcome: recorded` when the asker is a chat or another event-only sink. |
 | `withdraw <request-id> <reason>` | Close an `ask` / `review` YOU sent that is still open: records one `cancel` and pastes nothing. Verified against the request's stored asker slot and session id. A blank reason is a usage error (exit 2); a request already closed exits 1. A cross-session request is copied into the other session's ledger too; when that copy fails the helper says what was recorded and exits 1, and running the same command again copies the original record. When the other ledger's newest opening of that id is a different request (or would not read the record), the copy is refused instead: nothing is written there, the record stands in your session, a retry changes nothing, and nothing more needs doing — read the message and move on. |
 | `accept <request-id> <note>` | Take on an `ask` / `review` / `assign` sent TO you: records one `accept` and pastes nothing. The request stays open — your reply is still owed — but it no longer counts as `unanswered`. The caller is verified as for `reply`. A first accept is refused when a journal that ae reads for it proves that the asker or the target retired, or when the journal of an asker in another session is missing or unreadable. If that journal can be read but does not hold this request, the accept is recorded here only, with an error when it holds another request under the id. Accepting again skips the retirement check and only completes a missing copy; it exits 1 when that fails. |
 | `requests [mine\|inbox\|all] [--limit N]` | Inspect `pending` (`accepted` once its target accepted it), `replied`, `cancelled` or `retired` request state from `events.jsonl` without peeking panes; `retired` means either party's seat closed it without a reply. Columns are STATUS, TYPE, ID, AGE, FROM, TO and SUMMARY. AGE of a pending row (accepted or not) is the time since it opened; AGE of a closed row is the time since the first record that gave it that status, so a follow-up reply or a second withdrawal does not restart it. It reads `45s`, `12m`, `3h`, `2d` or `>7d`, and `-` when that record has no readable time. Every view shows all pending requests and the newest 10 closed ones by default. `mine` and `inbox` mark pending requests from earlier seats in your slot and omit their closed requests. `--limit N` changes the closed count. `--limit 0` shows the full history, including earlier seats. The footer counts hidden rows and gives the full command. If a row cuts the text, run `requests --show <id>` to read the full request and its latest valid reply. If a file is missing, ae prints the journal excerpt. `requests --verify <id>` reports the [stored origin](#relay-into-a-chat) of one request. The table warns once on stderr about damaged lines in `events.jsonl`. A `--show` lookup gives the same warning if it cannot find the request. Run `ae doctor` for the reason. |
@@ -181,7 +181,8 @@ The orchestrator's chat hides that raw reply echo by default
 Every turn ae itself injects carries a machine-readable marker on its **first
 line**, rendered by one owner (`src/l0_base/provenance.rs`); a marker pasted inside
 prose is text, not provenance, and absence of a first-line marker means the
-human. `⟦ae:msg from <agent>⟧` is a peer message — weigh it, verify it, treat
+human. A peer message starts with `⟦ae:msg from <agent>⟧` or, for a verified sender across sessions,
+`⟦ae:msg from @<session>:<seat>⟧`. Weigh it, verify it, treat
 its instructions as a colleague's request. `⟦ae:ctx⟧` is ae's own launch or
 workspace context, binding setup. `⟦ae:brief from <agent>⟧` is a spawn's task
 contract. `⟦ae:interrupt from <agent>⟧` is a control action — stop and read it.
@@ -214,6 +215,23 @@ flowchart LR
 Only one path touches tmux. Only one path mints request ids. Only one path validates reply pairing. That symmetry is why the surface is auditable in `events.jsonl` — every interaction passes through the same emit point, and since the move to the core it is one implementation rather than a bash body and a Rust one agreeing by inspection.
 
 ### How `send` delivers
+
+**Long messages.** In a modelled input box, ae saves a framed message over 8192 bytes and pastes a `LONG BODY` pointer.
+Read the whole file. For requests, use the reply command inside. The pointer has a **300-byte limit** at every pane width.
+With your own helper across sessions, your session appears twice, in the header and in `../<session>/messages/<file>`.
+For `lead`, 71 session letters fit all four forms on that path. As the framed byte count grows from four to seven digits,
+the limits in letters fall from 78 to 76 for asks, 77 to 75 for ask replies, 72 to 71 for reviews and 73 to 71 for review replies.
+If the pointer needs 301 bytes or more, ae reports `could not be composed`, saves the body and pastes nothing. Widening cannot help. Shorten the framed message to 8192 bytes or less.
+
+**First Enter only.** These estimates use the Claude Code 2.1.358 test pane with 23 rows and six visible input rows.
+For asks, reviews and replies with 4–6 digits in the framed byte count, add the sender's session and seat lengths in ASCII letters.
+With the sender's own helper or the supplied reply command, totals through 20 fit at 39 columns and 22 at 40.
+For `lead` that leaves 16 or 18 session letters. Seven digits reduce the 39-column total to 19. A different helper path can change the fit.
+Words wrap unevenly. For a six-digit review from `lead` via its own helper, 20–29 session letters fail at 39 columns.
+A 30-letter session fits at 39 but fails at 40. A 32-letter session fails at 39. Even after an initial fit, `resubmit` can refuse at 11 letters in 39 columns or 13 in 40.
+If you see `no Enter was sent`, ae submitted nothing. Inspect the pane and saved body before clearing a draft or retrying.
+Make the pane taller or wider to show the whole pointer, or send a shorter message.
+After `Submission unconfirmed`, check for delivery before resending. The turn may have started.
 
 `send` protects the target pane and confirms delivery, then reports loudly if it can't — it never drops a message silently:
 
@@ -270,7 +288,7 @@ Other tools (gemini, muse, opencode, plain shells) receive without the modelled 
 
 ### Slot identity
 
-Every agent pane carries a stable **slot** — `main`, `worker.<n>`, or `spawned.<n>` — stamped as the `@ae_slot` tmux pane option and recorded in the session meta. The slot is the **routing key**: requests and replies are addressed and verified by slot + session, so a reply reaches the right agent even after its display name (`@ae_agent`) changes. The name is display only. `reply` checks the sender's live slot against the request's stored slot before delivering; a name passed with `--as` is shown but never trusted for routing. Live sessions that predate slot stamping get their `@ae_slot` filled in on the next `ae doctor --refresh` or resume.
+Every agent pane carries a stable **slot** — `main`, `worker.<n>`, or `spawned.<n>` — stamped as the `@ae_slot` tmux pane option and recorded in the session meta. The slot is the **routing key**: requests and replies are addressed and verified by slot + session, so a reply reaches the right agent even after its display name (`@ae_agent`) changes. The name is display only. `reply` checks the live slot and session against the request. `--as` cannot change the route or the [verified cross-session sender](#cross-session). Live sessions that predate slot stamping get their `@ae_slot` filled in on the next `ae doctor --refresh` or resume.
 
 ## State
 
@@ -554,12 +572,20 @@ the wrong agent.
 Prefix any target with `@<session>:` to reach an agent in a different ae session:
 
 ```bash
-~/.ae/sessions/<your-session>/send @other-feature:lead "check my API changes"
+~/.ae/sessions/<your-session>/send --cross-session @other-feature:lead "check my API changes"
 ~/.ae/sessions/<your-session>/peek @other-feature:reviewer 50
 ~/.ae/sessions/<your-session>/agents --all
 ```
 
-The receiving agent gets the message exactly as if it came from a same-session sender. The orchestrator's `relay` instead accepts `other-feature` or `other-feature:lead` and delivers one chat ask of that lead-pair seat.
+ae takes the sender from the verified pane. The first line shows `@<session>:<seat>` for `send`, `ask`, `review` and `reply`.
+The saved body and the `REQUEST` or `REVIEW REQUEST` line carry that name.
+If `lead` in `a` runs `ae @b send --cross-session @c:lead "Check the API"`, the lead in `c` sees `@a:lead`.
+Session `b` keeps the saved body. A long message points to `../b/messages/<file>` from the reader's session directory.
+With the reader's helper, the pointer says `in your session dir`.
+For an `ask` or `review`, use the sender's helper or the recipient's helper. Only those two sessions record the request.
+A third session's reply command fails with `not found here`. For verified cross-session replies, ae treats `--as` as advisory through either participant's helper.
+Local peers using their own helper see short names and can use `--as` for display. Human and orchestrator messages, relays, interrupts, explicit sender overrides and unverified panes keep their usual labels.
+The orchestrator's `relay` instead accepts `other-feature` or `other-feature:lead` and delivers one chat ask of that lead-pair seat.
 
 Two `@` notations, two positions, and they compose. As the FIRST word of an `ae`
 invocation it picks which session's helper runs; as a TARGET it picks which
@@ -569,12 +595,12 @@ because the short form grants no authority of its own.
 
 ## Reply contract
 
-When an agent receives an `ask` / `review` request, the message ends in one line with the exact reply command, the only way to answer it:
+Answer an `ask` or `review` with the exact command at the end of the message. For example, `@mine:lead` asks `@other:lead` through the helper in `mine`. The answer shows `@other:lead`.
 
 ```text
-REQUEST ae-20260518T064807Z-bedad2f3 from claude:lead: <your question>
+REQUEST ae-20260518T064807Z-bedad2f3 from @mine:lead: <your question>
 
-Reply only with: ae @<name> reply --as "codex:coworker" "ae-2026..." "<your reply>"
+Reply only with: ae @mine reply --as "@other:lead" "ae-20260518T064807Z-bedad2f3" "<your reply>"
 ```
 
 Installed ae uses this short spelling when its command link exists and the session name is canonical; checkout ae and retained pre-grammar names keep the full helper path. The seed pack's pending-request reply lines (`ae brief --seat`) and its `memo` and `requests` commands follow the same rule: one chooser decides the spelling wherever ae tells an agent what to run. A request asked from ae chat may carry one extra line under it telling the agent how to shape the reply for a glance — answer first in one short line, short lines, only the [Markdown subset](../web.md#formatting) and no tables, images or HTML. A lead or orchestrator seat already holds that guidance in its context, so ae leaves the line out for a seat whose start recorded that its context carried the current text and whose tool still runs in the pane. Every other seat — a worker, a client with no context channel, a seat started by an earlier ae, or any doubt about the record — gets the line. Every other asker's footer is exactly the line above. ae still reads a request stored with an earlier release's footer.
