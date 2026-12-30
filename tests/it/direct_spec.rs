@@ -17,7 +17,7 @@
 //! The queue is a folder of the account with one file for each row, so a removal and the window that
 //! takes a row exclude each other, as measured (30 of 30 races). A word in a message picks the fault:
 //! `MUTE` is stored without an answer, `HANG` too and the server stays, `DENIED` is refused, `STUCK`
-//! cannot be removed, `RACED` is taken by the window just before its removal, `ELSEWHERE` lands in
+//! cannot be removed, `PICTURE` has an image beside its text, `RACED` is taken by the window just before its removal, `ELSEWHERE` lands in
 //! another conversation and leaves only traces of its id in the own one.
 
 use std::collections::BTreeSet;
@@ -122,7 +122,8 @@ const SERVER: &str = r#"
                 my @found;
                 for my $cells (map { [q_cells($_)] } q_rows()) {
                     my ($row, $of, $client, $text) = @$cells;
-                    push @found, qq({"id":"$row","input":[{"type":"text","text":"$text","text_elements":[]}],"clientUserMessageId":"$client","responsesapiClientMetadata":null})
+                    my $image = $text =~ /PICTURE/ ? ',{"type":"image","url":"data:image/png;base64,iVBORw0KGgo="}' : '';
+                    push @found, qq({"id":"$row","input":[{"type":"text","text":"$text","text_elements":[]}$image],"clientUserMessageId":"$client","responsesapiClientMetadata":null})
                         if ($of // '') eq $thread;
                 }
                 $good->($fault eq 'shape' ? '{"rows":7}' : '{"data":[' . join(',', @found) . '],"nextCursor":null}');
@@ -491,11 +492,11 @@ impl Bench {
         assert!(done.is_ok(), "SETUP: {name} = {text}");
     }
 
-    /// Two rows that are not from ae wait in the conversation of the worker.
+    /// Two rows that are not from ae wait in the conversation of the worker, each with an image.
     fn plant(&self) {
         for (at, client) in FOREIGN.iter().enumerate() {
             let row = format!(
-                "01a2c754-000{at}-7000-8000-000000000000\t{}\t{client}\tmy own line",
+                "01a2c754-000{at}-7000-8000-000000000000\t{}\t{client}\tPICTURE of my own",
                 self.thread
             );
             let file = self.home.join(format!("queue/000{at}"));
@@ -772,7 +773,7 @@ fn taken_back(session: &'static str, restart: fn(&Bench) -> Said) {
 /// RED on f5fcfbecf: the message is typed and does not wait.
 ///
 /// Kills: a message that fires at the resume, in front of the resume turn, a removal of the row of a
-/// person or of another tool, and a removal that nobody hears of.
+/// person or of another tool, a removal that a row with an image stops, and one that nobody hears of.
 #[test]
 fn a_resume_takes_a_waiting_message_back() {
     if skip() {
@@ -802,10 +803,11 @@ fn a_relaunch_takes_a_waiting_message_back() {
 }
 
 /// RED on f5fcfbecf, as [`a_resume_takes_a_waiting_message_back`]. A refresh resumes the same
-/// conversation and then waits for a checkpoint, which this stub never answers. So the test ends it
-/// after its report of the new start.
+/// conversation and then asks for a checkpoint, which this stub never answers. So the test ends it
+/// after that ask.
 ///
-/// Kills: a removal that the resume inside a refresh leaves out.
+/// Kills: a removal that the resume inside a refresh leaves out, and an ask of ae itself, not of an
+/// agent, that goes to the queue.
 #[test]
 fn a_refresh_takes_a_waiting_message_back() {
     if skip() {
@@ -832,6 +834,7 @@ fn a_refresh_takes_a_waiting_message_back() {
         bench.until("the refresh reports the new start", || {
             told().contains("runs its conversation again")
         });
+        bench.until("ae types its own ask", || bench.typed("SEATS CHECKPOINT"));
         Said {
             code: None,
             out: told(),
@@ -874,4 +877,32 @@ fn a_resume_reports_only_a_proved_removal() {
         bench.told(&stuck, known, &resumed),
         "the lead hears that {stuck} can still arrive: {resumed:?}"
     );
+}
+
+/// RED on f5fcfbecf: the first message is typed.
+///
+/// Kills: a lead who hears, at a resume without a list, that a message can still arrive which arrived
+/// long ago.
+#[test]
+fn a_resume_without_a_list_names_only_what_can_still_arrive() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("directnolist");
+    bench.mark("window", "open");
+    let old = bench.ask("this one arrives");
+    bench.mark("window", "");
+    let waiting = bench.ask("this one waits");
+    let adds = bench.adds();
+    assert_eq!((adds.len(), bench.queue().len()), (2, 1), "one waits");
+    assert_eq!(bench.arrived(), adds[..1], "the other one arrived");
+    bench.mark("fault", "nolist");
+    let known = bench.journal().len();
+    bench.stop();
+    let resumed = bench.start();
+    bench.until("the worker is back", || bench.log("starts").len() == 2);
+    assert!(bench.told(&waiting, known, &resumed), "{resumed:?}");
+    for id in [&old, &adds[0]] {
+        assert!(!bench.told(id, known, &resumed), "{id} arrived long ago");
+    }
 }
