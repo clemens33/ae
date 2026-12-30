@@ -1086,8 +1086,8 @@ adapter supplies the dialog evidence. Unknown binary names have no measured sign
 
 | Harness | Measured hold |
 |---|---|
-| Claude | Bypass Permissions consent, Autocompact question and folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
-| Codex | Folder trust, login method chooser and Warnings panel |
+| Claude | Bypass Permissions consent, external CLAUDE.md imports, Autocompact, repository and folder trust, including the home-folder block and permission, settings, hook and MCP warnings |
+| Codex | Folder and repository trust, login method chooser and Warnings panel |
 | Agy | Folder trust and login method chooser |
 | Muse | Workspace trust |
 | Grok | Browser approval for login, folder trust, permission requests and questions from the model |
@@ -1104,11 +1104,13 @@ A visible input box identifies quoted text. Only a person answers, even with `au
 
 The Autocompact capture in `tests/fixtures/claude-autocompact-question/` shows Claude Code
 2.1.358 at 80 columns. Other widths are unmeasured. The Bypass Permissions captures in
-`tests/fixtures/claude-bypass-consent/` cover 39 to 120 columns. If either question replaces
-folder trust after Enter, ae records the trust answer and leaves the new question to the owner.
-If Bypass Permissions consent blocks a brief, `ae spawn` and the brief retry name it.
-On a short pane, ae checks the title in recent history when the choices and key hint remain
-visible. The hint alone cannot identify the question.
+`tests/fixtures/claude-bypass-consent/` cover 39 to 120 columns. The import question in
+`tests/fixtures/claude-imports/` can appear when a worker starts below the checkout root.
+Escape disables the imports for the project. Even an interrupt leaves the choice to the owner.
+If any of these questions replaces folder trust after Enter, ae records the trust answer and stops.
+When either consent blocks a brief, `ae spawn` and the brief retry name it.
+On a short pane, ae checks the title in recent history when the choices and key hint remain visible.
+The hint alone cannot identify the question.
 
 The other startup fixtures and their provenance live in `tests/fixtures/dialogseat/`. The
 Claude settings signature requires the ruled title, the stable trust paragraphs, the
@@ -1179,7 +1181,21 @@ send-lock, or a client's input on the pane within `VIEW_GRACE` (4 s), spends not
 reservation and is retried each later cycle without naming again; after it, that input stops the
 answer before its next key as `auto-trust-failed`, and the start stays spent.
 
-**Every measured claude trust block is answered** (owner ruling 2026-11-23, claude 2.1.330,
+**Trust for the whole project.** In a linked worktree, Codex 0.180.0 and Claude Code 2.1.358
+both save trust for the main checkout. Codex draws the worker folder, a note and the root.
+The note can extend the 20-row window by one row at 39 to 41 columns.
+Claude draws the root first. It can put `Opened from` on a row of its own.
+Neither path may wrap. The captures are in `tests/fixtures/codex-trust/` and `tests/fixtures/claude-trust/`.
+
+`TrustVariant::Repository` keeps the worker path in `TrustSighting::folder` and the project
+path and layout in `block`. Only the selection may move. Before each key, `autotrust::prove`
+checks both canonical paths for a spawned worker of a local session. The first entry of
+`git worktree list --porcelain` must be the session root. Git must list
+`<session root>-wt/<worker>` as a linked worktree there, whether started with `--worktree` or `--dir`.
+A change to the set of paths stops the answer. A commit alone does not change that set.
+The chat names the main checkout. In a plain subfolder, ae explains what Yes would trust and sends no key.
+
+**Claude trust for a single folder** (owner ruling 2026-11-23, claude 2.1.330,
 `tests/fixtures/claude-trust/` and `tests/fixtures/dialogseat/`). With `auto_trust` on, ae
 answers like a human pressing Yes: the plain block; the home-folder block (claude 2.1.326 and
 later replace the access paragraph with "… This is your home folder, so Yes lasts for this

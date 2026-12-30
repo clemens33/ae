@@ -404,7 +404,7 @@ A project config cannot override these settings.
 | `fleet_order` | The order your sessions are drawn in on the fleet strip, and the sessions pinned to the top of the app's sidebar, as a comma-separated list of session names; global config only | creation order |
 | `restore` | Let bare `ae` resume the sessions a crashed tmux server held (`on` / `off`); global config only | `on` |
 | `orchestrator_autostart` | Starting ae from a terminal (bare `ae`, `ae app`, `ae <name>`) also starts or resumes the orchestrator seat when `[roster] orchestrator` is set (`on` / `off`); any other value starts nothing and is named once; global config only | `on` |
-| `auto_trust` | Answer every measured claude, codex and agy folder-trust modal for a seat's OWN recorded folder, once per tool start, like pressing Yes: claude's plain, home-folder and settings-warning blocks whose source row names `.claude/settings.json` alone (in `HOME` on another config home this loads `~/.claude/settings.json` hooks for that session); a block that differs is named with the reason, never answered. Also dismiss codex's Warnings panel with one Escape per panel episode (`on` / `off`); global config only | `on` |
+| `auto_trust` | Answer measured Claude, Codex and Agy folder trust once per tool start. In a verified linked worktree, a Yes in Claude or Codex trusts the **whole project**. Also dismiss the Codex Warnings panel once per panel episode. Global config only (`on` / `off`). | `on` |
 | `palette` | `darcula` (the JetBrains dark), `a` (neutral dark), `b` (warmer neutrals) | `darcula` |
 | `icons`   | `off` draws the ASCII fallback instead of the glyph set | `on`          |
 | `theme`   | `off` leaves your own status line, pane borders and menu styles alone | `on`  |
@@ -610,12 +610,20 @@ other sessions still restore.
 `auto_trust` answers TWO prompts. The first is the measured folder-trust modal of claude, codex or
 agy, drawn whole, naming exactly the folder the seat was started in (symlinks
 resolved). A claude folder too long for one row of the pane is answered only
-while claude provably stands in that folder, and is named otherwise. It presses
-at most one arrow onto "Yes, I trust this folder" and one
+while claude provably stands in that folder, and is named otherwise.
+Claude settings warnings qualify only when the source names `.claude/settings.json` alone.
+In `HOME` with another config home, Yes can load `~/.claude/settings.json` hooks for that session.
+ae presses at most one arrow to select Yes and one
 Enter per tool start, inside a `spawn` brief or launch-turn wait, else through
 the session's watchdog. Every answer is journaled (`auto-trust` and its
 `auto-trust-*` steps) and said once on the chat. Anything else — another prompt,
 another folder, a damaged journal — is named as before and left to you.
+
+For a [spawned worker in a linked worktree](../reference/helpers.md#start-a-worker-in-a-new-worktree),
+Yes in Codex or Claude Code trusts the main checkout. The session must run in that checkout.
+ae verifies both paths and the Git worktree list before each key.
+Only you can allow external CLAUDE.md imports.
+
 The second is codex's Warnings panel, which replaces its input box (F2 opens it,
 and so does a click on codex's `⚠ N warning · f2 to view` footer): once it has
 been named for 60 s with no input from you on that pane, ae presses one Escape

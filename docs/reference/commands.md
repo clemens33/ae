@@ -821,8 +821,11 @@ was handed only the pointer: `spend policy by pointer, not verified: <agent>`.
 [`ae refresh <session> <agent>`](#ae-refresh-session-agent---expect-uuid-uuid).
 If ae sees a draft, check it and clear the input box before the refresh.
 While the seat waits at a question, ae says `recover: answer the question in its pane first`.
+If a worker still awaits its conversation id, `ae list` and `ae brief` say
+`wait for its first turn, or answer a question in its pane`.
+This includes a new Codex worker that has yet to report its id.
 
-Before it recommends a refresh, ae checks the seat's records in this order.
+For other seats, ae checks these records before it recommends a refresh.
 
 1. If ae lacks a usable conversation id, the seat works in a different directory
    from the session or the start marker is gone, ae names the reason to start fresh.
