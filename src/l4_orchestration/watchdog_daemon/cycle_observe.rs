@@ -1552,9 +1552,9 @@ fn told_debts(
                 crate::run::instructions::owed_way_back(dir, &bytes, &slot, session, class)
             };
             Some(crate::brief::OwedSeat {
-                recover,
                 name,
                 class,
+                recover,
             })
         })
         .collect()
