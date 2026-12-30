@@ -10,7 +10,8 @@ ae my-app
 
 `ae init` discovers supported harness executables and proposes a roster before the first session, with a separate harness, model and effort for the lead, the colead and the orchestrator, then a palette.
 If you skip it, the first launch still creates the broad default config. Session names are
-explicit, so the same directory can host distinct sessions.
+explicit, so the same directory can host distinct sessions. Outside tmux, redirecting input
+starts the session and prints the attach command, just like `--no-attach`.
 
 Pick another configured profile for a standing seat on this launch:
 
@@ -21,6 +22,8 @@ ae mdk-rust --lead opus56x --colead sol62x
 `opus56x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
 `--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
 the session.
+
+On first launch, a client may ask you to trust a folder or grant permissions. Run `ae my-app --tmux` and answer in that agent's pane.
 
 Leave the app with `qq` (or `^C`); with `--tmux`, detach with `Ctrl+b d`. Agents keep running.
 
@@ -70,9 +73,9 @@ Ask the lead agent to execute a harmless read-only spawn. Replace the quoted `PR
   'Read README.md; report its first heading; edit nothing.'
 ```
 
-`spawn --using` also takes `profile@client` (a profile on another account) once the human approved the pair under `[client_pairs]`; `spawn` has no `--dir`: it inherits the session's recorded `work_dir`. Choose directory and mode when starting the session (`ae my-app --dir ... [--copy|--worktree]`); omit both flags for local mode.
+`spawn --using` also takes `profile@client` (a profile on another account) once the human approved the pair under `[client_pairs]`. By default, `spawn` uses the session's work directory. To choose another directory, use `spawn fact-check --using PROFILE --dir <absolute path>`.
 
-Use the full helper paths shown here, or the short form `ae @my-app <helper> ...`. A bare helper name, or `ae <helper> ...`, has no session and refuses with exit 2.
+Use the full helper paths shown here, or the short form `ae @my-app <helper> ...`. If you type `ae state` alone, ae opens an existing session named `state` or exits 2 and shows how to run the helper. To create that session, run `ae state --local`.
 
 Ask the lead agent to execute this tracked request:
 

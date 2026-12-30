@@ -164,7 +164,8 @@ the topic list and always in view, says nothing about the orchestrator while a s
 shows one of four sentences in the need colour, and its tooltip adds what ae knows:
 
 - `Cannot send: there is no orchestrator.` No session holds the role, and the tooltip reads
-  `No ae session is the orchestrator.`
+  `No ae session is the orchestrator.` The empty chat says
+  `There is no orchestrator. To choose one, add orchestrator = <profile> under [roster] in ~/.ae/config, with a profile from [profiles]. Then run in a terminal: ae orchestrator`
 - `Cannot send: the orchestrator is stopped.` The session that holds the role does not run, and
   the tooltip names that session with ae's reason: `Session <name> does not run: <reason>.`
 - `Cannot send: ae cannot check the orchestrator.` ae cannot read the role or its session, and the

@@ -10,7 +10,8 @@ ae --tmux              Bare ae with the tmux view: attach (list inside), never t
                        --tmux --no-attach is a usage error, exit 2
 ae <name> [--local|--copy|--worktree] [--dir <path>] [--no-attach] [--tmux]
                        Start, resume or reattach a session, then open the app on it
-                       when stdin and stdout are a terminal; otherwise attach to it.
+                       when stdin and stdout are a terminal. Outside tmux without a terminal
+                       on stdin, print the attach command. Otherwise attach in tmux.
                        --dir selects a new session's origin; --no-attach prints the
                        exact attach command and exits; --tmux keeps the tmux view
 ae <name> --resume     Resume an existing session and never create one. A stopped session
@@ -140,7 +141,8 @@ ae reboot [-f] [--digest-only] [--keep-history] [name]
                        Archive the session and start a fresh one under the SAME name,
                        continuing from that archive. Local mode only in v1.
 ae end|rm [-f] [--purge-history|--keep-history] [name]
-                       End session: commit, push to ae/<name>, ARCHIVE the session's memory
+                       End session. With --copy or --worktree, commit new work and
+                       push to ae/<name> if origin exists. ARCHIVE the session's memory
                        to ~/.ae/archive/<session-uuid>/, then remove ae state. KEEPS the
                        per-session claude/codex conversation files by default (token history);
                        --purge-history deletes them AND writes no archive.
@@ -375,6 +377,10 @@ overlong answer writes nothing. Without a terminal the proposal is printed but w
 `--yes`. `--solo` keeps the lead-only default explicit and refuses `--colead-*`;
 `--no-orchestrator` removes that roster row.
 
+Before the first question, ae tells you what happens to an existing config. It explains each
+role before asking about it. After writing the config, ae lists your choices and shows how
+to start a session in your project folder with `ae <name>`.
+
 An absent config is created exclusively. When a regular config already exists, init leaves it
 byte-identical, creates `<config>.proposed` exclusively, and prints a pure-Rust unified diff.
 `--force` first creates `<config>.<epoch>.bak` exclusively, then atomically replaces the config;
@@ -398,6 +404,9 @@ exist, canonicalises it, reads its `.ae/config`, and uses it as the local/copy/w
 ae my-feature --worktree --dir /path/to/project --no-attach
 # Session 'my-feature' started. Attach with: tmux -L ae attach -t "=my-feature"
 ```
+
+Outside tmux, a named launch with non-terminal stdin implies `--no-attach`, even with `--tmux`.
+Redirecting stdout alone still attaches.
 
 `--no-attach` works for new and running sessions. It leaves the session running, prints the exact
 server-aware attach command, and exits successfully. When `--dir` names an existing session, its

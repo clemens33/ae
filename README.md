@@ -42,12 +42,14 @@ For macOS on Apple Silicon and Linux x86_64 (WSL2 too). You need tmux 3.4 or new
 ## First three commands
 
 ```bash
-ae init                  # 1. find your agent CLIs and set up the lead and orchestrator (--colead adds a second lead)
+ae init                  # 1. find your agent CLIs and set up the lead and orchestrator (--colead <profile> adds a second lead)
 ae my-app                # 2. in your project directory: start, resume or reattach; opens the app (--tmux: tmux view)
 ae list --needs-attn     # 3. from another shell: which running sessions need you
 ```
 
 `ae init` discovers Claude Code, Codex, Grok, agy, OpenCode, Muse and the legacy Gemini CLI adapter, which agy supersedes. It exits 1 when none is on `PATH`; other CLIs need a hand-written config and profile.
+
+On first launch, a client may ask you to trust a folder or grant permissions. Run `ae my-app --tmux` and answer in that agent's pane.
 
 Leave the app with `qq` (or `^C`); in the `--tmux` view, detach with `Ctrl+b d`. Agents keep running either way. Ask your lead in plain words, for example *"Get a second agent to review the changes in src/"*. Run `ae doctor` if something looks off.
 

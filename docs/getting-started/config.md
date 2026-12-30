@@ -1,6 +1,6 @@
 # Configuration
 
-Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead and orchestrator (and for a colead, when you opt in with `--colead`), plus a palette and, on a terminal, any further account homes you confirm.
+Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead and orchestrator (and for a colead, when you opt in with `--colead <profile>`), plus a palette and, on a terminal, any further account homes you confirm.
 It never runs a harness or checks login/model access. A first session launch still auto-creates
 the broad default when the file is absent. Its orchestrator profile is `sol62orch` (GPT-6.2 Sol
 at medium effort). With Codex available, `ae init` defaults to `astra63-medium-orch` (GPT-6.3
@@ -403,7 +403,7 @@ A project config cannot override these settings.
 | `fleet_order` | The order your sessions are drawn in on the fleet strip, and the sessions pinned to the top of the app's sidebar, as a comma-separated list of session names; global config only | creation order |
 | `restore` | Let bare `ae` resume the sessions a crashed tmux server held (`on` / `off`); global config only | `on` |
 | `orchestrator_autostart` | Starting ae from a terminal (bare `ae`, `ae app`, `ae <name>`) also starts or resumes the orchestrator seat when `[roster] orchestrator` is set (`on` / `off`); any other value starts nothing and is named once; global config only | `on` |
-| `auto_trust` | Answer every measured claude and agy folder-trust modal for a seat's OWN recorded folder, once per tool start, like pressing Yes: claude's plain, home-folder and settings-warning blocks whose source row names `.claude/settings.json` alone (in `HOME` on another config home this loads `~/.claude/settings.json` hooks for that session); a block that differs is named with the reason, never answered. Also dismiss codex's Warnings panel with one Escape per panel episode (`on` / `off`); global config only | `on` |
+| `auto_trust` | Answer every measured claude, codex and agy folder-trust modal for a seat's OWN recorded folder, once per tool start, like pressing Yes: claude's plain, home-folder and settings-warning blocks whose source row names `.claude/settings.json` alone (in `HOME` on another config home this loads `~/.claude/settings.json` hooks for that session); a block that differs is named with the reason, never answered. Also dismiss codex's Warnings panel with one Escape per panel episode (`on` / `off`); global config only | `on` |
 | `palette` | `darcula` (the JetBrains dark), `a` (neutral dark), `b` (warmer neutrals) | `darcula` |
 | `icons`   | `off` draws the ASCII fallback instead of the glyph set | `on`          |
 | `theme`   | `off` leaves your own status line, pane borders and menu styles alone | `on`  |
@@ -606,7 +606,7 @@ only through the orchestrator autostart, quietly and after the restore, so
 `orchestrator_autostart = off` or `AE_NO_AUTOSTART=1` keeps it stopped while the
 other sessions still restore.
 
-`auto_trust` answers TWO prompts. The first is the measured folder-trust modal of claude or
+`auto_trust` answers TWO prompts. The first is the measured folder-trust modal of claude, codex or
 agy, drawn whole, naming exactly the folder the seat was started in (symlinks
 resolved). A claude folder too long for one row of the pane is answered only
 while claude provably stands in that folder, and is named otherwise. It presses

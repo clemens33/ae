@@ -43,6 +43,8 @@ no colead and `gpt-6.3-astra` at `medium` for the orchestrator. You can edit the
 `~/.ae/config`. In a non-interactive shell pass `ae init --yes`; `--lead-*`, `--colead-*`,
 `--orchestrator` and `--palette` choose the seats without prompting.
 
+If a client asks for permission on first launch, run `ae my-app --tmux` and answer in its pane.
+
 ## Build from source
 
 Prerequisites: [rustup](https://rustup.rs/) and [just](https://github.com/casey/just) installed; then run `just rust-setup` once to provision the pinned toolchain.

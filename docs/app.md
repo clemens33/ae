@@ -37,7 +37,7 @@ The **home** session is the one the app opens on and `Esc` returns to: the
 whichever session is selected (see [Ownership](#ownership)); typing reaches that
 session's lead pair, never the session the app runs in unless it is selected. Outside any session
 and with no argument there is no home and the first session is selected; with
-no session at all the composer says `ae app <session> picks one`. A named
+no session at all the composer says `read-only · start a session: ae <name>`. A named
 session ae cannot find refuses, exit 1.
 
 `[workspace] chat = app` makes a new or resumed session's `chat` window run

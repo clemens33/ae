@@ -357,7 +357,8 @@ line when its session gains or loses the orchestrator role.
 
 In an ordinary session, the first Enter warns when an ask contains a whole board
 ID such as `D44`, or another running session's full name of at least three
-characters. Enter again after the warning sends to this chat's session. Esc
+characters. The warning says `D44 is a board ID` or `docs is also a session`.
+Enter again after the warning sends to this chat's session. Esc
 keeps the draft open for editing. Any draft edit resets the confirmation.
 When the warning offers `Alt+o` (Option as Meta), that key sends the ask to the
 orchestrator's lead. The composer stays in the current session. A refusal
