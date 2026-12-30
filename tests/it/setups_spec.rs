@@ -859,7 +859,7 @@ fn a_launch_with_a_setup_stays_an_unknown_option() {
     bench.stop("live");
     // Between the two states stands only what the dying shell of the seat saved.
     let mut changes = bench.changes(&before);
-    changes.retain(|path| *path != bench.root.join(".sh_history"));
+    changes.retain(|path| *path != bench.root.join(".bash_history"));
     assert!(changes.is_empty(), "the stop itself changed {changes:?}");
     let before = bench.state();
     refuse("live");
