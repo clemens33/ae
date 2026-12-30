@@ -5033,9 +5033,21 @@ fn run_pinned(
     }
     let Kept { err, .. } = early;
     let target_name = display_target(&parsed.target, &resolved);
-    let reply_cmd =
-        reply_footer_command(dir, own_session, &target_name, &req_id, kind.reply_label());
-    let meta_dir = target_meta_dir(dir, &resolved.session, own_session);
+    let target_session = resolved.session.as_str();
+    let meta_dir = target_meta_dir(dir, target_session, own_session);
+    // Only the two participants record a cross-session request. A third
+    // helper must point each reader to their own copy.
+    let (reply_dir, reply_in, check_in) = if extra.direct
+        && cross_session
+        && own_session != caller_session
+        && own_session != target_session
+    {
+        (meta_dir.as_path(), target_session, caller_session)
+    } else {
+        (dir, own_session, own_session)
+    };
+    let label = kind.reply_label();
+    let reply_cmd = reply_footer_command(reply_dir, reply_in, &target_name, &req_id, label);
     // Only a chat ask's footer has a line the seat's context can stand for.
     let style_in_context = extra.relay.is_none()
         && display_sender(&sender.display) == CONSOLE_DISPLAY
@@ -5131,7 +5143,7 @@ fn run_pinned(
     } else {
         "requests mine"
     };
-    let told = extra.direct.then_some((own_session, check));
+    let told = extra.direct.then_some((check_in, check));
     let launches = Some((actor_launch.as_str(), target_launch.as_str()));
     let keys = relay_keys.as_slice();
     let record = |delivery, err: &mut Vec<u8>| {

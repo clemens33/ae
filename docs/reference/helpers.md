@@ -631,8 +631,11 @@ The saved body and the `REQUEST` or `REVIEW REQUEST` line carry that name.
 If `lead` in `a` runs `ae @b send --cross-session @c:lead "Check the API"`, the lead in `c` sees `@a:lead`.
 Session `b` keeps the saved body. A long message points to `../b/messages/<file>` from the reader's session directory.
 With the reader's helper, the pointer says `in your session dir`.
-For an `ask` or `review`, use the sender's helper or the recipient's helper. Only those two sessions record the request.
-A third session's reply command fails with `not found here`. For verified cross-session replies, ae treats `--as` as advisory through either participant's helper.
+For an `ask` or `review` between two sessions, you can also use a third session's helper.
+Only the sender's and recipient's sessions record the request. Use either session's helper for `accept`.
+Use the sender's helper for `withdraw`: through the recipient's helper ae closes the request, but does not tell the recipient.
+For two seats in the same session, use that session's helper.
+For verified cross-session replies, ae treats `--as` as advisory through either participant's helper.
 Local peers using their own helper see short names and can use `--as` for display. Human and orchestrator messages, relays, interrupts, explicit sender overrides and unverified panes keep their usual labels.
 The orchestrator's `relay` instead accepts `other-feature` or `other-feature:lead` and delivers one chat ask of that lead-pair seat.
 
