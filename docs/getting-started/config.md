@@ -404,7 +404,7 @@ A project config cannot override these settings.
 | `fleet_order` | The order your sessions are drawn in on the fleet strip, and the sessions pinned to the top of the app's sidebar, as a comma-separated list of session names; global config only | creation order |
 | `restore` | Let bare `ae` resume the sessions a crashed tmux server held (`on` / `off`); global config only | `on` |
 | `orchestrator_autostart` | Starting ae from a terminal (bare `ae`, `ae app`, `ae <name>`) also starts or resumes the orchestrator seat when `[roster] orchestrator` is set (`on` / `off`); any other value starts nothing and is named once; global config only | `on` |
-| `auto_trust` | Answer measured Claude, Codex and Agy folder trust once per tool start. In a verified linked worktree, a Yes in Claude or Codex trusts the **whole project**. Also dismiss the Codex Warnings panel once per panel episode. Global config only (`on` / `off`). | `on` |
+| `auto_trust` | Answer the measured folder-trust modal of Claude, Codex and Agy once per tool start. In a verified linked worktree, a Yes in Claude or Codex trusts the **whole project**. Also dismiss the Codex Warnings panel once per panel episode. Global config only (`on` / `off`). | `on` |
 | `palette` | `darcula` (the JetBrains dark), `a` (neutral dark), `b` (warmer neutrals) | `darcula` |
 | `icons`   | `off` draws the ASCII fallback instead of the glyph set | `on`          |
 | `theme`   | `off` leaves your own status line, pane borders and menu styles alone | `on`  |
