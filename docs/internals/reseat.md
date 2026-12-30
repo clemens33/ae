@@ -93,19 +93,26 @@ Then, under `.lifecycle.<session>.lock`:
    SEND-LOCK, asked with a short wait of its own because the lifecycle lock is
    already held; then the FRAME.
 
-   `harness_state::classify` is the whole frame rule, read TWICE `FRAME_GAP`
-   apart. `Busy` refuses always, save the frozen-codex witness below; anything
-   not `Idle` on both readings refuses
-   unless `--stop-unknown`; a capture ae could not take is `Unknown`, never
-   idle. `deliver`'s busy reading is deliberately not used — it answers
-   whether the input box holds text, which is FALSE mid-turn. Only claude's
-   and codex's grammars are owned: muse declares claude's input model and
-   draws its own frame, so it reads `Unknown` and fails closed (pinned on a
-   measured muse capture; only its limit stop, below, has a proof), every unmodelled composer is `Unknown` always, and
-   even claude proves `Idle` from the pane's recent output, so a seat that has
-   not finished a turn since it started needs the flag. The other proof is the
-   vendor's usage limit on BOTH readings over an empty box (`limit_proven`):
-   with an `Unknown` verdict the limit row must be the nearest row above the
+   ae reads the frame twice, `FRAME_GAP` apart. A failed capture gives
+   `Unknown`. A `Busy` frame refuses immediately, except for the
+   [frozen Codex check](#the-frozen-codex-witness). An occupied box can
+   make the frame unreadable while a turn runs. So on the same captures,
+   `turn_behind_input` also checks the evidence that `running_turn` uses
+   outside the box. If either reading shows a Claude spinner, retry or interrupt
+   offer, ae refuses with every flag. An earlier limit notice changes nothing.
+
+   A Codex draft needs `--stop-unknown`. With that flag, if either reading
+   shows a turn behind the draft, ae requires two identical, valid UTF-8
+   captures. It compares all bytes, including text outside the timer.
+   No watchdog witness is needed for a draft. A live turn can end if its
+   screen stays still for that second.
+
+   Ordinarily ae needs two `Idle` readings. Only Claude and Codex can prove
+   them. Muse uses Claude's input model but draws its own frame, so it
+   reads `Unknown`, as does every unmodelled composer. `--stop-unknown`
+   accepts an unreadable frame. A vendor usage limit can also permit a
+   stop if both readings prove it over an empty box (`limit_proven`).
+   With an `Unknown` verdict the limit row must be the nearest row above the
    box, never one left in the transcript, or claude 2.1.296's own measured
    `⏺ Automatic continue cancelled · /rate-limit-options to re-arm` row (a limit
    wait the human cancelled, a finished turn), or the cell still STANDS
@@ -654,10 +661,8 @@ place that says so.
 
 ## What it does not do
 
-It does not end a harness ae cannot read. The blast radius of stopping a tool
-mid-turn is the turn's work, so a frame that is not positively IDLE is a
-refusal and `--stop-unknown` is the caller saying they meant it — there is no
-`-f`, and a frame that reads BUSY refuses whatever is passed.
+There is no `-f`. Even with `--stop-unknown`, ae refuses a visible turn
+unless the Codex screen passes the checks above.
 
 It does not recreate a pane, and it does not touch anything in the session but
 the seat named on the argv.

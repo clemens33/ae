@@ -856,8 +856,10 @@ minutes apart, across tool and watchdog restarts. The watchdog can try again
 after a refusal before input. A new error below the echo of a confirmed
 `api-retry` also permits another attempt. The echo must include the same
 12-digit hexadecimal reference. If the watchdog sees a running turn after
-the attempt, it records `api-turn-seen`. A later error then qualifies even
-if the echo has scrolled away. An unreadable screen leaves the stall unchanged.
+the attempt, it records `api-turn-seen`. A Claude spinner or retry above
+a draft counts here, as it does for the orchestrator's idle watch.
+A later error then qualifies even if the echo has scrolled away.
+An unreadable screen leaves the stall unchanged.
 Without proof of what happened, the watchdog withholds another attempt.
 
 The watchdog records one `api-stall-notice` when the seat exhausts its attempts,

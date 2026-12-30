@@ -1594,7 +1594,8 @@ the conversation. If a lead must accept a loss, ae refuses and prints one
 command with the same reason and all the flags that the restart needs.
 
 - `--interrupt` accepts the loss of a running turn or background work that
-  ae sees in the main pane. A current usage limit needs no `--interrupt`,
+  ae sees in the main pane. A Claude spinner or retry above a draft counts
+  even when Claude hides the interrupt hint. A current usage limit needs no `--interrupt`,
   even with a background shell running. An old limit notice alone does
   not count. The restart result says that the stop loses any running turn,
   background work and unsent draft. A dialog, a dead tool,
@@ -4269,24 +4270,22 @@ exactly the path it always took. Either way the seat must then pass the same dea
 ae slot, and whose recorded tool is provably not running — so both verbs refuse for the
 same reasons in the same order.
 
-**The stop is never silent.** ae reads the seat's harness frame before it ends anything,
-through the same classifier the watchdog uses, and only a frame positively proven IDLE
-may be stopped:
+**Before the stop**, ae checks the pane twice, a second apart. A box can look empty
+between Enter and the first spinner. Either check can stop the move.
 
-- a frame that says a turn is running is **refused**, and the refusal names
-  `interrupt <agent>` as the next step. No flag lifts this, save the one
-  frozen-codex exception below;
-- a frame ae cannot read is **refused** unless you pass `--stop-unknown`. The flag says
-  "stop it anyway"; it does not make an unreadable frame idle;
-- one exception, with `--stop-unknown` only: a codex seat whose Busy rests on its status-row
-  counter alone, which the watchdog judged frozen (`@ae_frozen`, see
-  [watchdog internals](../internals/watchdog.md)), stops as an unreadable frame would when
-  both readings are byte-identical, valid UTF-8 and the very frame that witness names, for
-  this pane and this running tool start, at most 180 s old. Without the flag the Busy
-  refusal names the flag once. The witness is a pane option anyone on the tmux server can
-  set: it proves no hang, and a running turn whose screen stays still can be stopped too;
-- the frame is read **twice**, a second apart, because between a tool receiving Enter and
-  drawing its spinner the box is briefly empty and one reading would call that idle.
+- If Claude shows a turn, even a retry above a draft, ae refuses with every flag.
+  Wait for the turn or use `interrupt <agent>`. If Claude hangs, end its process
+  before you move the seat. An old usage limit in the transcript does not clear a turn.
+- If ae cannot read the frame, it refuses unless you pass `--stop-unknown`.
+  This flag accepts the loss of work and unsent text.
+- A Codex draft needs `--stop-unknown`. If ae also sees a running turn, both captures
+  must be valid UTF-8 and identical byte for byte. Any change blocks the move.
+  A live turn can still end if the screen stays still for that second.
+- With an empty Codex box and only the status counter showing work, the flag also needs
+  the [watchdog's frozen screen record](../internals/watchdog.md) (`@ae_frozen`).
+  The two identical UTF-8 captures must match the record for this pane and tool start.
+  The record must be at most 180 seconds old. If it matches, ae suggests the flag.
+  Anyone on the tmux server can set the record, so it cannot prove a hang.
 
 Which frames ae can read is a property of the tool, not of this verb:
 
@@ -4296,10 +4295,8 @@ Which frames ae can read is a property of the tool, not of this verb:
 | `muse` | no in practice: it declares claude's input model but draws its own frame, so it reads *unknown* and fails closed |
 | `gemini`, `agy`, `grok`, `opencode`, anything unrecognised | no — unmodelled composer, always *unknown* |
 
-Even for claude, IDLE is proven from the pane's recent output, so the row above the input
-box has to be claude's own `done` summary: a seat that has not finished a turn since it
-started reads *unknown* and needs the flag. When in doubt, quit the agent yourself first —
-a seat that is already gone never reaches any of this.
+For Claude, an empty box under the startup banner or a finished turn can prove the seat idle.
+If in doubt, quit the tool first. A seat whose tool has exited needs no stop.
 
 The stop happens under the session's lifecycle lock and under the pane's own send-lock, so
 no delivery can land a turn between the frame ae read and the tool it ends; a delivery
@@ -4445,11 +4442,12 @@ conversation history. When the recorded server proves the session absent, that b
 to the current launch destination; the server pair changes only with the successful build
 publication.
 
-Before closing the panes, ae checks for unsent text. It names each seat with a visible
-draft in an idle Claude Code or Codex input box. It also names the chat window if
-`ae chat` or `ae app` there reports a draft. The warning goes to stderr or, for a detached
-stop, to the tmux client in the stop notice. ae saves no draft. A busy tool, an unreadable
-box or an older chat can hide a draft. Check those panes before you stop.
+Before closing the panes, ae warns about visible drafts in Claude Code and Codex.
+It names a Claude draft even during a turn. An interrupt hint in Claude, a running
+Codex turn or an unreadable box can hide a draft. ae also names the chat window if
+`ae chat` or `ae app` there reports a draft. Older chats can miss one.
+The warning goes to stderr or, for a detached stop, to the tmux client in the stop notice.
+ae saves no draft and does not ask about a running turn. Check the panes before you stop.
 
 Use this when you're done for the day or switching contexts.
 
