@@ -66,6 +66,8 @@ test deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178
 # Each of these two drives every shared helper of its rig, so the rig needs no pin.
 test liveseats_spec::autocompact_list_spec::autocompact_a_roster_without_a_counter_keeps_its_exact_bytes
 test freebox_spec::resubmit_accepts_a_rules_turn_that_another_release_pasted
+# This one drives every shared helper of the image paste rig.
+test imgpaste_spec::pastesend_spec::a_send_in_the_chat_waits_when_both_keys_arrive_at_once
 # These three drive every shared helper of the entry rig.
 test entry_name_app_spec::a_differing_dir_on_a_landing_line_is_usage_and_names_the_recorded_origin
 test entry_name_app_spec::alone_spec::a_terminal_on_standard_input_is_enough_to_attach

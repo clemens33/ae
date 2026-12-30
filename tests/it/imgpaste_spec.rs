@@ -13,6 +13,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+mod pastesend_spec;
+
 const UUID: &str = "0199c0de-cccc-4890-abcd-ef0123456789";
 const WAIT: Duration = Duration::from_secs(20);
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\nIMGPASTE-PROBE";
