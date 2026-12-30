@@ -427,3 +427,70 @@ fn lastread_a_seed_with_an_unreadable_pane_gets_no_enter() {
     );
     launch.assert_reports_the_failure("spawned.0");
 }
+
+/// A dead seat moved to Codex, its ready and its search screen from one recorded
+/// session. If `open`, a person opens the history search while ae loads the seed
+/// and leaves it open. The fake's second screen keeps a paste out of the box, as
+/// the search does.
+fn searched(tag: &str, open: bool) -> Launch {
+    let idle = include_str!("../../fixtures/own-enter/codex-search-closed.esc");
+    // Cut at its query, the recorded search is the screen before any paste.
+    let (search, _) = include_str!("../../fixtures/own-enter/codex-search.esc")
+        .split_once("\u{1b}[38;5;6m")
+        .unwrap_or_default();
+    assert!(search.ends_with("reverse-i-search: \u{1b}[0m"), "setup");
+    let rig = Rig::new(tag);
+    rig.seat_rows("spawned.0", "scout", "grok", "grok");
+    let pane = rig.new_pane("spawned.0", "scout");
+    rig.start(&pane, "spawned.0", "grok");
+    rig.kill_tools(&pane);
+    let sized = rig.tmux(&["resize-window", "-t", &pane, "-x", "120", "-y", "40"]);
+    assert!(sized.0, "setup: the recorded size: {}", sized.1);
+    let (question, bin) = if open {
+        let bin = codexfake::ask_before_paste(&rig.scratch);
+        (codexfake::Question::OnAsk, bin)
+    } else {
+        (codexfake::Question::Never, rig.scratch.join("no-shim"))
+    };
+    let plan = Plan {
+        question,
+        starting: Duration::ZERO,
+        ..Plan::KNOWN
+    };
+    codexfake::install(&rig.scratch.join("codex.pl"), &rig.scratch, plan);
+    for (name, screen) in [("codex.ready", idle), ("codex.question", search)] {
+        let written = std::fs::write(rig.scratch.join(name), screen);
+        assert!(written.is_ok(), "setup: {name}: {written:?}");
+    }
+    let session = rig.session.clone();
+    let args = ["reseat", &session, "scout", "--using", "fake-codex"];
+    run(rig, &bin, &args)
+}
+
+/// The box above an open search stays empty, but the search would take the seed.
+/// Nothing closes it here: ae waits out its limit and gives it no byte even then.
+#[test]
+fn lastread_an_open_codex_history_search_gets_no_byte_of_the_seed() {
+    let began = std::time::Instant::now();
+    let launch = searched("losearch", true);
+    let waited = began.elapsed();
+    let diagnostic = launch.diagnostic();
+    let screen = std::fs::read_to_string(launch.rig.scratch.join("codex.state"));
+    let stood = screen.is_ok_and(|now| now == "question") && !launch.err.contains("(Load)");
+    assert!(stood, "setup: the search was not open: {diagnostic}");
+    let taken = codexfake::taken(&launch.rig.scratch);
+    assert!(taken.is_empty(), "the search took {taken:?}: {diagnostic}");
+    assert!(waited.as_secs() >= 30, "waited {waited:?}: {diagnostic}");
+    launch.assert_reports_the_failure("spawned.0");
+}
+
+/// The same session with the search closed: the seed goes in once and is sent.
+#[test]
+fn lastread_a_closed_codex_history_search_takes_the_seed_once() {
+    let launch = searched("loclosed", false);
+    assert_eq!(launch.code, Some(0), "{}", launch.diagnostic());
+    assert_eq!(
+        codexfake::taken(&launch.rig.scratch),
+        ["paste ready", "enter ready draft", "turn sent"]
+    );
+}
