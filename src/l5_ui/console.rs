@@ -1754,6 +1754,10 @@ mod applink_chat_spec;
 mod appread_link_spec;
 
 #[cfg(test)]
+#[path = "console/oldprompt_spec.rs"]
+mod oldprompt_spec;
+
+#[cfg(test)]
 #[path = "../../tests/it/longpaste_console_spec.rs"]
 mod longpaste_spec;
 
