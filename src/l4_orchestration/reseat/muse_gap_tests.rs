@@ -104,24 +104,36 @@ fn muse_is_proven_by_its_scan_only_and_claude_by_its_own() {
 
 #[test]
 fn claude_keeps_its_own_refusal_text_for_a_box_it_cannot_prove() {
-    // A blank row between the rule and the prompt: the frame grammar (blank
-    // rows dropped) still reads the box, the limit scan (blank rows kept) does not.
-    let lines: Vec<&str> = CLAUDE_LIMITED.lines().collect();
+    let gap = |frame: &str| {
+        let state = crate::harness_state::classify(frame, ToolKind::Claude);
+        let why = frame_gap((state, false, Some(frame)), "claude", ToolKind::Claude);
+        (limit_standing(frame, "claude"), why)
+    };
+    let mut lines: Vec<&str> = CLAUDE_LIMITED.lines().collect();
     let at = lines
         .iter()
         .position(|row| row.trim() == "❯" && !row.starts_with("❯ "))
         .unwrap_or_default();
+    // A blank row between the rule and the prompt: neither reader finds a box.
     let mut gapped = lines.clone();
     gapped.insert(at, "");
-    let gapped = gapped.join("\n");
     assert_eq!(
-        frame_gap(
-            (HarnessState::Unknown, false, Some(&gapped)),
-            "claude",
-            ToolKind::Claude
-        )
-        .as_deref(),
-        Some("no limit row")
+        gap(&gapped.join("\n")),
+        (LimitStanding::NoBox, Some("no frame".to_owned()))
+    );
+    // A turn that runs again, with the context counter over its box: the frame
+    // grammar reads the box, the limit scan takes no rest from it.
+    let width = lines[at + 1].chars().count() - 2;
+    let counter = format!("{:>width$}", "9% until auto-compact");
+    lines[at - 4] = "✻ Enchanting… (12s · ↓ 1.2k tokens)";
+    lines[at - 2] = &counter;
+    let mode = "auto mode on (shift+tab to cycle)";
+    let running = lines
+        .join("\n")
+        .replace(mode, &format!("{mode} · esc to interrupt"));
+    assert_eq!(
+        gap(&running),
+        (LimitStanding::NoBox, Some("no limit row".to_owned()))
     );
 }
 
