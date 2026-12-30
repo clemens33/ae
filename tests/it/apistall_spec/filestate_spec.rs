@@ -5,8 +5,8 @@
 //! ORACLE: the contract with the rulings of lead on `.local/journey/filestate.md`, 30 December 2026.
 //! The rows have the shapes of Claude 2.1.358 and Codex 0.180.0 as measured on that day.
 //! A pair of verdicts counts ONCE: when both sides stood for two cycles, and again only after one of
-//! them changed. A summary and a local command of Claude start no turn. Codex never writes that a
-//! turn failed. Every doubt is `unknown`, which is in no total.
+//! them changed. A summary, a local and a shell command of Claude start no turn, and an interruption
+//! ends one. Codex never writes that a turn failed. Every doubt is `unknown`, which is in no total.
 
 use super::*;
 use crate::cli::helper;
@@ -22,6 +22,9 @@ const CLAUDE: &str = "2.1.358";
 const CODEX: &str = "0.180.0";
 /// The most bytes that the store may have.
 const CAP: usize = 64 * 1024;
+
+/// The end of a good turn as Claude draws it. Only the second row proves that the turn is over.
+const DONE: &str = "⏺ Done.\n\n✻ Brewed for 3s · done 4:48 PM";
 
 /// A disagreement as the last word of a [`Case`]: the verdict of the file, the one of the screen, and
 /// its name in the store and in `ae doctor`.
@@ -52,6 +55,8 @@ fail|assistant|"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"
 summary|user|"content":"The session goes on. __S__"},"isCompactSummary":true
 command|user|"content":"<command-name>/model</command-name>"}
 output|user|"content":"<local-command-stdout>__S__</local-command-stdout>"}
+shell|user|"content":"<bash-input>ls __S__</bash-input>"}
+stop|user|"content":[{"type":"text","text":"[Request interrupted by user]"}]}
 meta|session_meta|"id":"__ID__","cwd":"/__S__","cli_version":"0.180.0"
 mine|response_item|"type":"message","role":"developer","content":[{"type":"input_text","text":"AE_CODEX_LAUNCH_ID=__LAUNCH__"}]
 theirs|response_item|"type":"message","role":"developer","content":[{"type":"input_text","text":"AE_CODEX_LAUNCH_ID=tok-of-another-launch"}]
@@ -202,21 +207,13 @@ impl World {
             )
             .expect("SETUP: the rows of a seat");
             talk.write(wrong, words);
-            if client == "claude" {
-                let mut record = process_record(pid, &root, id);
-                if wrong == "elsewhere" {
-                    record = record.replace("0199c0de", "0199c0df");
-                }
-                let file = home.join(format!("sessions/{pid}.json"));
-                fs::write(file, record).expect("SETUP: the record of the process");
-            }
             if wrong == "double" {
                 let other = home.join(format!("projects/other/{id}.jsonl"));
                 fs::copy(&talk.file, other).expect("SETUP: a copy");
             }
             if wrong == "twin" {
                 let more = format!("harness_session.main={id}\nconfig_home.main={account}\n");
-                beside(&rig, "twin", "chief", &more);
+                beside(&rig, "another", "chief", &more);
             }
             seats.push((seat, talk));
         }
@@ -224,8 +221,23 @@ impl World {
         let world = Self { rig, client, seats };
         for (at, case) in cases.iter().enumerate() {
             world.shows(at, case[1]);
+            world.works_in(at, case[2] == "elsewhere");
         }
         world
+    }
+
+    /// The running Claude of the seat number `at` works in the recorded conversation or `elsewhere`.
+    fn works_in(&self, at: usize, elsewhere: bool) {
+        let (seat, talk) = &self.seats[at];
+        if self.client == "claude" {
+            let pid = fs::read_to_string(seat.dir.join("ready")).expect("SETUP: the tool");
+            let root = fs::canonicalize(&self.rig.root).expect("SETUP: the root");
+            let other = if elsewhere { "0199c0df" } else { "0199c0de" };
+            let id = talk.id.replace("0199c0de", other);
+            let record = process_record(pid.trim(), &root, &id);
+            let file = root.join(format!("claude-home/sessions/{}.json", pid.trim()));
+            fs::write(file, record).expect("SETUP: the record of the process");
+        }
     }
 
     fn switch(&self, value: Option<&str>) {
@@ -236,23 +248,28 @@ impl World {
         fs::write(&path, kept.to_owned() + &row.unwrap_or_default()).expect("SETUP: the switch");
     }
 
-    /// The seat number `at` has this screen, and ae's own reader of frames agrees.
+    /// The seat number `at` has this screen, and ae's own readers of a screen agree. A failure of
+    /// Claude keeps a hint in the box, so its frame is neither idle nor busy.
     fn shows(&self, at: usize, screen: &str) {
         let (seat, client) = (&self.seats[at].0, self.client);
         let _ = fs::remove_file(seat.dir.join("busy"));
         match screen {
+            "idle" if client == "claude" => seat.shows(&turn(client, DONE), ""),
             "idle" => seat.is_well(),
             "busy" => {
                 seat.write("busy", "");
                 seat.shows(&turn(client, "The first part."), "");
             }
-            _ => seat.shows(&turn(client, &error(client)), ""),
+            _ => seat.shows(&turn(client, &error(client)), RESEND),
         }
         let drawn = seat.screen(&self.rig);
-        let state = classify(&drawn, ToolKind::from_binary_name(client));
-        let is_busy = state == HarnessState::Busy;
-        let is_right = is_busy == (screen == "busy") && (is_busy || state == HarnessState::Idle);
-        assert!(is_right, "SETUP: {}: {drawn}", seat.name);
+        let read = match classify(&drawn, ToolKind::from_binary_name(client)) {
+            HarnessState::Busy => "busy",
+            _ if api_failure(&drawn, client).is_some() => "failed",
+            HarnessState::Idle => "idle",
+            _ => "nothing",
+        };
+        assert_eq!(read, screen, "SETUP: {}: {}", seat.name, drawn.trim_end());
     }
 
     fn watch(&self) -> Watchdog {
@@ -358,7 +375,8 @@ fn judge(tag: &str, client: &'static str, cases: &[Case]) {
 }
 
 /// Kills: a tool call or a subagent's end taken for an end, an answered error that stays, the file of
-/// another seat or start, a cut row read as an end, and a compact summary taken for a turn.
+/// another seat or start, a cut row read as an end, a summary or a command taken for a turn, and an
+/// interrupted turn that runs for ever.
 #[test]
 fn a_claude_file_says_how_its_newest_turn_stands() {
     let cases = [
@@ -379,6 +397,8 @@ fn a_claude_file_says_how_its_newest_turn_stands() {
         ["hidden", "failed", "", "user end", "hidden"],
         ["compact", "idle", "", "user end summary", "agree"],
         ["command", "idle", "", "user end command output", "agree"],
+        ["shell", "idle", "", "user end shell", "agree"],
+        ["stopped", "idle", "", "user text stop", "agree"],
         ["cut", "busy", "cut", "user end", "unknown"],
         ["old", "idle", "old", "user call", "unknown"],
         ["twin", "idle", "twin", "user", "unknown"],
@@ -444,6 +464,23 @@ fn a_pair_counts_once_when_both_sides_stand() {
         let counts = (agree, kinds.unwrap_or_default(), 0);
         assert_eq!(world.counts(), counts, "{why}");
         assert_eq!(world.last().len(), differ, "{why}");
+    }
+}
+
+/// Kills: a proof of the file that is made once for each start. The tool goes on in a conversation that
+/// ae does not record, so the old file stands still while the screen moves.
+#[test]
+fn a_file_that_the_running_tool_has_left_counts_nothing() {
+    let world = World::new("fs-left", "claude", &SEAT);
+    world.switch(Some("on"));
+    let mut watch = world.watch();
+    watch.steps(3);
+    assert_eq!(world.counts(), (1, String::new(), 0), "SETUP: it counts");
+    world.works_in(0, true);
+    for screen in ["busy", "idle"] {
+        world.shows(0, screen);
+        watch.steps(3);
+        assert_eq!(world.counts(), (1, String::new(), 0), "{screen}");
     }
 }
 
