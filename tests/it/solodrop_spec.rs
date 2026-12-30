@@ -364,6 +364,9 @@ fn the_words_say_solo_or_a_colead_word_with_an_ending_word() {
         "Co-Leads von {} beenden",
         "entferne den Co-Lead von {}",
         "den Colead von {} entfernen",
+        "end the co lead of {}",
+        "beende den Co\u{2011}Lead von {}",
+        "close the colead-seat of {}",
     ];
     let refused = [
         "end {}",
@@ -426,15 +429,18 @@ fn words_about_a_colead_approve_no_end_and_no_stop_of_the_session() {
         ("stop", "restart the co-leads of {}"),
         ("stop", "stoppe den Co-Lead von {}"),
         ("rename", "rename the Coleads of {}"),
+        ("end", "end the co lead of {}"),
+        ("end", "beende den Co\u{2011}Lead von {}"),
+        ("stop", "stop the colead-seat of {}"),
     ]) {
         let out = run(verb, text, update);
         refuses(&out);
         assert!(words(&out).contains("--solo"), "{text}: {}", words(&out));
         stands(&rig, &target, &out);
     }
-    succeeds(&run("stop", "stop {}", 928));
+    succeeds(&run("stop", "stop {}", 931));
     assert!(!live(&rig, TARGET));
-    succeeds(&run("end", "beende {}", 929));
+    succeeds(&run("end", "beende {}", 932));
     assert!(!rig.dir(TARGET).exists());
 }
 
