@@ -151,3 +151,114 @@ fn the_documented_digest_shows_the_slot_and_the_pane_of_a_seat() {
         assert!(example.contains(member), "{member}: {example}");
     }
 }
+
+/// One entry of a help text: the line that starts with `usage` and the lines indented below it.
+fn entry(text: &str, usage: &str) -> String {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut lines = text
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with(usage));
+    let head = lines
+        .next()
+        .unwrap_or_else(|| panic!("no entry for {usage}"));
+    let below = lines.take_while(|line| indent(line) > indent(head));
+    std::iter::once(head)
+        .chain(below)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The two texts that explain the commands: `ae help` and its copy in the reference.
+const HELP: [(&str, &str); 2] = [("ae help", ae::entry::HELP), ("commands.md", COMMANDS)];
+
+/// A local session, the default, works in the project itself. Its end commits and pushes nothing,
+/// so the help promises the push only to the two launches that make a workspace.
+#[test]
+fn the_help_of_an_end_promises_a_push_only_to_a_managed_workspace() {
+    for (place, text) in HELP {
+        let end = flat(&entry(text, "ae end|rm "));
+        let pushes: Vec<&str> = end
+            .split(". ")
+            .filter(|sentence| sentence.contains("push"))
+            .collect();
+        assert!(!pushes.is_empty(), "{place}: {end}");
+        for sentence in pushes {
+            assert!(
+                sentence.contains("--copy") && sentence.contains("--worktree"),
+                "{place}: {sentence}"
+            );
+        }
+    }
+}
+
+/// Without a terminal nothing can attach, so the start prints the command that does.
+#[test]
+fn the_help_of_a_start_says_what_happens_without_a_terminal() {
+    for (place, text) in HELP {
+        let start = entry(text, "ae <name> ");
+        assert!(
+            says(&start, &["terminal", "print", "attach command"]),
+            "{place}: {start}"
+        );
+    }
+}
+
+/// The first pages against the program: `ae init --colead` takes a profile, `spawn` takes a
+/// directory, a lone helper word starts nothing, ae answers the folder question of codex too, and
+/// a client that starts for the first time can ask something that only its pane shows.
+#[test]
+fn the_first_pages_say_what_the_program_does() {
+    const README: &str = include_str!("../../README.md");
+    const QUICK: &str = include_str!("../../docs/getting-started/quick-start.md");
+    const INSTALL: &str = include_str!("../../docs/getting-started/install.md");
+    const CONFIG: &str = include_str!("../../docs/getting-started/config.md");
+
+    assert!(
+        README.contains("--colead <profile> adds a second lead"),
+        "README.md: the flag takes a profile"
+    );
+
+    assert_eq!(kept(QUICK, &["spawn has no --dir"]), NOTHING);
+    assert!(
+        says(QUICK, &["spawn", "--dir <absolute path>"]),
+        "quick-start.md: spawn takes a directory"
+    );
+    assert!(
+        says(QUICK, &["helper", "exit 2", "unless", "name"]),
+        "quick-start.md: a lone helper word refuses unless a session has that name"
+    );
+
+    let row = CONFIG
+        .lines()
+        .find(|line| line.starts_with("| `auto_trust` |"))
+        .unwrap_or_default();
+    assert!(
+        says(row, &["folder-trust modal", "claude", "codex", "agy"]),
+        "config.md, the table: {row}"
+    );
+    assert!(
+        says(
+            CONFIG,
+            &[
+                "The first is",
+                "folder-trust modal",
+                "claude",
+                "codex",
+                "agy"
+            ]
+        ),
+        "config.md, the text below the table"
+    );
+
+    for (place, text) in [("README.md", README), ("quick-start.md", QUICK)] {
+        assert!(says(text, &["first start"]), "{place}: a client can ask");
+        assert!(
+            says(text, &["pane", "ae my-app --tmux"]),
+            "{place}: where to answer"
+        );
+    }
+    assert!(
+        says(INSTALL, &["first start", "pane"]),
+        "install.md: a client can ask"
+    );
+}

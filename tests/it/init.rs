@@ -20,6 +20,9 @@ mod seedsinit_spec;
 #[path = "inithomes_spec.rs"]
 mod inithomes_spec;
 
+#[path = "initsummary_spec.rs"]
+mod initsummary_spec;
+
 struct Rig {
     scratch: OwnedScratch,
     config: PathBuf,

@@ -31,6 +31,45 @@ fn compact(text: &str) -> String {
         .collect()
 }
 
+/// The page's source with a string that `+` carries over several lines read as one string.
+fn joined(source: &str) -> String {
+    let mut whole = String::with_capacity(source.len());
+    for part in source.split('+') {
+        let before = whole.trim_end().strip_suffix('"').map(str::len);
+        match (before, part.trim_start().strip_prefix('"')) {
+            (Some(length), Some(rest)) => {
+                whole.truncate(length);
+                whole.push_str(rest);
+            }
+            _ => {
+                if !whole.is_empty() {
+                    whole.push('+');
+                }
+                whole.push_str(part);
+            }
+        }
+    }
+    whole
+}
+
+/// A page without an orchestrator names the way to one. It cannot see the config, so it says both
+/// steps. The words that say why nothing can be sent stay as they are, and so does the empty chat
+/// of a page that has an orchestrator. Which chat shows which text is proven in the browser
+/// (`web_topic_lifecycle_browser_spec`).
+#[test]
+fn the_page_names_the_way_to_an_orchestrator() {
+    let page = joined(&source("app.mjs"));
+    for words in [
+        "There is no orchestrator. To choose one, add orchestrator = <profile> under [roster] in ~/.ae/config, with a profile from [profiles]. Then run in a terminal: ae orchestrator",
+        "No messages yet.",
+        "Cannot send: there is no orchestrator.",
+        "No ae session is the orchestrator.",
+        "No orchestrator to send to",
+    ] {
+        assert_eq!(page.matches(words).count(), 1, "{words}");
+    }
+}
+
 #[test]
 fn approved_vendor_bytes_match_both_ends_of_the_hooks_rewrite() {
     for (file, digest) in [

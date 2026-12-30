@@ -1792,10 +1792,7 @@ fn a_quiet_composer_keeps_the_block_and_leaves_the_input_row_blank() {
             },
             "not writing: owned elsewhere · Esc browses",
         ),
-        (
-            Composer::NoHome,
-            "read-only · no home session: ae app <session> picks one",
-        ),
+        (Composer::NoHome, "read-only · start a session: ae <name>"),
     ] {
         let (buf, _) = shot.laid(100, 30, composer);
         let (ay, ax) = spot(&buf, words).expect("the quiet line");

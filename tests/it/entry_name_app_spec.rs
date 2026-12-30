@@ -11,13 +11,15 @@
 //!   the recorded directory when the line LANDS (running or stopped alike),
 //!   while the same `--dir` is accepted; `--dir --tmux` still reads `--tmux`
 //!   as the path;
-//! * `--tmux` is today's launch/resume/attach exactly, and `--tmux
+//! * `--tmux` is the launch/resume/attach of the tmux view, and `--tmux
 //!   --no-attach` with a name is exit 2 in either order, never a parse miss;
 //! * Rule T: the app is reached only when stdin AND stdout are a terminal, the
 //!   line carries no `--no-attach`, and the caller's pane is not a seat. A
-//!   pipe, a seat pane or an unreadable pane keeps today's entry, another
-//!   server keeps its attach hint, and an unrecorded caller session still
-//!   lands because the app's home is the TARGET session;
+//!   seat pane or an unreadable pane keeps today's entry, another server keeps
+//!   its attach hint, and an unrecorded caller session still lands because the
+//!   app's home is the TARGET session;
+//! * without a terminal on standard input the line answers like `--no-attach`,
+//!   and a lone helper word starts nothing (`entry_alone_spec`);
 //! * the orchestrator seat launch never opens an app, and `ae app` keeps its
 //!   own arguments and refusal.
 //!
@@ -41,6 +43,9 @@ use super::parity::{
 };
 use super::phase2::run_tmux;
 use super::support::{PANE_WAIT, has_execed, pane_command};
+
+#[path = "entry_alone_spec.rs"]
+mod alone_spec;
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -633,15 +638,19 @@ fn tmux_is_todays_entry_exactly() {
     assert_eq!(wait_for_rc(&rc), "0");
 
     let attached = rig.run(&["one", "--tmux"], "tmux-no-terminal");
-    assert!(
-        !matches!(attached.code, Some(0 | 2)),
-        "a terminal is still required: {:?}",
-        attached.code
+    assert_eq!(
+        attached.code,
+        Some(0),
+        "the session runs: {}",
+        attached.all()
     );
-    assert!(
-        !attached.err().contains("ae app draws"),
-        "not the app's refusal:\n{}",
-        attached.err()
+    assert_eq!(
+        attached.out(),
+        format!(
+            "Session 'one' is running. Attach with: tmux -S {} attach -t \"=one\"\n",
+            rig.socket.display()
+        ),
+        "without a terminal it says how to attach"
     );
 
     for order in [["--tmux", "--no-attach"], ["--no-attach", "--tmux"]] {
@@ -690,20 +699,14 @@ fn rule_t_keeps_todays_entry_everywhere_else() {
     rig.launch("one");
 
     let piped = rig.run(&["one"], "piped");
-    assert!(
-        !matches!(piped.code, Some(0 | 2)),
-        "a pipe is no terminal: {:?}",
-        piped.code
-    );
-    assert!(
-        !piped.all().contains("ae app draws"),
-        "the app is never entered from a pipe:\n{}",
-        piped.all()
-    );
-    assert!(
-        !has_frame(&piped.out()),
-        "no frame on a pipe:\n{}",
-        piped.out()
+    assert_eq!(piped.code, Some(0), "the session runs: {}", piped.all());
+    assert_eq!(
+        piped.out(),
+        format!(
+            "Session 'one' is running. Attach with: tmux -S {} attach -t \"=one\"\n",
+            rig.socket.display()
+        ),
+        "a pipe never enters the app, it says how to attach"
     );
 
     let rc = rig.scratch.join("rc-headless");

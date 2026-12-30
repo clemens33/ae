@@ -1134,12 +1134,9 @@ fn a_launch_candidate_becomes_a_session_from_the_preamble_facts() {
     );
     let sock = rig.sock.clone();
     let (code, stdout, stderr) = rig.run_on(Some(&sock), &["--local", "entryone"]);
-    // The ATTACH is what decides the code, and it cannot succeed here: `ae
-    // <name>` always attaches, and there is no door that says otherwise — and
-    // a test process has no
-    // terminal to hand to tmux. The session is what this row is about, and it
-    // is built before the attach is even attempted.
-    assert_ne!(code, Some(2), "not a usage error: {stdout}\n{stderr}");
+    // A test process has no terminal to hand to tmux, so the launch says how
+    // to attach instead (`entry_alone_spec` pins the line).
+    assert_eq!(code, Some(0), "{stdout}\n{stderr}");
     assert!(
         rig.sessions().join("entryone").join("meta").exists(),
         "{stdout}"
@@ -1722,12 +1719,13 @@ fn the_bare_orchestrator_seeds_its_own_config_and_seats_exactly_one_agent() {
     let (bin, marker) = rig.fake_profiles();
     let sock = rig.sock.clone();
     let (code, stdout, stderr) = rig.run_on_with_path(Some(&sock), &bin, &["orchestrator"]);
-    // The rig has no terminal, so the attach at the end of a launch fails; the
-    // build before it is what this test is about.
-    assert!(
-        code == Some(0) || stderr.contains("open terminal failed"),
-        "{stdout}{stderr}"
+    // The rig has no terminal, so the launch ends with the command that attaches.
+    let started = format!(
+        "Session 'orchestrator' started. Attach with: tmux -S {} attach -t \"=orchestrator\"\n",
+        sock.display()
     );
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(stdout.ends_with(&started), "{stdout}{stderr}");
     assert!(
         rig.sessions().join("orchestrator").join("meta").exists(),
         "the bare word built the seat: {stdout}{stderr}"
@@ -1815,8 +1813,9 @@ fn the_bare_orchestrator_seeds_its_own_config_and_seats_exactly_one_agent() {
     );
     let (resume_code, resume_stdout, resume_stderr) =
         rig.run_on_with_path(Some(&sock), &bin, &["orchestrator"]);
+    assert_eq!(resume_code, Some(0), "{resume_stdout}{resume_stderr}");
     assert!(
-        resume_code == Some(0) || resume_stderr.contains("open terminal failed"),
+        resume_stdout.ends_with(&started),
         "{resume_stdout}{resume_stderr}"
     );
     assert_agent_launched(

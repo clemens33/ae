@@ -276,11 +276,106 @@ fn endrun_worktree_only_target_reaches_confirmation() {
     assert!(worktree.is_dir(), "confirmation failure preserves worktree");
 }
 
+/// The unanswered question for sessions that work in the project itself: their end commits and
+/// pushes nothing.
 fn no_stdin_prompt(rig: &Rig, header: &str, body: &str) -> String {
+    unanswered(rig, header, body, "Your project files stay as they are")
+}
+
+/// The unanswered question. `work` is what it says about the files of the project.
+fn unanswered(rig: &Rig, header: &str, body: &str, work: &str) -> String {
     format!(
-        "{header}\n{body}\nWork in a managed workspace is committed and pushed to ae/<session> first; the session is then removed from {}.\nContinue? [y/N] Error: could not obtain confirmation — no input on stdin.\n  Nothing was stopped and nothing was deleted. Run it from a terminal, or\n  pass -f if you mean to proceed without being asked.\n",
+        "{header}\n{body}\n{work}; an ended session is removed from {}.\nContinue? [y/N] Error: could not obtain confirmation — no input on stdin.\n  Nothing was stopped and nothing was deleted. Run it from a terminal, or\n  pass -f if you mean to proceed without being asked.\n",
         rig.home.join("sessions").display(),
     )
+}
+
+/// What the question says when the end commits the work of a managed workspace. `branches` are the
+/// real ones, as the end pushes them.
+fn pushed_to(branches: &str) -> String {
+    format!(
+        "New work in a managed workspace is committed and, if there is an origin remote, pushed to {branches} first"
+    )
+}
+
+/// Only `--worktree` (`git`) and `--copy` (`full`) give a session a workspace that its end commits
+/// and pushes. A damaged mode takes the same way in the end, so the question must not promise that
+/// nothing happens. A record without a mode is an old local one.
+#[test]
+fn endrun_question_speaks_of_a_push_only_for_a_managed_workspace() {
+    let rig = Rig::new("ermanaged");
+    let meta = rig.dir.join("meta");
+    let local = std::fs::read_to_string(&meta).expect("meta");
+    let header = "This will END the session:";
+    let body = format!(
+        "  - {}: archive -> {}/ · conversation files KEPT",
+        rig.name,
+        rig.archive().display()
+    );
+    let pushed = pushed_to(&format!("ae/{}", rig.name));
+    let table = [
+        ("mode=git\n", pushed.as_str()),
+        ("mode=full\n", pushed.as_str()),
+        ("mode=damaged\n", pushed.as_str()),
+        ("mode=local\n", "Your project files stay as they are"),
+        ("", "Your project files stay as they are"),
+    ];
+    for (mode, work) in table {
+        std::fs::write(&meta, local.replace("mode=local\n", mode)).expect("the recorded mode");
+        let err = unanswered(&rig, header, &body, work);
+        unchanged(&rig, &words(&[&rig.name]), false, (1, "", &err));
+    }
+}
+
+/// The question about every session names the branches of the managed ones alone, in the order of
+/// the list and spelled as the end pushes them (`ae-dup` goes to `ae/dup`). A session that the end
+/// refuses is not pushed, so its branch is not named.
+#[test]
+fn endrun_question_for_all_names_only_the_branches_it_pushes_to() {
+    let rig = Rig::new("ermixed");
+    let sessions = rig.home.join("sessions");
+    let plant = |name: &str, record: &str| {
+        std::fs::create_dir_all(sessions.join(name)).expect("a session dir");
+        std::fs::write(
+            sessions.join(name).join("meta"),
+            format!(
+                "session={name}\nwork_dir={}\nschema=2\n{record}",
+                rig.home.display()
+            ),
+        )
+        .expect("a session record");
+    };
+    let id = |last: u32| format!("44444444-4444-4444-4444-44444444444{last}");
+    plant("ae-dup", &format!("session_id={}\nmode=full\n", id(1)));
+    plant("zlocal", &format!("session_id={}\nmode=local\n", id(2)));
+    plant("zrefused", "mode=git\n");
+    let archive = rig.home.join("archive");
+    let kept = |name: &str, id: &str| {
+        format!(
+            "  - {name}: archive -> {}/ · conversation files KEPT",
+            archive.join(id).display()
+        )
+    };
+    let body = [
+        kept("ae-dup", &id(1)),
+        kept(&rig.name, UUID),
+        kept("zlocal", &id(2)),
+        format!(
+            "  - zrefused: CANNOT be archived (it records no valid session id — once stopped, move {} out of the sessions folder) — end will refuse it",
+            sessions.join("zrefused").display()
+        ),
+    ]
+    .join("\n");
+    let header = "This will END every ae session:";
+    let err = unanswered(&rig, header, &body, &pushed_to("ae/dup"));
+    unchanged(&rig, &words(&["all"]), false, (1, "", &err));
+
+    let meta = rig.dir.join("meta");
+    let local = std::fs::read_to_string(&meta).expect("meta");
+    std::fs::write(&meta, local.replace("mode=local\n", "mode=git\n")).expect("a second one");
+    let branches = format!("ae/dup, ae/{}", rig.name);
+    let err = unanswered(&rig, header, &body, &pushed_to(&branches));
+    unchanged(&rig, &words(&["all"]), false, (1, "", &err));
 }
 
 /// Documented CLI history flags override config; BASELINE BEHAVIOUR keeps

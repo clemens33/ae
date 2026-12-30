@@ -400,6 +400,19 @@ fn a_directory_named_like_an_ae_command_gets_the_suffixed_name() {
     );
 }
 
+/// A helper word is no command of ae, so the directory keeps its name. The refusal of a lone
+/// `ae state` is about a typed word, never about the name that a directory gives.
+#[test]
+fn a_directory_named_like_a_helper_keeps_its_name() {
+    let rig = Rig::new("helper", "state");
+    let pane = rig.terminal(&[], "helper", false);
+    rig.wait(&pane.id, "the app on the new session", |screen| {
+        lands(screen, "state")
+    });
+    assert_eq!(rig.quit(&pane), "0");
+    assert_eq!(rig.recorded(), ["state"]);
+}
+
 /// A live tmux session of the derived name is not an ae session: the launch
 /// refuses as it always has (exit 1), nothing is recorded and no app opens —
 /// no silent second name.

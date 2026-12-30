@@ -1410,7 +1410,7 @@ fn outside_tmux_without_home_names_a_stopped_selected_target_and_never_writes() 
         "P3/D3 names the stopped target: {screen}"
     );
     assert!(
-        !screen.contains("no home session"),
+        !screen.contains("start a session"),
         "selection owns the refusal"
     );
     assert!(!screen.contains("Enter writes"));
@@ -1772,6 +1772,10 @@ fn no_home_and_no_selected_session_remain_read_only_with_a_hidden_cursor() {
         s.contains("No sessions.") && s.contains("read-only ·") && !s.contains("Enter writes")
     });
     assert!(!frame.contains("(not home)"));
+    assert!(
+        frame.contains("read-only · start a session: ae <name>"),
+        "an empty app names the first step: {frame}"
+    );
     assert_eq!(cursor(&rig, &rig.s, &pane).0, 0);
     rig.raw(&rig.s, &pane, "iEMPTY\r\x1b[<0;160;45M");
     rig.wait(

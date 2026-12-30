@@ -293,6 +293,42 @@ fn the_warning_names_the_token_the_target_and_every_offer() {
     assert!(line.contains("Enter") && line.contains("Esc"), "{line}");
 }
 
+/// Why a line is held stands in the line: a person who wrote about the docs folder must see that
+/// a session has that name. A word that is a board ID and a session name reads as the ID, which is
+/// checked first.
+#[test]
+fn the_warning_says_why_the_line_is_held() {
+    let rest = "Enter sends to superset · Esc keeps editing";
+    let reroute = " · Alt+o sends to orchestrator";
+    let table: [(&[u8], &[&str], bool, &str); 4] = [
+        (
+            b"see the docs folder",
+            &["docs"],
+            false,
+            "docs is also a session",
+        ),
+        (
+            b"see the docs folder",
+            &["docs"],
+            true,
+            "docs is also a session",
+        ),
+        (b"see D44", &["docs"], false, "D44 is a board ID"),
+        (b"see D44", &["D44"], true, "D44 is a board ID"),
+    ];
+    for (typed, running, redirect, why) in table {
+        let mut input = owner(
+            Target::Session("superset".to_owned()),
+            Some(running),
+            redirect,
+        );
+        let effects = entered(&mut input, typed);
+        let offered = if redirect { reroute } else { "" };
+        assert_eq!(prints(&effects), [format!("{why} · {rest}{offered}")]);
+        assert!(asks(&effects).is_empty(), "nothing is sent: {effects:?}");
+    }
+}
+
 #[test]
 fn the_first_enter_keeps_the_draft_and_cursor_and_a_fresh_enter_sends_it_once() {
     let mut input = superset();

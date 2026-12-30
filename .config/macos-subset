@@ -65,6 +65,10 @@ test deliver::web_send_spec::busy_send_spec::codex_admit_spec::the_measured_0178
 # Each of these two drives every shared helper of its rig, so the rig needs no pin.
 test liveseats_spec::autocompact_list_spec::autocompact_a_roster_without_a_counter_keeps_its_exact_bytes
 test freebox_spec::resubmit_accepts_a_rules_turn_that_another_release_pasted
+# These three drive every shared helper of the entry rig.
+test entry_name_app_spec::a_differing_dir_on_a_landing_line_is_usage_and_names_the_recorded_origin
+test entry_name_app_spec::alone_spec::a_terminal_on_standard_input_is_enough_to_attach
+test entry_name_app_spec::alone_spec::a_lone_helper_word_is_refused_and_starts_nothing
 
 # Mac-only regressions, kept as modules and as tests.
 history autotrust_spec # 330

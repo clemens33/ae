@@ -297,6 +297,38 @@ fn each_added_account_comes_with_a_lead_start_that_works() {
     }
 }
 
+/// The start of each added account stays, and the next command is the last line of all.
+#[test]
+fn the_next_command_stands_below_the_added_accounts() {
+    let rig = Rig::new("homes-next", &["claude", "codex"]);
+    home_with(&rig, ".claude-a", "history.jsonl");
+    start_init(&rig, &ROLES_DECIDED);
+    answer(&rig, "claude-a", "y");
+    let seen = ended(&rig);
+    let (_, said) = seen
+        .split_once("Wrote config to ")
+        .expect("a written config");
+    // tmux itself writes the last row when the command of the pane has ended.
+    let rows: Vec<&str> = said
+        .lines()
+        .skip(1)
+        .map(str::trim_end)
+        .filter(|row| !row.is_empty() && !row.starts_with("Pane is dead"))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "Lead: opus56x (the agent you talk to)",
+            "Colead: sol62x (a second lead that shares the work)",
+            "Orchestrator: none (coordinates your sessions)",
+            "Palette: a",
+            "Start a lead on claude-a: ae claude-a --lead opus56x@claude-a",
+            "Next, in your project folder: ae <name>",
+        ],
+        "{seen}"
+    );
+}
+
 #[test]
 fn a_forced_replacement_starts_the_lead_picked_at_the_terminal() {
     let rig = Rig::new("homes-force", &["claude"]);

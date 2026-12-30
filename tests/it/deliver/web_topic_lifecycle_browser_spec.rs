@@ -90,10 +90,15 @@ return {ok: shown && Object.keys(badges).length === Object.keys(expected).length
   Object.entries(expected).every(([slug, count]) => badges[slug] === count), saw};
 ";
 
+/// No session holds the role: the reason at the composer, and the way to an orchestrator where an
+/// empty chat says `No messages yet.` otherwise.
 const ROLE_ABSENT: &str = r"
 const chip = document.querySelector('[data-role=standing] [data-role=seat]')?.textContent;
 const rows = document.querySelectorAll('article.msg').length;
-return {ok: chip === 'Cannot send: there is no orchestrator.' && rows === 0, saw: {chip, rows}};
+const notes = [...document.querySelectorAll('.stream p.gap')].map(note => note.textContent.trim());
+const way = 'There is no orchestrator. To choose one, add orchestrator = <profile> under [roster] in ~/.ae/config, with a profile from [profiles]. Then run in a terminal: ae orchestrator';
+return {ok: chip === 'Cannot send: there is no orchestrator.' && rows === 0 &&
+  notes.includes(way) && !notes.includes('No messages yet.'), saw: {chip, rows, notes}};
 ";
 
 const PRIOR: &str = r"
