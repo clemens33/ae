@@ -1624,6 +1624,76 @@ fleet    total  -     -      0    0        0        0    0.00  -
         }
         let _ = std::fs::remove_dir_all(root);
     }
+
+    /// Money table, its JSON and the hourly table once `heir` moved off `left`, 9 USD, to
+    /// `body`, whose first row costs 0.10 USD (25,000 opus input tokens). `calm` never moved.
+    fn money(tool: &str, left: &str, body: &str) -> [String; 3] {
+        let root = world(&format!("usd-{tool}-{}-{}", left.len(), body.len()));
+        write(&claude_file(&root, RETIRED_ID), &rows("x - 900000 0 0 0"));
+        let body = rows(body).replacen("fable-5-1", "opus-5-6", 1);
+        write(&claude_file(&root, CLAUDE_ID), &body);
+        let calm = seat(&root, "worker.0", "calm", "grok", CODEX_ID);
+        let roster = calm + &seat(&root, "spawned.0", "heir", tool, CLAUDE_ID) + left;
+        let (_, hourly) = observe(&root, &roster);
+        let (name, path) = ("live".to_owned(), root.join("sessions/live"));
+        let observed = ae::usage::observe(&ae::usage::Inputs {
+            home: Some(&root),
+            sessions: &[SessionInput { name, path }],
+            prices: &ae::usage::prices::Book::default(),
+            now: NOW,
+        });
+        let _ = std::fs::remove_dir_all(root);
+        let [table, json] = [false, true].map(|json| ae::usage::render(&observed, json));
+        [table, json, hourly]
+    }
+
+    // Catches: a total that reads complete after a move, old spend added, a gap unnamed,
+    // miscounted, lost behind a seat without usage or laid on a neighbour, an error hidden.
+    #[test]
+    fn money_after_a_move_marks_every_total_and_names_the_gap_as_hourly_does() {
+        let one = format!("harness_session_prior.spawned.0=claude:{RETIRED_ID}\n");
+        let two = one.replace('=', &format!("=codex:{CODEX_ID},"));
+        let [spent, idle] = ["a 11:10:00Z 25000 0 0 0", "user 11:10:00Z"];
+        let twice = format!("{spent}\nb 11:20:00Z 10000 0 0 0");
+        let told = [
+            ("claude", &one, 1, spent, 1, "read", ""),
+            ("claude", &two, 2, &*twice, 2, "read", ""),
+            ("claude", &one, 1, idle, 0, "unreadable", "has no usage"),
+            ("grok", &one, 1, spent, 0, "unsupported", ""),
+        ]
+        .map(|(tool, left, count, body, dimes, coverage, error)| {
+            let [table, json, hourly] = money(tool, left, body);
+            let gap = format!("predecessors not read ({count})");
+            let line = format!("\nlive:heir: {gap}\n");
+            assert!(hourly.contains(&line), "setup: {hourly}");
+            let (usd, sum) = (format!(" 0.{dimes}0 (partial)"), dimes * 100_000);
+            let (session, fleet) = table.split_once("\nfleet ").unwrap_or_default();
+            let (calm, heir) = json.split_once("\"seat\":\"heir\"").unwrap_or_default();
+            [
+                session.contains(&usd),
+                fleet.contains(&usd),
+                table.contains(&line) && table.matches("predecessors").count() == 1,
+                json.contains(&format!("\"total_usd_micro\":{sum},\"partial\":true")),
+                json.contains(&format!("\"fleet_usd_micro\":{sum},\"fleet_partial\":true")),
+                heir.split(",\"").any(|m| {
+                    m.starts_with("coverage_reason") && m.contains(&gap) && m.contains(error)
+                }),
+                heir.contains(&format!("\"coverage\":\"{coverage}\"")) && table.contains(error),
+                calm.contains("\"coverage_reason\":null"),
+            ]
+        });
+        assert_eq!(told, [[true; 8]; 4]);
+    }
+
+    // Control, green before and after: no predecessor, so no mark and no name.
+    #[test]
+    fn money_of_a_seat_that_never_moved_stays_complete() {
+        let said = money("claude", "", "a 11:10:00Z 25000 0 0 0");
+        assert_eq!(said[0].matches(" 0.10  -\n").count(), 2, "{said:?}");
+        assert!(said[1].contains("\"total_usd_micro\":100000,\"partial\":false"));
+        assert!(said[1].contains("\"fleet_usd_micro\":100000,\"fleet_partial\":false"));
+        assert!(!said.concat().contains("predecessors not read"));
+    }
 }
 
 /// The complete set of exact model IDs priced before S2. The independent
