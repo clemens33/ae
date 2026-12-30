@@ -1768,4 +1768,73 @@ mod tests {
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// FROZEN (slice wttrust): the overview is due again when the advice of a seat changes. So it
+    /// compares the words that list and brief show: for a worker before its first turn, and for each
+    /// seat with a named question on its screen.
+    ///
+    /// RED on `a620a86d2`: `a fresh conversation; or ae stop work; ae work --resume, then /compact
+    /// (ae cannot confirm it)`.
+    ///
+    /// Kills: a question that only list and brief read, and one that only a new worker gets.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::expect_used,
+        reason = "the case owns a private session directory"
+    )]
+    fn wttrust_an_old_debt_has_the_advice_that_list_and_brief_show() {
+        use crate::digest::{
+            AgentEntry, ObservedAttention, ObservedAttentionRecord, SessionEntry, Status,
+        };
+        use crate::policy::{Class, Due, files};
+        let id = "11111111-2222-4333-8444-555555555555";
+        let dir = std::env::temp_dir().join(format!("ae-told-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a session directory");
+        let mut meta = format!("session_id={id}\nwatchdog=true\n");
+        let seats = [
+            ("main", "lead", "claude", Class::Stale),
+            ("spawned.0", "bob", "codex", Class::Unknown),
+        ];
+        for (slot, name, tool, class) in seats {
+            meta = format!("{meta}seat.{slot}={name}\nprofile.{slot}=p\nagent_bin.{slot}={tool}\n");
+            let due = Due::seen(None, id, name, class, 1).render();
+            std::fs::write(files::due_path(&dir, slot), due).expect("an old debt");
+        }
+        std::fs::write(dir.join("meta"), meta).expect("a meta");
+        let advice = |asked: Option<&str>| -> Vec<String> {
+            let mut entry = SessionEntry::new("work", Status::Running);
+            entry.agents = seats
+                .map(|(_, name, _, _)| AgentEntry {
+                    name: name.to_owned(),
+                    alive: Some(true),
+                    observed_attention: asked.map(|question| ObservedAttention {
+                        reason: crate::attention::Reason::Blocked,
+                        record: Some(ObservedAttentionRecord {
+                            action: "human-prompt".to_owned(),
+                            summary: format!("{question} — press: enter — answer it in the pane"),
+                            at: Timestamp::from_epoch(2),
+                            seat_unreachable: false,
+                            unreachable_lead: false,
+                        }),
+                    }),
+                    ..AgentEntry::default()
+                })
+                .into();
+            super::told_debts(&entry, &dir, 10_000)
+                .into_iter()
+                .map(|owed| owed.recover.unwrap_or_default())
+                .collect()
+        };
+        let quiet = advice(None);
+        assert_eq!(quiet.len(), 2, "SETUP: both seats owe: {quiet:?}");
+        assert_eq!(
+            quiet[1],
+            "wait for its first turn, or answer a question in its pane"
+        );
+        let asked = advice(Some("Allow external CLAUDE.md file imports?"));
+        assert_eq!(asked, ["answer the question in its pane first"; 2]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

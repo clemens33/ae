@@ -266,7 +266,7 @@ while (1) {
                 if ($mode eq 'gone') { composer(); next; }
                 if ($mode ne 'stay-no' && (($tool eq 'claude' && $key eq 'Down') || ($tool eq 'agy' && $key eq 'Up'))) {
                     $frame =~ s/❯ No, exit/  No, exit/g;
-                    $frame =~ s/  Yes, I trust this folder/❯ Yes, I trust this folder/g if $tool eq 'claude';
+                    $frame =~ s/  Yes, I trust this (folder|repository)/❯ Yes, I trust this $1/g if $tool eq 'claude';
                     $frame =~ s/> No, exit/  No, exit/g;
                     $frame =~ s/  Yes, I trust this folder/> Yes, I trust this folder/g if $tool eq 'agy';
                     $frame =~ s/No, exit/No, keep running/g if $mode eq 'drift';
@@ -275,6 +275,11 @@ while (1) {
                         $meta =~ s/^work_dir.main=.*$/work_dir.main=$root\/other/m if $mode eq 'change-dir';
                         $meta =~ s/^launch_id.main=.*$/launch_id.main=changed-start/m if $mode eq 'change-start';
                         put("$dir/meta", $meta);
+                    }
+                    $frame = decode_utf8(get("$root/after-down")) if -e "$root/after-down";
+                    if (-e "$root/moved-by-down") {
+                        my ($from, $to) = split /\n/, get("$root/moved-by-down");
+                        rename($from, $to) or die "move: $!";
                     }
                 }
                 draw(); next;
@@ -5352,4 +5357,7 @@ mod hometrust_spec;
 
 #[path = "trustbelow_spec.rs"]
 mod trustbelow_spec;
+
+#[path = "wttrust_live_spec.rs"]
+mod wttrust_live_spec;
 include!("ownerreach_seat.rs");

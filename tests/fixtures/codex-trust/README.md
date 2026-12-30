@@ -61,3 +61,22 @@ Every folder row starts with the two-cell indent, and a cut row ends two cells b
 So a full row does not prove the path: `north` over `-office` is `north-office` here, and
 `north -office` would draw the same two rows. ae does not join them. It says that the pane is too
 narrow.
+
+### A folder inside a Git project
+
+Captured 2026-12-30 with the same setup, `codex --yolo --no-daemon` and a project made for the capture:
+`/private/tmp/wttrust/proj`, a linked worktree `/private/tmp/wttrust/proj-wt/bob` and, for the narrow
+panes, projects with a longer name. The panes were never answered and nothing is scrubbed.
+
+| Fixture | Pane |
+|---|---|
+| `codex-trust-worktree-0.180.0-{39x23,80x24,120x40,160x50,200x50}.txt` | the linked worktree |
+| `codex-trust-worktree-0.180.0-80x17.txt` | the same in a low pane, which drops every blank row |
+| `codex-trust-worktree-longpaths-0.180.0-39x40.txt` | both folders are cut at the pane edge |
+| `codex-trust-worktree-longpath-0.180.0-39x40.txt` | only the folder of the worktree is cut |
+
+codex draws the note `You’re in a subdirectory of a Git project. Trusting will apply to the repository
+root:` with a second folder under it, the main checkout. It draws the same block in a plain subfolder.
+Heading to hint is 21 rows at 39 columns, 16 at 80 and 14 at 120. A yes in a worktree saves one row in
+`config.toml`, `[projects."<main checkout>"]` with `trust_level = "trusted"`, and nothing about the
+worktree. codex then asks in no other folder of that project.

@@ -602,6 +602,56 @@ mod tests {
         }
     }
 
+    /// FROZEN (slice wttrust): a worker without a conversation id has had no turn yet, or it stands
+    /// at a question. A new conversation helps in neither case. A spawn from a plain profile records
+    /// no id at all, and a launch or a spawn with a model of its own records `pending`.
+    ///
+    /// RED on `a620a86d2`: `a fresh conversation; or ae stop my-app; ae my-app --resume, then
+    /// /compact (ae cannot confirm it)`.
+    ///
+    /// Kills: advice for `pending` alone, and advice that also reaches a damaged id, a Claude without
+    /// an id (ae gives it one at the start) or the lead.
+    #[test]
+    fn wttrust_a_worker_before_its_first_turn_is_told_to_wait_for_it() {
+        let dir = Path::new("/nonexistent/ae-instructions/sess");
+        let wait = "wait for its first turn, or answer a question in its pane";
+        let owed = [Class::Unknown, Class::Unproved, Class::Stale];
+        let back = |slot: &str, tool: &str, id: &str, class| {
+            let meta = format!("mode=local\nseat.{slot}=bob\nagent_bin.{slot}={tool}\n{id}");
+            owed_way_back(dir, meta.as_bytes(), slot, name("my-app"), class)
+        };
+        for slot in ["worker.0", "spawned.0"] {
+            let pending = format!("harness_session.{slot}=pending\n");
+            for id in [pending.as_str(), ""] {
+                for class in owed {
+                    let way = back(slot, "codex", id, class);
+                    assert_eq!(way.as_deref(), Some(wait), "{slot} {id:?} {class:?}");
+                }
+                let spend = back(slot, "codex", id, Class::Spend).unwrap_or_default();
+                assert!(
+                    spend.contains("Spawn instructions section"),
+                    "{slot}: {spend}"
+                );
+            }
+        }
+        let damaged = "harness_session.spawned.0=no id\n";
+        let lead = "harness_session.main=pending\n";
+        for (slot, tool, id) in [
+            ("spawned.0", "codex", damaged),
+            ("spawned.0", "claude", ""),
+            ("main", "codex", lead),
+            ("main", "codex", ""),
+        ] {
+            for class in owed {
+                let way = back(slot, tool, id, class).unwrap_or_default();
+                assert!(
+                    way.starts_with("a fresh conversation; "),
+                    "control: {slot} {tool} {id:?} {class:?}: {way}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_route_decides_the_recovery_before_the_role() {
         let dir = Path::new("/nonexistent/ae-instructions/sess");
