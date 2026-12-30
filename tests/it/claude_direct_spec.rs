@@ -43,7 +43,7 @@ const SLOT: &str = "spawned.0";
 const CLEANUP: &str = "\"action\":\"direct-cleanup\"";
 const BODY: &str = "line one\nline \"two\" $HOME `x` 'q' \\n\n\n  indented ü 🙂";
 
-const CLAUDE: &str = r##"#!/usr/bin/perl
+const CLAUDE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
 use Cwd ();
@@ -211,7 +211,7 @@ while (1) {
     elsif ($box =~ /\e\z/) { $box = ''; draw(''); }
     else { draw($box); }
 }
-"##;
+"#;
 
 /// What a command answered.
 #[derive(Debug)]
