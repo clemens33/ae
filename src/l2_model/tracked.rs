@@ -987,17 +987,22 @@ pub(crate) fn check_missing_seat(server: &ServerId, slot: &str, agent: &str) -> 
         .filter(|rows| !rows.is_empty())
         .ok_or("ae cannot verify the panes on this server")?;
     for row in &panes {
-        if row.slot == slot
-            && row.agent == agent
-            && (row.uuid.is_empty()
-                || panes.iter().any(|other| {
-                    other.id == row.id && other.slot == slot && other.pane != row.pane
-                }))
-        {
-            return Err(format!(
-                "a pane for '{agent}' ({slot}) is in tmux session {:?}",
-                row.session
-            ));
+        if row.slot != slot || row.agent != agent {
+            continue;
+        }
+        // A linked view lists the very same pane without the home session's stamp.
+        let moved = if row.uuid.is_empty() {
+            !panes
+                .iter()
+                .any(|p| p.pane == row.pane && !p.uuid.is_empty())
+        } else {
+            panes
+                .iter()
+                .any(|p| p.id == row.id && p.slot == slot && p.pane != row.pane)
+        };
+        if moved {
+            let place = row.session;
+            return Err(format!("a pane for '{agent}' is in {place:?}"));
         }
     }
     Ok(())

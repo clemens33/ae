@@ -1155,10 +1155,8 @@ fn remove_rows(
         return Ok(EXIT_FAILED);
     }
     if !pane_gone {
-        writeln!(
-            out,
-            "No pane of the colead was found in this session, so nothing was closed."
-        )?;
+        let note = "No pane of the colead was found in this session, so nothing was closed.";
+        writeln!(out, "{note}")?;
     }
     Ok(0)
 }
