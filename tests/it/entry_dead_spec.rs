@@ -5,7 +5,7 @@
 //! (`AE_NO_AUTOSTART`) although the settings ask for one, so each record is the start's own.
 
 use super::{Rig, command, has_frame};
-use crate::deadtool::{self, CLAUDE, CLAUDE_SAYS, CODEX, CODEX_SAYS, DEAD};
+use crate::deadtool::{self, CLAUDE, CLAUDE_SAYS, CODEX, CODEX_SAYS, DEAD, LOST};
 use crate::support::evidence;
 use std::time::{Duration, Instant};
 
@@ -14,16 +14,16 @@ const SILENT_WAIT: Duration = Duration::from_secs(15);
 const LEAD: (&str, &str) = ("lead", "main");
 const BOB: (&str, &str) = ("bob", "worker.0");
 
-/// Three seats: `main` is the profile of lead, the tool of bob ends at its start, carl sleeps. The
-/// tools of `claude` and `codex` both end.
-fn dead_rig(tag: &str, main: &str) -> Rig {
+/// Three seats: `main` is the profile of lead, the tool of bob prints `bob` and ends, carl sleeps.
+/// The tool of `claude` ends too.
+fn dead_rig(tag: &str, main: &str, bob: &str) -> Rig {
     let rig = Rig::new(tag);
     for home in [".claude", ".codex"] {
         let made = std::fs::create_dir(rig.scratch.join(home));
         assert!(made.is_ok(), "SETUP: the home of a tool: {made:?}");
     }
     deadtool::ends(&rig.scratch.join("claude"), CLAUDE);
-    deadtool::ends(&rig.scratch.join("codex"), CODEX);
+    deadtool::ends(&rig.scratch.join("codex"), bob);
     let settings = format!(
         "[profiles]\nidle = \"sleep 600\"\nclaude = \"{0}/claude\"\ncodex = \"{0}/codex\"\n\n\
          [roster]\nlead = {main}\nbob = codex\ncarl = idle\n\n\
@@ -33,13 +33,9 @@ fn dead_rig(tag: &str, main: &str) -> Rig {
     );
     let written = std::fs::write(rig.home.join("config"), settings);
     assert!(written.is_ok(), "SETUP: the settings: {written:?}");
-    set(&rig, "default-command", deadtool::SHELL);
+    let shell = ["set-option", "-g", "default-command", deadtool::SHELL];
+    assert!(rig.tmux(&shell).0, "SETUP: the shell of a new pane");
     rig
-}
-
-fn set(rig: &Rig, option: &str, value: &str) {
-    let done = rig.tmux(&["set-option", "-g", option, value]);
-    assert!(done.0, "SETUP: {option}: {}", done.1);
 }
 
 /// What the start of `session` says of a seat whose tool printed `reason` and ended.
@@ -64,19 +60,17 @@ fn journal(rig: &Rig, session: &str) -> String {
 ///
 /// RED on join147: no line, more than 17 s, and no mark for the views to show.
 ///
-/// Kills: a mark that waits for the watchdog, one that a view shortens to the word dead, and words
-/// that are put beside an alert which has none.
+/// Kills: a mark that waits for the watchdog, one that a view shortens to the word dead, a cause that
+/// ends with the row of its pane, and words that are put beside an alert which has none.
 #[test]
 fn a_start_tells_which_worker_has_ended_and_every_view_shows_it() {
-    let rig = dead_rig("deadbob", "idle");
-    // What tmux gives a start without a terminal. Each pane has 26 columns, so the cause wraps.
-    set(&rig, "default-size", "80x24");
+    let rig = dead_rig("deadbob", "idle", &format!("{LOST}\n"));
     let begun = Instant::now();
     let start = rig.run(&["--local", "toy", "--no-attach"], "start");
     let took = begun.elapsed();
     let (out, err) = (start.out(), start.err());
     assert_eq!(start.code, Some(0), "{out}\n{err}");
-    assert_eq!(telling(&err), [told("toy", BOB, CODEX_SAYS)], "{out}");
+    assert_eq!(telling(&err), [told("toy", BOB, LOST)], "{out}");
     assert!(
         out.contains("Session 'toy' started. Attach with: "),
         "{out}"
@@ -84,7 +78,7 @@ fn a_start_tells_which_worker_has_ended_and_every_view_shows_it() {
     assert!(took < SILENT_WAIT, "{took:?}: {err}");
 
     let rows = journal(&rig, "toy");
-    let words = format!("{DEAD}: {CODEX_SAYS}");
+    let words = format!("{DEAD}: {LOST}");
     assert_eq!(deadtool::mark(&rows, "toy", BOB), words);
     let list = |tag: &str| rig.run(&["list"], tag).out();
     let next = |tag: &str| rig.run(&["next"], tag).out();
@@ -107,11 +101,10 @@ fn a_start_tells_which_worker_has_ended_and_every_view_shows_it() {
         need.starts_with("bob dead ") && need.contains(&words),
         "{brief}"
     );
-    set(&rig, "default-size", "160x45");
     let rc = rig.scratch.join("rc");
     let pane = rig.pane("host", &command(&["toy"], &rc, true));
     rig.wait(&pane, "the app shows bob and the cause", |screen| {
-        has_frame(screen) && screen.contains(&format!("bob: {DEAD}: error: "))
+        has_frame(screen) && screen.contains(&format!("bob: {DEAD}: ERROR: "))
     });
     assert_eq!(rig.quit(&pane, &rc), "0");
 
@@ -136,7 +129,7 @@ fn a_start_tells_which_worker_has_ended_and_every_view_shows_it() {
 /// it, and bob in front of lead.
 #[test]
 fn a_start_whose_main_seat_has_ended_fails_before_a_view_opens() {
-    let rig = dead_rig("deadlead", "claude");
+    let rig = dead_rig("deadlead", "claude", CODEX);
     let lines = [&["--local", "one"][..], &["--local", "two", "--tmux"][..]];
     let starts = lines.map(|line| {
         let rc = rig.scratch.join(format!("rc-{}", line[1]));

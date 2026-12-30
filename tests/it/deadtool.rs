@@ -27,6 +27,9 @@ For more information, try '--help'.
 ";
 /// The cause in [`CODEX`].
 pub(crate) const CODEX_SAYS: &str = "error: unexpected argument '--nope-flag' found";
+/// All that Codex prints for `codex resume` with an unknown conversation. It is longer than a row in
+/// a pane of three seats, which share 200 columns.
+pub(crate) const LOST: &str = "ERROR: No saved session found with ID 00000000-0000-4000-8000-000000000000. Run `codex resume` without an ID to choose from existing sessions.";
 /// The cause in [`CLAUDE`], its only line.
 pub(crate) const CLAUDE_SAYS: &str = "error: unknown option '--nope-flag'";
 pub(crate) const CLAUDE: &str = "error: unknown option '--nope-flag'\n";
