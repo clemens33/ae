@@ -359,7 +359,9 @@ impl Bench {
                 .find_map(|line| line.strip_prefix("spawned.0 "))
                 .expect("the pane of the worker");
             let shown = self.world.tmux("capture-pane -p -J -t", &[pane]).1;
-            let told = |line: &str| line.starts_with("ae: ") && line.contains(proof);
+            let told = |line: &str| {
+                line.trim_start_matches("$ ").starts_with("ae: ") && line.contains(proof)
+            };
             if shown.lines().any(told) && is_shell(&self.fact(pane, "#{pane_current_command}")) {
                 assert!(self.log().is_empty(), "{:?}", self.log());
                 return pane.to_owned();
