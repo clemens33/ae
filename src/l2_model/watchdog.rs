@@ -9633,25 +9633,26 @@ credits or try again at Sep 26th, 2026 10:11 AM.";
             ("console:local", "cancel", r#","ref":"ae-5""#, [false; 4]),
             ("console:local", "send", "", [false; 4]),
             ("console:x", "ask", r#","ref":"ae-3""#, DONE_ONLY),
-            // onecard: the orchestrator's relay counts like a peer's ask, with
-            // the owner's words in it or without.
+            // onecard: the orchestrator's relay leaves a question to the human
+            // open, with the owner's words in it or without. It ends a wait on
+            // an agent: it can carry the ruling that the seat waits for.
             (
                 "console:local",
                 "ask",
                 r#","ref":"ae-10","relay_origin":"0199c0de-9876-4890-abcd-ef0123456799","relay_mode":"attested""#,
-                DONE_ONLY,
+                [true, false, true, false],
             ),
             (
                 "console:local",
                 "ask",
                 r#","ref":"ae-11","relay_origin":"0199c0de-9876-4890-abcd-ef0123456799","relay_mode":"bound""#,
-                DONE_ONLY,
+                [true, false, true, false],
             ),
             (
                 "console:local",
                 "ask",
                 r#","ref":"ae-12","relay_origin":"0199c0de-9876-4890-abcd-ef0123456799","relay_mode":"interim""#,
-                DONE_ONLY,
+                [true, false, true, false],
             ),
         ];
         let blocked_tag = r#","ref":"launch-1","summary":"blocked confirmation 1/2""#;
