@@ -2947,8 +2947,9 @@ remain an unmeasured limit. These are recorded-token observations, not quota cap
 The table has one row per seat and model, session totals, then a fleet total. JSON carries the
 same raw token counters, micro-USD cost, coverage, observation time, retirement and approximation
 facts. Supported unreadable or unlocated sources show `?`, a source read in part shows the tokens it
-read marked `~`, and both make known token and cost totals `(partial)`; unsupported harnesses show
-`n/a`. A Codex rollout whose read head or tail
+read marked `~`, and both make known token and cost totals `(partial)`. Unsupported harnesses show
+`n/a`. A live seat with recorded predecessors also makes both totals partial, even if its current
+source reads cleanly or its harness is unsupported. A Codex rollout whose read head or tail
 applied the priority service tier (codex Fast mode, `ae reseat … --fast`) keeps every token but
 shows `?` for its cost: the price book has no priority rate, and the rollout does not say which
 turns ran at it. Its cost stays out of the USD total, the total reads `(partial)`, a note names
@@ -2962,7 +2963,12 @@ one journal`. A Claude transcript above 16 GiB is unreadable and names its exact
 the retained-record allowance or the line cap left partly read shows the tokens it did read marked
 `~`, with the reason. Every unread, partial or unlocated seat is named in a
 `<session>  unread|partial|unlocated (<reason>): a, b` note wrapped at 100 columns, and JSON carries
-the reason as `coverage_reason`. A truncated event scan, which a read budget can still cause, says
+the reason as `coverage_reason`.
+For a live seat with predecessors, the table lists the history gap separately before these notes.
+JSON puts the gap first in the seat’s first model row under `coverage_reason`. If the current read
+also has a reason, it follows after `; `. The `coverage` field still describes the current
+conversation.
+A truncated event scan, which a read budget can still cause, says
 exactly `retired seats: unread (events scan truncated)` rather than treating missing history as
 zero.
 Failed session-meta or non-truncated event reads are named in the table, exposed as
@@ -2981,12 +2987,14 @@ journal or never started. A retire row accounts for one earlier certificate, and
 one, whatever its number of usage rows. When the session meta cannot be read no worker is judged:
 the meta failure is the only note.
 
-A seat moved by [`ae reseat`](#ae-reseat-session-agent---using-profileclient---stop-unknown) reports its SUCCESSOR's
-usage only. The predecessor's conversation is kept addressable in the seat's predecessor list,
-but `ae usage` reads the current row, so the tokens the seat spent on the tool it left drop out
-of the live figure at the moment of the move. They are not lost on disk — the conversation files
-are still there, under the predecessor tool's own config home — and they are not counted here.
-Capture a figure before a reseat if the number has to include them.
+After [`ae reseat`](#ae-reseat-session-agent---using-profileclient---stop-unknown), `ae usage`
+counts only the current conversation for the live seat. If the seat lists predecessors, the table
+marks the session and fleet totals `(partial)`. It prints
+`<session>:<seat>: predecessors not read (N)` once per seat, as in `--hourly`.
+JSON sets the session’s `partial` and the fleet’s
+`fleet_partial` to `true`. N counts the entries still on the seat’s list. A copy can already
+contain earlier usage. Retirement removes the list, so this warning ends when the seat retires.
+Record costs before each move if you need the earlier figure.
 
 Usage is derived offline from the conversation identity and config home captured when each seat
 first started. Claude assistant records include parent and subagent transcripts, deduplicate growing
