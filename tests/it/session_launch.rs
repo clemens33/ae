@@ -10228,6 +10228,9 @@ mod codexfast_spec;
 #[path = "deadresume_spec.rs"]
 mod deadresume_spec;
 
+#[path = "bcrash_start_spec.rs"]
+mod bcrash_start_spec;
+
 #[test]
 fn consent2354_session_resume_reports_the_held_exact_conversation() {
     if skip() {

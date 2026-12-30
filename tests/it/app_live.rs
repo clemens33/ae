@@ -618,6 +618,9 @@ fn appload_a_meta_lost_during_the_predecessor_stage_loses_no_predecessor() {
 #[path = "appzoom_live_spec.rs"]
 mod appzoom_live_spec;
 
+#[path = "bcrash_app_spec.rs"]
+mod bcrash_app_spec;
+
 #[test]
 fn the_live_sidebar_identifies_the_fast_seat() {
     let rig = Rig::new("cf-app", false);

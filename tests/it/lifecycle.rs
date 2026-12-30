@@ -28,6 +28,8 @@ use super::cli::{OwnedScratch, ae, bounded};
 use super::parity::{Invocation, capture::ExitOutcome, capture::raw};
 use super::phase2::{capture_tmux, run_tmux};
 use super::support::{SETUP_WAIT, WITNESS_WAIT, evidence, first_pane, observe};
+#[path = "bcrash_stop_spec.rs"]
+mod bcrash_stop_spec;
 #[path = "lifecycle_compactrun_fresh_spec.rs"]
 mod compactrun_fresh_spec;
 #[path = "lifecycle_compactrun_spec.rs"]

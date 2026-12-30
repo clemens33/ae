@@ -10,6 +10,9 @@ use std::fmt::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
+#[path = "bcrash_context_spec.rs"]
+pub(crate) mod bcrash_context_spec;
+
 const LAUNCH: &str = "11111111-1111-4111-8111-111111111111";
 const ID: &str = "abcd1234-abcd-4123-8123-123456789abc";
 const NO_ID: &str = "CONVERSATION: your previous conversation was not resumed: no id was recorded for it. This start opened a fresh one.";

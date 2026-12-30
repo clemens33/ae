@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 use super::cli::{OwnedScratch, Runner, ae, tmux_attached_client, tmux_signalled};
 use super::phase2::run_tmux;
 
+#[path = "bcrash_chat_spec.rs"]
+mod bcrash_chat_spec;
+
 #[derive(Clone, Copy)]
 enum Shape {
     Solo,
