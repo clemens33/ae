@@ -1962,6 +1962,8 @@ the installed version moved past what the check saw; they never schedule work.
 Each damaged session file gets one `FAIL` row with its path, first damaged line and reason.
 The row gives the total when several lines fail. Doctor checks `meta`, `memo.tsv` and
 `events.jsonl` in every session, including stopped sessions. It also reports files it cannot read.
+If the `session_id` line in `meta` ends with a carriage return, doctor tells you to save
+the file with LF line endings. This also applies to an empty id on that line.
 For an invalid session id, doctor shows the id from the last recorded start if the journal
 has a readable start for that session and no damaged line follows it.
 
@@ -4184,6 +4186,12 @@ longer answer.
 ae reseat my-feature colead --using lunam
 ae reseat my-feature colead --using opus56x@cc-work   # same preset, another account
 ```
+
+When stderr goes to a terminal, ae names the seat and the first step that takes
+three seconds. It may be waiting for an idle shell after the stop, the new tool
+or acceptance of the start text or seed. For Claude it also checks the first
+screen for an account question. Each step has its own clock. For Codex, the
+30 s limit applies to each text separately.
 
 Every move starts on the command its admission resolved, before the old tool stopped. A config
 edit made during the move's own stop applies at the next launch. A `relaunch` that finishes a

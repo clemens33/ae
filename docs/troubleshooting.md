@@ -61,6 +61,10 @@ Make sure `~/.local/bin` is on `PATH`. `ae doctor` warns explicitly when it isn'
 4. Run `ae doctor` again. If another line fails, correct that line too.
 5. If you stopped the session, restart it with `ae <name>`.
 
+If doctor says `session_id ends with a carriage return`, keep the id and save the
+`meta` file with LF line endings. A CRLF line ending can look like LF in your editor.
+Until then ae does not start the session again.
+
 For an invalid `session_id`, check the UUID that doctor reports from the last start.
 If doctor shows no UUID, correct damaged lines in `events.jsonl` first and run `ae doctor` again.
 You can also check `actor_session_id` in records whose `actor_session` names this session.
@@ -168,6 +172,14 @@ Sessions launched after this fix need no repair: their lines name the link alrea
 ~/.ae/sessions/<name>/interrupt <agent> "do X"     # cancel + redirect
 ae end <name> --keep-history                      # archive the session
 ```
+
+## `ae reseat` says it is waiting
+
+After three seconds on one step, ae names the seat and the reason on a terminal.
+For example, `checking that its shell is idle` means the old tool has stopped.
+`checking for an account question` means that ae still reads the first screen.
+If Claude asks one, the last line names the pane where you answer. The command
+reports only the first slow step. Wait for its final result before you retry.
 
 ## `send` reports REFUSED, ABANDONED, HELD, or UNCONFIRMED
 
