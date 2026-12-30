@@ -585,16 +585,15 @@ impl Running {
             }
         };
         let seconds = self.began.elapsed();
+        let gone = self.gone.recv_timeout(STUBBORN).is_ok();
+        // The guard of a stopped run speaks after the run, so its words are read last.
         let ended = Ended {
             code,
             out: read(&self.out),
             err: read(&self.err),
             seconds,
         };
-        assert!(
-            self.gone.recv_timeout(STUBBORN).is_ok(),
-            "something outlived the run: {ended:?}"
-        );
+        assert!(gone, "something outlived the run: {ended:?}");
         ended
     }
 }
@@ -860,8 +859,8 @@ fn hundred(tag: &str, width: usize) {
     if width == 1 {
         assert_eq!(
             ended.err.lines().count(),
-            100,
-            "one line per job: {ended:?}"
+            101,
+            "the start and one line per job: {ended:?}"
         );
     } else {
         // Item 1 held its slot while the other slots took all the rest.
@@ -1791,3 +1790,5 @@ fn a_job_does_not_see_the_antigravity_that_called_the_fleet() {
         assert_eq!(value.as_deref(), Some("kept"), "GROK_AGENT for {seat}");
     }
 }
+
+mod fleetsay_spec;
