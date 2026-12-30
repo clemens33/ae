@@ -1838,6 +1838,12 @@ mod tests {
         path
     }
 
+    /// A session record whose global config has `lean = off`: its texts carry no card.
+    fn lean_off(dir: &Path, meta: &str) {
+        let config = write(dir, "lean-off", "[features]\nlean = off\n");
+        write(dir, "meta", &format!("config={}\n{meta}", config.display()));
+    }
+
     /// A fixture belongs to the call that created it: a later call with the
     /// same tag gets its own empty directory and leaves the first one alone.
     #[test]
@@ -2020,7 +2026,10 @@ mod tests {
             "applies only to agent-facing send, ask, review, reply, memo, spawn briefs and interrupts. For everything else, including human replies, say, commits, code, comments, docs and files, follow your other instructions."
         ));
         assert!(document.contains("A review reply lists every finding, one line each, no cap."));
-        assert!(document.contains("Leads keep only judgment."));
+        let off = scratch("message-style-off");
+        lean_off(&off, "");
+        let old = context_document(&off, "s", "/w", "main", &[]);
+        assert!(old.contains("Leads keep only judgment."));
         // Worker seats lost the leadership rules block; CORE carries the
         // lite-bodies contract to them instead.
         let worker = context_document(&dir, "s", "/w", "spawned.1", &[]);
@@ -2472,7 +2481,7 @@ mod tests {
     #[test]
     fn rendered_context_fans_out_by_default_with_a_scoped_worker_contract() {
         let dir = scratch("fan-out-default");
-        std::fs::write(dir.join("meta"), "schema=2\nseat.main=lead\n").unwrap();
+        lean_off(&dir, "schema=2\nseat.main=lead\n");
         let main = context_document(&dir, "s", "/w", "main", &[]);
         let worker = context_document(&dir, "s", "/w", "spawned.1", &[]);
 
@@ -2506,11 +2515,10 @@ mod tests {
     #[test]
     fn lead_pair_gives_main_and_worker_zero_the_same_peer_block() {
         let dir = scratch("peer");
-        std::fs::write(
-            dir.join("meta"),
+        lean_off(
+            &dir,
             "layout=lead-pair\nmode=local\nschema=2\nseat.main=lead\nseat.worker.0=partner\nseat.worker.1=builder\n",
-        )
-        .unwrap();
+        );
         let main = context_document(&dir, "s", "/w", "main", &[]);
         let peer = context_document(&dir, "s", "/w", "worker.0", &[]);
         let other = context_document(&dir, "s", "/w", "worker.1", &[]);
@@ -2635,11 +2643,10 @@ mod tests {
     #[test]
     fn lead_pair_without_a_recorded_worker_keeps_the_solo_lead_role() {
         let dir = scratch("lead-pair-solo");
-        std::fs::write(
-            dir.join("meta"),
+        lean_off(
+            &dir,
             "layout=lead-pair\nmode=local\nschema=2\nseat.main=lead\n",
-        )
-        .unwrap();
+        );
         let main = context_document(&dir, "s", "/w", "main", &[]);
         assert!(main.contains(LEAD_ROLE));
         assert!(!main.contains(PEER_ROLE));
@@ -2649,7 +2656,7 @@ mod tests {
     #[test]
     fn any_other_layout_keeps_the_solo_lead_role() {
         let dir = scratch("solo");
-        std::fs::write(dir.join("meta"), "layout=vertical\nmode=full\norigin=/o\n").unwrap();
+        lean_off(&dir, "layout=vertical\nmode=full\norigin=/o\n");
         let main = context_document(&dir, "s", "/w", "main", &[]);
         assert!(main.contains(LEAD_ROLE));
         assert_eq!(
@@ -2944,7 +2951,7 @@ mod tests {
     #[test]
     fn aware_documents_keep_quota_guidance() {
         let dir = scratch("aware");
-        std::fs::write(dir.join("meta"), "mode=local\nseat.main=lead\n").unwrap();
+        lean_off(&dir, "mode=local\nseat.main=lead\n");
         // Absent: exactly today.
         let document = context_document(&dir, "s", "/w", "main", &[]);
         assert!(
@@ -3157,11 +3164,8 @@ mod tests {
             })
         }
         let dir = scratch("no-concrete-profile");
-        std::fs::write(
-            dir.join("meta"),
-            "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\nseat.worker.1=builder\nseat.spawned.4=helper\n",
-        )
-        .unwrap();
+        let meta = "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\nseat.worker.1=builder\nseat.spawned.4=helper\n";
+        lean_off(&dir, meta);
         let off = write(&dir, "off", "[workspace]\nquota = off\n");
         let mut documents = vec![
             (
@@ -3190,6 +3194,15 @@ mod tests {
                 format!("context {slot} unaware"),
                 context_document(&dir, "s", "/w", slot, std::slice::from_ref(&off)),
             ));
+        }
+        // The default texts name none either.
+        let plain = scratch("no-concrete-default");
+        write(&plain, "meta", meta);
+        let page = manifest_document(&plain, "s", "/w", "/o", "local", "%0", &[]);
+        documents.push(("default manifest".to_owned(), page));
+        for slot in ["main", "worker.0", "spawned.4"] {
+            let text = context_document(&plain, "s", "/w", slot, &[]);
+            documents.push((format!("default {slot}"), text));
         }
         for (label, document) in &documents {
             for banned in BANNED {
@@ -3237,6 +3250,7 @@ mod tests {
             "**ORCHESTRATOR SEAT:** a strong model at medium effort when it decides and coordinates for the user (recommended); a chore-tier profile only when it merely shows status and passes messages on."
         ));
         let dir = scratch("chores-unchanged");
+        lean_off(&dir, "");
         let manifest = manifest_document(&dir, "s", "/w", "/o", "local", "%0", &[]);
         assert!(
             manifest.contains("Chores still go to the chore-tier profile"),
@@ -3608,12 +3622,12 @@ mod tests {
     #[test]
     fn delegtext_launches_keep_their_byte_budgets_and_review_evidence() {
         let dir = scratch("delegtext");
-        write(
+        lean_off(
             &dir,
-            "meta",
             "mode=local\nseat.main=lead\nseat.spawned.4=builder\nseat.spawned.5=reviewer\n",
         );
-        let (router, _) = orchestrator_record("delegtext-router");
+        let (router, meta) = orchestrator_record("delegtext-router");
+        lean_off(&router, &meta);
         for (seat, root, slot, cap) in [
             ("lead", &dir, "main", 21_970),
             ("worker", &dir, "spawned.4", 6_615),
@@ -3642,7 +3656,7 @@ mod tests {
     #[test]
     fn delegtext_leads_and_reference_only_parallelize_independent_slices() {
         let dir = scratch("delegtext-split");
-        write(&dir, "meta", "mode=local\nseat.main=lead\n");
+        lean_off(&dir, "mode=local\nseat.main=lead\n");
         let off = write(&dir, "off", "[workspace]\nquota = off\n");
         for files in [vec![], vec![off]] {
             let lead = context_document(&dir, "s", "/w", "main", &files);
@@ -3996,11 +4010,10 @@ mod tests {
     #[test]
     fn shortcore_worker_card_exact_text() {
         let dir = scratch("sc-card");
-        std::fs::write(
-            dir.join("meta"),
+        lean_off(
+            &dir,
             "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\n",
-        )
-        .unwrap();
+        );
         let card = [
             "Before probes or edits, compare pwd and git rev-parse HEAD with the worktree/HEAD your brief names.",
             "Never take over another agent's file without the OK of its owner or your lead.",
@@ -4067,7 +4080,7 @@ mod tests {
     #[test]
     fn shortcore_worker_core_and_card_fit_seven_hundred_words() {
         let dir = scratch("sc-size");
-        std::fs::write(dir.join("meta"), "mode=local\nseat.main=lead\n").unwrap();
+        lean_off(&dir, "mode=local\nseat.main=lead\n");
         let document = context_document(&dir, "s", "/w", "worker.1", &[]);
         let start = document
             .find("Helpers live in")
@@ -4122,11 +4135,10 @@ mod tests {
     #[test]
     fn shortcore_unaware_leadership_keeps_its_detail_quota_free() {
         let dir = scratch("sc-unaware-detail");
-        std::fs::write(
-            dir.join("meta"),
+        lean_off(
+            &dir,
             "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\nquota=off\n",
-        )
-        .unwrap();
+        );
         for slot in ["main", "worker.0"] {
             let document = context_document(&dir, "s", "/w", slot, &[]);
             assert!(
@@ -4167,7 +4179,10 @@ mod tests {
     #[test]
     fn every_brief_contract_site_carries_the_verification_plan() {
         let dir = scratch("vplan");
-        std::fs::write(dir.join("meta"), "mode=local\nseat.main=lead\n").unwrap();
+        write(&dir, "meta", "mode=local\nseat.main=lead\n");
+        // By default rule (9) points to the page, so the rule itself needs the old text.
+        let off = scratch("vplan-off");
+        lean_off(&off, "mode=local\nseat.main=lead\n");
         let sites = [
             (
                 "workspace.md",
@@ -4184,7 +4199,7 @@ mod tests {
             ),
             (
                 "lead rules",
-                flat(&context_document(&dir, "s", "/w", "main", &[])),
+                flat(&context_document(&off, "s", "/w", "main", &[])),
                 "any mechanism already decided; the verification plan (defined below); proof and reply shape;",
             ),
             (
@@ -4210,7 +4225,10 @@ mod tests {
     fn every_brief_contract_site_names_the_final_gate_owner_and_command_scope() {
         const GATE_OWNER_AND_SCOPE: &str = "Name who owns the final gate, and mark each required command scoped (a targeted check) or final (the gate itself).";
         let dir = scratch("vplan-gate");
-        std::fs::write(dir.join("meta"), "mode=local\nseat.main=lead\n").unwrap();
+        write(&dir, "meta", "mode=local\nseat.main=lead\n");
+        // By default rule (9) points to the page, so the rule itself needs the old text.
+        let off = scratch("vplan-gate-off");
+        lean_off(&off, "mode=local\nseat.main=lead\n");
         let sites = [
             (
                 "workspace.md",
@@ -4226,7 +4244,7 @@ mod tests {
             ),
             (
                 "lead rules",
-                flat(&context_document(&dir, "s", "/w", "main", &[])),
+                flat(&context_document(&off, "s", "/w", "main", &[])),
             ),
             (
                 "delegation.md",
@@ -4318,7 +4336,7 @@ mod tests {
         const UNAWARE: &str =
             include_str!("../../tests/fixtures/shortcore-manifest-unaware.golden");
         let dir = scratch("sc-manifest");
-        std::fs::write(dir.join("meta"), "mode=local\nseat.main=lead\n").unwrap();
+        lean_off(&dir, "mode=local\nseat.main=lead\n");
         let link = dir.display().to_string();
         let aware = manifest_document(
             &dir,
@@ -4369,17 +4387,23 @@ mod tests {
 
     const ZQ_FALLBACK: &str = "Your owner: the agent your assignment's ⟦ae:brief from NAME⟧ line names; if it names no agent of this session (no brief, unverified, or gone), the main seat.";
 
-    /// Solo and lead-pair staff, quota on and off: dir, config files, pair?
-    fn zq_staff() -> Vec<(PathBuf, Vec<PathBuf>, bool)> {
+    /// Solo and lead-pair staff, quota on and off, with `lean = off` and by default: dir,
+    /// config files, pair?, default?
+    fn zq_staff() -> Vec<(PathBuf, Vec<PathBuf>, bool, bool)> {
         let mut staff = Vec::new();
         for (tag, layout) in [("solo", "vertical"), ("pair", "lead-pair")] {
-            for aware in [true, false] {
-                let dir = scratch(&format!("zq-{tag}-{aware}"));
+            for (aware, plain) in [(true, false), (false, false), (true, true), (false, true)] {
+                let dir = scratch(&format!("zq-{tag}-{aware}-{plain}"));
                 let roster = "seat.main=zq-agent\nseat.worker.0=zq-co\nseat.spawned.1=zq-work\n";
                 let meta = format!("mode=local\nlayout={layout}\nschema=2\n{roster}");
-                std::fs::write(dir.join("meta"), meta).unwrap();
+                if plain {
+                    write(&dir, "meta", &meta);
+                } else {
+                    lean_off(&dir, &meta);
+                }
                 let off = write(&dir, "off", "[workspace]\nquota = off\n");
-                staff.push((dir, if aware { vec![] } else { vec![off] }, tag == "pair"));
+                let files = if aware { vec![] } else { vec![off] };
+                staff.push((dir, files, tag == "pair", plain));
             }
         }
         staff
@@ -4400,7 +4424,7 @@ mod tests {
     #[test]
     fn the_generic_core_and_roles_appear_verbatim_in_the_concrete_documents() {
         let worker_owner = ZQ_FALLBACK.replace("the main seat", "zq-agent");
-        for (dir, files, pair) in zq_staff() {
+        for (dir, files, pair, plain) in zq_staff() {
             let rules = generic_rules(&dir, &files);
             let every = &zq_rule(&rules, Audience::Every).text;
             let lead = &zq_rule(&rules, Audience::LeadPair).text;
@@ -4419,7 +4443,8 @@ mod tests {
             }
             let document = doc("spawned.1");
             assert!(document.contains(&zq_concrete(every, &dir, &worker_owner)));
-            assert!(document.contains(WORKER_ROLE) && worker == WORKER_ROLE);
+            assert!(document.contains(worker.as_str()));
+            assert!(plain || worker == WORKER_ROLE);
             assert!(!document.contains(&zq_concrete(lead, &dir, "")));
         }
     }
@@ -4442,7 +4467,7 @@ mod tests {
     /// quota guidance follows the config and the role follows the layout.
     #[test]
     fn the_generic_rules_name_no_session_agent_or_path_and_follow_quota_and_layout() {
-        for (dir, files, pair) in zq_staff() {
+        for (dir, files, pair, _) in zq_staff() {
             let rules = generic_rules(&dir, &files);
             let mut all = String::new();
             for rule in &rules {

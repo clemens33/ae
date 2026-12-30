@@ -169,6 +169,10 @@ fn scoped_policy_absent_key_preserves_existing_context_goldens_and_legacy_suffix
         ),
     ] {
         let rig = Rig::new(tag, &meta);
+        // The goldens hold the texts with lean off.
+        let global = rig.config("lean-off", "[features]\nlean = off\n");
+        let rows = std::fs::read_to_string(rig.dir().join("meta")).expect("scratch meta");
+        rig.config("meta", &format!("{rows}config={}\n", global.display()));
         let plain = rig.config("plain", config);
         let baseline = rig.context(slot, &[plain]);
         assert_eq!(

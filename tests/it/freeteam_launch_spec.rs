@@ -1,6 +1,7 @@
-//! One real launch with the lean switch on and an old `store` row: what the tool receives on its
-//! argv, what `workspace.md` says on disk, and no shared file. The statements of the texts are
-//! pinned in `freeteam_spec.rs`. This proves that the global config of a launch reaches them.
+//! Two real launches: what the tool receives on its argv and what `workspace.md` says on disk. One
+//! has the lean switch on and an old `store` row, and makes no shared file. The other one has no
+//! `[features]` section. The statements of the texts are pinned in `freeteam_spec.rs`. This proves
+//! that the global config of a launch, or the default without a row, reaches them.
 
 use std::time::Duration;
 
@@ -55,4 +56,25 @@ fn freeteam_a_real_launch_with_an_old_store_row_names_no_store() {
         assert!(!words.contains(forced), "{forced:?} is still there: {told}");
     }
     assert!(!shared.exists(), "the launch created the shared file");
+}
+
+/// Without a `[features]` section a launch hands over the card and no order to delegate.
+#[test]
+fn freeteam_a_real_launch_without_a_features_section_brings_the_card() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("freedefault", &["claude"], None);
+    let (code, stdout, stderr) = rig.launch(&["--local", "lnfreedefault"]);
+    assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
+    let told = received(&rig);
+    let page = std::fs::read_to_string(rig.dir("lnfreedefault").join("workspace.md"));
+    for (place, text) in [("argv", told), ("workspace.md", page.unwrap_or_default())] {
+        let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = words.to_lowercase();
+        assert!(words.contains("one strong agent"), "{place}: {text}");
+        for forced in ["delegate the rest by default", "spawn a worker by default"] {
+            assert!(!words.contains(forced), "{place}: {forced:?}: {text}");
+        }
+    }
 }

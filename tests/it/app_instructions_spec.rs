@@ -193,7 +193,7 @@ fn instructions_selected_stopped_session_uses_its_local_source_and_every_roster_
     let local = rig.root.join("selected-local");
     fs::write(
         &global,
-        "[prompt]\ninstructions = GLOBAL-ONLY-INSTRUCTIONS\n",
+        "[prompt]\ninstructions = GLOBAL-ONLY-INSTRUCTIONS\n[features]\nlean = off\n",
     )
     .expect("selected global");
     fs::write(

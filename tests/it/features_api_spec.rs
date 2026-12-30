@@ -87,10 +87,10 @@ fn the_gate_opens_on_exact_on_alone_and_else_names_the_command() {
 }
 
 #[test]
-fn every_feature_is_off_by_default_and_the_first_two_name_their_release() {
+fn lean_alone_is_on_by_default_and_the_first_two_name_their_release() {
     for feature in Feature::ALL {
         let (name, summary) = (feature.name(), feature.summary());
-        assert!(!feature.default_on(), "{name}");
+        assert_eq!(feature.default_on(), name == "lean", "{name}");
         assert!(!summary.trim().is_empty(), "{name}");
         assert_eq!(summary.lines().count(), 1, "{name}: {summary:?}");
     }

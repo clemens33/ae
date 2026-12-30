@@ -1185,9 +1185,14 @@ fn rule_11_and_peer_role_stay_byte_identical_and_pair_gets_peer_card() {
         "mode=local\nlayout=lead-solo\nschema=2\nseat.main=lead\n",
     )
     .expect("solo meta");
+    let global = scratch.join("lean-off");
+    std::fs::write(&global, "[features]\nlean = off\n").expect("global config");
     std::fs::write(
         pair.join("meta"),
-        "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\n",
+        format!(
+            "config={}\nmode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\n",
+            global.display()
+        ),
     )
     .expect("pair meta");
 

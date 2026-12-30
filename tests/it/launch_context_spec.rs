@@ -15,11 +15,17 @@ use ae::render::context_document;
 const SOLO: &str = "mode=local\nseat.main=lead\n";
 const PAIR: &str = "mode=local\nlayout=lead-pair\nschema=2\nseat.main=lead\nseat.worker.0=colead\n";
 
-/// The document for `slot` of a session whose meta is `meta`, with the
-/// scratch dir spelled `<DIR>` and `quota = off` when `unaware`.
+/// The goldens and the sizes here are those of the texts without the card.
+const LEAN_OFF: &str = "[features]\nlean = off\n";
+
+/// The document for `slot` of a session whose meta is `meta` and whose global config has
+/// `lean = off`, with the scratch dir spelled `<DIR>` and `quota = off` when `unaware`.
 fn rendered(tag: &str, meta: &str, slot: &str, unaware: bool) -> String {
     let scratch = super::cli::OwnedScratch::root("lctx", tag);
     let dir = scratch.path();
+    let global = dir.join("lean-off");
+    assert!(std::fs::write(&global, LEAN_OFF).is_ok(), "global config");
+    let meta = format!("config={}\n{meta}", global.display());
     assert!(std::fs::write(dir.join("meta"), meta).is_ok(), "meta");
     let config = dir.join("off");
     assert!(
@@ -90,7 +96,8 @@ fn relay_context(tag: &str, global: Option<&str>, local: Option<&str>) -> String
     let mut meta = SOLO.to_owned();
     let mut command = super::cli::ae();
     command.arg("_context").arg(dir).args(["s", "/w", "main"]);
-    for (flag, text) in [("--global", global), ("--local", local)] {
+    let global = format!("{}{LEAN_OFF}", global.unwrap_or_default());
+    for (flag, text) in [("--global", Some(global.as_str())), ("--local", local)] {
         if let Some(text) = text {
             let file = dir.join(&flag[2..]);
             std::fs::write(&file, text).expect("fixture config");
@@ -320,14 +327,12 @@ fn an_aware_lead_pair_gets_the_chore_effort_rule_once_and_an_unaware_pair_keeps_
         "a peer that does chores itself spends the pair's judgment quota on chore-class work.";
     const UNAWARE: &str =
         "a peer that does chores itself spends judgment effort on chore-class work.";
-    let scratch = super::cli::OwnedScratch::root("lctx", "pair-effort");
-    let root = scratch.path();
     for slot in ["main", "worker.0"] {
-        let aware = role_context(root, "paired", slot, PAIR, false);
+        let aware = rendered("pair-effort", PAIR, slot, false);
         assert!(aware.contains(AWARE), "{slot}");
         assert!(!aware.contains(DUPLICATE), "{slot}");
         assert!(aware.contains("Delegate execution by default under rule 9"));
-        let unaware = role_context(root, "paired", slot, PAIR, true);
+        let unaware = rendered("pair-effort", PAIR, slot, true);
         assert!(unaware.contains(UNAWARE), "{slot}");
         assert!(!unaware.contains(AWARE), "{slot}");
         assert!(unaware.contains("Delegate execution by default under rule 9"));
@@ -453,10 +458,13 @@ fn orchestrator_context(tag: &str, charter: &str) -> String {
     std::fs::create_dir_all(&dir).expect("record directory");
     let overlay = root.join("orchestrator.config");
     std::fs::write(&overlay, charter).expect("seat config");
+    let global = root.join("lean-off");
+    std::fs::write(&global, LEAN_OFF).expect("global config");
     std::fs::write(
         dir.join("meta"),
         format!(
-            "session=s\n{SOLO}layout=vertical\nmeta_agent=true\nlocal_config={}\n",
+            "session=s\nconfig={}\n{SOLO}layout=vertical\nmeta_agent=true\nlocal_config={}\n",
+            global.display(),
             overlay.display()
         ),
     )

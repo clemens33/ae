@@ -1,7 +1,7 @@
 //! `ae features`: the switches for new behaviour, through the real binary and the config file.
 //!
 //! The contract: a `[features]` section in the GLOBAL config alone, `<name> = on` or `off`, and
-//! every name off until it is switched on. `ae features` prints one line per name with its value
+//! every name but `lean` off without a row. `ae features` prints one line per name with its value
 //! and where that value comes from. `ae features <name> on|off` changes that one value and no
 //! other byte, replaces the file whole and leaves no backup. A name this release does not know is
 //! one warning and stops nothing.
@@ -39,7 +39,7 @@ const EDITED: &str = "# mine\r\n[features]\ncompose=off\n  fleet   =   off   # u
 
 /// What the template carries between the last line of `[workspace]` and `[prompt]`.
 const TEMPLATE_BLOCK: &str = "\n# [features]\n\
-    # New behaviour that stays off until you switch it on. `ae features` lists every name and\n\
+    # Only lean is on by default. `ae features` lists every name and\n\
     # `ae features <name> on` sets it here. Global-only, exact lowercase on or off.\n\
     # compose = on\n";
 
@@ -242,6 +242,52 @@ fn features_lists_each_name_with_its_value_and_where_the_value_comes_from() {
     }
     assert!(wrong.is_empty(), "wrong listings: {wrong:#?}");
     assert!(!created, "a listing created the config");
+}
+
+/// The owner's ruling of 30 December 2026: `lean` alone is on when the config says nothing of it.
+#[test]
+fn lean_alone_is_on_when_the_config_names_no_value() {
+    let rig = Switches::new("default", None);
+    let mut wrong = Vec::new();
+    for config in [
+        None,
+        Some("[workspace]\nmain = lead\n"),
+        Some("[features]\nwarp = on\n"),
+    ] {
+        if let Some(text) = config {
+            rig.write(text);
+        }
+        let answer = rig.run(&["features"]);
+        for name in KEPT {
+            let value = if name == "lean" { "on" } else { "off" };
+            let listed = row(&answer, name);
+            if listed != format!("{value} default") {
+                wrong.push(format!("{config:?}: {name} {listed}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "wrong defaults: {wrong:#?}");
+}
+
+/// One row brings the old texts back, and the answer says that the switch was on.
+#[test]
+fn lean_is_switched_off_by_one_row_over_its_default() {
+    let before = "[features]\nfleet = on\n";
+    let rig = Switches::new("lean-off", Some(before));
+    let (code, stdout, stderr) = rig.run(&["features", "lean", "off"]);
+    assert_eq!(code, Some(0), "{stdout}{stderr}");
+    assert!(in_order(&stdout, &["lean", "on", "off"]), "{stdout}");
+    assert_eq!(added(before, &rig.text()), Some(vec!["lean = off"]));
+    assert_eq!(row(&rig.run(&["features"]), "lean"), "off config");
+}
+
+/// An unusable value counts as absent. So `lean` stays on, and one line names the value.
+#[test]
+fn an_unusable_lean_value_leaves_the_default_and_is_named_once() {
+    let rig = Switches::new("lean-typo", Some("[features]\nlean = OFF\n"));
+    let answer = rig.run(&["features"]);
+    assert_eq!(row(&answer, "lean"), "on default");
+    assert_eq!(naming(&answer, "OFF").len(), 1, "{answer:?}");
 }
 
 /// Four switches and a repeated one within a second end at the first byte again. The link holds
@@ -508,8 +554,8 @@ fn the_template_and_the_docs_name_the_switches() {
     );
 }
 
-/// Anything but an exact `on` or `off` is off, and it is named like an unknown name. Without a
-/// word about it, a typo looks like a switch that does not work.
+/// Anything but an exact `on` or `off` counts as absent, which is off for `fleet`, and it is named
+/// like an unknown name. Without a word about it, a typo looks like a switch that does not work.
 #[test]
 fn a_value_that_is_neither_on_nor_off_is_off_and_is_named_in_doctor_and_in_the_list() {
     let rig = Switches::new("typo", None);

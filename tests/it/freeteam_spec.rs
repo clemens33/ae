@@ -2,15 +2,16 @@
 //! and the launch texts, `workspace.md`, the doctor report and the pages come out.
 //!
 //! `[features] store` is retired: an old row changes no byte of a text and asks for no `sqlite3`.
-//! `[features] lean = on` replaces the forced delegation by one card, with which a seat chooses
-//! the setup itself. With it off, no text changes by a byte.
+//! `[features] lean` replaces the forced delegation by one card, with which a seat chooses the
+//! setup itself. It is on when the config says nothing. `lean = off` brings the old texts back.
 //!
 //! `[features] fleet = on` tells every seat that may spawn, and `workspace.md`, when the pool of
 //! `ae fleet run` is the right tool and how to call it. The orchestrator spawns nobody, so it reads
 //! nothing of it.
 //!
-//! The oracle is the rulings of 27 December 2026, and for the pool and its page those of
-//! 28 December 2026. Each expected word is a literal here and is never read back from the renderer.
+//! The oracle is the rulings of 27 December 2026, for the pool and its page those of 28 December
+//! 2026, and for the default of `lean` that of 30 December 2026. Each expected word is a literal
+//! here and is never read back from the renderer.
 //! The key words of the texts are agreed pins: one sentence holds all words of a statement, with
 //! its subject and its action. Case and backticks are free.
 
@@ -60,6 +61,7 @@ const BASE: &str = "[profiles]\nsh = \"/bin/sh -c :\"\n\n[roster]\nlead = sh\n\n
 const BOTH_OFF: &str = "[features]\nstore = off\nlean = off\n";
 const STORE_ON: &str = "[features]\nstore = on\n";
 const LEAN_ON: &str = "[features]\nlean = on\n";
+const LEAN_OFF: &str = "[features]\nlean = off\n";
 const BOTH_ON: &str = "[features]\nstore = on\nlean = on\n";
 const FLEET_ON: &str = "[features]\nfleet = on\n";
 const FLEET_AND_COMPOSE_ON: &str = "[features]\nfleet = on\ncompose = on\n";
@@ -175,7 +177,7 @@ const SPAWNS_AND_RETIRES_NOBODY: [&[&str]; 5] = [
     &["spawn and retire no"],
 ];
 
-/// The sentences that force an arrangement on every lead today.
+/// The sentences that force an arrangement on every lead with lean off.
 const FORCED_ON_LEADS: [&str; 10] = [
     "a worker spawns only when its brief permits",
     "Leads keep only judgment.",
@@ -199,7 +201,7 @@ const FREE: [&str; 6] = [
     "You spawn no worker",
 ];
 
-/// The sentences that force an arrangement in `workspace.md` today.
+/// The sentences that force an arrangement in `workspace.md` with lean off.
 const FORCED_IN_WORKSPACE: [&str; 6] = [
     "**Spawn a worker by default**",
     "Use workers for CI, scoped mechanical edits",
@@ -490,26 +492,60 @@ fn owner_text(text: &str) -> &str {
 
 const NOTHING: [String; 0] = [];
 
-/// The control of both parts: the goldens pin the texts of today without the section, and this
-/// pins that switches that are off, or on in a project config alone, change no byte of them.
+/// The control of both parts: the goldens pin the texts with lean off, and this pins that an old
+/// `store` row beside it changes no byte of them, and that a project config switches nothing,
+/// neither on over the global row nor off over the default.
 #[test]
 fn a_switch_that_is_off_or_stands_in_a_project_config_changes_no_byte() {
-    let today = Rig::new("today", "", "").every_text();
-    let off = Rig::new("off", BOTH_OFF, "").every_text();
-    assert!(
-        off == today,
-        "an old store row or lean = off changed a text"
-    );
-    let project = Rig::new("project", "", BOTH_ON).every_text();
-    assert!(project == today, "a project config switched a flag on");
+    let off = Rig::new("off", LEAN_OFF, "").every_text();
+    let both = Rig::new("both-off", BOTH_OFF, "").every_text();
+    assert!(both == off, "an old store row changed a text");
+    let project = Rig::new("project", LEAN_OFF, BOTH_ON).every_text();
+    assert!(project == off, "a project config switched a flag on");
+    let default = Rig::new("default", "", "").every_text();
+    let project = Rig::new("project-off", "", BOTH_OFF).every_text();
+    assert!(project == default, "a project config switched a flag off");
+}
+
+/// Without a row every seat reads the card: each text is the one with `lean = on`, byte for byte.
+#[test]
+fn without_a_lean_row_every_seat_and_every_workspace_md_reads_the_card() {
+    let default = Rig::new("card-default", "", "").every_text();
+    let on = Rig::new("card-row-on", LEAN_ON, "").every_text();
+    let off = Rig::new("card-row-off", LEAN_OFF, "").every_text();
+    let pages = RECORDS.map(|(session, _)| format!("workspace.md of {session}"));
+    let names = EVERY_SEAT.map(|launch| launch.0.to_owned());
+    let mut wrong = Vec::new();
+    for (at, name) in names.into_iter().chain(pages).enumerate() {
+        if default[at] != on[at] || default[at] == off[at] {
+            wrong.push(name);
+        }
+    }
+    assert_eq!(wrong, NOTHING, "these texts are not the ones with lean on");
+}
+
+/// An old record can name no global config. Its seats read the default too.
+#[test]
+fn a_record_without_a_config_row_reads_the_card_too() {
+    let on = Rig::new("record-on", LEAN_ON, "");
+    let bare = Rig::new("record-bare", "", "");
+    let (session, rows) = RECORDS[0];
+    bare.write(&format!("sessions/{session}/meta"), rows);
+    for launch in [LEAD, SPAWNED] {
+        let same = bare.launch_text(launch) == on.launch_text(launch);
+        assert!(same, "{launch:?} reads another text than with lean on");
+    }
+    let same = bare.workspace_page(session) == on.workspace_page(session);
+    assert!(same, "workspace.md is another one than with lean on");
 }
 
 #[test]
-fn features_lists_lean_off_by_default_and_on_from_the_config() {
+fn features_lists_lean_on_by_default_and_off_from_the_config() {
     let mut wrong = Vec::new();
     for (tag, tail, local, expected) in [
-        ("none", "", "", "off default"),
-        ("overlay", "", BOTH_ON, "off default"),
+        ("none", "", "", "on default"),
+        ("overlay", "", BOTH_OFF, "on default"),
+        ("off-row", BOTH_OFF, "", "off config"),
         ("both", BOTH_ON, "", "on config"),
     ] {
         let listed = Rig::new(tag, tail, local).switch_line("lean");
@@ -572,7 +608,7 @@ fn no_store_row_makes_doctor_ask_for_sqlite3() {
 
 #[test]
 fn lean_gives_every_seat_one_card_of_at_most_1900_characters() {
-    let off = Rig::new("card-off", "", "");
+    let off = Rig::new("card-off", LEAN_OFF, "");
     let on = Rig::new("card-on", LEAN_ON, "");
     let card = card(&off, &on);
     assert_eq!(unsaid(&card, &CARD_SAYS), NOTHING, "the card: {card:?}");
@@ -588,7 +624,7 @@ fn lean_gives_every_seat_one_card_of_at_most_1900_characters() {
 
 #[test]
 fn lean_forces_no_arrangement_on_any_seat() {
-    let off = Rig::new("force-off", "", "");
+    let off = Rig::new("force-off", LEAN_OFF, "");
     let on = Rig::new("force-on", LEAN_ON, "");
     let mut forced = Vec::new();
     for launch in EVERY_SEAT {
@@ -623,7 +659,7 @@ fn lean_forces_no_arrangement_on_any_seat() {
 /// With `quota = off` the leads read their own variant of the same sentences.
 #[test]
 fn lean_forces_nothing_and_names_no_quota_when_quota_is_off() {
-    let off = Rig::new("aware-off", "quota = off\n", "");
+    let off = Rig::new("aware-off", &format!("quota = off\n{LEAN_OFF}"), "");
     let on = Rig::new("aware-on", &format!("quota = off\n{LEAN_ON}"), "");
     for launch in LEADS {
         let (before, after) = (
@@ -654,7 +690,7 @@ fn lean_forces_nothing_and_names_no_quota_when_quota_is_off() {
 /// do the owner's own texts.
 #[test]
 fn lean_keeps_every_other_sentence_of_a_launch_text() {
-    let off = Rig::new("rules-off", "", "");
+    let off = Rig::new("rules-off", LEAN_OFF, "");
     let on = Rig::new("rules-on", LEAN_ON, "");
     for launch in EVERY_SEAT {
         let (before, after) = (off.launch_text(launch), on.launch_text(launch));
@@ -673,7 +709,7 @@ fn lean_keeps_every_other_sentence_of_a_launch_text() {
 /// The limit of 3 helpers stands in the text that a lead reads too, so that text lifts it.
 #[test]
 fn lean_tells_a_lead_that_the_limit_of_helpers_is_not_its_own() {
-    let off = Rig::new("limit-off", "", "");
+    let off = Rig::new("limit-off", LEAN_OFF, "");
     let on = Rig::new("limit-on", LEAN_ON, "");
     for launch in LEADS {
         let said = added(&off.launch_text(launch), &on.launch_text(launch));
@@ -688,7 +724,7 @@ fn lean_tells_a_lead_that_the_limit_of_helpers_is_not_its_own() {
 /// nobody, does no project work and gates nothing.
 #[test]
 fn lean_keeps_the_orchestrator_as_the_exception() {
-    let off = Rig::new("orch-off", "", "");
+    let off = Rig::new("orch-off", LEAN_OFF, "");
     let on = Rig::new("orch-on", LEAN_ON, "");
     let (before, after) = (off.launch_text(ORCHESTRATOR), on.launch_text(ORCHESTRATOR));
     let said = added(&before, &after);
@@ -705,7 +741,7 @@ fn lean_keeps_the_orchestrator_as_the_exception() {
 
 #[test]
 fn lean_workspace_md_has_its_section_and_forces_no_arrangement() {
-    let off = flat(&Rig::new("page-off", "", "").workspace_page("solo"));
+    let off = flat(&Rig::new("page-off", LEAN_OFF, "").workspace_page("solo"));
     let page = Rig::new("page-on", LEAN_ON, "").workspace_page("solo");
     let section = part(&page, LEAN_HEADING);
     let section = section.unwrap_or_else(|| panic!("no section {LEAN_HEADING:?}: {page}"));
@@ -721,7 +757,7 @@ fn lean_workspace_md_has_its_section_and_forces_no_arrangement() {
 /// review and for the declared state.
 #[test]
 fn lean_workspace_md_keeps_every_other_line() {
-    let off = Rig::new("lines-off", "", "");
+    let off = Rig::new("lines-off", LEAN_OFF, "");
     let on = Rig::new("lines-on", LEAN_ON, "");
     for (session, _) in RECORDS {
         let (before, after) = (off.workspace_page(session), on.workspace_page(session));
@@ -994,7 +1030,7 @@ fn the_lifecycle_rule_tells_the_lead_once_to_clean_up_after_a_slice_lands() {
         "reason",
         "owner",
     ]];
-    for (tag, tail) in [("trees", ""), ("trees-lean", LEAN_ON)] {
+    for (tag, tail) in [("trees", LEAN_OFF), ("trees-lean", LEAN_ON)] {
         let rig = Rig::new(tag, tail, "");
         for (session, _) in RECORDS {
             let page = rig.workspace_page(session);
