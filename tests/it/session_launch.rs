@@ -10243,6 +10243,9 @@ mod codexfast_spec;
 #[path = "deadresume_spec.rs"]
 mod deadresume_spec;
 
+#[path = "direct_spec.rs"]
+mod direct_spec;
+
 #[path = "bcrash_start_spec.rs"]
 mod bcrash_start_spec;
 
