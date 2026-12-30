@@ -21,6 +21,7 @@ use super::seat_relaunch::{OWN_ID, Rig, launch_receipt, own_folder_seat};
 mod codexhold_spec;
 mod enterrest_spec;
 mod lastread_spec;
+mod sameslot_spec;
 mod shellmark_spec;
 
 /// The conversation the predecessor is carrying when it is moved off.

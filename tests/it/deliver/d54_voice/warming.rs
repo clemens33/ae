@@ -269,7 +269,7 @@ for (my $i = 0; $i + 1 < @ARGV; ++$i) {
 }
 my $buffer = $ENV{D54_BUFFER};
 if ($socket && (grep { $_ eq 'load-buffer' } @ARGV)
-    && (!defined($buffer) || grep { $_ eq $buffer } @ARGV)) {
+    && (!defined($buffer) || grep { index($_, $buffer) == 0 } @ARGV)) {
     system { $real[0] } $real[0], @ARGV;
     die "private load-buffer failed: $?" if $?;
     if (defined $ENV{D54_LOCK}) {
@@ -402,7 +402,7 @@ fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
     fs::write(rig.scratch.join("claude.pl"), script).expect("Claude successor fake");
 
     let mut env = before_paste_env(&rig.scratch, &rig.sock);
-    env.push(("D54_BUFFER", "ae-launch-spawned.0".to_owned()));
+    env.push(("D54_BUFFER", "ae-launch-".to_owned()));
     let output = super::super::ae()
         .env("TMUX", format!("{},0,0", rig.sock.display()))
         .env("TMUX_PANE", &rig.main_pane)

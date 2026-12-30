@@ -22,7 +22,7 @@ if (($ENV{AE_BUILDX_FAULT} // '') eq 'worker' && grep { $_ eq 'split-window' } @
     exit 1;
 }
 if ($ENV{AE_BUILDX_HOLD} && grep { $_ eq 'load-buffer' } @ARGV) {
-    exit 1 if grep { $_ eq 'ae-launch-main' } @ARGV;
+    exit 1 if grep { /\Aae-launch-.*main\z/ } @ARGV;
 }
 if ($ENV{AE_BUILDX_HOLD} && grep { $_ eq 'capture-pane' } @ARGV) {
     my $held = $ENV{AE_BUILDX_HOLD};
@@ -448,7 +448,7 @@ fn buildx_resume_settles_only_after_held_delivery_and_preserves_monitor_progress
         "window look precedes delivery"
     );
     // The ready fake keeps running. TRACE_HOOK refuses only the phase-2
-    // ae-launch-main load, ending that delivery durably without a 45s wait.
+    // load for main, ending that delivery durably without a 45s wait.
     std::fs::remove_file(&hold).expect("release capture");
     let result = child.wait_with_output().expect("finished resume");
     assert!(result.status.success(), "{result:?}");

@@ -238,6 +238,15 @@ pub struct Rig {
 
 impl Rig {
     pub fn new(tag: &str) -> Self {
+        Self::on_server(tag, None)
+    }
+
+    /// A second session on the tmux server of `self`, with a home of its own.
+    pub fn beside(&self, tag: &str) -> Self {
+        Self::on_server(tag, Some(self.sock.clone()))
+    }
+
+    fn on_server(tag: &str, server: Option<PathBuf>) -> Self {
         let scratch = super::cli::OwnedScratch::root("rl", tag).keep();
         let tools = scratch.join("tools");
         assert!(std::fs::create_dir_all(&tools).is_ok(), "a tools dir");
@@ -257,7 +266,7 @@ impl Rig {
             .is_ok(),
             "a config"
         );
-        let sock = scratch.join("sock");
+        let sock = server.unwrap_or_else(|| scratch.join("sock"));
         let rig = Self {
             scratch: scratch.clone(),
             sock,
