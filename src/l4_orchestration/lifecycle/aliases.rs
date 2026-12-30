@@ -9,6 +9,166 @@ use std::path::{Path, PathBuf};
 
 use crate::teardown::{DirKind, classify_dir};
 
+/// Only a typed launch, stop or short address gets a historical suggestion.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Request {
+    Launch,
+    Literal,
+    Stop,
+    Helper,
+    Rename,
+}
+
+impl Request {
+    fn command(self, name: &str) -> String {
+        match self {
+            Self::Launch | Self::Literal => format!("ae {name}"),
+            Self::Stop => format!("ae stop {name}"),
+            Self::Helper => format!("ae @{name}"),
+            Self::Rename => format!("the spelling '{name}'"),
+        }
+    }
+}
+
+/// Compare the node reached by lookup with the spelling returned by the
+/// directory. This also covers a link before any reader can follow it.
+fn spelling(dir: &Path, name: &str) -> io::Result<Option<String>> {
+    use std::os::unix::fs::{DirEntryExt as _, MetadataExt as _};
+    let wanted = match crate::store::node_meta(dir) {
+        Ok(meta) => meta,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(why) => return Err(why),
+    };
+    let root = crate::inventory::Roots::home_of(dir).ok_or(io::ErrorKind::InvalidInput)?;
+    let entries = super::session_entries(root)?.ok_or(io::ErrorKind::NotFound)?;
+    let mut matched = None;
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_name() == name {
+            return Ok(Some(name.to_owned()));
+        }
+        if entry.ino() == wanted.ino() {
+            let other = crate::store::node_meta(&entry.path())?;
+            if other.dev() == wanted.dev()
+                && other.ino() == wanted.ino()
+                && let Ok(actual) = entry.file_name().into_string()
+                && super::name_is_valid(&actual)
+            {
+                if matched.is_some() {
+                    return Err(io::ErrorKind::InvalidData.into());
+                }
+                matched = Some(actual);
+            }
+        }
+    }
+    matched
+        .map(Some)
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+/// Explain a literal refusal only. No caller receives a replacement route.
+pub(crate) fn refusal(root: &Path, name: &str, request: Request) -> Option<String> {
+    let dir = super::sessions_dir(root).join(name);
+    let present = match spelling(&dir, name) {
+        Err(_) => return Some(format!("Error: cannot verify the spelling of '{name}'.")),
+        Ok(Some(found)) if found != name => {
+            if request == Request::Stop
+                && matches!(classify_dir(&dir), DirKind::RealDir)
+                && super::live_twin(&dir, name)
+            {
+                return None;
+            }
+            let hint = request.command(&found);
+            return Some(format!("Error: '{name}' reaches '{found}'. Use {hint}."));
+        }
+        Ok(found) => found.is_some(),
+    };
+    if matches!(request, Request::Literal | Request::Rename) {
+        return None;
+    }
+    let now = if present {
+        if !matches!(classify_dir(&dir), DirKind::Symlink) {
+            return None;
+        }
+        live_successor(&dir, name)?
+    } else {
+        let id = crate::rename::completed_identity(root, name)?;
+        let names = super::sessions_with_id(root, &id).ok()?;
+        let [current] = names.as_slice() else {
+            return None;
+        };
+        let path = super::sessions_dir(root).join(current);
+        (identity(&path, current)? == id).then(|| current.clone())?
+    };
+    let hint = request.command(&now);
+    let create = if request == Request::Launch {
+        format!(" To create another session, use ae {name} --local.")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "Error: a session named '{name}' was renamed; that session is now '{now}'. Use {hint}.{create}"
+    ))
+}
+
+/// A name from history must still belong to exactly one direct, real session.
+fn identity(dir: &Path, name: &str) -> Option<String> {
+    if !super::name_is_valid(name)
+        || spelling(dir, name).ok()?? != name
+        || !matches!(classify_dir(dir), DirKind::RealDir)
+    {
+        return None;
+    }
+    let bytes = plain_bytes(dir, crate::store::META)?;
+    let id = crate::meta::session_id_of(&bytes);
+    (crate::meta::sole_value(&bytes, "session")? == name.as_bytes()
+        && super::session_life(dir, &id) == super::SessionLife::Live)
+        .then_some(id)
+}
+
+/// The journal moves with its session, so a later rename can change both
+/// the link and the current name. A supplied destination UUID must agree.
+fn live_successor(dir: &Path, old: &str) -> Option<String> {
+    let destination = resolve(dir)?;
+    let new = destination.file_name()?.to_str()?;
+    let id = identity(&destination, new)?;
+    let prefix = format!("{old} -> ");
+    let local = rows(&destination)?;
+    let event = local.iter().rev().find(|row| {
+        row.actor == crate::session_notice::RENAME_ACTOR
+            && row.action == crate::session_notice::RENAME_ACTION
+            && row
+                .summary
+                .as_deref()
+                .is_some_and(|text| text.starts_with(&prefix))
+    })?;
+    let then = event.summary.as_deref()?.strip_prefix(&prefix)?;
+    if !super::name_is_valid(then)
+        || then == old
+        || event.target_session_id.is_present() && event.target_session_id.value()? != id
+    {
+        return None;
+    }
+    Some(new.to_owned())
+}
+
+pub(super) fn plain_bytes(dir: &Path, file: &str) -> Option<Vec<u8>> {
+    use crate::store::{BOUNDED_CAP, SourceRead, read_capped_in};
+    let SourceRead::Ready(bytes) = read_capped_in(dir, file, BOUNDED_CAP).ok()? else {
+        return None;
+    };
+    Some(bytes)
+}
+
+fn rows(dir: &Path) -> Option<Vec<crate::events::Event>> {
+    let bytes = plain_bytes(dir, crate::store::EVENTS)?;
+    if !bytes.ends_with(b"\n") {
+        return None;
+    }
+    let log = crate::events::EventLog::parse_bytes(&bytes, crate::events::Cursor::default());
+    log.skipped.is_empty().then_some(log.events)
+}
+
 /// Recognize without following: only a symlink naming a direct sibling can
 /// be reclaimed. The target may be absent, so dangling aliases are reusable.
 pub(crate) fn target(alias: &Path) -> Option<PathBuf> {

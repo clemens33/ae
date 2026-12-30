@@ -959,6 +959,8 @@ fn launch(
 
     // ---- the name, and the guards that must precede every side effect ----
     let session = step!(check_name(env, plan, expected_launch, err));
+    let request = plan.name_request(caller.who, caller.route);
+    step!(preflight::check_spelling(&env.home, &session, request, err));
     let dir = sessions.join(&session);
     let work_root = worktrees.join(&session);
 
@@ -1114,6 +1116,9 @@ fn launch(
     } else {
         None
     };
+    if lifecycle.is_some() {
+        step!(preflight::check_spelling(&env.home, &session, request, err));
+    }
     // Login alone honours a deliberate orchestrator stop. Read under the
     // autostart lock, before any reclaim, migration or launch can hide it.
     if matches!(caller.who, LaunchCaller::Login(_)) && node_exists(&dir.join(crate::store::META)) {
@@ -1330,9 +1335,7 @@ fn launch(
     let seeds_orchestrator_config = session == crate::orchestrator::ORCHESTRATOR_SESSION
         && env.local.as_deref() == Some(orchestrator_config.as_path());
 
-    // The FIRST write a launch makes, and it happens here rather than on the
-    // public path so that nothing at all can land between the floor decision
-    // and it. One gate, one decision, and every write below it.
+    // The global config may be seeded before a fresh launch claims its name.
     if let Some(global) = env.global.as_ref()
         && let Some(code) =
             crate::seed_default_config(global, crate::entry::DEFAULT_CONFIG, "default", err)?
@@ -1465,6 +1468,22 @@ fn launch(
         &mut seats,
         err
     ));
+
+    // A fresh launch may have waited while another spelling took the name.
+    // Keep the same guard through the working copy, stamp and publication.
+    let lifecycle = if let Some(held) = lifecycle {
+        held
+    } else {
+        let held = step!(lock_fresh(&sessions, &session, err));
+        step!(preflight::check_spelling(&env.home, &session, request, err));
+        held
+    };
+    if !resuming && copy.mode != Mode::Local {
+        step!(preflight::create_working_copy(
+            &env.cwd, &work_root, copy.mode, out, err
+        ));
+    }
+
     // Read only on resume, and only once the roster has been restored.
     let saved_layout = resuming.then(|| meta_value(&dir, "layout")).flatten();
     let layout = if seat_overrides
@@ -1512,6 +1531,7 @@ fn launch(
     build(
         &env,
         &mut shape,
+        request,
         &seats,
         &cfg,
         (seat_overrides.as_ref(), &spawned_labels),
@@ -1524,7 +1544,7 @@ fn launch(
             quota: &cadences.quota,
         },
         parent.as_ref(),
-        lifecycle.take(),
+        lifecycle,
         audit,
         (caller, restore),
         out,
@@ -1668,12 +1688,13 @@ fn stored_session_id(dir: &Path, slot: &str, resuming: bool) -> Option<String> {
 fn build(
     env: &Env,
     shape: &mut Session,
+    request: crate::lifecycle::aliases::Request,
     seats: &[Seat],
     cfg: &IdentityConfig,
     (seat_overrides, spawned_labels): (Option<&SeatOverrideSnapshot>, &[JudgedSpawned]),
     watchdog: WatchdogFacts<'_>,
     parent: Option<&FromProof>,
-    lifecycle: Option<std::fs::File>,
+    lifecycle: std::fs::File,
     audit: Option<&mut dyn LaunchAudit>,
     (caller, restore): (Caller<'_>, Option<&crate::restore::Attempt>),
     out: &mut impl Write,
@@ -1685,7 +1706,9 @@ fn build(
     let dir = sessions.join(&shape.name);
     let work_dir = shape.work_dir.display().to_string();
 
-    let (lifecycle, core) = step!(claim_state(shape, &sessions, &dir, lifecycle, err));
+    let (lifecycle, core) = step!(claim_state(
+        shape, request, &env.home, &sessions, &dir, lifecycle, err
+    ));
     // Held until the watchdog pane is there and stamped: an `ae refresh` that
     // starts once the lifecycle lock is free again sees the pane, or waits its
     // turn. Taken before the first tmux write, so a launch that cannot have it
@@ -2211,17 +2234,12 @@ fn reclaim_launch_alias(dir: &Path, err: &mut impl Write) -> crate::error::Resul
     Ok(ControlFlow::Continue(()))
 }
 
-/// The launch's claim on its state, before any tmux write: the sessions root,
-/// the lifecycle lock, the core's own path, the session directory and the
-/// launch-attempt stamp, refusing at the first that fails. Answers the held
-/// lock and the core.
-fn claim_state(
-    shape: &mut Session,
+/// Lock a fresh name after the read-only checks and before its first claim.
+fn lock_fresh(
     sessions: &Path,
-    dir: &Path,
-    lifecycle: Option<std::fs::File>,
+    session: &str,
     err: &mut impl Write,
-) -> crate::error::Result<ControlFlow<u8, (std::fs::File, PathBuf)>> {
+) -> crate::error::Result<ControlFlow<u8, std::fs::File>> {
     if let Err(why) = std::fs::create_dir_all(sessions) {
         writeln!(
             err,
@@ -2230,25 +2248,33 @@ fn claim_state(
         )?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    // The LIFECYCLE LOCK: a resume carries the one under which it chose this
-    // destination; a new session takes it here before its first tmux write.
-    let lifecycle = if let Some(held) = lifecycle {
-        held
-    } else {
-        let Ok(held) = crate::store::lock(
-            &sessions.join(format!(".lifecycle.{}.lock", shape.name)),
-            LIFECYCLE_WAIT,
-        ) else {
-            writeln!(
-                err,
-                "Error: another lifecycle operation (end) is in progress for '{}' — retry shortly.",
-                shape.name
-            )?;
-            return Ok(ControlFlow::Break(EXIT_FAILED));
-        };
-        held
+    let Ok(held) = crate::store::lock(
+        &sessions.join(format!(".lifecycle.{session}.lock")),
+        LIFECYCLE_WAIT,
+    ) else {
+        writeln!(
+            err,
+            "Error: another lifecycle operation (end) is in progress for '{session}' — retry shortly."
+        )?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
     };
+    Ok(ControlFlow::Continue(held))
+}
 
+/// Claim state under the guard carried from before working copy preparation.
+fn claim_state(
+    shape: &mut Session,
+    request: crate::lifecycle::aliases::Request,
+    root: &Path,
+    sessions: &Path,
+    dir: &Path,
+    lifecycle: std::fs::File,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8, (std::fs::File, PathBuf)>> {
+    // Recheck before reclaim and publication under the same guard.
+    if let ControlFlow::Break(code) = preflight::check_spelling(root, &shape.name, request, err)? {
+        return Ok(ControlFlow::Break(code));
+    }
     if let ControlFlow::Break(code) = reclaim_launch_alias(dir, err)? {
         return Ok(ControlFlow::Break(code));
     }

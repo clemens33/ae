@@ -210,6 +210,9 @@ pub(crate) fn run_as(
         )?;
         return Ok(EXIT_FAILED);
     }
+    if let Some(line) = spelling_refusal(root, &old, &new) {
+        return refuse(err, &line);
+    }
     // The bound form reads every node itself, under both locks, and never
     // reclaims an alias at the new name.
     if let Some(request) = bound {
@@ -1198,6 +1201,9 @@ fn locked_as(
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
     let sessions = crate::lifecycle::sessions_dir(root);
+    if let Some(line) = spelling_refusal(root, old, new) {
+        return refuse(err, &line);
+    }
     let server = match recheck_symlinks(&sessions, old, new)
         .and_then(|()| resolve_server(&sessions.join(old), old))
     {
@@ -1226,6 +1232,14 @@ fn locked_as(
         return refuse(err, &refusal);
     }
     live(root, old, new, (&server, &session_id), actor, out, err)
+}
+
+fn spelling_refusal(root: &Path, old: &str, new: &str) -> Option<Refusal> {
+    use crate::lifecycle::aliases::{Request, refusal};
+    [old, new]
+        .into_iter()
+        .find_map(|name| refusal(root, name, Request::Rename))
+        .map(Refusal)
 }
 
 /// Write one whole refusal line and exit [`EXIT_FAILED`].
@@ -3260,6 +3274,31 @@ fn publish_result(root: &Path, intent: &mut Intent) -> Result<(), String> {
 }
 
 // ---- stopped orchestration: fresh transaction and proved retry ----------
+
+/// An old name carries one historical identity only when every attributable
+/// transaction agrees, including those whose original destination has gone.
+pub(crate) fn completed_identity(root: &Path, old: &str) -> Option<String> {
+    let mut id = None;
+    for entry in crate::lifecycle::session_entries(root).ok()?? {
+        let path = entry.ok()?.path();
+        if matches!(carrier_addr(&path), CarrierAddr::Literal { old: from, .. } if from != old) {
+            continue;
+        }
+        let Some(row) = classify_file(&path) else {
+            continue;
+        };
+        let intent = row.result.ok()?;
+        if intent.old == old {
+            if intent.phase != PHASE_COMPLETE
+                || id.as_ref().is_some_and(|prior| prior != &intent.uuid)
+            {
+                return None;
+            }
+            id = Some(intent.uuid);
+        }
+    }
+    id
+}
 
 /// A non-complete intent that names `old` or `new` without being this pair:
 /// another transaction is pending over one of our names.

@@ -104,6 +104,21 @@ pub(crate) fn meta_value(bytes: &[u8], key: &str) -> String {
     })
 }
 
+/// Older launches could leave two exact tmux names sharing one state directory.
+/// Permit stopping the extra one only with its own matching session stamp.
+fn live_twin(dir: &Path, name: &str) -> bool {
+    let Some(bytes) = aliases::plain_bytes(dir, crate::store::META) else {
+        return false;
+    };
+    let ServerSelector::Positive(selector) = server_of(&bytes) else {
+        return false;
+    };
+    let server = ServerId::Selected(selector);
+    let id = meta::session_id_of(&bytes);
+    crate::archive::is_canonical_uuid(&id)
+        && transport::observe_session_stamp(&server, name).is_some_and(|stamp| stamp.uuid == id)
+}
+
 /// The EXACT live session id for `name` on `server`, or `None` when it is not
 /// live there.
 pub(crate) fn live_id(server: &ServerId, name: &str) -> Option<String> {
@@ -263,7 +278,7 @@ pub(crate) fn census(root: &Path) -> io::Result<Option<Vec<String>>> {
 
 /// The census's directory read, shared with alias maintenance. Classification
 /// stays with the caller: the census includes real directories only.
-fn session_entries(root: &Path) -> io::Result<Option<fs::ReadDir>> {
+pub(super) fn session_entries(root: &Path) -> io::Result<Option<fs::ReadDir>> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: `end all` / `stop all` enumerate the sessions root — the frozen list_ae_sessions + iter_stopped_sessions union"
@@ -467,6 +482,10 @@ pub(crate) fn run_stop(
         Ok(aim) => aim,
         Err(why) => return no_aim(why, &resolution, &pane, err),
     };
+    if let Some(line) = stop_refusal(root, &aim.target) {
+        writeln!(err, "{line}")?;
+        return Ok(EXIT_FAILED);
+    }
     match early_route(&aim, &args, expect.is_some()) {
         Early::SelfAll => {
             writeln!(
@@ -506,6 +525,13 @@ pub(crate) fn run_stop(
         Late::All => stop_public_all(root, names, args.yes, &who, out, err),
         Late::One => stop_public_one(root, &aim.target, &who, out, err),
     }
+}
+
+fn stop_refusal(root: &Path, target: &str) -> Option<String> {
+    if target == "all" || !name_is_usable(root, target) {
+        return None;
+    }
+    aliases::refusal(root, target, aliases::Request::Stop)
 }
 
 /// A stop with no session to be about: the line that says why, and its exit.
@@ -2660,6 +2686,10 @@ fn stop_one(
         return Ok(StopOutcome::Failed);
     };
     let dir = sessions_dir(root).join(name);
+    if let Some(line) = aliases::refusal(root, name, aliases::Request::Stop) {
+        writeln!(err, "{line}")?;
+        return Ok(StopOutcome::Failed);
+    }
     if let Proof::Fleet(frozen) = proof {
         let current = one_live_id(&dir);
         if current.as_deref() != Ok(frozen) || !crate::archive::is_canonical_uuid(frozen) {

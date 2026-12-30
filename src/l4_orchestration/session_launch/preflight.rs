@@ -18,6 +18,40 @@ use super::{
 // the launch's named steps, in the order `launch` calls them
 // ---------------------------------------------------------------------------
 
+impl Plan {
+    pub(crate) fn name_request(
+        &self,
+        who: &super::LaunchCaller,
+        route: super::LaunchRoute,
+    ) -> crate::lifecycle::aliases::Request {
+        use super::{LaunchCaller, LaunchRoute};
+        use crate::lifecycle::aliases::Request;
+        if route == LaunchRoute::Entry
+            && matches!(who, LaunchCaller::Outside | LaunchCaller::Pane(_))
+            && self.expect_uuid.is_none()
+            && (self.resume || self.mode.is_none() && self.dir.is_none())
+        {
+            Request::Launch
+        } else {
+            Request::Literal
+        }
+    }
+}
+
+/// Repeat the entry check for internal launches and under the lifecycle lock.
+pub(super) fn check_spelling(
+    root: &Path,
+    session: &str,
+    request: crate::lifecycle::aliases::Request,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
+    if let Some(line) = crate::lifecycle::aliases::refusal(root, session, request) {
+        writeln!(err, "{line}")?;
+        return Ok(ControlFlow::Break(EXIT_USAGE));
+    }
+    Ok(ControlFlow::Continue(()))
+}
+
 /// The session name, and the guards on it that precede every side effect: it
 /// is given, it matches the grammar, it is not a word the entry routes itself,
 /// no pending rename owns it, and no unfinished teardown has parked its state
@@ -1188,11 +1222,8 @@ pub(super) fn check_copy_request(
     Ok(ControlFlow::Continue(()))
 }
 
-/// Find the working copy a resume recorded, or make the one a fresh launch
-/// asked for. Local mode works in `cwd` and never copies; a managed copy is
-/// created under `work_root` only when nothing stands there, and a failed one
-/// is removed again. `resumed` is the session directory of a resume, whose
-/// record names the copy; `None` for a fresh launch.
+/// Resolve the recorded copy or validate a fresh destination before taking
+/// the fresh lifecycle lock. Only a fresh managed launch needs to create it.
 pub(super) fn prepare_working_copy(
     cwd: &Path,
     work_root: &Path,
@@ -1287,7 +1318,7 @@ pub(super) fn prepare_working_copy(
             work_dir.display()
         )?;
     } else {
-        match create_working_copy(cwd, work_root, mode, out, err)? {
+        match check_new_copy(cwd, work_root, mode, err)? {
             ControlFlow::Continue(created) => mode = created,
             ControlFlow::Break(code) => return Ok(ControlFlow::Break(code)),
         }
@@ -1330,15 +1361,11 @@ fn claim_work_root(work_root: &Path) -> std::io::Result<()> {
     std::fs::create_dir(work_root)
 }
 
-/// Create a fresh launch's managed copy under `work_root` — a detached git
-/// worktree, or a full copy (also the fallback outside a git repo) — refusing
-/// to touch anything already standing there and removing a copy that failed.
-/// Continues with the mode the copy was made in.
-fn create_working_copy(
+/// Reject a standing copy and resolve the fallback outside a git repository.
+fn check_new_copy(
     cwd: &Path,
     work_root: &Path,
     mode: Mode,
-    out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<ControlFlow<u8, Mode>> {
     if dir_exists(work_root) {
@@ -1362,6 +1389,17 @@ fn create_working_copy(
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     crate::read_gate("@work-copy-claim");
+    Ok(ControlFlow::Continue(mode))
+}
+
+/// Claim the checked destination exclusively under the session lock.
+pub(super) fn create_working_copy(
+    cwd: &Path,
+    work_root: &Path,
+    mode: Mode,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
     if let Err(why) = claim_work_root(work_root) {
         writeln!(
             err,
@@ -1402,7 +1440,7 @@ fn create_working_copy(
         Mode::Local => unreachable!("local mode never creates a copy"),
     }
     writeln!(out, "Working copy ready.")?;
-    Ok(ControlFlow::Continue(mode))
+    Ok(ControlFlow::Continue(()))
 }
 
 /// A RESUME RESTORES THE ROSTER IT SAVED: `resumed` is the session directory

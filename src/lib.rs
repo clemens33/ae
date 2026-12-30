@@ -3867,6 +3867,17 @@ fn run_launch_as(
         err.flush()?;
         return Ok(entry::EXIT_USAGE);
     }
+    let request = match &gate {
+        Gate::Caller(who, route) => plan.name_request(who, *route),
+        Gate::Bound(_) | Gate::Executor(_, _) => lifecycle::aliases::Request::Literal,
+    };
+    if landing_name(hint)
+        && let Some(line) = lifecycle::aliases::refusal(&preamble.home, hint, request)
+    {
+        writeln!(err, "{line}")?;
+        err.flush()?;
+        return Ok(entry::EXIT_USAGE);
+    }
     let deps = doctor::check_deps(&[], err)?;
     if deps != 0 {
         err.flush()?;
@@ -4159,6 +4170,16 @@ fn short_helper(args: &[String], out: &mut impl Write, err: &mut impl Write) -> 
     };
     let sessions = root.join("sessions");
     let dir = sessions.join(session);
+    if let Some(line) =
+        lifecycle::aliases::refusal(&root, session, lifecycle::aliases::Request::Helper)
+    {
+        if matches!(lstat_kind(&dir), Some(PathKind::Symlink)) {
+            write_unsafe_path(&dir, err)?;
+        }
+        writeln!(err, "{line}")?;
+        err.flush()?;
+        return Ok(Some(EXIT_UNAVAILABLE));
+    }
     // The SAME lstat the launch path guard asks, for the same reason: a symlink
     // of any kind — dangling included — is an escape wearing a valid name, and
     // a helper that followed one would act on another directory entirely.
