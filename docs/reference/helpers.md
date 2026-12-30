@@ -237,6 +237,12 @@ After `Submission unconfirmed`, check for delivery before resending. The turn ma
 
 1. **Dead-pane refusal.** If the target agent has exited and its pane fell back to a shell, `send` refuses — a stray Enter would run the message as a shell command. Nothing is pasted:
    `ae: send to <target> REFUSED — target pane is a shell, not a running agent …`
+   For this refusal, `send` and `interrupt` add a command only if ae can verify the target seat and pane.
+   If ae also verifies your seat, it prints the full path to the target session's `relaunch` helper and the agent name.
+   If ae can verify only the target, it prints `ae @<session> relaunch <agent>`.
+   For a checkout, use its own core with that short form.
+   ae refuses `relaunch` from an orchestrator seat. Give the owner the command.
+   See [closed panes and stopped sessions](../troubleshooting.md#pane-shows-null-agent-label).
 2. **Busy / human-input defer.** For a modelled TUI (claude, codex) `send` waits while the input box is non-empty, mid-generation, or unreadable — fail-closed, so it never clips a half-typed human question or pastes into a busy prompt. It waits up to `AE_SEND_DEFER_SEC` (default 30 s), re-reading the pane after 0.4 s, 0.8 s, 1.6 s, 3.2 s and then every 4 s — 11 reads in the default wait, about 70 tmux calls in all for a refused send to an unreadable composer, against about 330 at a fixed 0.4 s. If the input never clears it abandons rather than clobbering:
    `ae: send to <target> ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); …` — the parenthesis names each half that held and what ae saw, never the text
    A lone paste chip also blocks the paste. Even a resend waits for the box to clear.

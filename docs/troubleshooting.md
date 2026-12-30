@@ -174,7 +174,12 @@ ae end <name> --keep-history                      # archive the session
 `send` (and `ask` / `review` / `reply` / `interrupt`) report loudly rather than dropping a message. The stderr line names the guard that fired:
 
 - **`Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.`** Inspect the draft before sending anything else. The helper prints the saved body path. The journal records `delivery-held` or keeps the ask or review action with `unverifiable=paste-held`. ae never repeats this paste automatically.
-- **`send to <target> REFUSED — target pane is a shell, not a running agent`** — the target agent has exited and its pane fell back to a shell. Nothing was pasted (a stray Enter would run your message as a shell command). Relaunch the agent (`relaunch <target>`, from another seat of the same session), then re-send.
+- **`send to <target> REFUSED — target pane is a shell, not a running agent`** — The tool exited. ae pasted nothing.
+  Do not press Enter in that shell. Check the target session and agent name.
+  Use the `relaunch` command from `send` or `interrupt` if shown. An orchestrator must give it to the owner.
+  If no command appears, as with `ask`, `review` or `reply`, the owner can run `ae @<session> relaunch <agent>`.
+  ae checks the seat again and requires proof the tool exited. Resend only when that same seat is ready.
+  For a closed pane or a stopped session, see [how to recover the seat](#pane-shows-null-agent-label).
 - **`send|interrupt|brief|notice to <target> STOPPED — target pane is a shell … ` or `… could not be proven a live agent at the last check; <stage>`** — the target agent went away or stopped being provable while ae was delivering. The stage says how far it got: `the text was pasted but no Enter was sent`, or `submission unconfirmed, no further input` (an Enter was sent and ae does not know its effect). A shell may hold or have run part of the text, so do not press Enter in that pane. This attempt sends no further input, and no brief retry is armed. Inspect the pane first. If the agent died, retire the seat after you check what ran. The body stays in `messages/`.
 - **`brief UNCERTAIN — the pane is a shell …` or `… could not be proven a live agent after delivery reached it`** — the same for a spawn's brief, after the paste. Dead advises `retire`; unproven advises inspection, and neither arms an automatic retry. BEFORE the paste (`NOTHING was pasted`) an unproven seat keeps the guarded automatic retry; a dead one does not, because its seat is gone.
 - **`the brief for <name> was pasted and Enter was sent, but ae cannot verify that it was submitted (<marker>)`** — ae has no readable input box for this tool (or could not read it). The seat was alive at the last check, so the spawn succeeded; look at the seat once.
@@ -333,7 +338,17 @@ The `relaunch` report for you uses the short command.
 
 ## Pane shows `(null)` agent label
 
-`tmux set-option @ae_agent` failed for that pane. Refresh the session (`ae doctor --refresh <name>`) — it rewrites pane labels and tags, re-links the helpers, and re-renders `workspace.md`. If the pane is still there but its agent exited, `relaunch <agent>` brings that one seat back in place. If the pane is missing entirely, that's a different problem; `peek <agent>` shows what it printed on the way out, and only `ae stop` plus a resume rebuilds a pane.
+`tmux set-option @ae_agent` failed for that pane. Run `ae doctor --refresh <name>` to restore labels, refresh helper links and rebuild `workspace.md`.
+
+For a named seat, `send`, `peek`, `interrupt` and `relaunch` can suggest a recovery command. Use the target session for `<name>`.
+
+- **The tool exited and the pane remains.** A shell refusal from `send` or `interrupt` can name the
+  [target session's helper](reference/helpers.md#two-spellings-one-helper). The owner can restart that seat in place.
+- **`the pane of <agent> is closed`** — `peek` cannot read a closed pane. **A stop ends every tool in the session.**
+  If you can stop them all, run `ae stop <name>` and then `ae <name>` to rebuild the panes.
+- **`session '<name>' is stopped`** — Run `ae <name>` to resume it.
+
+If ae gives no recovery command, check the session and seat names and inspect the panes before stopping any tools.
 
 ## Status-line clicks do nothing
 
