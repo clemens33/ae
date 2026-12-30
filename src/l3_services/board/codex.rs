@@ -654,6 +654,10 @@ pub fn developer_record_carries(line: &str, marker: &str) -> bool {
     let Ok(record) = crate::json::parse(line) else {
         return false;
     };
+    carries(&record, marker)
+}
+
+pub(super) fn carries(record: &crate::json::Value, marker: &str) -> bool {
     if record.get_str("type") != Some("response_item") {
         return false;
     }

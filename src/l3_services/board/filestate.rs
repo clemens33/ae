@@ -1,9 +1,10 @@
 //! Watchdog measurements only. No verdict leaves this module.
-use super::{LineBody, ToolKind, Value as V, codex};
+use super::{ToolKind, Value as V, codex};
 use crate::meta::{Meta, RosterEntry as Seat, Rows::Valid};
 use crate::time::Timestamp;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 type Word = &'static str;
@@ -25,7 +26,6 @@ pub(crate) struct Seen {
     row: Word,
     offset: u64,
     header: Option<bool>,
-    foreign: bool,
 }
 
 impl Seen {
@@ -58,26 +58,26 @@ impl Seen {
             self.process = Some((home.clone(), pid));
         }
         self.path = path;
+        self.retry = 0;
+        self.header = None;
+        self.offset = 0;
         Some(())
     }
 
     fn read(&mut self, dir: &Path, meta: &Meta, entry: &Seat, tool: ToolKind) -> Option<Word> {
-        let slot = &entry.slot;
         self.why = "binding";
         let id = entry.harness_session.as_deref()?;
-        if crate::conversation::holder(dir, slot, id).is_some() {
+        if crate::conversation::holder(dir, &entry.slot, id).is_some() {
             self.why = "other seat";
             return None;
         }
+        self.retry = self.retry.saturating_sub(1);
+        if self.retry > 0 {
+            return None;
+        }
         if self.path.as_os_str().is_empty() {
-            if self.retry > 0 {
-                self.retry -= 1;
-                return None;
-            }
             self.retry = 8;
             self.bind(meta, entry, tool)?;
-            self.retry = 0;
-            self.header = None;
         } else if let Some((store, pid)) = &self.process
             && crate::forkid::still_in(store, *pid, id).is_none()
         {
@@ -91,62 +91,75 @@ impl Seen {
                 self.stamp = None;
                 return None;
             }
-            if old.len() == stat.len() && old.modified().ok()? == stat.modified().ok()? {
-                return Some(self.cached);
-            }
-            if old.len() == stat.len() {
+            if old.len() == stat.len() && self.cached != "prefix" {
+                if old.modified().ok()? == stat.modified().ok()? {
+                    return Some(self.cached);
+                }
                 self.header = None;
-            } else if !self.state.is_empty() {
+            } else if self.header == Some(true) {
                 from = self.offset;
             }
         }
-        self.stamp = Some(stat.clone());
-        self.cached = "launch";
-        let launch = meta.launch_id(slot)?;
-        let cap = 1024 * 1024;
-        let mut proved = tool.names_its_conversation() || from > 0 || self.header == Some(true);
-        if !proved && self.header.is_none() && stat.len() > cap {
-            proved = super::launch_cursor(entry, launch)
-                .is_some_and(|c| c.path == self.path && c.identity == super::identity_of(&stat));
+        let launch = meta.launch_id(&entry.slot)?;
+        let cap = super::LINE_CAP as u64;
+        let mut proved = tool.names_its_conversation() || self.header == Some(true);
+        if self.header == Some(false) {
+            return Some("launch");
         }
-        let at = stat.len().saturating_sub(cap).max(from);
+        // On first contact fold the Codex launch prefix into this read. Never ask a
+        // delivery cursor for proof: an incomplete last record disqualifies it.
+        let tail = stat.len().saturating_sub(cap).max(from);
+        let at = if proved { tail } else { 0 };
+        let until = stat.len().min(at.saturating_add(4 * cap));
         if at != from || from == 0 {
             self.state = "";
-            self.foreign = false;
         }
-        // Only a complete record can prove a boundary when the cap cuts the prefix.
-        let mut skip = at != from;
+        let mut file = super::open_located(&self.path, &stat).ok()?;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let mut data = vec![0; usize::try_from(until - at).ok()?];
+        file.read_exact(&mut data).ok()?;
+        let mut rows = data.as_slice();
+        if at != from {
+            rows = &rows[rows.iter().position(|b| *b == b'\n')? + 1..];
+        }
+        let count = rows.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        let text = std::str::from_utf8(&rows[..count]).ok()?;
         let mut clean = true;
-        let path = self.path.clone();
-        let mut visit = |line: super::Line| {
-            if std::mem::take(&mut skip) {
-                return;
-            }
-            let LineBody::Full(bytes) = line.body else {
+        // Consecutive identical records repeat the same transition.
+        let mut prev = "";
+        let mut pos = until - rows.len() as u64;
+        for row in text.split_terminator('\n') {
+            let row_at = pos;
+            pos += row.len() as u64 + 1;
+            if row.len() > super::LINE_CAP {
                 clean = false;
-                return;
-            };
-            if line.offset == 0 && tool == ToolKind::steered() {
-                clean &= codex::conversation_id(&bytes).as_deref() == Some(id);
+            } else if row_at == 0 && tool == ToolKind::steered() {
+                clean &= codex::conversation_id(row.as_bytes()).as_deref() == Some(id);
+            } else if row != prev && (row_at >= tail || row.contains("AE_CODEX_LAUNCH_ID=")) {
+                clean &= self.consume(row, tool, launch, id, &mut proved).is_some();
             }
-            clean &= self
-                .consume(&bytes, tool, launch, id, &mut proved)
-                .is_some();
-        };
-        let commit =
-            super::stream_span(&path, &stat, at, stat.len(), super::FNV_BASIS, &mut visit).ok()?;
-        // A short prefix can still grow its first developer marker.
-        if proved || stat.len() > 256 * 1024 {
-            self.header.get_or_insert(proved);
+            prev = row;
         }
-        self.offset = commit.committed;
-        self.cached = if self.foreign || !proved {
+        let torn = count != rows.len();
+        if clean && (proved || !torn && until > 256 * 1024) {
+            self.header = Some(proved);
+        }
+        let more = until < stat.len();
+        self.stamp = Some(stat);
+        if more {
+            self.cached = "prefix";
+            self.retry = if self.header.is_none() { 8 } else { 0 };
+            self.offset = 0;
+            return None;
+        }
+        self.offset = pos;
+        self.cached = if !proved {
             self.state = "";
             "launch"
         } else if !clean {
             self.state = "";
             "unreadable row"
-        } else if commit.ending.torn {
+        } else if torn {
             "cut row"
         } else if self.state.is_empty() {
             "no start"
@@ -158,16 +171,14 @@ impl Seen {
 
     fn consume(
         &mut self,
-        bytes: &[u8],
+        text: &str,
         tool: ToolKind,
         launch: &str,
         id: &str,
         proved: &mut bool,
     ) -> Option<()> {
         use codex::Boundary::{Ended, Started, Unreadable};
-        let text = std::str::from_utf8(bytes).ok()?;
-        let keys = ["message", "event_msg", r"\u", "_version"];
-        if !keys.iter().any(|key| text.contains(*key)) {
+        if !deciding(text, tool) {
             return Some(());
         }
         let row = crate::json::parse(text).ok()?;
@@ -179,10 +190,8 @@ impl Seen {
             (at / 1_000_000 >= self.since).then_some(())
         };
         if tool == ToolKind::steered() {
-            if codex::developer_record_carries(text, "AE_CODEX_LAUNCH_ID=") {
-                let mine =
-                    codex::developer_record_carries(text, &format!("AE_CODEX_LAUNCH_ID={launch}"));
-                self.foreign = !mine;
+            if codex::carries(&row, "AE_CODEX_LAUNCH_ID=") {
+                let mine = codex::carries(&row, &format!("AE_CODEX_LAUNCH_ID={launch}"));
                 *proved = mine;
                 self.state = "";
             }
@@ -262,6 +271,17 @@ impl Seen {
     }
 }
 
+// Substrings admit candidates only. A JSON escape can spell a deciding key.
+fn deciding(text: &str, tool: ToolKind) -> bool {
+    let markers = if tool == ToolKind::steered() {
+        ["task_", "turn_", "AE_CODEX_LAUNCH_ID="]
+    } else {
+        [r#""user""#, r#""assistant""#, "isApiErrorMessage"]
+    };
+    let mut keys = markers.into_iter().chain([r"\u", "_version"]);
+    keys.any(|key| text.contains(key))
+}
+
 const CELLS: [&str; 6] = ["ts", "slot", "client", "file", "screen", "row"];
 const FILE: &str = "filestate.json";
 const CAP: u64 = 64 * 1024;
@@ -324,11 +344,9 @@ fn decode(bytes: &[u8]) -> Option<V> {
 
 fn field<'a>(value: &'a mut V, name: &str, default: V) -> Option<&'a mut V> {
     let V::Obj(items) = value else { return None };
-    let index = items
-        .iter()
-        .position(|(key, _)| key == name)
-        .unwrap_or(items.len());
-    if index == items.len() {
+    let end = items.len();
+    let index = items.iter().position(|f| f.0 == name).unwrap_or(end);
+    if index == end {
         items.push((name.to_owned(), default));
     }
     items.get_mut(index).map(|(_, v)| v)
@@ -379,13 +397,8 @@ fn count(
 
 pub(crate) type Carry = BTreeMap<String, Seen>;
 type Frame = (String, Option<String>, ToolKind, Word);
-pub(crate) fn observe(
-    dir: &Path,
-    prior: &mut Carry,
-    frames: Vec<Frame>,
-    bytes: &[u8],
-) -> Option<()> {
-    let meta = Meta::parse(std::str::from_utf8(bytes).ok()?);
+pub(crate) fn observe(dir: &Path, prior: &mut Carry, frames: Vec<Frame>, raw: &[u8]) -> Option<()> {
+    let meta = Meta::parse(std::str::from_utf8(raw).ok()?);
     let mut next = Carry::new();
     let mut book = None;
     for (slot, start, tool, screen) in frames {
@@ -469,7 +482,7 @@ pub fn fuzz(bytes: &[u8], tool: ToolKind) {
     let _ = decode(bytes);
     let mut proved = false;
     let mut seen = Seen::default();
-    for row in bytes.split(|b| *b == b'\n') {
+    for row in std::str::from_utf8(bytes).unwrap_or_default().lines() {
         let _ = seen.consume(row, tool, "launch", "dummy", &mut proved);
     }
 }
