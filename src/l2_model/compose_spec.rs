@@ -1091,6 +1091,50 @@ fn an_ambiguous_model_lists_its_candidates_and_no_other() {
     }
 }
 
+/// Kills: a refusal without the known names, one with the names of another client, and a name in it
+/// that ae itself refuses.
+#[test]
+fn an_unknown_model_lists_the_names_that_are_near_or_all() {
+    let rig = Rig::new("unknown");
+    for (client, typed, prefix, listed, other) in [
+        (
+            "cx-main",
+            "sol",
+            "gpt-",
+            &["gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol"][..],
+            &["gpt-6-luna", "gpt-6.3-astra"][..],
+        ),
+        (
+            "cx-main",
+            "zebra-9",
+            "gpt-",
+            &["gpt-5.5", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.3-astra"],
+            &["claude-opus-5-6", "text-embedding-3-large"],
+        ),
+        (
+            "cc-work",
+            "5-6",
+            "claude-",
+            &["claude-opus-5-6", "claude-sonnet-5-6"],
+            &["claude-opus-5", "claude-haiku-5-5"],
+        ),
+    ] {
+        let word = format!("{client}:{typed}:low");
+        let why = rig.refused(&word);
+        assert!(why.contains("unknown model"), "`{word}`: {why}");
+        let named = ids(&why);
+        for id in listed {
+            assert!(named.contains(id), "`{word}` must list {id}: {why}");
+        }
+        for id in other {
+            assert!(!named.contains(id), "`{word}` must not list {id}: {why}");
+        }
+        for id in named.iter().filter(|id| id.starts_with(prefix)) {
+            rig.seat(&format!("{client}:{id}"));
+        }
+    }
+}
+
 #[test]
 fn an_effort_must_suit_the_client_and_the_model() {
     let rig = Rig::new("efforts");

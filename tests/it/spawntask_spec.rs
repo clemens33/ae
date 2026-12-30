@@ -498,7 +498,7 @@ fn retire_refuses_an_open_assignment_and_drop_owed_closes_it_with_the_reason() {
     );
     assert!(stderr.contains("s ago)"), "and its age: {stderr}");
     assert!(
-        stderr.contains("use 'retire helper --drop-owed <reason>'"),
+        stderr.contains("or use: ") && stderr.contains("retire helper --drop-owed <reason>\n"),
         "and the one repair: {stderr}"
     );
     assert_eq!(

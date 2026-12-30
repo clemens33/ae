@@ -18,7 +18,7 @@ const NAME: &str = "#{session_name}";
 const VIEWER: &str =
     "#{@ae_slot} | #{session_name} | #{@ae_agent} | #{@ae_session_uuid} | #{socket_path}";
 const REQUESTS_NO_IDENTITY: &str =
-    "Error: could not detect current agent identity; use 'requests all' outside an ae pane\n";
+    "Error: could not detect current agent identity; outside an ae pane use: <requests> all\n";
 const STATE_NO_IDENTITY: &str =
     "Error: could not detect current agent identity; declare state from an ae pane\n";
 const ACCEPT_NO_IDENTITY: &str =
@@ -395,6 +395,20 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+/// The words of a refusal, with a sign for the way in which ae spells the helper `requests`.
+fn told(output: &Output) -> String {
+    let said = stderr(output);
+    let place = said
+        .split_once(" pane use: ")
+        .and_then(|(head, rest)| Some((head, rest.strip_suffix(" all\n")?)));
+    match place {
+        Some((head, word)) if word.ends_with("/requests") || word == "ae @s requests" => {
+            format!("{head} pane use: <requests> all\n")
+        }
+        _ => said,
+    }
+}
+
 // Pins base. The RED cases differ from this only by their failed read: a false RED of the
 // fixture (a lost Enter that never reaches a retry, a read that never fires) fails here.
 #[test]
@@ -749,7 +763,7 @@ fn a_caller_read_failing_every_time_refuses_with_the_existing_text() {
     ] {
         let output = w.faulted(Some(pane), &args, &caller(pane, "", "fail"));
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
-        assert_eq!(stderr(&output), text, "{args:?}");
+        assert_eq!(told(&output), text, "{args:?}");
         assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
         assert!(!w.reads().is_empty(), "{args:?}: fault did not run");
         w.no_stand_in(&before);
@@ -791,7 +805,7 @@ fn an_unstamped_caller_answer_is_final_on_its_first_read() {
     };
     let output = w.faulted(Some(&w.main), &["@s", "requests", "mine"], &fault);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(stderr(&output), REQUESTS_NO_IDENTITY);
+    assert_eq!(told(&output), REQUESTS_NO_IDENTITY);
     assert_eq!(w.reads(), ["read lie"], "a positive answer was re-asked");
 }
 
@@ -806,7 +820,7 @@ fn a_reasked_vacant_caller_still_refuses() {
     };
     let output = w.faulted(Some(&w.main), &["@s", "requests", "mine"], &fault);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(stderr(&output), REQUESTS_NO_IDENTITY);
+    assert_eq!(told(&output), REQUESTS_NO_IDENTITY);
     assert_eq!(w.reads(), ["read fail", "read lie"]);
 }
 
@@ -851,7 +865,7 @@ fn a_caller_read_failing_twice_refuses_after_exactly_two_reads() {
         let fault = caller(&w.main, "fail fail", "real");
         let output = w.faulted(Some(&w.main), &args, &fault);
         assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
-        assert_eq!(stderr(&output), text, "{args:?}");
+        assert_eq!(told(&output), text, "{args:?}");
         assert_eq!(w.reads(), ["read fail", "read fail"], "{args:?}");
     }
 }

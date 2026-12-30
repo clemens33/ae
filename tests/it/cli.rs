@@ -2720,7 +2720,10 @@ fn requests_defaults_to_mine_and_refuses_at_one_with_no_identity() {
         let stderr = String::from_utf8(out.stderr).expect("stderr should be utf-8");
         assert_eq!(
             stderr,
-            format!("{}\n", ae::requests::NO_IDENTITY),
+            format!(
+                "Error: could not detect current agent identity; outside an ae pane use: {} all\n",
+                dir.join("requests").display()
+            ),
             "{tail:?}"
         );
     }
