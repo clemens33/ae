@@ -682,3 +682,53 @@ fn a_missing_parent_folder_is_named() {
     let ended = into(&rig, "a/b", &items, "opus", &[]);
     assert_eq!(ended.code, Some(0), "{ended:?}");
 }
+
+// ---- from the product review ----------------------------------------------------------------
+
+/// A client may print its error as JSON over several lines, or end with a rule or a bell. Kills:
+/// `}`, `{` or nothing as the reason.
+#[test]
+fn a_reason_has_a_word_in_it() {
+    reasons(
+        "fs22",
+        "sol",
+        &[
+            (
+                "pretty",
+                "",
+                "request failed\n{\n  \"code\": 400\n}\n",
+                1,
+                "\"code\": 400",
+            ),
+            (
+                "nested",
+                "",
+                "ERROR: {\n  \"message\": \"model not found\"\n}\n",
+                1,
+                "\"message\": \"model not found\"",
+            ),
+            ("ruled", "", "the cause\n--------\n", 1, "the cause"),
+            ("bell", "", "the cause\n\u{7}\n", 1, "the cause"),
+        ],
+    );
+}
+
+/// The control, green before and after: the reader of stderr is gone before the run starts. Kills:
+/// a start line that stops a run because nobody can read it.
+#[test]
+fn a_run_goes_on_when_nobody_reads_its_words() {
+    let rig = Rig::new("fs23");
+    let dir = rig.out();
+    let items = rig.list("items", &["topic-1", "broken"]);
+    rig.act("plan/broken", "", "not today\n", 1);
+    let pipe = rig.root.join("pipe");
+    mkfifo(&pipe);
+    let pipe = pipe.display().to_string();
+    let script = "exec 3<>\"$1\" 4>\"$1\" 3<&-; shift; exec \"$@\" 2>&4";
+    let call = [
+        "-c", script, "sh", &pipe, AE, "fleet", "run", "--items", &items, "--using", "opus",
+        "--out", &dir,
+    ];
+    let ended = rig.spawn("/bin/sh", &call, &[]).end();
+    ended.counts(&dir, [1, 1, 0, 0, 0]);
+}
