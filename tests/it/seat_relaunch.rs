@@ -1812,8 +1812,8 @@ fn b7_a_leftover_view_names_no_command() {
     assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
 }
 
-/// Green before and after: an empty or torn listing proves neither a closed pane nor a stopped
-/// session, though both are true here.
+/// An empty or torn listing proves neither a closed pane nor a stopped session, though both are
+/// true here. Red before the product: the old reader of a stopped session has no listing to damage.
 #[test]
 fn b7_a_damaged_listing_names_no_command() {
     use std::os::unix::fs::PermissionsExt as _;
@@ -1833,8 +1833,8 @@ fn b7_a_damaged_listing_names_no_command() {
     let closed = "Error: agent 'w1' not found in session 'rlb7torn'\n";
     let unread = "Error: agent roster unreadable in session 'rlb7torn' — retry\n";
     let log = rig.scratch.join("shim.log");
-    for line in [closed, unread] {
-        if line == unread {
+    for (state, line) in [("closed", closed), ("stopped", unread)] {
+        if state == "stopped" {
             assert!(rig.tmux(&["kill-session", "-t", "=rlb7torn"]).0, "SETUP");
         }
         for mode in ["empty", "torn"] {
@@ -1846,10 +1846,7 @@ fn b7_a_damaged_listing_names_no_command() {
                 ("B7_LOG", log.display().to_string()),
             ];
             let said = rig.b7_refused(None, B7_VERBS[1], &env);
-            // The old reader of a stopped session gets no listing that works, so no damaged one.
-            let damaged = log.exists();
-            println!("{mode}, damaged: {damaged}, {said}");
-            assert!(damaged || line == unread, "SETUP: {mode}");
+            assert!(log.exists(), "{state}, {mode}: no damaged listing: {said}");
             if said != line {
                 wrong.push(said);
             }
