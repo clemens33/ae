@@ -84,7 +84,7 @@ fn plant_store_at(home: &Path, key: &str) {
 /// The rows are written AFTER the tool has run and been killed, so what the
 /// pins read is the state this verb is handed rather than whatever `_run`'s
 /// own create path happened to record.
-fn dead_seat(rig: &Rig) -> String {
+pub(crate) fn dead_seat(rig: &Rig) -> String {
     planted_seat(rig, Liveness::Dead)
 }
 
