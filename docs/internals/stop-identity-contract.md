@@ -225,6 +225,19 @@ through `transport::run_sysctl`). On ENOENT, and on ENOENT alone, a session is `
 its own last sign of life predates the boot. No process survives a reboot, so nothing started
 since can be holding it.
 
+**The shared fleet reader** feeds `ae list`, `ae app`, `ae brief` and `desk check`, among others.
+It reads `stopped` when the recorded server lists its sessions without the exact name.
+A missing socket needs separate proof that every session recorded there was last live before boot.
+For a stale socket, the reader infers an empty server if enumeration fails with empty stdout and
+exactly `no server running on <path>` plus a newline on stderr. The selector must name ae's own
+server (`-L ae`) or match its exact socket path under the resolved `TMUX_TMPDIR` (default `/tmp`).
+The state root's owner must own both the Unix socket and its `tmux-<uid>` directory.
+Neither group nor others may write that directory.
+
+The watchdog and live admission read that failed enumeration as `unknown`.
+Lifecycle operations check identity independently. For example, `ae end` can prove `Absent`
+through `interpret_stopped` when its own fresh query returns tmux's clean-exit diagnostic.
+
 For an END the widened reading is reachable ONLY when the human passed `--assume-stopped` for
 that single target AND the target's POSITIVE record names the unreachable server: the flag and
 the independent proof, both or refuse, because a missing socket alone proves nothing. A RENAME

@@ -851,17 +851,22 @@ carries no such atom. Without a restart, the watchdog can hand a lead or orchest
 current text in one update turn (see [Instructions update](#instructions-update)). When that turn
 lands, the mark of the orchestrator seat goes away and the mark of a lead seat stays.
 
-By default it shows **running sessions only** — stopped sessions are usually the
-bulk of the list and just noise for monitoring. Flags:
+By default, `ae list` and `ae ls` hide stopped sessions. If ae cannot prove whether
+a session is running, it shows `unknown`.
 
 | Flag | Shows |
 |------|-------|
-| *(none)* / `--running` | running sessions only |
-| `--all` | running sessions, then stopped ones |
+| *(none)* / `--running` | running sessions, then unknown ones |
+| `--all` | running sessions, then unknown ones, then stopped ones |
 | `--stopped` | stopped sessions only |
-| `--needs-attn` | only running sessions that need you: an `attn:` reason other than `stale`; aliases: `--needs-me`, `--needs`, `--attn` |
-| `--active` | only running sessions with recent activity (an ae event within the fixed 300 seconds / 5 minutes); alias: `--busy` |
+| `--needs-attn` | running or unknown sessions with an `attn:` reason other than `stale`; aliases: `--needs-me`, `--needs`, `--attn` |
+| `--active` | running or unknown sessions with an ae event in the last 300 seconds (5 minutes); alias: `--busy` |
 | `--json` | machine-readable digest (honours the filters above) |
+
+After the last session stops, use `ae list --stopped`. If the selection includes a stopped
+session, ae prints `ae <name> resumes it.` once, indented after the table and any relay line.
+An empty selection keeps its usual message. `--json` uses `"status": "stopped"` for stopped
+rows and `"sessions": []` for an empty selection. Only the human table gets the hint.
 
 `ae list --ended` reads the archive separately: UUID, name, archived-at, reason and
 source work directory, newest first. Reboot archives are marked `reboot`; older
@@ -1641,9 +1646,9 @@ to list: the picker reads ae's durable session inventory once and asks the same
 classifier [`ae list`](#ae-list) uses which of those sessions the calling server
 proves stopped. The caller's socket spelling and each record's recorded server
 are reconciled through tmux's own socket answer first, so a session recorded as
-`-L ae` still answers to the socket `$TMUX` names. A row is drawn exactly where
-`ae list` would read `stopped`: the exact name absent from a successful listing
-of its own server. A session live on another server, a record with no usable
+`-L ae` still answers to the socket `$TMUX` names. The picker requires a successful
+listing of the calling server that omits the exact name. `ae list` can also recognize
+ae's own stale socket. A session live on another server, a record with no usable
 server pointer, a same-named tmux session whose ae ownership cannot be proven,
 and a damaged record are all **unlisted** — `ae list --all` may show some of
 them, and that gap is deliberate: the picker never guesses a state it did not
