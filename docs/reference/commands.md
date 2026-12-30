@@ -1956,6 +1956,7 @@ All switches default to `off`. Each command reads the global config again.
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
   Run `ae features worktree on` to enable it. Git creates the checkout after spawn validates the profile and client.
+  The switch adds the following advice to the session manual and lead instructions.
   The lead decides whether a worker needs a separate checkout, for example when two agents edit at once.
   Readers and reviewers never need one.
   The session launch option `ae --worktree` works independently.
