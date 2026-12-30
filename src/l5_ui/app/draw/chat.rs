@@ -30,7 +30,7 @@ pub(crate) fn address(target: &str) -> String {
 fn chat_head(ctx: &Ctx<'_, '_>, buf: &mut Buffer, columns: &Range<u16>, layout: &mut Layout) {
     let (left, end) = (columns.start, columns.end);
     header(ctx, buf, (left, end), layout);
-    if ctx.wait.relaunch
+    if ctx.wait.dead.is_some_and(|dead| dead.menu)
         && let Some(entry) = ctx.screen.selected
         && layout.card_at(&entry.name).is_none()
     {

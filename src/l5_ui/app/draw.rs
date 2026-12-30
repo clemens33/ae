@@ -146,14 +146,19 @@ pub(super) struct Attention {
     pub(super) here: bool,
 }
 
+/// A dead seat in a standing pane. The menu can act only on a proven card.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Dead<'a> {
+    pub(super) seat: &'a str,
+    pub(super) menu: bool,
+}
+
 /// What `ae app` has not read yet, drawn as `loading`.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Wait<'a> {
     /// Needy agents across all sessions reachable by the jump key.
     pub(super) attention: Attention,
-    /// A dead seat in a standing pane, and whether its menu can act.
-    pub(crate) dead: Option<&'a str>,
-    pub(crate) relaunch: bool,
+    pub(super) dead: Option<Dead<'a>>,
     /// The fleet: the sidebar list says `loading` and no tab shows.
     pub(crate) fleet: bool,
     /// The selection's lane: one dim chat row says `loading`.

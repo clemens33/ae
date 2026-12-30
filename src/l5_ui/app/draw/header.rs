@@ -404,13 +404,13 @@ fn named_ask<'a>(screen: &'a super::Screen<'_>) -> Option<&'a crate::app::overvi
 }
 
 fn relaunch_hint(ctx: &Ctx<'_, '_>) -> Option<String> {
-    let seat = ctx.wait.dead?;
+    let super::Dead { seat, menu } = ctx.wait.dead?;
     let screen = ctx.screen;
     let entry = screen.selected?;
     if named_ask(screen)?.seat != seat {
         return None;
     }
-    let here = ctx.wait.relaunch && !screen.model.columns().drawing_panel;
+    let here = menu && !screen.model.columns().drawing_panel;
     let way = if here {
         if matches!(
             screen.composer,

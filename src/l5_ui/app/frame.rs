@@ -217,9 +217,13 @@ impl App {
         let card = name.map(|name| self.card(name));
         let wait = draw::Wait {
             attention: self.needy_agents(),
-            dead: name.and_then(|name| self.dead_seat(name)),
-            relaunch: buf.area.height >= 10
-                && card.as_ref().is_some_and(|card| card.relaunch.is_some()),
+            dead: name
+                .and_then(|name| self.dead_seat(name))
+                .map(|seat| draw::Dead {
+                    seat,
+                    menu: buf.area.height >= 10
+                        && card.as_ref().is_some_and(|card| card.relaunch.is_some()),
+                }),
             fleet: !self.fleeted,
             lane: self.loading,
             keys,

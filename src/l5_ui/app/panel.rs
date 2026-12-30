@@ -1863,7 +1863,6 @@ impl App {
             let wait = draw::Wait {
                 attention: app.needy_agents(),
                 dead: None,
-                relaunch: false,
                 fleet: !app.fleeted,
                 lane: app.loading,
                 keys: &turns.keys,
