@@ -28,7 +28,7 @@ const OBSERVE_CEILING: Duration = Duration::from_mins(10);
 /// How long a refresh looks for the idle frame once the record is there.
 const RECORDED_CEILING: Duration = Duration::from_mins(2);
 /// The R13 actor namespace this verb opens checkpoint requests as.
-const ACTOR_PREFIX: &str = "ae:seats:";
+pub(crate) const ACTOR_PREFIX: &str = "ae:seats:";
 /// The skip word for a checkpoint that never closed.
 const CHECKPOINT_TIMEOUT: &str = "checkpoint timeout";
 
@@ -173,6 +173,11 @@ pub(crate) enum OneSeat {
     NoCheckpoint,
     /// The command did not provably reach the seat, for this reason.
     NotDispatched(String),
+    /// The compact command was pasted and may still be in the box.
+    UnsentCommand {
+        reason: String,
+        lost: Option<String>,
+    },
     /// The command went in, and this is what the seat showed then.
     Watched(Observation),
 }
@@ -218,7 +223,17 @@ pub(crate) fn run_one(
         actor: &actor,
     };
     let mut seat = run_seat(who, None, entry, Some(one), err)?;
-    if settle_seat(&store::open(&dir), who, run, &mut seat, Some(recorded))? {
+    let settled = settle_seat(&store::open(&dir), who, run, &mut seat, Some(recorded));
+    // A lost audit row does not undo a paste. A held request, unlike the
+    // command, has its own opening row and may already have an answer.
+    if matches!(&seat.outcome, Outcome::NotDispatched { reason, .. } if reason != seatcompact::PASTE_HELD)
+    {
+        return Ok(OneSeat::UnsentCommand {
+            reason: seat.outcome.word(),
+            lost: settled.err().map(|why| why.to_string()),
+        });
+    }
+    if settled? {
         let seen = seat
             .observation
             .unwrap_or_else(|| Observation::unobserved(seatcompact::BASELINE_UNKNOWN));
@@ -394,6 +409,17 @@ fn run_seat(
         err,
     )?;
     if code != 0 {
+        if tracked::opening_in(dir, &expected).is_some_and(|ask| {
+            ask.action == "ask"
+                && ask.actor == actor
+                && ask.unverifiable.as_deref() == Some(tracked::PASTE_HELD)
+        }) {
+            seat.outcome = Outcome::NotDispatched {
+                reason: seatcompact::PASTE_HELD.to_owned(),
+                pane: Some(resolved.pane),
+            };
+            return Ok(seat);
+        }
         // The pane was resolvable moments ago; a refusal past that is
         // occupancy unless liveness now proves death.
         seat.outcome =

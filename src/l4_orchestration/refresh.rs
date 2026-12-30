@@ -137,14 +137,15 @@ pub(crate) fn run(
         }
     };
     let bound = dispatch.is_some();
-    // Held back, so a caller whose stream is closed cannot keep the dispatch
-    // result from being written.
+    // Progress is live and best effort. Hold the final report until the
+    // dispatch result is written, even when a caller closed either stream.
     let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
     let ended = run_steps::refresh(
         root,
         &ask,
         (caller.actor(), bound),
         began,
+        err,
         &mut held_out,
         &mut held_err,
     );

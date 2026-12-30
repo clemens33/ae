@@ -17,6 +17,7 @@ pub const DISPATCHED: &str = "dispatched";
 pub const SKIPPED: &str = "skipped";
 pub const NOT_DISPATCHED: &str = "not dispatched";
 pub const STAGED_TEXT: &str = "staged text";
+pub const PASTE_HELD: &str = "paste held";
 pub const PROMPT_HOLD: &str = "Enter withheld at the prompt check";
 pub const ENTER_FAILED: &str = "enter failed";
 pub const SPAWNED: &str = "spawned";
@@ -158,6 +159,13 @@ impl Outcome {
     #[must_use]
     pub fn remedy(&self) -> Option<String> {
         match self {
+            Self::NotDispatched {
+                reason,
+                pane: Some(pane),
+            } if reason == PASTE_HELD => Some(format!(
+                "Look at the pane first ({}): the unsent checkpoint request may stand in its input box. Clear the box before another send.",
+                cell(pane)
+            )),
             Self::NotDispatched {
                 reason,
                 pane: Some(pane),

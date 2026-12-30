@@ -149,6 +149,8 @@ impl Fault {
 pub(crate) struct Failed {
     pub(crate) why: Fault,
     pub(crate) detail: String,
+    /// The pane may still hold the checkpoint request or the compact command.
+    pub(crate) unsent: bool,
 }
 
 impl Failed {
@@ -156,6 +158,7 @@ impl Failed {
         Self {
             why,
             detail: detail.into(),
+            unsent: false,
         }
     }
 

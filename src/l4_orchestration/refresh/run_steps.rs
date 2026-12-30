@@ -13,7 +13,7 @@ use crate::refresh_facts::{
 };
 use crate::reseat::Restarted;
 use crate::seatcompact::Observation;
-use crate::seatcompact_run::OneSeat;
+use crate::seatcompact_run::{ACTOR_PREFIX, OneSeat};
 use crate::time::Timestamp;
 use crate::tracked::Resolved;
 use crate::{meta, store};
@@ -125,6 +125,7 @@ pub(super) fn refresh(
     ask: &Ask,
     (actor, bound): (&str, bool),
     began: Timestamp,
+    progress: &mut impl Write,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Answer<u8> {
@@ -145,7 +146,7 @@ pub(super) fn refresh(
         Ok(seat) => seat,
         Err(refused) => return super::refuse(&refused, err),
     };
-    let ended = steps(root, &seat, &seat.run(actor), began, err);
+    let ended = steps(root, &seat, &seat.run(actor), began, progress);
     report(&seat, ended, out, err)
 }
 
@@ -167,9 +168,14 @@ fn report(
         Err(End::Refused(refused)) => return super::refuse(&refused, err),
         Err(End::Failed(failed, after)) => writeln!(
             err,
-            "ae refresh: failed ({}). {}",
+            "ae refresh: failed ({}). {}{}",
             failed.reason(),
-            after.told(seat)
+            after.told(seat),
+            if failed.unsent && after != After::Shell {
+                " Its input box may still hold unsent text of ae. Check and clear the box in its pane before you send to it or refresh it again."
+            } else {
+                ""
+            }
         )?,
         Err(End::Unrecorded { why, note }) => writeln!(
             err,
@@ -200,10 +206,25 @@ fn steps(
         );
     }
     let (live, preflight) = restarted(root, site, run, &old, began)?;
-    let ended = compacted(root, site, run, &live, &preflight)
+    let agent = &seat.target.agent;
+    let _ = writeln!(
+        err,
+        "ae refresh: '{agent}' was stopped and runs its conversation again. It saves its state next (up to 5 minutes)."
+    )
+    .and_then(|()| err.flush());
+    let mut checkpoint = None;
+    let ended = compacted(root, site, run, &live, &preflight, err, &mut checkpoint)
         .map_err(|failed| (failed, false))
         .and_then(|before| publish(root, site, &live, &before));
-    let note = ended.map_err(|(failed, in_place)| {
+    let note = ended.map_err(|(mut failed, in_place)| {
+        if let Some(prior) = checkpoint
+            && let Err(why) = withdraw(seat, &prior, &mut failed)
+        {
+            failed.detail = format!(
+                "{}; the journal is incomplete, its row 'cancel' was not written: {why}",
+                failed.detail
+            );
+        }
         let after = match standing(site, &old, Some(&live.start)) {
             After::Resumed if in_place => After::Unsynced,
             after => after,
@@ -217,6 +238,64 @@ fn steps(
         Ok(()) => Ok(note),
         Err(why) => Err(End::Unrecorded { why, note }),
     }
+}
+
+fn journal(source: store::SourceRead) -> Result<Vec<u8>, String> {
+    match source.complete() {
+        store::SourceRead::Ready(bytes) => Ok(bytes),
+        store::SourceRead::Absent => Ok(Vec::new()),
+        store::SourceRead::Invalid(why) | store::SourceRead::Unreadable(why) => Err(why),
+    }
+}
+
+/// The compact lock admits just one checkpoint writer. Only an ask it opened
+/// during this call belongs to us. Check for an answer and withdraw under the
+/// same journal lock, so a concurrent reply can never be overwritten.
+fn withdraw(seat: &Seat, prior: &[u8], failed: &mut Failed) -> Result<(), String> {
+    let storage = store::open(&seat.dir);
+    let held = storage.hold_events();
+    // Even when the lock times out, a complete row can warn of a paste.
+    // Only the locked reading can authorize the write below.
+    let bytes = journal(match &held {
+        Ok(lock) => lock.read(),
+        Err(_) => storage.events_source(),
+    })?;
+    let added = bytes
+        .strip_prefix(prior)
+        .ok_or("the journal changed before ae could identify its request")?;
+    let actor = format!("{ACTOR_PREFIX}{}", seat.uuid);
+    let key = crate::events::SessionKey::new(&seat.session, &seat.uuid);
+    let mut asks = crate::events::EventLog::parse_bytes(added, crate::events::Cursor::default())
+        .events
+        .into_iter()
+        .filter(|row| row.action == "ask" && row.actor == actor)
+        .filter(|row| row.target_slot.value() == Some(seat.target.slot.as_str()));
+    let Some(ask) = asks.next() else {
+        return Ok(());
+    };
+    if asks.next().is_some() {
+        return Err("more than one checkpoint request appeared".to_owned());
+    }
+    let reference = ask.reference.ok_or("the checkpoint request has no id")?;
+    if !crate::requests::states_in(&bytes, key).iter().any(|req| {
+        req.id == reference.as_bytes()
+            && req.kind == b"ask"
+            && req.from == actor.as_bytes()
+            && req.owed_by(key, &seat.target.slot)
+    }) {
+        return Ok(());
+    }
+    failed.unsent |= ask.unverifiable.as_deref() == Some(crate::tracked::PASTE_HELD)
+        || crate::tracked::summary_is_unconfirmed(ask.summary.as_deref());
+    let lock = held.map_err(|why| why.to_string())?;
+    lock.append_event(&crate::state::event_line(
+        crate::time::Timestamp::now(),
+        &actor,
+        "cancel",
+        &reference,
+        &format!("withdrawn: ae refresh failed ({})", failed.reason()),
+    ))
+    .map_err(|why| why.to_string())
 }
 
 /// Write the end row of `failed`, whose report names a row that was lost.
@@ -544,6 +623,8 @@ fn compacted(
     run: &Run,
     live: &Live,
     preflight: &Baseline,
+    err: &mut impl Write,
+    checkpoint: &mut Option<Vec<u8>>,
 ) -> Result<Baseline, Failed> {
     ready(site)?;
     let gap: RefCell<Option<Failed>> = RefCell::new(None);
@@ -579,6 +660,12 @@ fn compacted(
         }
     };
     let mut rest = || {
+        let agent = &site.seat().target.agent;
+        let _ = writeln!(
+            err,
+            "ae refresh: '{agent}' saved its state. It compacts next (up to 10 minutes)."
+        )
+        .and_then(|()| err.flush());
         rested(site, live)
             .map_err(|failed| gap.replace(Some(failed)))
             .is_ok()
@@ -590,6 +677,10 @@ fn compacted(
             |before: &Baseline| recorded(site, before, scan.get_or_insert_with(|| before.clone()));
         before.as_ref().is_some_and(fresh)
     };
+    *checkpoint = Some(
+        journal(store::open(&site.seat().dir).events_source())
+            .map_err(|why| Failed::new(Fault::Journal, why))?,
+    );
     let ended = site.compact(root, &run.id, &exact, &mut rest, &mut last_word, &mut probe);
     let before = before.take();
     if let Some(failed) = gap.take() {
@@ -601,6 +692,14 @@ fn compacted(
             "the seat did not save its state and answer in time; nothing was compacted",
         )),
         OneSeat::NotDispatched(why) => Err(Failed::new(Fault::NotDispatched, why)),
+        OneSeat::UnsentCommand { reason, lost } => {
+            let mut failed = match lost {
+                Some(why) => Failed::new(Fault::Journal, why),
+                None => Failed::new(Fault::NotDispatched, reason),
+            };
+            failed.unsent = true;
+            Err(failed)
+        }
         OneSeat::Watched(Observation::Idle) => {
             let before = before.ok_or_else(|| {
                 Failed::new(
