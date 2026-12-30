@@ -493,6 +493,24 @@ pub fn reply_command(dir: &Path, target_name: &str, req_id: &str, label: &str) -
     )
 }
 
+fn installed_head() -> bool {
+    crate::run::has_installed_pane_head()
+}
+
+/// The command an agent can run in its pane. A checkout inherits its own
+/// state root there, but the installed command on PATH would ignore it.
+pub(crate) fn agent_command() -> String {
+    if !installed_head()
+        && let Some(core) = crate::shape::resolved_exe()
+        && let Some(path) = core.to_str()
+        && core.is_absolute()
+        && !path.chars().any(char::is_control)
+    {
+        return crate::words::shell_word(path);
+    }
+    "ae".to_owned()
+}
+
 /// Whether an agent may be told `ae @<session> …`: an installed core whose
 /// command link exists (`installed_head`), and a session name the canonical
 /// grammar admits — the short form is canonical-name-only, so a retained
@@ -540,14 +558,7 @@ pub(crate) fn reply_footer_command(
     req_id: &str,
     label: &str,
 ) -> String {
-    reply_command_for(
-        dir,
-        session,
-        target_name,
-        req_id,
-        label,
-        crate::run::has_installed_pane_head(),
-    )
+    reply_command_for(dir, session, target_name, req_id, label, installed_head())
 }
 
 /// The delivered text, before the provenance envelope `send` prepends: `<header> <id> from <sender>: <body>`, the instructions block

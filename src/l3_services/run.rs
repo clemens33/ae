@@ -1702,7 +1702,7 @@ fn told_context(
     seat: &Seat,
     probe: Option<Probe>,
     taken: Option<&str>,
-    ctx: String,
+    mut ctx: String,
 ) -> String {
     let (start, prior) = crate::conversation::chosen(probe, &seat.harness_session);
     let who = if slot == "main"
@@ -1716,7 +1716,14 @@ fn told_context(
             agent: &seat.agent,
         }
     };
-    match crate::conversation::told(start, prior, taken, who) {
+    // Keep the build path out of the instruction fingerprint. Even a slim
+    // seat can lose its conversation and need the exact handover command.
+    let head = crate::tracked::agent_command();
+    if seat.slim.is_none() && head != "ae" {
+        use std::fmt::Write as _;
+        let _ = write!(ctx, " --- Use {head} for every ae command in this session.");
+    }
+    match crate::conversation::told_with(&head, start, prior, taken, who) {
         Some(line) => format!("{ctx} {line}"),
         None => ctx,
     }

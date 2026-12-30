@@ -396,10 +396,9 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
     // session's own helper link, and never a launch. It sits HERE, directly
     // under the gate, because that is the whole observational shape a helper
     // has: the gate, the state root, the target directory, and the helper. The
-    // ignored-doors notice and the launch preamble below would put a public
-    // command's noise on an agent's stderr and ask tmux a question no helper
-    // needs. It is also above every fall-through, so a marked word can never
-    // create, resume or rename a session.
+    // short form warns about a different state root itself. It needs no
+    // launch preamble or tmux probe. A marked word can never create, resume
+    // or rename a session.
     if let Some(code) = short_helper(args, out, err)? {
         return Ok(code);
     }
@@ -4146,7 +4145,14 @@ fn short_helper(args: &[String], out: &mut impl Write, err: &mut impl Write) -> 
             tail,
         } => (session, helper, tail),
     };
-    let Some(root) = doors::state_root(shape::current()) else {
+    let shape = shape::current();
+    let ignored = doors::ignored(shape);
+    if ignored.iter().any(|entry| entry.starts_with("AE_HOME="))
+        && let Some(line) = doors::notice(&ignored)
+    {
+        writeln!(err, "{line}")?;
+    }
+    let Some(root) = doors::state_root(shape) else {
         writeln!(err, "ae: {NO_STATE_ROOT}")?;
         err.flush()?;
         return Ok(Some(EXIT_UNAVAILABLE));

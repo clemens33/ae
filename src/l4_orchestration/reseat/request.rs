@@ -1640,7 +1640,7 @@ pub(crate) fn continuation(fate: crate::autoreseat::Fate) -> (String, String) {
     (
         format!(
             "your requested reseat ran: you moved to the profile you asked for, {}",
-            crate::autoreseat::leg::CONTINUE
+            crate::autoreseat::leg::continuation_instructions()
         ),
         format!("continuation turn after a requested {word} reseat"),
     )

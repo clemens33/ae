@@ -2994,15 +2994,20 @@ fn said(argv: &Argv, now: Timestamp, text: &str) {
 /// The ONE turn a move whose conversation continued hands its seat: no seed
 /// pack does, and without a turn the seat sits idle in it. It opens with what
 /// moved ([`continuation`]).
-pub(crate) const CONTINUE: &str = "and your conversation came with you. Restore your state first: re-declare \
-     it, then check your pending requests (requests inbox, requests mine) and the session memo and \
-     brief (memo read, ae brief). Resume only authorized outstanding work. Keep any genuine wait on \
-     a human or an agent, and any parked scope, exactly as it was, and send no request again.";
+pub(crate) fn continuation_instructions() -> String {
+    let head = crate::tracked::agent_command();
+    format!(
+        "and your conversation came with you. Restore your state first: re-declare \
+         it, then check your pending requests (requests inbox, requests mine) and the session memo and \
+         brief (memo read, {head} brief). Resume only authorized outstanding work. Keep any genuine wait on \
+         a human or an agent, and any parked scope, exactly as it was, and send no request again."
+    )
+}
 
 /// The continuation turn for `fate`, and the summary its record carries, which
 /// names it among the notices.
 pub(crate) fn continuation(fate: super::Fate) -> (String, String) {
-    continuation_with(fate, CONTINUE)
+    continuation_with(fate, &continuation_instructions())
 }
 
 fn continuation_with(fate: super::Fate, instructions: &str) -> (String, String) {
@@ -3019,14 +3024,15 @@ fn continuation_with(fate: super::Fate, instructions: &str) -> (String, String) 
 
 /// The automatic orchestrator turn before its open exchanges and overview.
 pub(crate) fn orchestrator_continuation(fate: super::Fate) -> (String, String) {
-    continuation_with(
-        fate,
+    let head = crate::tracked::agent_command();
+    let instructions = format!(
         "and your conversation came with you. Restore your state first.\n\
          Read the ledger first (requests inbox, requests mine).\n\
          Before you do an act, check at its destination whether it already happened.\n\
-         Re-declare your state and check the session memo and brief (memo read, ae brief). \
-         Resume only authorized outstanding work. Keep genuine waits and parked scope.",
-    )
+         Re-declare your state and check the session memo and brief (memo read, {head} brief). \
+         Resume only authorized outstanding work. Keep genuine waits and parked scope."
+    );
+    continuation_with(fate, &instructions)
 }
 
 /// The new launch breaks agent bindings in both directions. External asks

@@ -164,11 +164,15 @@ pub fn chosen(probe: Option<Probe>, recorded: &str) -> (Start, Option<&str>) {
     }
 }
 
-/// The same quoted handover command for the seat and the relaunch report.
+/// The quoted handover command for the human relaunch report.
 pub(crate) fn seat_brief(session: &str, agent: &str) -> Option<String> {
+    seat_brief_with("ae", session, agent)
+}
+
+fn seat_brief_with(head: &str, session: &str, agent: &str) -> Option<String> {
     (crate::config::is_agent_name(agent) && !session.chars().any(char::is_control)).then(|| {
         format!(
-            "ae brief {} --seat {}",
+            "{head} brief {} --seat {}",
             shell_quote(session),
             shell_quote(agent)
         )
@@ -193,10 +197,21 @@ pub fn told(
     taken: Option<&str>,
     who: Told<'_>,
 ) -> Option<String> {
+    told_with("ae", start, prior, taken, who)
+}
+
+/// The launch supplies the command the agent can run in its own session.
+pub(crate) fn told_with(
+    head: &str,
+    start: Start,
+    prior: Option<&str>,
+    taken: Option<&str>,
+    who: Told<'_>,
+) -> Option<String> {
     let Start::Lost(cause) = start else {
         return None;
     };
-    let why = match cause {
+    let reason = match cause {
         Cause::NoId => "no id was recorded for it".to_owned(),
         Cause::NotFound => "it was not found in its store".to_owned(),
         Cause::Unreadable => "its store could not be read".to_owned(),
@@ -213,20 +228,24 @@ pub fn told(
     };
     let recover = match who {
         Told::Orchestrator => {
-            " Before any other work re-read the fleet state (ae list, ae brief --all) and tell the owner.".to_owned()
+            format!(
+                " Before any other work re-read the fleet state ({head} list, {head} brief --all) and tell the owner."
+            )
         }
         Told::Seat { session, .. } if session.chars().any(char::is_control) => String::new(),
         Told::Seat { session, agent } => {
-            if let Some(command) = seat_brief(session, agent) {
-                format!(" Before any other work run: {command} — it holds your notes and your open requests; do not repeat what it shows as done.")
+            if let Some(command) = seat_brief_with(head, session, agent) {
+                format!(
+                    " Before any other work run: {command} — it holds your notes and your open requests; do not repeat what it shows as done."
+                )
             } else {
-                format!(" Recover state with: ae brief {}", shell_quote(session))
+                format!(" Recover state with: {head} brief {}", shell_quote(session))
             }
         }
     };
     let id = prior.map_or_else(String::new, |id| format!(" {}", short(id)));
     Some(format!(
-        "CONVERSATION: your previous conversation{id} was not resumed: {why}. This start opened a fresh one.{recover}"
+        "CONVERSATION: your previous conversation{id} was not resumed: {reason}. This start opened a fresh one.{recover}"
     ))
 }
 

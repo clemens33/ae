@@ -794,9 +794,9 @@ fn incarnation(dir: &Path, slot: &str) -> std::result::Result<Rows, RowGap> {
 fn dispatch_text(mode: Mode, spec: crate::tool::CompactSpec, reference: &str) -> String {
     match (mode, spec) {
         // The board's reader recognizes exactly this rendering (`CompactSpec::is_guided_dispatch`).
-        (Mode::Guided, spec @ crate::tool::CompactSpec::Guided { .. }) => {
-            spec.guided_dispatch(reference).unwrap_or_default()
-        }
+        (Mode::Guided, spec @ crate::tool::CompactSpec::Guided { .. }) => spec
+            .guided_dispatch_for(reference, &tracked::agent_command())
+            .unwrap_or_default(),
         (Mode::Bare, crate::tool::CompactSpec::Bare { command }) => command.to_owned(),
         _ => String::new(), // The gate refused every `Unsupported` seat.
     }
@@ -962,10 +962,11 @@ fn compose_body(
         "SEATS CHECKPOINT {reference} — prove durable state before ae compacts this seat.\n\
          1. {}/memo add --topic <yours> \"{reference} <must-re-read>\" (id FIRST, any topic).\n\
          2. Reply with the exact command at the end of this message.\n\
-         3. After compaction, re-read `ae brief` (never `memo read`).\n\
+         3. After compaction, re-read `{} brief` (never `memo read`).\n\
          AE-SEATS-MEMO-BASELINE={baseline}\n\
          AE-SEATS-TARGET={}|{}|{}\n",
         dir.display(),
+        tracked::agent_command(),
         triple.server,
         triple.pane,
         triple.session_uuid,

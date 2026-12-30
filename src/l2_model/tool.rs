@@ -913,21 +913,40 @@ impl CompactSpec {
     /// What a guided dispatch says between its command and the checkpoint
     /// reference, and after it. ONE owner for the writer and the recognizer.
     const GUIDED_HEAD: &'static str = " checkpoint ";
-    const GUIDED_TAIL: &'static str = " saved; compact now, then re-read `ae brief`";
+    const GUIDED_TAIL: &'static str = " saved; compact now, then re-read `";
+    const GUIDED_END: &'static str = " brief`";
 
-    /// The exact guided dispatch for `reference`, or `None` for a spec that
-    /// takes no guidance with its command. The one renderer: seat compaction
-    /// pastes it and the board recognizes it.
-    #[must_use]
+    /// The installed spelling, also present in transcripts of older builds.
+    #[cfg(test)]
     pub(crate) fn guided_dispatch(self, reference: &str) -> Option<String> {
-        match self {
-            Self::Guided { command } => Some(format!(
-                "{command}{}{reference}{}",
-                Self::GUIDED_HEAD,
-                Self::GUIDED_TAIL
-            )),
-            Self::Bare { .. } | Self::Unsupported { .. } => None,
+        self.guided_dispatch_for(reference, "ae")
+    }
+
+    /// The exact dispatch for this core, or None for a command without guidance.
+    pub(crate) fn guided_dispatch_for(self, reference: &str, head: &str) -> Option<String> {
+        let Self::Guided { command } = self else {
+            return None;
+        };
+        Some(format!(
+            "{command}{}{reference}{}{head}{}",
+            Self::GUIDED_HEAD,
+            Self::GUIDED_TAIL,
+            Self::GUIDED_END
+        ))
+    }
+
+    /// A transcript can outlive the build that wrote it. Accept only the
+    /// exact shell spelling of one absolute path, even for an older core.
+    fn dispatch_head(head: &str) -> bool {
+        if head == "ae" {
+            return true;
         }
+        let Ok(words) = crate::words::split(head, &|_| None) else {
+            return false;
+        };
+        matches!(words.as_slice(), [path] if path.starts_with('/')
+            && !path.chars().any(char::is_control)
+            && crate::words::shell_word(path) == head)
     }
 
     /// Whether `text` is, byte for byte, the guided dispatch of a request id
@@ -939,10 +958,11 @@ impl CompactSpec {
         let Self::Guided { command } = self else {
             return false;
         };
-        let Some(reference) = text
+        let Some((reference, head)) = text
             .strip_prefix(command)
             .and_then(|rest| rest.strip_prefix(Self::GUIDED_HEAD))
-            .and_then(|rest| rest.strip_suffix(Self::GUIDED_TAIL))
+            .and_then(|rest| rest.strip_suffix(Self::GUIDED_END))
+            .and_then(|rest| rest.split_once(Self::GUIDED_TAIL))
         else {
             return false;
         };
@@ -951,7 +971,7 @@ impl CompactSpec {
             && reference
                 .strip_prefix(ask)
                 .is_some_and(|rest| rest.starts_with('-'))
-            && self.guided_dispatch(reference).as_deref() == Some(text)
+            && Self::dispatch_head(head)
     }
 }
 
