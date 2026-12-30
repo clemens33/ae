@@ -4381,6 +4381,58 @@ mod tests {
         }
     }
 
+    /// Every option may also follow the prompt: the same words in another order are the same
+    /// request or the same refusal, and the last option of a kind wins. Every row is judged, so
+    /// one run names each wrong one.
+    #[test]
+    fn options_after_the_prompt_mean_what_they_mean_before_it() {
+        type Parts<'a> = &'a [&'a [&'a str]];
+        let parse =
+            |args: &[&str]| super::parse(&args.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+        let class = ["--role", "judge", "--size=L", "--dir", "/w/repo", "--fast"];
+        let tree = ["--worktree", "topic", "--base=main"];
+        let slim = ["--slim", "--mcp", "notes", "--skill=plan"];
+        let son = ["--using", "son"];
+        let rows: [(Parts<'_>, Parts<'_>); 9] = [
+            (&[&["Read a.md"], &son], &[&son, &["Read a.md"]]),
+            (
+                &[&["Read", "--using=son", "a.md"]],
+                &[&son, &["Read", "a.md"]],
+            ),
+            (&[&["--using", "old", "go"], &son], &[&son, &["go"]]),
+            (&[&["go"], &class, &son], &[&class, &son, &["go"]]),
+            (&[&["go"], &tree, &son], &[&tree, &son, &["go"]]),
+            (&[&["go"], &slim, &son], &[&slim, &son, &["go"]]),
+            (&[&["go", "--using"]], &[&["--using"]]),
+            (
+                &[&["go"], &son, &["--role", "x"]],
+                &[&son, &["--role", "x"]],
+            ),
+            (
+                &[&["go"], &son, &["--fast", "--no-fast"]],
+                &[&son, &["--fast", "--no-fast"]],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (after, before) in rows {
+            let [got, want] =
+                [after, before].map(|parts| parse(&[&["docs"][..], &parts.concat()].concat()));
+            if got != want {
+                wrong.push((after, got, want));
+            }
+        }
+        assert!(wrong.is_empty(), "(argv, got, want): {wrong:#?}");
+    }
+
+    /// Behind a `--` nothing is an option, also when it stands inside the prompt.
+    #[test]
+    fn a_double_dash_inside_the_prompt_keeps_what_follows_as_text() {
+        let tail = ["docs", "--using", "son", "go", "--", "--role", "judge"];
+        let parsed = super::parse(&tail.map(str::to_owned)).expect("a prompt with a double dash");
+        assert_eq!(parsed.prompt, "go -- --role judge");
+        assert_eq!(parsed.role, super::Role::Unclassified);
+    }
+
     /// `--dir <absolute path>` is one more option of the same grammar as
     /// `--using`: either spelling, any order before `--`, and never read out of
     /// the prompt.
@@ -4486,7 +4538,7 @@ mod tests {
             )
         );
         assert_eq!(
-            class(&["scout", "--using", "fake", "go", "--role", "judge"]).2,
+            class(&["scout", "--using", "fake", "go --role judge"]).2,
             "go --role judge"
         );
 

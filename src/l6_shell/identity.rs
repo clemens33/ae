@@ -3294,4 +3294,39 @@ mod tests {
             );
         }
     }
+
+    /// A colead that `--solo` can drop is refused with that command and the real session name.
+    /// Every other launch seat keeps the text that ends the session.
+    #[test]
+    fn a_refused_colead_names_the_solo_start_and_no_other_launch_seat_does() {
+        let refusal = |layout: &str, more: &str, name: &str| {
+            let scratch = Scratch::new("solo-advice");
+            scratch.file(
+                "meta",
+                &format!(
+                    "schema=2\nsession=demo\nlayout={layout}\nseat.main=lead\n\
+                     seat.worker.0=colead\n{more}seat.spawned.0=w1\n"
+                ),
+            );
+            super::prove_removable(scratch.dir(), name).expect_err("a launch seat")
+        };
+        let ends = "use 'ae end <name> --keep-history' to end the session.";
+        let third = "seat.worker.1=third\n";
+        for (layout, more, name) in [
+            ("lead-pair", "", "lead"),
+            ("vertical", "", "colead"),
+            ("lead-pair", third, "colead"),
+            ("lead-pair", third, "third"),
+        ] {
+            let why = refusal(layout, more, name);
+            assert!(why.ends_with(ends), "{layout}, {name}: {why}");
+        }
+        let why = refusal("lead-pair", "", "colead");
+        assert!(
+            why.starts_with("cannot retire 'colead' (worker.0)"),
+            "{why}"
+        );
+        assert!(why.contains("ae demo --solo"), "{why}");
+        assert!(!why.contains("ae end"), "{why}");
+    }
 }

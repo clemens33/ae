@@ -2004,10 +2004,7 @@ mod relay_reason_rows {
 
     #[test]
     fn a18_an_agent_not_found_is_target_missing() {
-        let why = ResolveError::NotFound {
-            target: "boss".to_owned(),
-            session: "work".to_owned(),
-        };
+        let why = crate::tracked::pick(&[], "boss", "work", "work").expect_err("no such name");
         resolved(&why, "Error: agent 'boss' not found in session 'work'");
     }
 

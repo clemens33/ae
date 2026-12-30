@@ -1827,6 +1827,52 @@ fn retire_and_the_cleanup_listing_treat_the_tree_like_a_given_one() {
     assert!(bench.tree("alpha").is_dir(), "a retire removes no tree");
 }
 
+/// A retire that is refused for owed replies leaves the seat where it is, so it says nothing about
+/// a tree that was left. The retire that goes ahead still says it, before everything else.
+#[test]
+fn only_a_retire_that_goes_ahead_reports_the_tree_it_leaves() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("swowed");
+    bench
+        .spawn(WORKER, &["--worktree", BRANCH])
+        .accepted("a worker that owes the lead a reply");
+    let retire = |tail: &[&str]| run(bench.lead("retire").arg(WORKER).args(tail));
+    let refused = retire(&[]);
+    refused.failed("a retire with an owed reply");
+    let owes = format!("Error: '{WORKER}' owes tracked replies; nothing was retired.");
+    assert!(refused.err.contains(&owes), "the refusal: {refused:?}");
+    let left = format!(
+        "note: '{WORKER}' left worktree {} ",
+        text(&bench.tree(WORKER))
+    );
+    let done = retire(&["--drop-owed", "not needed"]);
+    done.accepted("a retire that drops the owed reply");
+    assert!(done.err.starts_with(&left), "the note: {done:?}");
+    assert_eq!(refused.err.lines().next(), Some(owes.as_str()), "no note");
+}
+
+/// The tree of a retired worker stays, so its name is not free for a new tree. The refusal says
+/// which two ways lead on.
+#[test]
+fn a_tree_that_git_lists_already_names_the_ways_on() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("swlisted");
+    bench
+        .spawn_from_shell(WORKER, &["--worktree", BRANCH])
+        .accepted("the first tree");
+    run(bench.shell("retire").arg(WORKER)).accepted("SETUP: the seat is free again");
+    let before = bench.facts();
+    let said = bench.spawn_from_shell(WORKER, &["--worktree", "feat/two"]);
+    bench.assert_refused("a tree that git lists already", &said, &before);
+    let listed = format!("Git already lists {}.", text(&bench.tree(WORKER)));
+    said.names(&[&listed]);
+    said.names(&["another name", "ae worktree gc"]);
+}
+
 // ---- i: added after the review of the product ------------------------------------------------
 // The oracle of these four tests is rulings 1 to 4 on that review, also of 28 December 2026.
 

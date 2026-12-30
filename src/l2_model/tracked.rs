@@ -7160,21 +7160,20 @@ mod tests {
         );
         // THE RETIREMENT, stated as the failures it causes.
         for partial in ["cl", "legacy", "gx"] {
-            assert_eq!(
-                pick(&rows, partial, "s", "s"),
-                Err(ResolveError::NotFound {
-                    target: partial.to_owned(),
-                    session: "s".to_owned()
-                }),
+            assert!(
+                matches!(
+                    pick(&rows, partial, "s", "s"),
+                    Err(ResolveError::NotFound { target, session, .. })
+                        if target == partial && session == "s"
+                ),
                 "{partial}: a partial match is a guess, not an address"
             );
         }
+        let nobody = pick(&rows, "nobody", "s", "s").expect_err("no such name");
         assert_eq!(
-            pick(&rows, "nobody", "s", "s"),
-            Err(ResolveError::NotFound {
-                target: "nobody".to_owned(),
-                session: "s".to_owned()
-            })
+            nobody.message(),
+            "Error: agent 'nobody' not found in session 's'",
+            "only `send` adds the roster to it"
         );
         assert_eq!(
             pick(&rows, "", "s", "s"),
@@ -7203,14 +7202,6 @@ mod tests {
             .message(),
             "Error: ambiguous name 'lead' in session 's'",
             "the alias:name advice is gone with the arm that made it advice"
-        );
-        assert_eq!(
-            ResolveError::NotFound {
-                target: "n".to_owned(),
-                session: "s".to_owned()
-            }
-            .message(),
-            "Error: agent 'n' not found in session 's'"
         );
         assert_eq!(
             ResolveError::SessionNotFound("o".to_owned()).message(),

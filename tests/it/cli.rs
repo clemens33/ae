@@ -19,6 +19,9 @@ use crate::phase2::run_tmux;
 use crate::support::{PANE_WAIT, SETUP_WAIT, first_pane, is_shell, observe, pane_command};
 use ae::tool::ToolKind;
 
+#[path = "joptions_spec.rs"]
+mod joptions_spec;
+
 /// ae's own doors that a hermetic run must NOT inherit.
 ///
 /// `TMUX`/`TMUX_PANE` make the binary believe it is inside the CALLER'S pane,
@@ -1960,11 +1963,8 @@ fn memo_add_appends_the_tsv_record_and_announces_and_fails_loudly_when_it_cannot
         )
     };
     let added = run(&dir, &["add", "--topic", "p2", "one\tline"]);
-    assert_eq!(
-        added,
-        (Some(0), String::new(), String::new()),
-        "silent on success, as bash is"
-    );
+    let saved = (Some(0), "saved under p2\n".to_owned(), String::new());
+    assert_eq!(added, saved, "it confirms the topic");
     let tsv = std::fs::read_to_string(dir.join("memo.tsv")).unwrap();
     let fields: Vec<&str> = tsv.trim_end_matches('\n').split('\t').collect();
     assert_eq!(fields.len(), 4, "{tsv:?}");
@@ -2056,9 +2056,9 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
     assert_eq!(run(&dir, &["tail", "3"]), empty);
 
     // One record the binary wrote, one written externally: the renderer's exact
-    // shape over both; the bare call is `read`; a topic filter that matches
-    // nothing is empty; `tail 1` is the last record.
-    assert_eq!(run(&dir, &["add", "--topic", "p2", "one\tline"]), empty);
+    // shape over both; the bare call is `read`; `tail 1` is the last record.
+    let added = run(&dir, &["add", "--topic", "p2", "one\tline"]).0;
+    assert_eq!(added, Some(0));
     let tsv = std::fs::read_to_string(dir.join("memo.tsv")).unwrap();
     let ts = tsv.split('\t').next().unwrap().to_owned();
     std::fs::write(
@@ -2075,7 +2075,6 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
         (vec!["read", "--all"], both.as_str()),
         (vec!["read", "--topic", "p2"], first.as_str()),
         (vec!["read", "--all", "--topic", "p2"], first.as_str()),
-        (vec!["read", "--topic", "other"], ""),
         (vec!["tail"], both.as_str()),
         (vec!["tail", "1"], second),
         (vec!["tail", "0"], ""),
@@ -2086,6 +2085,11 @@ fn memo_read_and_tail_render_the_frozen_shape_and_report_an_unreadable_file() {
             "{tail:?}"
         );
     }
+
+    // A topic filter that matches nothing is empty, and stderr says why.
+    let other = run(&dir, &["read", "--topic", "other"]);
+    let note = "no memo under 'other'; 'memo list' shows the topics\n";
+    assert_eq!(other, (Some(0), String::new(), note.to_owned()));
 
     // A third record on a topic supersedes the first: the bare read shows the
     // newest record per topic and hints at the full read, which stays one
@@ -2232,7 +2236,10 @@ fn memo_list_and_show_answer_as_the_reads_they_name_and_refuse_every_other_shape
     let mut wrong = Vec::new();
     let mut judge = |dir: &std::path::Path, alias: &[&str], read: &[&str]| {
         let expected = run(dir, read);
-        assert_eq!((expected.0, expected.2.as_str()), (Some(0), ""), "{read:?}");
+        // Only the read of one topic without a record says something on stderr.
+        let noted = matches!(read, ["read", "--topic", _]) && expected.1.is_empty();
+        let quiet = expected.2.is_empty();
+        assert_eq!((expected.0, quiet), (Some(0), !noted), "{read:?}");
         let answer = run(dir, alias);
         if answer != expected {
             wrong.push(format!("{alias:?}: exit {:?}, {:?}", answer.0, answer.2));
@@ -4595,7 +4602,7 @@ fn cross_session_helpers_refuse_without_authority() {
             Some(1),
             String::new(),
             format!(
-                "Error: agent 'nobody' not found in session '{remote_session}'\nae: Nothing pasted. ae queued nothing.\n"
+                "Error: agent 'nobody' not found in session '{remote_session}'; its roster is outside\nae: Nothing pasted. ae queued nothing.\n"
             )
         )
     );
@@ -4993,7 +5000,7 @@ fn send_refuses_exactly_records_nothing_on_a_failed_delivery_and_names_the_gap_a
             Some(&fx.main),
             vec!["nobody", "x"],
             Some(1),
-            "Error: agent 'nobody' not found in session 'trsr'\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
+            "Error: agent 'nobody' not found in session 'trsr'; its roster is lead, worker\nae: Nothing pasted. ae queued nothing.\n".to_owned(),
         ),
     ];
     for (pane, tail, code, stderr) in cases {

@@ -1246,11 +1246,17 @@ mod tests {
             Ok(Command::Read),
             "nothing to declare is a read"
         );
-        assert!(
-            Usage::BlockedNeedsReason
-                .render()
-                .starts_with("Error: 'blocked' requires a reason\n")
-        );
+        for (short, value) in [
+            (Usage::BlockedNeedsReason, "blocked"),
+            (Usage::WaitingUserNeedsReason, "waiting-user"),
+            (Usage::WaitingAgentNeedsReason, "waiting-agent"),
+        ] {
+            let text = short.render();
+            let first = text.lines().next();
+            let want =
+                format!("Error: '{value}' requires a reason of at least {REASON_MIN} characters");
+            assert_eq!(first, Some(want.as_str()), "the first line for {value}");
+        }
         assert!(
             Usage::WaitingUserNeedsReason
                 .render()
@@ -1266,11 +1272,6 @@ mod tests {
         assert!(
             !shape.contains("<option A") && !shape.contains("recommend A"),
             "{shape}"
-        );
-        assert!(
-            Usage::WaitingAgentNeedsReason
-                .render()
-                .starts_with("Error: 'waiting-agent' requires a reason\n")
         );
         assert!(Usage::WaitingAgentNeedsReason.render().ends_with(USAGE));
         assert!(Usage::BlockedNeedsReason.render().ends_with(USAGE));

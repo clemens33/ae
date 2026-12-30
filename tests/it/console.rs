@@ -275,7 +275,7 @@ fn lane_command(
 #[test]
 fn chat_and_its_deprecated_console_alias_print_identical_lane_bytes() {
     let (root, _) = lead_pair_rig("chat-alias");
-    for (tail, code) in [(&["one"][..], 0), (&["one", "--all"], 0), (&["--help"], 2)] {
+    for (tail, code) in [(&["one"][..], 0), (&["one", "--all"], 0), (&["--help"], 0)] {
         let chat = lane_command(&root, "chat", tail);
         let alias = lane_command(&root, "console", tail);
         assert_eq!(chat.0, Some(code), "{}", chat.2);

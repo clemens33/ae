@@ -578,6 +578,59 @@ mod tests {
         );
     }
 
+    /// The option may follow the text, in either spelling, until a `--`. An argv that cannot be
+    /// read is refused instead of stored. Every row is judged, so one run names each wrong one.
+    #[test]
+    fn a_topic_after_the_text_is_the_topic_until_a_double_dash() {
+        let rows: [(&[&str], Result<Command, Usage>); 15] = [
+            (
+                &["B two", "--topic", "decision"],
+                Ok(added("decision", "B two")),
+            ),
+            (&["B", "--topic", "p2", "two"], Ok(added("p2", "B two"))),
+            (&["--topic=p2", "note"], Ok(added("p2", "note"))),
+            (&["note", "--topic=p2"], Ok(added("p2", "note"))),
+            (&["note", "--topic="], Ok(added("general", "note"))),
+            (&["note", "--topic", ""], Ok(added("general", "note"))),
+            (&["--topic=--topic", "note"], Ok(added("--topic", "note"))),
+            (&["--", "--topic", "p2"], Ok(added("general", "--topic p2"))),
+            (
+                &["--topic", "a", "--", "--topic"],
+                Ok(added("a", "--topic")),
+            ),
+            (&["--"], Err(Usage)),
+            (&["note", "--topic"], Err(Usage)),
+            (&["note", "--topic", "--"], Err(Usage)),
+            (&["--topic", "--topic", "note"], Err(Usage)),
+            (&["--topic", "a", "--topic", "b", "note"], Err(Usage)),
+            (&["note", "--topic", "a", "--topic=b"], Err(Usage)),
+        ];
+        let wrong: Vec<_> = rows
+            .into_iter()
+            .map(|(tail, want)| (tail, parse(&words(&[&["add"][..], tail].concat())), want))
+            .filter(|(_, got, want)| got != want)
+            .collect();
+        assert!(wrong.is_empty(), "(argv, got, want): {wrong:#?}");
+    }
+
+    /// What stays text: the option inside a quoted text, a word that only looks like it, and every
+    /// word after a `--` that follows the text.
+    #[test]
+    fn a_topic_inside_the_text_stays_text() {
+        for tail in [
+            &["write --topic decision after the text"][..],
+            &["note", "--topics", "p2"],
+            &["note", "-topic", "p2"],
+            &["note", "--", "--topic", "p2"],
+        ] {
+            assert_eq!(
+                parse(&words(&[&["add"][..], tail].concat())),
+                Ok(added("general", &tail.join(" "))),
+                "{tail:?}"
+            );
+        }
+    }
+
     #[test]
     fn argv_reads_as_the_helper_reads_it() {
         assert_eq!(

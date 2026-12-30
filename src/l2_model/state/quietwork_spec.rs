@@ -104,10 +104,77 @@ fn plain_working_bytes_and_inline_mentions_keep_the_old_shape() {
             "\n",
         )
     );
-    let inline = declaration(&["working", "see", "--until", "90m"]);
+    let inline = declaration(&["working", "see --until 90m"]);
     let body = event_body(at(), "seat", &inline);
     assert_eq!(inline.reason, "see --until 90m");
     assert!(!body.contains("quiet_until"));
+}
+
+/// The options may follow the reason, in either spelling, until a `--`. Every row is judged, so
+/// one run names each wrong one.
+#[test]
+fn an_option_after_the_reason_counts_until_a_double_dash() {
+    let long =
+        "colead reviews the plan first, evidence .local/plan.md, and I need its verdict here";
+    let read = |parts: &[&str]| match parse(&words(parts)) {
+        Ok(Command::Declare(found)) => Some((found.reason, found.on, found.until_secs)),
+        Ok(Command::Read) | Err(_) => None,
+    };
+    let some = |reason: &str, on: Option<&str>, until: Option<u32>| {
+        Some((reason.to_owned(), on.map(str::to_owned), until))
+    };
+    let rows = [
+        (
+            &["working", "gate", "--until", "30m"][..],
+            some("gate", None, Some(1_800)),
+        ),
+        (
+            &["working", "the", "--until=30m", "gate"],
+            some("the gate", None, Some(1_800)),
+        ),
+        (
+            &["working", "--until=1h", "gate"],
+            some("gate", None, Some(3_600)),
+        ),
+        (
+            &["waiting-agent", long, "--on", "lead"],
+            some(long, Some("lead"), None),
+        ),
+        (
+            &["waiting-agent", long, "--on=s:lead"],
+            some(long, Some("s:lead"), None),
+        ),
+        (
+            &["working", "--", "--until", "30m"],
+            some("--until 30m", None, None),
+        ),
+        (&["working", "gate", "--until"], None),
+        (&["working", "gate", "--until", "--"], None),
+        (&["working", "gate", "--until", "soon"], None),
+        (&["working", "gate", "--until", "30m", "--until=1h"], None),
+        (&["working", "gate", "--on", "lead"], None),
+        (&["done", "gate", "--until", "30m"], None),
+        (&["waiting-agent", long, "--on"], None),
+        (
+            &["waiting-agent", long, "--on", "lead", "--on", "colead"],
+            None,
+        ),
+        // Text, as before: a word that only looks like an option, and what follows a later `--`.
+        (
+            &["working", "gate", "--untill", "30m"],
+            some("gate --untill 30m", None, None),
+        ),
+        (
+            &["working", "gate", "--", "--until", "30m"],
+            some("gate -- --until 30m", None, None),
+        ),
+    ];
+    let wrong: Vec<_> = rows
+        .into_iter()
+        .map(|(parts, want)| (parts, read(parts), want))
+        .filter(|(_, got, want)| got != want)
+        .collect();
+    assert!(wrong.is_empty(), "(argv, got, want): {wrong:#?}");
 }
 
 #[test]

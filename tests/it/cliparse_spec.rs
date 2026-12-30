@@ -952,7 +952,11 @@ const LOOPS: &[Case] = &[
     ),
     (
         &["_requests", "/d", "--limit"],
-        "MissingOperand(\"_requests\") exit=Some(2) dir=None",
+        "MissingOperand(\"requests --limit\") exit=Some(2) dir=None",
+    ),
+    (
+        &["_requests", "/d", "--verify"],
+        "MissingOperand(\"requests --verify\") exit=Some(2) dir=None",
     ),
     (
         &["_requests", "/d", "--limit", "x"],
