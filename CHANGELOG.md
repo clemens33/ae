@@ -2,6 +2,59 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.145] - 2026-12-30
+Release proof: hp whole receipt of 2537f5e8364789d597b64fb5857c0339b84ed65b
+- Pin that a refused rename keeps a saved old name and its helpers
+- Pin that a pending rename leaves a saved old name with its owner
+- Pin that a busy owner keeps its saved old name before and after the work move
+- Keep saved helper names with their owners until rename publishes session state
+- Say when a rename removes a reused helper alias
+- Pin that a refresh refuses a default home that leads to another store
+- Refuse refresh before stopping a seat whose default store moved
+- Name a moved default store as a reason to refuse a refresh
+- Pin that a fresh start keeps quoted profile values and drops only real session options
+- Preserve quoted profile arguments when stripping session flags
+- Pin that an unconfirmed charter turn does not withhold a later owner rule
+- Pin that a damaged charter claim holds an owner rule until it is whole again
+- Let an idle orchestrator receive owner rules after an unconfirmed charter turn
+- Pin that a quota reading of the old login never counts for the next one
+- Pin that a refused login file keeps the feed and names no login
+- Keep quota feed windows with the login that reported them
+- Pin that a recovered joined overview is proved by a later idle frame
+- Pin which recovery proves a joined overview, also after a rename
+- Recognize a verified recovery of a joined fleet overview
+- Say which Claude account a quota feed reading belongs to
+- Say when a recovered joined overview can still be acknowledged
+- Say when a quota feed record cannot change account
+- Say which session payload cannot take a quota record over
+- Pin that ae tries again before it calls for the owner
+- Pin what a session keeps when it starts again
+- Start the tool that died in the shell of its pane
+- Retry refused deliveries after recovery and session restart
+- Pin that a reboot retry after a stopped rename reads only its own ask text
+- Pin that a reboot retry takes only an ask that names this session
+- Pin which old and foreign asks a reboot retry takes
+- Read the original handover ask from the current session after a rename
+- Say which pending requests a rename would strand
+- Use the session metadata constant when reading a handover ask
+- Let leads choose a worktree when a worker needs a separate checkout
+- Name where the worktree switch displays its advice
+- Pin that a resume on an observed model keeps what the profile assigns
+- Preserve leading environment assignments when replaying an observed model
+- Pin that a bare interrupt with a refused Escape records no cancel
+- Fail a bare interrupt when tmux does not confirm Escape
+- Pin new reminders after an ended alert and no second call after a return
+- Pin that a memo ends no count of reminders while no alert stands
+- Pin that a new watchdog is silent about a waiting seat whose alert stands
+- Restart reminders after an alert ends and avoid repeat calls while it stands
+- Pin that a replaced session's plain line weighs its own quota
+- Bind the app’s cached seat pressure to the session identity
+- Pin that a reseat pastes no seed into an open Codex history search
+- Wait for Codex history search to close before pasting the first turn
+- Pin that a replayed phone ask names the seat its record reached
+- Report the recorded recipient when replaying a Telegram ask
+- Start the helper session of the return test with exec
+
 ## [v2026.12.144] - 2026-12-29
 Release proof: hp whole receipt of d6b96527cb97f996a9077b8838288fd7296ba8ad; repeated 3 times after one failure: macOS ae::it autotrust_spec::v14_repeated_declines_name_once_without_keys_or_reservation, ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
 - Add the acceptance tests for recovery advice that ae accepts and for a free box before the first turn
