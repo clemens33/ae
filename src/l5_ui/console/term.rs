@@ -594,7 +594,7 @@ pub(crate) fn submit_external_with(
     } else {
         ask.body
     };
-    let (seat, body, note) = match ask.seat {
+    let (mut seat, body, note) = match ask.seat {
         Some(seat) if ask.pair.iter().any(|name| name == seat) => (seat.to_owned(), text, None),
         Some(seat) => return Err(format!("{seat} is not a lead-pair seat of {}", ask.session)),
         None => {
@@ -645,7 +645,12 @@ pub(crate) fn submit_external_with(
         owns,
     )?;
     let (outcome, replayed) = match admitted {
-        submit::Admission::Recorded(outcome) => (outcome, true),
+        submit::Admission::Recorded(outcome) => {
+            if let Some(recipient) = recorded_seat(&console, ask.pair, &id) {
+                seat = recipient;
+            }
+            (outcome, true)
+        }
         submit::Admission::Fresh(admitted) => {
             let outcome = admitted.finish(&mut console.held.borrow_mut(), &id, || carry(ask_carry));
             (outcome, false)
@@ -660,6 +665,34 @@ pub(crate) fn submit_external_with(
         wrote: String::new(),
         wait: None,
     })
+}
+
+/// Admission kept its locked read here. Only the opening proves whom to
+/// report and whether to book the main seat's reply watch. A steer alone or
+/// an unproved recipient keeps the route, never a second delivery.
+fn recorded_seat(console: &Console, pair: &[String], id: &str) -> Option<String> {
+    let held = console.held.borrow();
+    let (opening, _) = held
+        .events()
+        .into_iter()
+        .zip(held.origins())
+        .rfind(|(event, origin)| {
+            **origin == crate::events::OriginMember::Absent
+                && event.actor == tracked::CONSOLE_SINK
+                && event.action == tracked::Kind::Ask.action()
+                && event.reference.as_deref() == Some(id)
+        })?;
+    let index = match opening.target_slot.value()? {
+        "main" => 0,
+        "worker.0" => 1,
+        _ => return None,
+    };
+    if opening.target_session_id.is_present()
+        && opening.target_session_id.value() != Some(console.uuid())
+    {
+        return None;
+    }
+    opening.target.filter(|name| pair.get(index) == Some(name))
 }
 
 /// One ask of a seat, owned whole and ready to be carried: everything the
