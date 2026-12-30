@@ -14,6 +14,8 @@ use super::cli::{byte_tree, git_in};
 use super::clientfollow_resume_spec::{Rig, Shape, success};
 
 const KEY: &str = "CLAUDE_CONFIG_DIR";
+/// In place of a value for X: the caller has no HOME.
+const NO_HOME: &str = "no HOME";
 /// No archive and no conversation has this id.
 const UNKNOWN: &str = "0199c0de-1234-4890-abcd-ef0123456789";
 /// The answer to a start from the unknown archive that passed every check of its seats.
@@ -48,8 +50,8 @@ fn configure(rig: &Rig, pinned: &str, clean: &str, pairs: &str) {
     rig.write_config(&identity, &extra, false);
 }
 
-/// A start on the private server, with `x` as the caller's variable X. It leaves a marker file
-/// once every check before the lock has passed.
+/// A start on the private server, with `x` as the caller's variable X, or without HOME. It leaves
+/// a marker file once every check before the lock has passed.
 fn start(rig: &Rig, x: Option<&str>, words: &[&str]) -> Output {
     let mut cmd = rig.command();
     cmd.arg(ae::cli::LAUNCH)
@@ -64,9 +66,11 @@ fn start(rig: &Rig, x: Option<&str>, words: &[&str]) -> Output {
         .args(["--no-attach", "--test-pre-lock-marker", "--", "--local"])
         .args(words)
         .env_remove("X");
-    if let Some(x) = x {
-        cmd.env("X", x);
-    }
+    match x {
+        Some(NO_HOME) => cmd.env_remove("HOME"),
+        Some(x) => cmd.env("X", x),
+        None => &mut cmd,
+    };
     cmd.output().expect("real start")
 }
 
@@ -227,6 +231,7 @@ fn a_start_refuses_the_default_account_with_a_pinned_profile() {
         ("KEY='/fixed/$X' plain", "/fixed/$X", YES),
         ("KEY=$X/a KEY=/fixed/b plain", "/fixed/b", YES),
         ("env -u KEY KEY=/fixed/b plain", "/fixed/b", None),
+        ("env KEY=/fixed \"OTHER=$X\" plain", "/fixed", None),
         ("KEY=/early env -u $X KEY=/fixed/b plain", "/fixed/b", None),
         ("A=$X B=dummy KEY=/fixed/a plain --x $X", "/fixed/a", None),
         // Absolute in every case, but not one proved folder.
@@ -353,15 +358,20 @@ fn a_choice_without_a_proved_contradiction_gets_the_answer_of_before() {
         ("KEY=$HOMEX/guess plain", "pinned@plain", open),
         ("KEY=${KEY:-/fixed} plain", "pinned@plain", open),
         ("KEY=/fixed env -u $X plain", "pinned@plain", open),
+        // These two are judged without HOME. Then the check of the store reads them from the root.
+        ("KEY=$HOME/guess plain", "pinned@plain", open),
+        ("KEY=${HOME}/guess plain", "pinned@plain", open),
         // The older refusals come first and keep their words.
         ("KEY= plain", "pinned@plain", "is empty or unresolved"),
         ("KEY=$X plain", "pinned@plain", "is empty or unresolved"),
         ("KEY=fixed plain", "pinned@plain", "not an absolute path"),
+        ("KEY=\"'/$X\" plain", "pinned@plain", "not an absolute path"),
         ("KEY=/fixed plain", "pinned@work", "both profile and client"),
         ("KEY=/fixed plain", "pinned@cx", "never the harness adapter"),
     ] {
         configure(&rig, pinned, "plain", "");
-        for x in [None, Some(KEY)] {
+        let lost = (pinned.contains("HOME/") || pinned.contains("HOME}/")).then_some(NO_HOME);
+        for x in [lost, lost.or(Some(KEY))] {
             let out = judge(&rig, x, &["--lead", choice]);
             let err = said(&out);
             let known = answer.split('|').any(|one| err.contains(one));
@@ -416,6 +426,13 @@ fn a_spawn_refuses_before_it_creates_anything() {
     let place = err.contains("[client_pairs]") && (err.contains(&global) || err.contains("global"));
     let row = holds(&err, "clean = plain", 3);
     assert!(place && row, "the missing row and its place: {err}");
+    // Two rows of one profile are both void. So the text prints one row, and it keeps `work`.
+    approve("pinned = plain\nclean = work\n");
+    let out = third();
+    refused(&out, command, [YES, None]);
+    let text = said(&out).replace(' ', "");
+    let kept = ["clean=work,plain", "clean=plain,work"].map(|row| text.contains(row));
+    assert!(kept.contains(&true), "both clients in one row: {out:?}");
     approve("pinned = plain\nclean = plain\n");
     refused(&third(), command, [YES, YES]);
     // Here the bare profile is another command, so it is no way to the pinned account.
@@ -508,8 +525,16 @@ fn stop(rig: &Rig) {
 #[test]
 fn a_recorded_pair_resumes_and_takes_a_named_conversation() {
     let rig = recorded("acct-recorded");
-    success(&start(&rig, None, &["cfsession", "--lead", "pinned@plain"]));
-    stop(&rig);
+    // Inside double quotes a single quote belongs to the value, so the first two paths are relative.
+    for pinned in [
+        "KEY=\"'/$X\" plain",
+        "env \"KEY='/$X\" plain",
+        "KEY=ROOT/store-a plain",
+    ] {
+        configure(&rig, pinned, "plain", "pinned = plain\n");
+        success(&start(&rig, None, &["cfsession", "--lead", "pinned@plain"]));
+        stop(&rig);
+    }
     success(&start(&rig, None, &["cfsession"]));
     rig.wait_exec("a", "store-a");
     // The answer to an unknown conversation comes after the judgement of the account.
@@ -541,6 +566,10 @@ fn a_recorded_pair_without_its_store_row_resumes_only_as_recorded() {
     let out = start(&rig, None, &["cfsession", "--lead", "pinned@plain"]);
     // The recorded client refuses the bare profile, so that command would not run.
     refused(&out, "ae cfsession --lead pinned@plain", [NO, None]);
+    // The start without a choice still works, as above. So the text prints it, with no option.
+    let text = words(&format!("{} .", said(&out)));
+    let alone = |found: &[String]| found[..2] == ["ae", "cfsession"] && !found[2].starts_with('-');
+    assert!(text.windows(3).any(alone), "resume as recorded: {out:?}");
     assert_eq!(rig.meta(), before);
     assert!(!rig.tmux(&["has-session", "-t", "=cfsession"]).0);
 }
