@@ -1401,10 +1401,16 @@ fn the_debt_step_observes_a_worker_on_an_unmeasured_tool() {
 mod renamequiet {
     use super::*;
 
+    fn manual_watchdog(rig: &Rig) {
+        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
+        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_ae"), rig.tool.dir.join("send"))
+            .expect("the watchdog sends notices through the session helper");
+    }
+
     fn launch(tag: &str) -> (Rig, PathBuf) {
         let rig = Rig::new(tag);
         let overlay = fresh_codex(&rig);
-        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
+        manual_watchdog(&rig);
         run_codex(&rig);
         let _rollout = capture_codex(&rig, CODEX_ID);
         expect_stale(&rig, &[]);
@@ -1454,7 +1460,7 @@ mod renamequiet {
         rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", "1"]);
         turn_fixture(&rig);
         let overlay = lead_config(&rig);
-        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
+        manual_watchdog(&rig);
         // Both leads have a known render but no proof of adoption.
         let extra = window(&rig);
         let pane = extra.trim();
