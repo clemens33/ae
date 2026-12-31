@@ -1835,32 +1835,70 @@ mod limittold160 {
             let row = format!(
                 "■ You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more\ncredits or try again at {month} {day}{suffix}, {year} {hour} {half}."
             );
-            show(&world, KID, &row, "try again at");
-            let mut watch = Watch::start(&world, tag);
-            watch.cycles(3);
             let when = if known {
                 format!("{month} {day} {}", clock(&world, at))
             } else {
                 "time unknown".to_owned()
             };
-            let words = format!("Codex usage limit, reset {when}.");
-            assert!(owner(&world).contains(&words), "{}", world.journal());
-            world.got(LEAD, id, 1);
-            assert!(
-                world.pasted(LEAD, id)[0].contains(&words),
-                "{}",
-                world.journal()
-            );
-            let events = world.events();
-            let reset = events.iter().find(|row| row.action == "limit-reset");
-            let epoch = at.to_string();
-            assert_eq!(
-                reset.and_then(|row| row.reference.as_deref()),
-                known.then_some(epoch.as_str())
-            );
-            if known {
-                assert_eq!(world.rows(&format!("/0/{at}")), 2, "{}", world.journal());
-            }
+            codex_notice(&world, tag, &row, id, &when, known.then_some(at));
+        }
+    }
+
+    #[test]
+    fn a_codex_clock_without_a_date_tells_the_owner_and_the_waiter_the_local_time() {
+        let world = World::new("ltclock");
+        world.records("agent_bin.spawned.0", "codex");
+        let id = "ae-20261230T100000Z-01020311";
+        open(&world, LEAD, "ask", id);
+        let now = now();
+        // Leave room for the watch to start even just before midnight.
+        let ahead = local_epoch(&world, now).rem_euclid(86_400) < 85_200;
+        let at = (now + 600) / 60 * 60;
+        let time = if ahead {
+            screen_time(&world, at).to_ascii_uppercase()
+        } else {
+            "12:00AM".to_owned()
+        };
+        let (hour, half) = time.split_at(time.len() - 2);
+        let row = format!(
+            "■ You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more\ncredits or try again at {hour} {half}."
+        );
+        let when = if ahead {
+            clock(&world, at)
+        } else {
+            "time unknown".to_owned()
+        };
+        codex_notice(&world, "ltclock", &row, id, &when, ahead.then_some(at));
+    }
+
+    fn codex_notice(
+        world: &World,
+        tag: &str,
+        row: &str,
+        id: &str,
+        when: &str,
+        reset_at: Option<i64>,
+    ) {
+        show(world, KID, row, "try again at");
+        let mut watch = Watch::start(world, tag);
+        watch.cycles(3);
+        let words = format!("Codex usage limit, reset {when}.");
+        assert!(owner(world).contains(&words), "{}", world.journal());
+        world.got(LEAD, id, 1);
+        assert!(
+            world.pasted(LEAD, id)[0].contains(&words),
+            "{}",
+            world.journal()
+        );
+        let events = world.events();
+        let reset = events.iter().find(|row| row.action == "limit-reset");
+        let epoch = reset_at.map(|at| at.to_string());
+        assert_eq!(
+            reset.and_then(|row| row.reference.as_deref()),
+            epoch.as_deref()
+        );
+        if let Some(at) = reset_at {
+            assert_eq!(world.rows(&format!("/0/{at}")), 2, "{}", world.journal());
         }
     }
 

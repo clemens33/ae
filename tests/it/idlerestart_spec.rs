@@ -1107,6 +1107,20 @@ fn a_limit_without_a_readable_reset_holds_for_five_hours() {
 }
 
 #[test]
+fn a_codex_clock_belongs_to_the_local_day_of_the_first_notice() {
+    let utc = |text: &str| Timestamp::parse(text).expect("a time");
+    let since = utc("2026-09-25T22:01:00Z");
+    for (time, anchor, expected) in [
+        ("9:30 PM.", since, Some(utc("2026-09-26T19:30:00Z"))),
+        ("9:30 PM.", utc("2026-09-26T20:00:00Z"), None),
+        ("12:05 AM.", since, Some(utc("2026-09-25T22:05:00Z"))),
+    ] {
+        let row = CODEX_LIMIT.replace("Sep 26th, 2026 10:11 AM.", time);
+        assert_eq!(limit_reset(&row, "codex", anchor, 7200), expected, "{time}");
+    }
+}
+
+#[test]
 fn the_reset_of_a_limit_is_read_from_the_vendors_words() {
     let utc = |text: &str| Timestamp::parse(text).expect("a time");
     let afternoon = LIMIT_ROW.replace("12am", "3pm");
