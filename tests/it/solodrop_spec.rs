@@ -698,3 +698,36 @@ fn the_orchestrators_instructions_name_the_form_in_one_line() {
         assert_eq!(lines.len(), 1, "{file}: {lines:#?}");
     }
 }
+
+#[test]
+fn goneserver156_the_dispatcher_keeps_the_colead_and_gets_only_a_usable_exit() {
+    let rig = Rig::new("gonepeer");
+    let seat = dispatcher(&rig);
+    let target = pair(&rig, TARGET);
+    let input = approval(&rig, &target, 936);
+    let dir = rig.dir(TARGET);
+    let missing = rig.root.join("gone");
+    ae::meta::rewrite(&dir, "tmux_server", missing.to_str()).expect("socket");
+    ae::meta::rewrite(&dir, "started", Some("1700000000")).expect("activity");
+    let path = dir.join("meta");
+    let before = fs::read(&path).expect("record");
+    let proof = ["--expect-uuid", &target.id, "--owner-input", &input];
+    for boot in ["1700000000", "1700000001"] {
+        let mut cmd = rig.command(Some(&seat));
+        cmd.env("AE_TEST_BOOT_TIME", boot);
+        cmd.args([TARGET, "--solo"]).args(proof);
+        let out = cmd.output().expect("bound solo");
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert_eq!(fs::read(&path).expect("record retained"), before);
+        assert!(live(&rig, TARGET) && runs(&rig, &target.colead), "{said}");
+        if boot == "1700000000" {
+            assert!(said.contains("socket missing"), "{said}");
+            assert!(said.contains("must answer first"), "{said}");
+            assert!(!said.contains("--assume-stopped"), "{said}");
+        } else {
+            let hint = format!("ae end {TARGET} --assume-stopped --keep-history");
+            assert!(said.contains(&hint), "{said}");
+        }
+    }
+}

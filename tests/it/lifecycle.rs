@@ -1073,9 +1073,87 @@ fn an_end_with_assume_stopped_still_refuses_without_the_boot_proof() {
     assert!(!exists(&rig.archive()), "no archive was written");
 }
 
-/// R1/M2: the boot proof alone is NEVER enough for an end — without
-/// `--assume-stopped` the refusal is unchanged. Smallest defeating mutation:
-/// accept the boot proof without the flag.
+mod goneserver156 {
+    use super::*;
+
+    fn refusal(rig: &Rig, boot: &str, args: &[&str]) -> String {
+        ae::migrate::session(&rig.dir).expect("current record");
+        let before = endlocked_spec::meta_bytes(rig);
+        let (code, out, err) = rig.run_with_env(&[("AE_TEST_BOOT_TIME", boot)], args);
+        assert_eq!(code, Some(1), "{args:?} {out}{err}");
+        assert_eq!(endlocked_spec::meta_bytes(rig), before, "{err}");
+        assert!(!exists(&rig.archive()), "{err}");
+        err
+    }
+
+    #[test]
+    fn no_proof_names_the_missing_socket_and_a_path_back_without_a_false_command() {
+        let rig = Rig::new("gonedoubt");
+        let last = immortal_fixture(&rig).to_string();
+        let name = rig.name.as_str();
+        for args in [
+            &["stop", name][..],
+            &["_stop", name, "--expect-uuid", UUID],
+            &["end", "-f", name],
+            &["_end", name, "--keep-history", "--expect-uuid", UUID],
+        ] {
+            let said = refusal(&rig, &last, args);
+            assert!(!said.contains("--assume-stopped"), "{args:?} {said}");
+            assert!(!said.contains("resumes it"), "{said}");
+            assert!(
+                said.contains("socket missing") && said.contains("must answer first"),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bound_end_names_a_working_human_command_that_keeps_history() {
+        let rig = Rig::new("gonebound");
+        let boot = (immortal_fixture(&rig) + 1).to_string();
+        let name = rig.name.as_str();
+        let stop = refusal(&rig, &boot, &["stop", name]);
+        assert!(stop.contains("nothing was stopped"), "{stop}");
+        let advice = endlocked_spec::restart_advice(name);
+        assert!(stop.contains(&advice), "{stop}");
+        let purge = refusal(&rig, &boot, &["end", "-f", "--purge-history", name]);
+        let hint = format!("ae end {name} --assume-stopped --purge-history");
+        assert!(purge.contains(&hint), "{purge}");
+        let bound = ["_end", name, "--keep-history", "--expect-uuid", UUID];
+        let said = refusal(&rig, &boot, &bound);
+        let retry = |s: &&str| s.starts_with("ae end ");
+        let command = said.split('\'').find(retry).expect("retry");
+        let want = format!("ae end {name} --assume-stopped --keep-history");
+        assert_eq!(command, want);
+        let mut args = command.split_whitespace().skip(1).collect::<Vec<_>>();
+        args.insert(1, "-f");
+        let (code, out, err) = rig.run_with_env(&[("AE_TEST_BOOT_TIME", &boot)], &args);
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert!(exists(&rig.archive().join("meta")) && !exists(&rig.dir));
+    }
+
+    #[test]
+    fn stop_all_counts_the_unanswered_record_apart() {
+        let rig = Rig::new("goneall");
+        let boot = (immortal_fixture(&rig) + 1).to_string();
+        let (code, out, err) = rig.run_with_env(&[("AE_TEST_BOOT_TIME", &boot)], &["stop", "all"]);
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert!(out.contains("No running ae sessions."), "{out}{err}");
+        let count = format!("1 session(s) down since the restart: {}.", rig.name);
+        assert!(err.contains(&count), "{err}");
+        assert!(exists(&rig.dir.join("meta")) && !exists(&rig.archive()));
+    }
+
+    #[test]
+    fn end_help_gives_the_condition_for_the_acknowledgement() {
+        let (code, out, err) = Rig::new("gonehelp").run(&["end", "--help"]);
+        assert_eq!(code, Some(0), "{out}{err}");
+        assert!(out.contains("--assume-stopped"), "{out}");
+        assert!(out.contains("only after a restart of this machine"));
+    }
+}
+
+/// Even with the boot proof the owner must acknowledge the stop.
 #[test]
 fn an_end_with_the_boot_proof_still_refuses_without_assume_stopped() {
     let rig = Rig::new("noboflag");

@@ -41,7 +41,7 @@ fn set_row(rig: &Rig, key: &str, value: Option<&str>) {
     std::fs::write(&path, rows.join("\n") + "\n").expect("rewritten meta");
 }
 
-fn meta_bytes(rig: &Rig) -> Vec<u8> {
+pub(super) fn meta_bytes(rig: &Rig) -> Vec<u8> {
     std::fs::read(rig.dir.join("meta")).expect("rig meta bytes")
 }
 
@@ -425,34 +425,47 @@ fn boot_end(tag: &str, proof: bool, flag: bool) -> (Rig, Option<i32>, String, St
     (rig, run.0, run.1, run.2)
 }
 
-fn unreachable_refusal(rig: &Rig) -> String {
+pub(super) fn restart_advice(name: &str) -> String {
     format!(
-        "{}Error: cannot verify session '{}' state (its recorded tmux server is unreachable) — state preserved.\n1 session(s) failed to end. See errors above.\n",
-        migrate_note(rig),
-        rig.name
+        "no tmux server of '{name}' answers since the restart of this machine: 'ae {name}' resumes it, 'ae end {name} --assume-stopped --keep-history' ends it"
     )
 }
 
-/// P6: `--assume-stopped` alone never crosses an unreachable recorded
-/// server, and the boot proof is not even the refusal text — one line.
+fn unreachable_refusal(rig: &Rig, proof: bool) -> String {
+    let name = &rig.name;
+    let way = if proof {
+        restart_advice(name)
+    } else {
+        let path = rig.home.join("never.sock");
+        format!(
+            "recorded server {}: socket missing; last live activity 2023-11-14T22:13:20Z is not before boot 2023-11-14T21:13:20Z — cannot prove the session gone. Run 'ae doctor' for the evidence. A tmux server on that path must answer first",
+            path.display()
+        )
+    };
+    format!(
+        "{}Error: cannot verify session '{name}' state (its recorded tmux server is unreachable) — state preserved.\n  {way}.\n1 session(s) failed to end. See errors above.\n",
+        migrate_note(rig)
+    )
+}
+
+/// P6: the flag without proof points back to the recorded server.
 #[test]
 fn endlocked_unknown_with_flag_without_boot_proof_refuses_exactly() {
     let (rig, code, out, err) = boot_end("eboot1", false, true);
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     assert!(out.is_empty(), "{out}");
-    assert_eq!(err, unreachable_refusal(&rig));
+    assert_eq!(err, unreachable_refusal(&rig, false));
     assert!(exists(&rig.dir.join("meta")), "state preserved");
     assert!(!exists(&rig.archive()), "no archive");
 }
 
-/// P6: the boot proof alone, without the human acknowledgement, refuses
-/// with the identical line.
+/// P6: the boot proof alone names the acknowledgement the owner can give.
 #[test]
 fn endlocked_unknown_with_boot_proof_without_flag_refuses_exactly() {
     let (rig, code, out, err) = boot_end("eboot2", true, false);
     assert_eq!(code, Some(1), "stdout: {out}\nstderr: {err}");
     assert!(out.is_empty(), "{out}");
-    assert_eq!(err, unreachable_refusal(&rig));
+    assert_eq!(err, unreachable_refusal(&rig, true));
     assert!(exists(&rig.dir.join("meta")), "state preserved");
 }
 

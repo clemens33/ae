@@ -4014,6 +4014,24 @@ mod tests {
     }
 
     #[test]
+    fn goneserver156_app_end_on_a_running_card_only_offers_a_proved_exit() {
+        let (root, dir) = planted("gone-card", None);
+        let socket = root.join("never.sock").display().to_string();
+        for started in [1, 4_102_444_800_i64] {
+            let meta = format!(
+                "session=alpha\nsession_id={UUID}\nstarted={started}\ntmux_server_kind=socket\ntmux_server={socket}\n"
+            );
+            std::fs::write(dir.join("meta"), &meta).expect("meta");
+            let server = server_from_words("socket", &socket).expect("socket");
+            let why = EndExpectation::unattended(&root, "alpha", UUID, server, false, NOW)
+                .expect_err("running card");
+            assert_eq!(why.contains("--assume-stopped"), started == 1, "{why}");
+            assert!(why.contains("must answer first") || started == 1, "{why}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn unattended_derives_pushes_from_real_metadata_for_every_mode() {
         let push = "Commits and pushes its work first.";
         for (tag, mode, shown) in [
