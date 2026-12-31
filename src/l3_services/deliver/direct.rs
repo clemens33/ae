@@ -6,7 +6,7 @@ use crate::board;
 use crate::json::{self, Value as V};
 use crate::meta::{RecordedConfigHome, RosterEntry};
 use crate::refresh_facts::{only, only_str};
-use crate::tool::ToolKind;
+use crate::tool::{InputModel, ToolKind};
 use crate::tracked::EventFields;
 use crate::transport::QueueServer;
 use std::collections::{BTreeMap, BTreeSet};
@@ -244,6 +244,7 @@ fn remember(
 pub(super) fn attempt(
     request: &Request<'_>,
     framed: &str,
+    input: (InputModel, Option<ToolKind>),
 ) -> Option<Result<DeliveryVerification, &'static str>> {
     let dir = super::target_meta_dir(request);
     let global = crate::config::global_config_of(&dir)?;
@@ -286,7 +287,19 @@ pub(super) fn attempt(
         }
         return claude::submit(seat, &target, request, framed, (&uuid, &agent.slot));
     }
-    codex(seat, &target, request, framed, &target.live(seat)?).map(Ok)
+    let start = target.live(seat)?;
+    let cursor = board::launch_cursor(&target.entry, &target.launch)?;
+    if super::running_codex(request, input) {
+        // None hands off to ordinary typing. Never lend this frame to a
+        // replacement, even if it is already drawing the same empty box.
+        if target.live(seat).as_ref() != Some(&start) {
+            return Some(Err(
+                "the seat changed or could no longer be proved before typing",
+            ));
+        }
+        return None;
+    }
+    codex(seat, &target, request, framed, &start, &cursor).map(Ok)
 }
 
 fn codex(
@@ -295,9 +308,9 @@ fn codex(
     request: &Request<'_>,
     framed: &str,
     start: &receipt::SeatStart,
+    cursor: &board::RolloutCursor,
 ) -> Option<DeliveryVerification> {
     let dir = seat.dir;
-    let cursor = board::launch_cursor(&target.entry, &target.launch)?;
     let (mut queue, _) = target.queue()?;
     let client = crate::launch::generate_uuid();
     remember(dir, request, target, &client, ("", ""))?;
@@ -314,7 +327,7 @@ fn codex(
         ));
     }
     while Instant::now() < until {
-        if board::rollout_clients(&target.entry, &target.thread, Some(&cursor))
+        if board::rollout_clients(&target.entry, &target.thread, Some(cursor))
             .is_some_and(|ids| ids.contains(&client))
             && target.live(seat).as_ref() == Some(start)
         {

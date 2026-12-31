@@ -869,6 +869,28 @@ fn queue_candidate(
             .is_none()
 }
 
+/// A separate read of the composer could belong to the next, idle turn.
+/// A service wait also counts as busy elsewhere, but cannot take input here.
+fn running_codex(request: &Request<'_>, (model, tool): (InputModel, Option<ToolKind>)) -> bool {
+    let codex = ToolKind::queued();
+    if tool != Some(codex) || model != codex.input_model() {
+        return false;
+    }
+    let Some(frame) = transport::capture_screen(request.server, request.pane, Styling::Escapes)
+    else {
+        return false;
+    };
+    !frame.contains(char::REPLACEMENT_CHARACTER)
+        && !history_search(&frame, model)
+        && matches!(
+            single_frame_prompt(tool, Some(&frame)),
+            PromptRead::NoKnownPrompt
+        )
+        && region::occupancy(&frame, model) == Occupancy::Idle
+        && crate::harness_state::classify(&printed_rows(&frame), codex)
+            == crate::harness_state::HarnessState::Busy
+}
+
 fn queue_result(
     result: Result<DeliveryVerification, &'static str>,
     body_file: String,
@@ -921,7 +943,7 @@ fn deliver_with(
         Err(failure) => return Ok(Err(failure)),
     };
     if queue_candidate(request, policy, tool, &mode, guard)
-        && let Some(result) = direct::attempt(request, &framed)
+        && let Some(result) = direct::attempt(request, &framed, (input.model, tool))
     {
         return queue_result(result, body_file, framed, err);
     }
