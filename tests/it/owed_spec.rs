@@ -1854,13 +1854,9 @@ mod limittold160 {
         let mut watch = Watch::start(&world, "lt-later");
         watch.cycles(3);
         world.got(COLEAD, "ae reseat", 0);
-        show(
-            &world,
-            COLEAD,
-            "✻ Crunched for 1s · done 4:01 PM",
-            "Crunched",
-        );
+        show(&world, COLEAD, "⏺ FREE", "FREE");
         watch.cycles(4);
+        assert_eq!(count(&world, "alert-cleared"), 1, "{}", world.journal());
         world.got(COLEAD, id, 1);
     }
 
