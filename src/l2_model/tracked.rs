@@ -829,11 +829,12 @@ pub(crate) fn recovery(dir: &Path, own: &str, raw: &str, error: &ResolveError) -
 pub(crate) struct Proofs {
     listings: std::collections::BTreeMap<ServerId, Option<std::rc::Rc<str>>>,
     records: std::collections::BTreeMap<PathBuf, Option<std::rc::Rc<RecoveryRecord>>>,
+    sockets: std::collections::BTreeMap<ServerId, Option<String>>,
 }
 
 impl Proofs {
-    /// Every pane on the recorded server is owned by a record and none is the
-    /// seat's. `true` when its session runs, so its pane is closed; `false`
+    /// Every pane of a session that can concern the record is owned, and none is
+    /// the seat's. `true` when its session runs, so its pane is closed; `false`
     /// when no pane of the session is left.
     pub(crate) fn gone(&mut self, dir: &Path, session: &str, target: &str) -> Option<bool> {
         let record = self.record(dir, session)?;
@@ -841,7 +842,13 @@ impl Proofs {
         let ask = || recovery_listing(&record.server).map(std::rc::Rc::<str>::from);
         let server = record.server.clone();
         let listing = self.listings.entry(server).or_insert_with(ask).clone()?;
-        let panes = census(&listing, None)?;
+        let id = record.uuid.as_str();
+        let traced = |row: &RecoveryPane<'_>| {
+            row.session == session
+                || [row.uuid, row.view, row.console].contains(&id)
+                || !(row.slot.is_empty() && row.agent.is_empty())
+        };
+        let panes = check_owners(pane_rows(&listing)?, None, traced)?;
         // Even a matching sibling must prove ownership in its own record.
         for row in &panes {
             if row.session == session {
@@ -851,15 +858,27 @@ impl Proofs {
                 {
                     return None;
                 }
-            } else if row.uuid == record.uuid
-                || !self
-                    .record(dir, row.session)?
-                    .owns(row, &record.server, session)
-            {
+            } else if row.uuid == record.uuid {
                 return None;
+            } else {
+                let owner = self.record(dir, row.session)?;
+                if !owner.owns(row, self.spelled(&owner.server, &record.server), session) {
+                    return None;
+                }
             }
         }
         Some(panes.iter().any(|r| r.session == session))
+    }
+
+    /// `theirs` if both answer one socket path, else `ours`: `owns` compares spellings.
+    fn spelled<'a>(&mut self, theirs: &'a ServerId, ours: &'a ServerId) -> &'a ServerId {
+        let paths = &mut self.sockets;
+        let mut path = |server: &ServerId| {
+            let ask = || transport::observe_socket_path_briefly(server);
+            paths.entry(server.clone()).or_insert_with(ask).clone()
+        };
+        let one = theirs != ours && path(theirs).is_some_and(|it| path(ours) == Some(it));
+        if one { theirs } else { ours }
     }
 
     fn record(&mut self, dir: &Path, session: &str) -> Option<std::rc::Rc<RecoveryRecord>> {
@@ -1030,7 +1049,7 @@ fn no_roster(dir: &Path, own: &str, raw: &str, session: &str) -> ResolveError {
 }
 
 fn census<'a>(listing: &'a str, only: Option<&str>) -> Option<Vec<RecoveryPane<'a>>> {
-    check_owners(pane_rows(listing)?, only)
+    check_owners(pane_rows(listing)?, only, |_| true)
 }
 
 /// Refuse a moved seat. A stamped session may have a colead of its own.
@@ -1116,7 +1135,11 @@ fn pane_rows(listing: &str) -> Option<Vec<RecoveryPane<'_>>> {
 fn check_owners<'a>(
     mut rows: Vec<RecoveryPane<'a>>,
     only: Option<&str>,
+    traced: impl Fn(&RecoveryPane<'_>) -> bool,
 ) -> Option<Vec<RecoveryPane<'a>>> {
+    // A session without a traced row needs no owner stamps and is left out.
+    let asked: std::collections::BTreeSet<_> =
+        rows.iter().filter(|r| traced(r)).map(|r| r.id).collect();
     // A view must be an exact copy of a real session, including window
     // membership. Validate before collapsing its duplicate physical panes.
     for row in &rows {
@@ -1143,6 +1166,9 @@ fn check_owners<'a>(
             {
                 continue;
             }
+        }
+        if !asked.contains(row.id) && !crate::tmux::is_view_session(row.session) {
+            continue;
         }
         if crate::tmux::is_view_session(row.session) {
             let home = rows
@@ -1174,7 +1200,9 @@ fn check_owners<'a>(
         }
     }
     rows.retain(|row| {
-        !crate::tmux::is_view_session(row.session) && only.is_none_or(|name| row.session == name)
+        asked.contains(row.id)
+            && !crate::tmux::is_view_session(row.session)
+            && only.is_none_or(|name| row.session == name)
     });
     let mut slots = std::collections::BTreeSet::new();
     let mut agents = std::collections::BTreeSet::new();

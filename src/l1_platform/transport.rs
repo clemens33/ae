@@ -2695,6 +2695,26 @@ pub fn observe_socket_path(server: &ServerId) -> Option<String> {
     tmux::interpret_display_value(succeeded, &stdout)
 }
 
+/// [`observe_socket_path`] of a server that has not just answered, within 3 s.
+pub(crate) fn observe_socket_path_briefly(server: &ServerId) -> Option<String> {
+    if !addressable(server) {
+        return None;
+    }
+    // The bounded spawn marks no tmux client, so `-u` is written here.
+    let args = [vec!["-u".to_owned()], tmux::socket_path_args(server)].concat();
+    let (limit, out) = (Duration::from_secs(3), Out::Tagged("socket"));
+    let Ran::Exited(status, stdout) = spawn_until(PROGRAM, &args, &[], 4096, limit, out, None)
+    else {
+        return None;
+    };
+    // Byte for byte: a trimmed or lossy answer can name another server.
+    let path = String::from_utf8(stdout)
+        .ok()
+        .filter(|_| status.success())?;
+    let path = path.strip_suffix('\n')?;
+    (path.starts_with('/') && !path.contains('\n')).then(|| path.to_owned())
+}
+
 /// The process id `server` reports, or `None` when it did not answer.
 #[must_use]
 pub fn observe_server_pid(server: &ServerId) -> Option<String> {
