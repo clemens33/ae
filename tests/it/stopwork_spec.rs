@@ -379,3 +379,121 @@ fn a_real_cut_follows_the_session_through_a_stopped_rename() {
     let advice = command(&rig, &["next"]);
     assert!(advice.contains("was cut in a turn"), "{advice}");
 }
+
+fn observe_repair(rig: &Rig) {
+    let dir = rig.dir(SESSION);
+    std::fs::write(dir.join(ae::store::LAUNCH_ATTEMPT), "1").expect("past startup grace");
+    let daemon = crate::cli::ae()
+        .arg(ae::cli::WATCHDOG_RUN)
+        .arg(&dir)
+        .args(["--interval", "60", "--step-channel", "live"])
+        .args(["--idle-nudge-secs", "0", "--tg-supervise-secs", "0"])
+        .env("HOME", &rig.scratch)
+        .env("AE_HOME", &rig.home)
+        .env("TMUX_TMPDIR", &rig.scratch)
+        .env("CONFIG_FILE", &rig.config)
+        .spawn()
+        .expect("one watchdog observation");
+    crate::watchdog_step::Stepper::new(&rig.sock, "live").ready();
+    let fixed = events(&dir)
+        .into_iter()
+        .filter(|e| e.action == "dead-cleared" && e.target.as_deref() == Some("bob"));
+    assert_eq!(fixed.count(), 1);
+    drop(daemon);
+}
+
+// The same slot, launch UUID and conversation span the repair and the cut.
+#[test]
+fn the_repaired_worker_can_lose_a_turn_without_resurrecting_its_death() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new("swjoint", &["claude"], None);
+    rig.without_chat();
+    let script = native(&rig, "claude");
+    let worker = rig.scratch.join("worker-claude");
+    std::fs::write(&worker, "die qq{bad flag\\n};").expect("broken worker");
+    let tool = rig.bin.join("claude");
+    let profile = format!("spare = \"{} {}\"\n", tool.display(), worker.display());
+    edit(&rig, "[roster]", &format!("{profile}[roster]\nbob = spare"));
+    edit(&rig, "main = lead", "main = lead\nworkers = bob");
+    edit(&rig, "watchdog = false", "watchdog = true");
+    let boot = rig
+        .launch_command_no_autostart(&["--local", SESSION])
+        .output()
+        .expect("launch");
+    let err = String::from_utf8_lossy(&boot.stderr);
+    assert!(boot.status.success(), "{err}");
+    assert!(
+        err.contains("seat bob (worker.0) ended at its start"),
+        "{err}"
+    );
+    let row = |key: &str| recorded(&rig, SESSION, key);
+    let launch = row("launch_id.worker.0=");
+    assert!(!launch.is_empty());
+    let check = |dead: bool| {
+        let list = command(&rig, &["list"]);
+        assert_eq!(list.contains("attn:dead"), dead, "{list}");
+        let brief = command(&rig, &["brief", SESSION]);
+        let said = brief.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(said.contains("bob dead"), dead, "{brief}");
+        assert_eq!(row("launch_id.worker.0="), launch);
+    };
+    check(true);
+    std::fs::copy(script, worker).expect("repair the fake");
+    command(&rig, &["@toy", "relaunch", "bob"]);
+    let id = row("harness_session.worker.0=");
+    assert!(!id.is_empty());
+    check(true);
+    observe_repair(&rig);
+    check(false);
+
+    let project = std::fs::canonicalize(&rig.project).expect("physical project");
+    let key = ae::carry::project_key(&project);
+    let write = |lines: &[String]| plant_transcript(&rig.scratch.join(".claude"), &key, &id, lines);
+    let first = user(&Timestamp::now().to_string(), "verify the tree");
+    write(std::slice::from_ref(&first));
+    declare(&rig, "bob", "working");
+    draw(&rig, "bob", TURN, "Enchanting");
+    assert!(command(&rig, &["list"]).contains("working"));
+    next_second();
+    let stopped = command(&rig, &["stop", SESSION]);
+    assert!(stopped.contains("bob was working"), "{stopped}");
+    let resume = rig
+        .launch_command_no_autostart(&["--local", SESSION])
+        .output()
+        .expect("resume");
+    let report = String::from_utf8_lossy(&resume.stdout);
+    assert!(resume.status.success(), "{report}");
+    assert!(report.contains("bob was cut in a turn"), "{report}");
+    assert_eq!(row("harness_session.worker.0="), id);
+    check(false);
+    let advice = |expected: bool| {
+        let list = command(&rig, &["list"]);
+        assert!(!list.contains("working"), "{list}");
+        assert_eq!(list.contains("was cut in a turn"), expected, "{list}");
+        for args in [&["next"][..], &["brief", SESSION]] {
+            let (rc, out, err) = public(&rig, args);
+            if !expected && args == ["next"] {
+                assert_eq!(rc, Some(1), "{out} {err}");
+                assert!(err.contains("no running session needs attention"), "{err}");
+                continue;
+            }
+            assert_eq!(rc, Some(0), "{out} {err}");
+            let words = out.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(words.contains("was cut in a turn"), expected, "{out}");
+            if expected {
+                let (_, after) = words.split_once("check what").expect("check first");
+                assert!(after.contains("then ask"), "{out}");
+            }
+        }
+    };
+    advice(true);
+    next_second();
+    write(&[
+        first,
+        user(&Timestamp::now().to_string(), "check the result first"),
+    ]);
+    advice(false);
+    check(false);
+}
