@@ -920,9 +920,24 @@ When a usage-limit phrase is detected:
    disabled (`quota_every_secs = 0`); `quota = off` runs none.
    If the limit ended while the watchdog was down, the first clear read releases the
    open episode in the journal. A human-only prompt on the sweep seat defers this release.
+   A newer turn below the limit row releases the latch too: a Claude turn row under the cell,
+   or a Codex echo and then its answer. An echo alone, the output of a slash command, a limit
+   footer or menu, or an unreadable Claude box keeps the mark. A later limit row sets it again.
 
 A return to plain throttling after a limit episode emits a fresh `throttled` event: the limit
 episode ends the transient streak.
+
+**Who hears about a usage limit.** For a proven reset time the watchdog records `limit-reset`
+for the seat, and `limit_reset_of` reads it for every process. The time comes from the seat's
+quota reading, else from the clock on the limit row when it lies within the window plus ten
+minutes. The owner gets one chat line per account pool and window of a session, on the route of
+the login line. It names the seats, the client, the window and the time, and says which client
+continues by itself, whom ae wakes and for whom the owner must act. ae promises a wake only when
+the quota reading names the time and auto reseat will not move the seat. A seat with an open
+request to a limited seat gets one `limit-waiting` turn per pool and window, with the request
+ids. A seat that is limited itself gets it after its own reset, if the other seat still
+stands, and it gets no quota advisory and no checkpoint ask. An account block gets no line
+here: it has its own.
 
 **An old limit row on the orchestrator.** When a limit holds the overview, only the
 orchestrator's own watchdog sends a checked `limit-probe` turn to read `ae brief`.
