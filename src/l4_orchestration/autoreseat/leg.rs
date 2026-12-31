@@ -1896,8 +1896,8 @@ pub(crate) fn pair_pressure(root: &Path, dir: &Path, now: Timestamp) -> Vec<(Str
 
 /// What a person can do about the limit of `agent` of `session`: the command that moves it to
 /// a profile with room, by the rules of the automatic move, or else the first reset. It is
-/// advice: it reads, moves nothing and asks no switch of the automatic move. `None` when no
-/// other profile is listed, or what stops each one is not quota.
+/// advice: it reads and moves nothing, and needs no switch of the automatic move. `None` when
+/// there is no profile to name and no quota in the way.
 pub(crate) fn room_advice(
     root: &Path,
     session: &str,
@@ -1911,8 +1911,23 @@ pub(crate) fn room_advice(
     let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
     let seat = meta.roster().iter().find(|row| row.name == agent)?;
     let (slot, profile) = (seat.slot.as_str(), seat.profile.as_deref()?);
-    let settings = Settings::off(Vec::new());
-    let list = listed_for(&settings, &dir, &bytes, seat, &declared_row(root, profile));
+    // The lead floor, the orchestrator's model and its login holds count as in a move of the
+    // leg, where it is on. Its `off` for the orchestrator does not silence a person's move.
+    let file = crate::doors::config_file(crate::shape::current(), root);
+    let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
+    let orchestrator = crate::meta::meta_agent_role(&bytes) == crate::meta::MetaAgentRole::Role;
+    let global = super::settings(Some(&file));
+    let settings = global.policy_view(lead_pair, orchestrator, slot);
+    let stance = (is_orchestrator_main(&bytes, slot) && records_launch(&bytes, slot))
+        .then(|| {
+            let live = live_capture(&dir, session, agent);
+            orchestrator_stance(&settings, &bytes, seat, live.as_deref())
+        })
+        .flatten()
+        .filter(|stance| !matches!(stance, super::Stance::Off));
+    let settings = settings.staged(stance);
+    let declared = declared_row(&file, profile);
+    let list = listed_for(&settings, &dir, &bytes, seat, &declared);
     let events = crate::watchdog_daemon::read_events(&dir);
     let observed = read_quota_at(root, &dir, &meta, now);
     let at = now.epoch();
@@ -1928,7 +1943,6 @@ pub(crate) fn room_advice(
         at,
         &super::left_limits(&events, session, slot, agent),
     );
-    let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
     let pair = pair_of(&dir, &bytes, meta.roster(), lead_pair, slot);
     let route = super::Route::Move {
         seat_profile: profile,
@@ -1942,14 +1956,19 @@ pub(crate) fn room_advice(
         };
         return Some(format!("ae reseat {session} {agent} --using {to}{doubt}"));
     }
-    let spent = |candidate: &&Candidate| {
-        let why = super::passed_over(candidate, at, None);
-        matches!(
-            why,
-            Some(Skip::Exhausted | Skip::PeerLatched | Skip::LeftOnLimit)
-        )
-    };
-    judged.iter().find(spent)?;
+    // With no pick, `skipped` holds every candidate in list order, each with the first rule
+    // that refused it: take the ones that only quota keeps out.
+    let spent: Vec<&Candidate> = (judged.iter().zip(&choice.skipped))
+        .filter(|(_, (_, why))| {
+            matches!(why, Skip::Exhausted | Skip::PeerLatched | Skip::LeftOnLimit)
+        })
+        .map(|(candidate, _)| candidate)
+        .collect();
+    let pin = crate::reseat::resolved(&dir, profile).and_then(|found| found.pin);
+    let own = own_reset(observed.as_ref(), seat, pin.as_deref(), at).map(|reset| reset.at);
+    if own.is_none() && spent.is_empty() {
+        return None;
+    }
     // A profile has room again when the last of its full windows resets.
     let reopens = |candidate: &&Candidate| -> Option<i64> {
         let full = (candidate.windows.iter())
@@ -1957,9 +1976,7 @@ pub(crate) fn room_advice(
         let resets = full.map(|window| window.resets_at);
         resets.collect::<Option<Vec<_>>>()?.into_iter().max()
     };
-    let pin = crate::reseat::resolved(&dir, profile).and_then(|found| found.pin);
-    let own = own_reset(observed.as_ref(), seat, pin.as_deref(), at).map(|reset| reset.at);
-    let resets = judged.iter().filter(spent).filter_map(reopens).chain(own);
+    let resets = spent.iter().filter_map(reopens).chain(own);
     let first = resets.filter(|reset| *reset > at).min();
     let first = first.map(|reset| format!("; earliest reset {}", Timestamp::from_epoch(reset)));
     Some(format!("no profile has room{}", first.unwrap_or_default()))
@@ -1967,10 +1984,9 @@ pub(crate) fn room_advice(
 
 /// The `[auto_reseat]` row of `profile` in the global config: the person's choice for a move,
 /// also with the automatic move off.
-fn declared_row(root: &Path, profile: &str) -> Vec<String> {
-    let file = crate::doors::config_file(crate::shape::current(), root);
-    let text = crate::config::read_global_text(&file).ok().flatten();
-    let entries = crate::config::section_entries(&file, &text.unwrap_or_default(), "auto_reseat");
+fn declared_row(file: &Path, profile: &str) -> Vec<String> {
+    let text = crate::config::read_global_text(file).ok().flatten();
+    let entries = crate::config::section_entries(file, &text.unwrap_or_default(), "auto_reseat");
     let mut rows = super::candidate_map(&entries.unwrap_or_default(), &mut Vec::new());
     rows.retain(|(key, _)| key == profile);
     rows.pop().map_or_else(Vec::new, |(_, list)| list)

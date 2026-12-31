@@ -1425,8 +1425,9 @@ my-feature  attn:blocked  rank:3  codex:coworker  waits at a question: Trust thi
 
 For `limit`, that field is the command that moves the seat to a profile with room, or else the
 first reset: `ae reseat my-feature colead --using spare`, `... (its quota is unknown)` or
-`no profile has room; earliest reset 2026-01-07T16:45:00Z`. ae moves nothing by it. The candidates
-are the ones an automatic move would take, also with `auto_reseat` off.
+`no profile has room; earliest reset 2026-01-07T16:45:00Z`. ae moves nothing by it. It names the
+profile an automatic move would take, with the lead floor and the other limits of that move. With
+`auto_reseat` off the `[auto_reseat]` row still counts.
 
 After the agent name, read the rest of the line as one optional field.
 The text can contain two consecutive spaces. A script that saves the line also saves this text.
