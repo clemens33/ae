@@ -669,7 +669,9 @@ fn a_folder_that_loses_git_after_the_choice_is_not_copied() {
     assert!(asked().starts_with("yes\n"), "no choice: {out:?}");
     let made = ["sessions/gone", "worktrees/gone"].map(|path| bench.root.join(path).exists());
     let none = made == [false; 2] && !bench.runs("gone") && bench.log().is_empty();
-    assert!(out.0 != Some(0) && none, "{out:?}");
+    assert!(out.0.is_some_and(|code| code != 0) && none, "{out:?}");
+    let cause = out.2.contains("Git") || out.2.contains("git worktree");
+    assert!(cause, "Git is the cause: {out:?}");
     let again = "rm @R/asked && @R/git/git -C @R/q rev-parse --is-inside-work-tree";
     assert!(bench.world.tmux("run-shell", &[&bench.full(again)]).0);
     let line = "typed --dir @R/q --worktree --no-attach --setup explore";
@@ -835,20 +837,23 @@ fn an_inherited_account_variable_neither_stops_nor_moves_a_seat() {
     }
 }
 
-// L16. Kills: an approved client that stays in the choice where the project changes its command or
-// account, a cause that hides the project, the same limit on an ordinary spawn.
+// L16. Kills: an approved client that stays in the choice where the project changes the profile or
+// one of its two clients, a cause that hides the project, the same limit on an ordinary spawn.
 #[test]
 fn a_project_that_changes_an_approved_pair_takes_it_out_of_the_choice() {
     let list = "a claude build; w claude tier=chore roles=chore; t claude top";
     let mut bench = lab("slmate", &team(list, "[client_pairs]\na = w\n"));
     bench.block("a", "claude");
-    for change in [
+    let changes = [
         "[profiles]\na = a --model claude-opus-5-5 --effort max\n",
         "[clients]\nw = @R/bin/claude config_home=@R/acct/other\n",
-    ] {
+        "[clients]\na = @R/bin/claude config_home=@R/acct/other\n",
+        "[clients]\na = @R/bin/codex\n",
+    ];
+    for (at, change) in changes.into_iter().enumerate() {
         bench.file("p/.ae/config", change);
         bench.shows("--dir @R/p", "small: lead=t");
-        let (name, place) = (&change[1..8], "--dir @R/p --local --setup small");
+        let (name, place) = (format!("s{at}"), "--dir @R/p --local --setup small");
         bench.sets_up(&format!("{name} {place}"), "lead=t", &["claude t"]);
         bench.refuses(&format!("new {place} --no-attach --lead a@w"), "project");
         bench.pane = bench.log()[0].split(' ').next().map(str::to_owned);
