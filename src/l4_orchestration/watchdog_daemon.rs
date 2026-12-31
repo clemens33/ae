@@ -3940,6 +3940,11 @@ impl Cycle<'_> {
                     quietwake::rearm(carried, now);
                 }
             }
+            // Under a suspected login an idle nudge only starts a turn that
+            // fails; the person has been told.
+            if login {
+                quietwake::withhold_nudge(&mut booked.effects);
+            }
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             let reach = reach::Sight {
                 seat: reach::Seat {

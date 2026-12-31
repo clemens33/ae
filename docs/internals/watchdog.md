@@ -1428,6 +1428,7 @@ asks no vendor.
 - **Automatic moves**. A limit, a headroom move and a return of that seat each end in one named
   hold (`login-suspected: held: …`). No attempt is spent. A human `ae reseat` moves the seat as
   before.
+- **No idle nudge**. While the episode stands, the seat gets no idle nudge.
 - **Release**. Three proofs end the episode. One frame of one proven start shows the login row, a
   message below it and a finished turn newest, with no login row after that message. Or a cycle
   sees a running turn and a later cycle of the same start sees it finished, with no other message
@@ -1441,7 +1442,7 @@ asks no vendor.
   episode stands and has no chat row. A move holds the lifecycle lock from its last admission check,
   so the two never interleave. A busy lock writes nothing and the next cycle tries again.
 
-Residuals: an automatic turn can still run in such a seat. A resumed conversation that draws the
+Residuals: other automatic turns, such as a done or wait question, can still run in such a seat. A resumed conversation that draws the
 old row can show the finding once, until its next finished turn. The finding is provisional, so
 no login scope is refused and `ae quota clear` is not involved.
 

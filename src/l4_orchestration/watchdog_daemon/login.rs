@@ -118,7 +118,7 @@ pub(super) fn source_of(entry: &RosterEntry) -> Option<String> {
 
 impl Cycle<'_> {
     /// Watch one seat's login, and say whether a suspected expiry stands after
-    /// it: what this cycle publishes and what its automatic moves are held by.
+    /// it: what this cycle publishes, and what holds its automatic moves and nudge.
     pub(super) fn watch_login(
         &self,
         watch: &mut Watch,
