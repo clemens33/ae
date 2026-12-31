@@ -97,6 +97,7 @@
 -u	-S	<scratch>/sock	show-options	-t	=bxChat:	-qv	@ae_session_uuid
 -u	-S	<scratch>/sock	new-window	-d	-b	-t	=bxChat:^	-n	chat	-P	-F	#{pane_id}
 -u	-S	<scratch>/sock	set-option	-p	-t	%<3>	@ae_console	<uuid>
+-u	-S	<scratch>/sock	set-option	-p	-t	%<3>	@ae_chat_parked	1
 -u	-S	<scratch>/sock	set-window-option	-t	%<3>	remain-on-exit	on
 -u	-S	<scratch>/sock	respawn-pane	-k	-t	%<3>	/bin/sh	-c	stty -icanon -echo -ixon -iexten -icrnl min 1 time 0 && exec "$<2>" "$@"	env	AE_HOME=<scratch>/aehome	CONFIG_FILE=<scratch>/config	AE_TMUX_SERVER=<scratch>/sock	AE_TMUX_SERVER_KIND=socket	<core>	chat	bxChat	--follow	--input
 -u	-S	<scratch>/sock	list-sessions	-F	#{session_id} | #{session_name}
