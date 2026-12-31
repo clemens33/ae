@@ -102,6 +102,70 @@ pub(super) struct SeatOverrideSnapshot {
     /// A first launch whose `--colead` seated a colead the config did not
     /// plan: its layout is `lead-pair`, whatever the config says.
     pub(super) colead_seated: bool,
+    pub(super) picks: Vec<crate::spawn::setups::Selection>,
+}
+
+pub(super) fn select_setup(
+    env: &Env,
+    plan: &mut Plan,
+    dir: &Path,
+    key: &str,
+) -> Result<(SeatOverrideSnapshot, String), String> {
+    let home = crate::doors::home();
+    let sessions = env.sessions();
+    let project = env.cwd.join(".ae/config");
+    let inputs = crate::quota::Inputs {
+        home: home.as_deref(),
+        global: env.global.as_deref(),
+        local: Some(&project),
+        sessions: Some(&sessions),
+        now: crate::time::Timestamp::now().epoch(),
+    };
+    let name = plan.name.as_deref().ok_or("--setup needs a session name")?;
+    let (picks, worktree) = crate::spawn::setups::resolve(
+        &inputs,
+        name,
+        key,
+        &plan.seat_profiles,
+        plan.workers.is_some(),
+    )?;
+    if worktree && plan.mode.is_none() {
+        if !crate::git::is_work_tree(super::path_bytes(&env.cwd)) {
+            return Err("This setup needs a Git folder. Choose --local or --copy.".into());
+        }
+        plan.mode = Some(super::Mode::Git);
+    }
+    plan.seat_profiles = ["lead", "colead"]
+        .into_iter()
+        .zip(&picks)
+        .map(|(agent, pick)| (agent.to_owned(), pick.name.clone()))
+        .collect();
+    let mut snapshot = match validate_seat_overrides(env, plan, dir, false, false, true) {
+        Ok(Some(held)) => held,
+        Ok(None) => return Err("Missing setup overrides".into()),
+        Err(SeatOverrideRefusal::Failed(line) | SeatOverrideRefusal::Usage(line)) => {
+            return Err(line);
+        }
+    };
+    let (_, mut seats) = create_roster(env, plan, Some(&snapshot))?;
+    apply_seat_overrides(&snapshot, &mut seats)?;
+    if seats.len() != picks.len() {
+        return Err("Setup roster changed".into());
+    }
+    for (seat, pick) in seats.iter().zip(&picks) {
+        let store = crate::run::setup_account(&seat.command, seat.tool);
+        if pick.command != seat.command || pick.store != store {
+            return Err(format!("{} command or account changed", seat.name));
+        }
+    }
+    snapshot.picks = picks;
+    let labels = plan
+        .seat_profiles
+        .iter()
+        .map(|(seat, label)| format!("{seat}={label}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    Ok((snapshot, format!("setup {key} {labels}")))
 }
 
 /// The launch-agent names an override may target, in seat order.
@@ -1142,6 +1206,10 @@ struct RecordedRead {
 }
 
 impl RecordedRead {
+    fn setup(&self) -> Option<&[u8]> {
+        meta::sole_value(self.bytes.as_deref()?, "setup")
+    }
+
     fn of(dir: &Path, resuming: bool) -> Self {
         let bytes = resuming.then(|| meta::read_bytes(dir).ok()).flatten();
         let row = |key: &str| {
@@ -1279,8 +1347,50 @@ fn judged_identity(
     } else {
         override_identity(env, dir, resuming)?
     };
+    if plan.setup.is_some() {
+        let rows = plan.seat_profiles.iter().map(|(agent, label)| {
+            (
+                agent.clone(),
+                label
+                    .split_once('@')
+                    .map_or(label.as_str(), |(profile, _)| profile)
+                    .to_owned(),
+            )
+        });
+        bind_roster(&mut cfg, rows.collect());
+        return Ok((cfg, plan.seat_profiles.len() == 2));
+    }
+    if let Some(bytes) = recorded_bytes
+        && meta::sole_value(bytes, "setup").is_some()
+    {
+        let saved = Meta::parse(&String::from_utf8_lossy(bytes));
+        let rows = saved
+            .roster()
+            .iter()
+            .filter(|row| matches!(row.slot.as_str(), "main" | "worker.0"))
+            .map(|row| (row.name.clone(), row.profile.clone().unwrap_or_default()));
+        bind_roster(&mut cfg, rows.collect());
+    }
     let colead_seated = freeze_identity(&mut cfg, plan, frozen, resuming)?;
     Ok((cfg, colead_seated))
+}
+
+fn bind_roster(cfg: &mut IdentityConfig, rows: Vec<(String, String)>) {
+    cfg.main = Some("lead".into());
+    cfg.workers = Some(if rows.len() > 1 { "colead" } else { "" }.into());
+    cfg.roster = rows;
+}
+
+fn bind_profiles(cfg: &mut IdentityConfig, overrides: &[ResolvedSeatOverride]) {
+    for replacement in overrides {
+        if let Some((_, bound)) = cfg
+            .roster
+            .iter_mut()
+            .find(|(name, _)| name == &replacement.agent)
+        {
+            bound.clone_from(&replacement.profile);
+        }
+    }
 }
 
 fn seat_override_snapshot(
@@ -1305,7 +1415,9 @@ fn seat_override_snapshot(
     // A resume whose only reason to read the identity is a declared
     // `[profile_successors]` section answers `None` again below when no seat
     // moves, so a table that moves nothing changes no launch path.
-    let successors_only = plan.seat_profiles.is_empty()
+    // A live attach starts no seat and needs no revalidation of the saved setup.
+    let successors_only = (running || read.setup().is_none())
+        && plan.seat_profiles.is_empty()
         && frozen_solo_identity.is_none()
         && frozen_pair.is_none()
         && !flagless_honor_needed(recorded.as_ref(), resuming, running);
@@ -1395,19 +1507,12 @@ fn seat_override_snapshot(
     if successors_only && overrides.is_empty() {
         return Ok(None);
     }
-    for replacement in &overrides {
-        if let Some((_, bound)) = cfg
-            .roster
-            .iter_mut()
-            .find(|(name, _)| name == &replacement.agent)
-        {
-            bound.clone_from(&replacement.profile);
-        }
-    }
+    bind_profiles(&mut cfg, &overrides);
     Ok(Some(SeatOverrideSnapshot {
         cfg,
         overrides,
         colead_seated,
+        picks: Vec::new(),
     }))
 }
 

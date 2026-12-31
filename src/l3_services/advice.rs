@@ -375,6 +375,7 @@ impl Read {
         session: Option<&str>,
         role: &str,
         size: &str,
+        pin: Option<&str>,
     ) -> Result<Pool, String> {
         let ask = Ask {
             role: role.to_owned(),
@@ -390,7 +391,7 @@ impl Read {
         } else {
             Tier::requested(&self.file, &self.text, role, size)?
         };
-        ranked_pool(self, inputs, &ask, requested, None, Some(size))
+        ranked_pool(self, inputs, &ask, requested, None, Some((size, pin)))
     }
 }
 
@@ -400,10 +401,10 @@ fn ranked_pool(
     ask: &Ask,
     requested: Tier,
     proof: Option<(Proven, Witness)>,
-    preview: Option<&str>,
+    preview: Option<(&str, Option<&str>)>,
 ) -> Result<Pool, String> {
     // A setup specifies a size for an automatic role or an empty size for one bare profile.
-    let exact = preview == Some("");
+    let exact = matches!(preview, Some(("", _)));
     let (producer, witness) =
         proof.map_or((None, None), |(proof, pin)| (Some(Ok(proof)), Some(pin)));
     let mut observed = read.observed(inputs, producer.as_ref());
@@ -413,7 +414,17 @@ fn ranked_pool(
     let order = read.policy.order(&ask.role);
     for &(profile, client) in &observed.candidates {
         let name = client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"));
-        if exact && (profile != ask.role || client.is_some()) {
+        if let Some((size, pin)) = preview
+            && pin
+                .or_else(|| size.is_empty().then_some(ask.role.as_str()))
+                .is_some_and(|wanted| wanted != name)
+        {
+            continue;
+        }
+        // Setup seats start through the layered launch config. Ordinary approved
+        // spawns run the global pair alone, even when the project shadows it.
+        if preview.is_some() && read.setup_shadowed(profile, client, inputs.home) {
+            reasons.push(format!("{}: project config redefines it", cell(&name)));
             continue;
         }
         let refusal = match read.judged((profile, client), ask, &observed, inputs.home, exact) {
@@ -589,6 +600,18 @@ impl Read {
                 (profile, clients)
             })
             .collect()
+    }
+
+    fn setup_shadowed(&self, profile: &str, client: Option<&str>, home: Option<&Path>) -> bool {
+        let own = self.global.profile_client_label(profile);
+        self.layered.iter().any(|cfg| {
+            // The adapter check reads the profile's own tool even on a pair.
+            let changed = |key: &str| cfg.client(key) != self.global.client(key);
+            cfg.profile(profile) != self.global.profile(profile)
+                || cfg.profile_client_label(profile) != own
+                || own.as_deref().is_some_and(changed)
+                || client.is_some_and(changed)
+        }) || (client.is_none() && self.redefined(profile, home))
     }
 
     /// Whether some project layer makes `profile` resolve to another command or client.

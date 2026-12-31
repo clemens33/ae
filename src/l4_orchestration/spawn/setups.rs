@@ -1,7 +1,8 @@
-//! Read-only setup recipes. Only the global file may supply a recipe.
+//! Setup preview and launch share one admission decision. Only the global file may supply a recipe.
 mod report;
 
-use crate::advice::{Fit, Read};
+use super::pick::Candidate;
+use crate::advice::Read;
 use crate::config;
 use crate::quota::Inputs;
 use crate::taskrec::{Role, Size};
@@ -136,12 +137,51 @@ struct Context<'a> {
     guidance: String,
 }
 
+pub(crate) struct Selection {
+    pub(crate) name: String,
+    pub(crate) command: crate::config::ResolvedCommand,
+    pub(crate) store: Option<crate::run::composed::Account>,
+}
+
+pub(crate) fn resolve(
+    inputs: &Inputs<'_>,
+    session: &str,
+    key: &str,
+    pins: &[(String, String)],
+    solo: bool,
+) -> Result<(Vec<Selection>, bool), String> {
+    let global = inputs.global.ok_or("Run ae init")?;
+    let (read, missing) =
+        Read::preview(inputs).map_err(|_| "Check the global and project files")?;
+    let row = table(global, &read.text)?
+        .into_iter()
+        .find(|row| row.name == key)
+        .ok_or_else(|| format!("Unknown setup {key}"))?;
+    let seats = row.seats.map_err(|why| format!("{key}: {why}"))?;
+    let ctx = Context {
+        read: &read,
+        inputs,
+        session: Some(session),
+        guidance: report::guidance(&read, inputs, missing),
+    };
+    let chosen = ctx.choose(&seats, pins, solo)?;
+    let choices = chosen
+        .into_iter()
+        .map(|seat| Selection {
+            name: seat.fit.name,
+            command: seat.fit.command,
+            store: seat.store,
+        })
+        .collect();
+    Ok((choices, row.worktree))
+}
+
 impl Context<'_> {
-    fn choices(&self, word: &str) -> Result<Vec<Fit>, String> {
+    fn choices(&self, word: &str, pin: Option<&str>) -> Result<Vec<Candidate>, String> {
         let (role, size) = word.split_once('/').unwrap_or((word, ""));
         let pool = self
             .read
-            .setup(self.inputs, self.session, role, size)
+            .setup(self.inputs, self.session, role, size, pin)
             .map_err(|_| "check [spawn_tiers] and profile selection")?;
         super::pick::preview(pool).map_err(|why| {
             if !self.guidance.is_empty() {
@@ -154,19 +194,47 @@ impl Context<'_> {
         })
     }
 
-    fn choose(&self, seats: &Seats<'_>) -> Result<Vec<String>, String> {
-        let leads = self.choices(seats.lead)?;
-        let Some(other) = seats.colead else {
-            return Ok(leads.into_iter().take(1).map(|fit| fit.name).collect());
+    fn choose(
+        &self,
+        seats: &Seats<'_>,
+        pins: &[(String, String)],
+        solo: bool,
+    ) -> Result<Vec<Candidate>, String> {
+        let pinned = |seat: &str| {
+            pins.iter()
+                .find(|(agent, _)| agent == seat)
+                .map(|(_, word)| word.as_str())
         };
-        let peers = self.choices(other)?;
+        let choices = |word: &str, pin: Option<&str>| {
+            self.choices(word, pin).map_err(|why| match pin {
+                Some(name) => format!("{name}: {why}"),
+                None => why,
+            })
+        };
+        let leads = choices(seats.lead, pinned("lead")).map_err(|why| {
+            if why.contains("use=explicit") {
+                let name = pinned("lead").unwrap_or(seats.lead);
+                format!("{why}. For a manual start omit --setup and use --lead {name}.")
+            } else {
+                why
+            }
+        })?;
+        let second = pinned("colead");
+        let Some(other) = seats
+            .colead
+            .or(second.map(|label| label.split_once('@').map_or(label, |(profile, _)| profile)))
+            .filter(|_| !solo)
+        else {
+            return Ok(leads.into_iter().take(1).collect());
+        };
+        let mut peers = choices(other, second)?;
         for lead in leads {
-            if let Some(key) = lead.provider
-                && let Some(peer) = peers
+            if let Some(key) = lead.fit.provider
+                && let Some(index) = peers
                     .iter()
-                    .find(|peer| peer.provider.is_some_and(|p| p != key))
+                    .position(|peer| peer.fit.provider.is_some_and(|p| p != key))
             {
-                return Ok(vec![lead.name, peer.name.clone()]);
+                return Ok(vec![lead, peers.swap_remove(index)]);
             }
         }
         Err("Choose seats from two different proven providers or use one lead.".into())

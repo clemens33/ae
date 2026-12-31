@@ -20,6 +20,7 @@ pub(super) fn start_agent(
     core: &Path,
     agent: &Launching,
     server: &ServerId,
+    setup: bool,
     err: &mut impl Write,
 ) -> io::Result<Result<Option<String>, String>> {
     // THE MARKER IS THE CREATE-VS-RESUME DISCRIMINATOR, so a fresh seat must
@@ -44,7 +45,10 @@ pub(super) fn start_agent(
         .command_snapshot
         .as_ref()
         .map(config::ResolvedCommand::as_str);
-    let command = crate::run::pane_line(&head, dir, &agent.slot, snapshot);
+    let mut command = crate::run::pane_line(&head, dir, &agent.slot, snapshot);
+    if setup {
+        command.push_str(" --picked");
+    }
     // tmux can open the pane in the home directory when chdir fails.
     let command = match &agent.resume_folder {
         Some(folder) => format!("cd {} && {command}", launch::shell_quote(folder)),

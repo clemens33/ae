@@ -1080,7 +1080,7 @@ fn build_with_snapshot(
     // Before the seat: an id that changes from here on differs from the one the
     // proof's writer finds, so the texts of this seat never bind to that session.
     let session_id = meta_session_id(dir);
-    let (mut seat, admission) = authorized_seat(dir, slot, command_snapshot)?;
+    let (mut seat, admission) = starting_seat(dir, slot, command_snapshot, picked)?;
     let mode = launch_mode(dir, slot);
     // A resumed seat honors a recorded manual model; a fresh one never does —
     // a new conversation starts from the profile, exactly as before.
@@ -2486,6 +2486,55 @@ struct ConfigHomeIdentity {
     recorded_base: crate::meta::RecordedConfigHomeBase,
     new_row: Option<String>,
     new_base_row: Option<String>,
+}
+
+fn starting_seat(
+    dir: &Path,
+    slot: &str,
+    snapshot: Option<&str>,
+    picked: bool,
+) -> Result<(Seat, Option<composed::Admission>), String> {
+    let (seat, proof) = authorized_seat(dir, slot, snapshot)?;
+    if picked && matches!(slot, "main" | "worker.0") {
+        let bytes = crate::meta::read_bytes(dir)
+            .map_err(|_| format!("{} account proof unreadable", seat.agent))?;
+        if crate::meta::sole_value(&bytes, "setup").is_some() {
+            check_setup(dir, slot, &seat)?;
+        }
+    }
+    Ok((seat, proof))
+}
+
+/// As at automatic selection, only HOME comes from the environment. The
+/// caller and the pane can inherit different client account variables.
+pub(crate) fn setup_account(
+    command: &crate::config::ResolvedCommand,
+    tool: ToolKind,
+) -> Option<composed::Account> {
+    composed::account(command, tool, &|key| {
+        (key == "HOME").then(|| env_lookup(key))?
+    })
+}
+
+// Check the live client resolution as well as the transported snapshot. The
+// recorded canonical target alone cannot detect a symlink redirected at login.
+fn check_setup(dir: &Path, slot: &str, seat: &Seat) -> Result<(), String> {
+    let changed = || {
+        format!(
+            "{} command or account changed after setup selection",
+            seat.agent
+        )
+    };
+    let (fresh, _) = authorized_seat(dir, slot, None).map_err(|_| changed())?;
+    let store = setup_account(&fresh.command, fresh.tool);
+    if fresh.command.as_str() != seat.command.as_str()
+        || store.as_ref().map(|account| account.row.as_str())
+            != seat.config_home.record_value().as_deref()
+        || store.and_then(|account| account.base) != seat.config_home_base.record_value()
+    {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 fn check_pick(seat: &Seat, id: Option<&ConfigHomeIdentity>, manual: bool) -> Result<(), String> {

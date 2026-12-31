@@ -4,7 +4,7 @@
 //! values of `allow_attach` (public launch grammar, then the orchestrator
 //! seat grammar). A refactor of the parse must keep every row. Results render
 //! compactly: `ok` plus each non-default `Plan` field (the destructure below is
-//! open: `setup` has its own acceptance), `err "<line>"` for a refusal,
+//! exhaustive, so a new field fails to compile), `err "<line>"` for a refusal,
 //! and `unknown "<word>"` for the one context-free unknown-flag line, pinned in
 //! full by `the_unknown_flag_line_is_context_free`.
 //!
@@ -48,7 +48,7 @@ fn render(result: Result<Plan, String>) -> String {
         resume,
         expect_uuid,
         yes,
-        ..
+        setup,
     } = plan;
     let mut out = vec!["ok".to_owned()];
     out.extend(mode.map(|value| format!("mode={value:?}")));
@@ -69,6 +69,7 @@ fn render(result: Result<Plan, String>) -> String {
     }
     out.extend(expect_uuid.map(|value| format!("expect_uuid={value:?}")));
     out.extend(yes.map(|value| format!("yes={value:?}")));
+    out.extend(setup.map(|value| format!("setup={value:?}")));
     out.join(" ")
 }
 

@@ -58,6 +58,8 @@ pub struct Plan {
     pub name: Option<String>,
     /// `use <name>` — the main-seat override for this launch.
     pub main: Option<String>,
+    /// Global recipe for a new session.
+    pub setup: Option<String>,
     /// `--from <uuid>` — the archive this session explicitly continues.
     pub from: Option<String>,
     /// The FROZEN worker list, when a relaunch supplies one.
@@ -114,6 +116,7 @@ impl Plan {
     /// `--no-attach` and `--expect-uuid`, and no other choice.
     fn is_bound_shape(&self) -> bool {
         self.expect_uuid.is_some()
+            && self.setup.is_none()
             && self.name.is_some()
             && self.resume
             && self.attach == Some(false)
@@ -141,6 +144,7 @@ impl Plan {
             && !self.tmux
             && !self.resume
             && self.expect_uuid.is_none()
+            && self.setup.is_none()
     }
 }
 
@@ -244,6 +248,19 @@ impl PlanParser<'_> {
                 "Error: '-y' belongs to '--solo': ae <name> --solo -y drops the colead of a recorded pair without the idle question.".to_owned(),
             );
         }
+        if self.plan.setup.is_some() {
+            if self.plan.resume || self.plan.from.is_some() || self.plan.main.is_some() {
+                return Err("Error: --setup conflicts with --resume, --from and 'use'.".into());
+            }
+            for (agent, _) in &self.plan.seat_profiles {
+                if agent != "lead" && agent != "colead" {
+                    return Err(format!("Error: --setup has no seat {agent}"));
+                }
+                if agent == "colead" && self.plan.workers.is_some() {
+                    return Err("Error: --solo conflicts with colead".into());
+                }
+            }
+        }
         Ok(self.plan)
     }
 
@@ -265,6 +282,12 @@ impl PlanParser<'_> {
             }
             _ if word == "--dir" || word.starts_with("--dir=") => {
                 self.directory(word.strip_prefix("--dir="))?;
+            }
+            _ if word == "--setup" || word.starts_with("--setup=") => {
+                let key = self.value(word.strip_prefix("--setup="));
+                if !crate::config::is_config_key(&key) || self.plan.setup.replace(key).is_some() {
+                    return Err("Error: give --setup once with a valid name".into());
+                }
             }
             "use" => {
                 let Some((value, tail)) = self.rest.split_first() else {
@@ -289,7 +312,7 @@ impl PlanParser<'_> {
             "--expect-uuid" if !self.allow_attach => self.expect_uuid()?,
             _ if word.starts_with("--") => {
                 return Err(format!(
-                    "Error: unknown flag '{word}'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>."
+                    "Error: unknown flag '{word}'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --setup <name>, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>."
                 ));
             }
             // A launch takes exactly one session name: a second positional is

@@ -3490,7 +3490,9 @@ impl SeatForm {
             return None;
         }
         match (&plan.dir, &plan.mode) {
-            (None, None) if plan.seat_profiles.is_empty() => Some(Self::Start),
+            (None, None) if plan.setup.is_none() && plan.seat_profiles.is_empty() => {
+                Some(Self::Start)
+            }
             (Some(_), Some(_)) => Some(Self::Create),
             _ => None,
         }
@@ -3518,6 +3520,7 @@ impl session_launch::LaunchAudit for SeatLaunch<'_> {
         session: &str,
         dir: &std::path::Path,
         creates: bool,
+        choice: Option<&str>,
     ) -> std::result::Result<(), String> {
         let verb = self.form.verb();
         // A rename alias is a name an existing session still answers to, not a
@@ -3558,7 +3561,7 @@ impl session_launch::LaunchAudit for SeatLaunch<'_> {
             ));
         }
         let dispatch = seat_dispatch(self.seat, verb, &self.target, session, &uuid);
-        dispatch.request().map_err(|why| {
+        dispatch.request_with_choice(choice).map_err(|why| {
             format!(
                 "ae: {verb} REFUSED — ae could not record the dispatch in the orchestrator's journal ({why}). Nothing was changed."
             )
@@ -3779,7 +3782,7 @@ fn run_seat_launch(
 /// session `name`, with the parser's reason in `why` when it has one.
 fn seat_forms_refusal(name: &str, why: &str) -> String {
     format!(
-        "ae: launch REFUSED — the orchestrator seat runs three launch forms only: ae {name} --no-attach (start), ae {name} --dir <path> --local|--copy|--worktree [--lead|--colead|--seat <profile>] --no-attach (create), and ae {name} --resume --no-attach --expect-uuid <uuid> (resume); this line is none of them{why}. Nothing was changed."
+        "ae: launch REFUSED — the orchestrator seat runs three launch forms only: ae {name} --no-attach (start), ae {name} --dir <path> --local|--copy|--worktree [--setup <name>] [--lead|--colead|--seat <profile>] --no-attach (create), and ae {name} --resume --no-attach --expect-uuid <uuid> (resume); this line is none of them{why}. Nothing was changed."
     )
 }
 
@@ -4036,6 +4039,7 @@ fn run_launch_as(
         return Ok(entry::EXIT_FAILED);
     }
     if land
+        && plan.setup.is_none()
         && named_lands(preamble, &plan)
         && let Gate::Caller(who, route) = gate
     {
@@ -4052,10 +4056,11 @@ fn run_launch_as(
             who,
             session_launch::LaunchCaller::Outside | session_launch::LaunchCaller::Pane(_)
         );
-        if plan
-            .seat_profiles
-            .iter()
-            .any(|(_, choice)| choice.contains('@'))
+        if plan.setup.is_some()
+            || plan
+                .seat_profiles
+                .iter()
+                .any(|(_, choice)| choice.contains('@'))
         {
             kick = move |mut sink: &mut dyn Write| {
                 kick_orchestrator(preamble, human, &mut sink);

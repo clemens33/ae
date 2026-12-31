@@ -165,6 +165,7 @@ Usage:
   ae --local <name>      Start session in current directory (default)
   ae --copy <name>       Start session with full copy (includes untracked files)
   ae --worktree <name>   Start session with git worktree (tracked files only)
+  ae <new-name> --setup <name>  choose admitted seats for a new session
   ae <new-name> --from <archive-uuid>
                          Start a NEW session that explicitly continues an archived one
                          (the main agent is told to read that archive's digest first)

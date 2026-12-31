@@ -54,9 +54,12 @@ pub(crate) fn report(args: &[String], global: &Path, sessions: &Path) -> Result<
             .seats
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|spec| ctx.choose(spec));
+            .and_then(|spec| ctx.choose(spec, &[], false));
         let (names, reason) = match choice {
-            Ok(names) => (names, "First eligible choice in spawn order.".to_owned()),
+            Ok(selected) => (
+                selected.into_iter().map(|c| c.fit.name).collect::<Vec<_>>(),
+                "First eligible choice in spawn order.".to_owned(),
+            ),
             Err(why) => (Vec::new(), clean(&why)),
         };
         let name = row.name.as_str();
@@ -109,7 +112,7 @@ fn document(row: &Setup<'_>, name: &str, names: &[String], reason: &str) -> V {
     ])
 }
 
-fn guidance(read: &Read, inputs: &Inputs<'_>, missing: bool) -> String {
+pub(super) fn guidance(read: &Read, inputs: &Inputs<'_>, missing: bool) -> String {
     if missing {
         return "Run ae init, then choose a tier and roles for each profile in [admission].".into();
     }

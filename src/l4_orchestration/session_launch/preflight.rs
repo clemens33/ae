@@ -28,6 +28,7 @@ impl Plan {
         use crate::lifecycle::aliases::Request;
         if route == LaunchRoute::Entry
             && matches!(who, LaunchCaller::Outside | LaunchCaller::Pane(_))
+            && self.setup.is_none()
             && self.expect_uuid.is_none()
             && (self.resume || self.mode.is_none() && self.dir.is_none())
         {
@@ -106,6 +107,13 @@ pub(super) fn check_name(
         return Ok(ControlFlow::Break(EXIT_USAGE));
     }
 
+    if plan.setup.is_some() && node_exists(&env.sessions().join(&session)) {
+        writeln!(
+            err,
+            "Error: '{session}' already exists or is an alias. Choose a new name for --setup."
+        )?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
     // A pending rename transaction owns this name until its proved retry
     // converges: a launch must not read or mutate a mixed generation as
     // ordinary state.
@@ -1257,7 +1265,7 @@ pub(super) fn prepare_working_copy(
     cwd: &Path,
     work_root: &Path,
     session: &str,
-    mut mode: Mode,
+    (mut mode, require_git): (Mode, bool),
     resumed: Option<&Path>,
     out: &mut impl Write,
     err: &mut impl Write,
@@ -1347,7 +1355,7 @@ pub(super) fn prepare_working_copy(
             work_dir.display()
         )?;
     } else {
-        match check_new_copy(cwd, work_root, mode, err)? {
+        match check_new_copy(cwd, work_root, mode, require_git, err)? {
             ControlFlow::Continue(created) => mode = created,
             ControlFlow::Break(code) => return Ok(ControlFlow::Break(code)),
         }
@@ -1395,6 +1403,7 @@ fn check_new_copy(
     cwd: &Path,
     work_root: &Path,
     mode: Mode,
+    require_git: bool,
     err: &mut impl Write,
 ) -> crate::error::Result<ControlFlow<u8, Mode>> {
     if dir_exists(work_root) {
@@ -1406,6 +1415,13 @@ fn check_new_copy(
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     let mode = if mode == Mode::Git && !crate::git::is_work_tree(path_bytes(cwd)) {
+        if require_git {
+            writeln!(
+                err,
+                "This setup needs a Git folder. Choose --local or --copy."
+            )?;
+            return Ok(ControlFlow::Break(EXIT_FAILED));
+        }
         writeln!(err, "Warning: not a git repo, falling back to full copy.")?;
         Mode::Full
     } else {

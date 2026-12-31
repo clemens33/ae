@@ -4382,7 +4382,7 @@ impl Dispatch {
     }
 
     /// One audit row of this dispatch.
-    fn line(&self, action: &str, summary: &str) -> String {
+    fn line(&self, action: &str, summary: &str, choice: Option<&str>) -> String {
         let fields = EventFields {
             actor_session_id: &self.uuid,
             target_session_id: &self.target_uuid,
@@ -4408,6 +4408,7 @@ impl Dispatch {
             .owner_input
             .iter()
             .map(|id| ("owner_input", id.as_str()))
+            .chain(choice.map(|value| ("choice", value)))
             .collect();
         render_event_line(&fields, false, None, None, &extra)
     }
@@ -4447,7 +4448,7 @@ impl Dispatch {
     /// Record the choice before a busy turn can postpone the drop.
     pub(crate) fn approve_solo(&self) -> Result<(), String> {
         store::open(&self.dir)
-            .append_event(&self.line(SOLO_APPROVAL, &self.target))
+            .append_event(&self.line(SOLO_APPROVAL, &self.target, None))
             .map_err(|why| why.to_string())
     }
 
@@ -4459,6 +4460,10 @@ impl Dispatch {
     ///
     /// Why the row was not written; the caller then changes nothing.
     pub(crate) fn request(&self) -> Result<(), String> {
+        self.request_with_choice(None)
+    }
+
+    pub(crate) fn request_with_choice(&self, choice: Option<&str>) -> Result<(), String> {
         let hold = store::open(&self.dir)
             .hold_events()
             .map_err(|why| why.to_string())?;
@@ -4485,7 +4490,7 @@ impl Dispatch {
             }
         }
         let summary = format!("{} {}", self.verb, self.target);
-        hold.append_event(&self.line(DISPATCH_REQUEST, &summary))
+        hold.append_event(&self.line(DISPATCH_REQUEST, &summary, choice))
             .map_err(|why| why.to_string())
     }
 
@@ -4497,7 +4502,7 @@ impl Dispatch {
     pub(crate) fn result(&self, outcome: &str) -> Result<(), String> {
         let summary = format!("{} {}: {outcome}", self.verb, self.target);
         store::open(&self.dir)
-            .append_event(&self.line(DISPATCH_RESULT, &summary))
+            .append_event(&self.line(DISPATCH_RESULT, &summary, None))
             .map_err(|why| why.to_string())
     }
 }

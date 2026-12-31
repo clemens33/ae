@@ -63,6 +63,10 @@ pub(crate) fn freeze(
         return Ok(EXIT_FAILED);
     };
 
+    if meta_str(&bytes, "setup").is_some() {
+        writeln!(err, "reboot: recorded setup, resume this session instead.")?;
+        return Ok(EXIT_FAILED);
+    }
     // Mode: local only.
     let mode = meta_str(&bytes, "mode").unwrap_or_default();
     match mode.as_str() {

@@ -36,10 +36,10 @@ fn price(tier: Tier) -> u8 {
     }
 }
 
-struct Candidate {
-    fit: Fit,
+pub(crate) struct Candidate {
+    pub(crate) fit: Fit,
     lexed: SimpleCommand,
-    store: Option<Account>,
+    pub(crate) store: Option<Account>,
 }
 
 impl Candidate {
@@ -141,12 +141,12 @@ fn rank(
     distinct
 }
 
-pub(super) fn preview(mut pool: Pool) -> Result<Vec<Fit>, String> {
+pub(super) fn preview(mut pool: Pool) -> Result<Vec<Candidate>, String> {
     let seats = rank(None, pool.requested, pool.fits, &mut pool.reasons);
     if seats.is_empty() {
         return Err(pool.reasons.join("; "));
     }
-    Ok(seats.into_iter().map(|seat| seat.fit).collect())
+    Ok(seats)
 }
 
 fn finish(

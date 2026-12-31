@@ -138,13 +138,13 @@ use stamp::{
 };
 
 /// The usage line for the core entry.
-pub const USAGE: &str = "Usage: _launch --home <ae-home> --cwd <dir> [--global <cfg>] [--local <cfg>] [--server-kind <kind>] [--server <value>] [--caller-socket <path>] [--attach|--no-attach] [--no-autostart] [--] [--worktree|--copy|--local] [--dir <path>] [--no-attach] [--tmux] [--resume] [--solo] [--from <uuid>] [--seat <agent>=<profile>] [--lead <profile>] [--colead <profile>] [use <name>] <session-name>";
+pub const USAGE: &str = "Usage: _launch --home <ae-home> --cwd <dir> [--global <cfg>] [--local <cfg>] [--server-kind <kind>] [--server <value>] [--caller-socket <path>] [--attach|--no-attach] [--no-autostart] [--] [--worktree|--copy|--local] [--dir <path>] [--no-attach] [--tmux] [--resume] [--solo] [--setup <name>] [--from <uuid>] [--seat <agent>=<profile>] [--lead <profile>] [--colead <profile>] [use <name>] <session-name>";
 
 /// The public refusal for a launch argv that names no session.
 pub const MISSING_NAME: &str = "Error: a session needs a name: ae <name> [...]";
 
 /// The public launch usage line paired with [`MISSING_NAME`].
-pub const PUBLIC_USAGE: &str = "Usage: ae <name> [--local|--copy|--worktree] [--dir <path>] [--no-attach] [--tmux] [--resume] [--solo] [--from <archive-uuid>] [--seat <agent>=<profile>] [--lead <profile>] [--colead <profile>] [use <agent>]";
+pub const PUBLIC_USAGE: &str = "Usage: ae <name> [--local|--copy|--worktree] [--dir <path>] [--no-attach] [--tmux] [--resume] [--solo] [--setup <name>] [--from <archive-uuid>] [--seat <agent>=<profile>] [--lead <profile>] [--colead <profile>] [use <agent>]";
 
 /// How long a freshly created pane's shell is given to draw its prompt before
 /// anything is pasted.
@@ -411,7 +411,13 @@ pub(crate) trait LaunchAudit {
     /// # Errors
     ///
     /// The refusal the launch prints.
-    fn locked(&mut self, session: &str, dir: &Path, creates: bool) -> Result<(), String>;
+    fn locked(
+        &mut self,
+        session: &str,
+        dir: &Path,
+        creates: bool,
+        choice: Option<&str>,
+    ) -> Result<(), String>;
 
     /// Whether the audited launch is the seat's create form, the one launch
     /// that builds a session out of its roster's own choices.
@@ -662,6 +668,7 @@ pub fn relaunch(
         mode: Mode::parse(plan.mode),
         name: Some(plan.name.to_owned()),
         main,
+        setup: None,
         from: Some(plan.uuid.to_owned()),
         workers,
         seat_profiles: Vec::new(),
@@ -1062,16 +1069,22 @@ fn launch(
     // The dispatcher's audited create leaves the standing vendor block of an
     // override to its under-lock roster judge, which names every refused seat.
     let judge_blocks = !audit.as_deref().is_some_and(LaunchAudit::is_create);
-    let mut seat_overrides = step!(check_seat_overrides(
-        env,
-        plan,
-        &dir,
-        preflight_meta_present,
-        running_preflight,
-        judge_blocks,
-        err
-    ));
-    if let Some(kick) = pending {
+    let mut seat_overrides = if plan.setup.is_some() {
+        None
+    } else {
+        step!(check_seat_overrides(
+            env,
+            plan,
+            &dir,
+            preflight_meta_present,
+            running_preflight,
+            judge_blocks,
+            err
+        ))
+    };
+    if plan.setup.is_none()
+        && let Some(kick) = pending
+    {
         kick(err);
     }
     // `--solo` on a recorded session with a colead drops it: proved and asked
@@ -1129,7 +1142,9 @@ fn launch(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let mut lifecycle = if session == "setups"
+    let mut lifecycle = if plan.setup.is_some() {
+        Some(step!(lock_fresh(&sessions, &session, err)))
+    } else if session == "setups"
         || settings_start
         || expected_resume
         || env.starter == Starter::Autostart
@@ -1160,6 +1175,38 @@ fn launch(
         )?;
         return Ok(EXIT_FAILED);
     }
+    // Keep the origin of the mode. Only a recipe's implicit worktree must
+    // refuse the ordinary full-copy fallback if Git disappears after selection.
+    let mut require_git = false;
+    let mut selected;
+    let mut choice = None;
+    let plan = if let Some(key) = &plan.setup {
+        if node_exists(&dir)
+            || node_exists(&work_root)
+            || transport::session_exists(&proposed_server, &session)
+        {
+            writeln!(
+                err,
+                "Error: '{session}' already exists or is an alias. Choose a new name for --setup."
+            )?;
+            return Ok(EXIT_FAILED);
+        }
+        selected = plan.clone();
+        match overrides::select_setup(env, &mut selected, &dir, key) {
+            Ok((held, line)) => {
+                require_git = plan.mode.is_none() && selected.mode == Some(Mode::Git);
+                choice = Some(line);
+                seat_overrides = Some(held);
+            }
+            Err(why) => {
+                writeln!(err, "Error: setup {key}: {why}")?;
+                return Ok(EXIT_FAILED);
+            }
+        }
+        &selected
+    } else {
+        plan
+    };
     // Login alone honours a deliberate orchestrator stop. Read under the
     // autostart lock, before any reclaim, migration or launch can hide it.
     if matches!(caller.who, LaunchCaller::Login(_)) && node_exists(&dir.join(crate::store::META)) {
@@ -1286,10 +1333,16 @@ fn launch(
             }
             judged_roster = Some((cfg, seats));
         }
-        if let Err(line) = audit.locked(&session, &dir, creates) {
+        if let Err(line) = audit.locked(&session, &dir, creates, choice.as_deref()) {
             writeln!(err, "{line}")?;
             return Ok(EXIT_FAILED);
         }
+    }
+    if let Some(line) = choice {
+        writeln!(
+            err,
+            "{line} because this is the first admitted choice in spawn order within the requested seats."
+        )?;
     }
     // Start, audit and autostart decide under the lock and may reuse a name.
     // A typed launch that saw a record already chose resume. A restore chose
@@ -1518,7 +1571,7 @@ fn launch(
         &env.cwd,
         &work_root,
         &session,
-        mode,
+        (mode, require_git),
         resuming.then_some(dir.as_path()),
         out,
         err
@@ -1551,7 +1604,9 @@ fn launch(
 
     // Read only on resume, and only once the roster has been restored.
     let saved_layout = resuming.then(|| meta_value(&dir, "layout")).flatten();
-    let layout = if seat_overrides
+    let layout = if plan.setup.is_some() && seats.len() == 1 {
+        "lead-solo".to_owned()
+    } else if seat_overrides
         .as_ref()
         .is_some_and(|snapshot| snapshot.colead_seated)
     {
@@ -1593,6 +1648,11 @@ fn launch(
         dir_created: false,
     };
 
+    if plan.setup.is_some()
+        && let Some(kick) = pending
+    {
+        kick(err);
+    }
     build(
         &env,
         &mut shape,
@@ -1852,13 +1912,14 @@ fn build(
     } else {
         Vec::new()
     };
+    let setup = seat_overrides.is_some_and(|s| !s.picks.is_empty());
     let uuid = match publish_meta(
         at,
         env,
         shape,
         &launching,
         watchdog,
-        (parent, &live_session_id),
+        (parent, &live_session_id, setup),
         (caller, err),
     ) {
         Ok(uuid) => uuid,
@@ -1893,7 +1954,7 @@ fn build(
         startup: Startup::before_exec(&dir),
         ..at
     };
-    let pending = match exec_seats(at, shape, &launching, err)? {
+    let pending = match exec_seats(at, shape, &launching, setup, err)? {
         Ok(pending) => pending,
         Err(line) => return rollback_launch(shape, &dir, &server, &line, err),
     };
@@ -2577,6 +2638,9 @@ fn seat_roster(
                 .then(|| meta_value(at.dir, &format!("launch_id.{}", seat.slot)))
                 .flatten(),
         );
+        let proof = seat_overrides
+            .and_then(|snapshot| snapshot.picks.get(index))
+            .and_then(|pick| pick.store.as_ref());
         launching.push(Launching {
             slot: seat.slot.clone(),
             name: seat.name.clone(),
@@ -2585,16 +2649,20 @@ fn seat_roster(
             binary: seat.binary.clone(),
             tool: seat.tool,
             session_id,
-            config_home: shape
-                .resuming
-                .then(|| meta_value(at.dir, &format!("config_home.{}", seat.slot)))
-                .flatten()
-                .filter(|value| !value.is_empty()),
-            config_home_base: shape
-                .resuming
-                .then(|| meta_value(at.dir, &format!("config_home_base.{}", seat.slot)))
-                .flatten()
-                .filter(|value| !value.is_empty()),
+            config_home: proof.map(|row| row.row.clone()).or_else(|| {
+                shape
+                    .resuming
+                    .then(|| meta_value(at.dir, &format!("config_home.{}", seat.slot)))
+                    .flatten()
+                    .filter(|value| !value.is_empty())
+            }),
+            config_home_base: proof.and_then(|row| row.base.clone()).or_else(|| {
+                shape
+                    .resuming
+                    .then(|| meta_value(at.dir, &format!("config_home_base.{}", seat.slot)))
+                    .flatten()
+                    .filter(|value| !value.is_empty())
+            }),
             launch_id,
             pane: panes[index].clone(),
             folder_held: false,
@@ -2796,11 +2864,14 @@ fn publish_meta(
     shape: &Session,
     launching: &[Launching],
     watchdog: WatchdogFacts<'_>,
-    (parent, live_session_id): (Option<&FromProof>, &ProvenIdentity),
+    (parent, live_session_id, setup): (Option<&FromProof>, &ProvenIdentity, bool),
     (caller, err): (Caller<'_>, &mut impl Write),
 ) -> Result<String, String> {
-    let document = meta_document(env, shape, launching, watchdog, parent)
+    let mut document = meta_document(env, shape, launching, watchdog, parent)
         .map_err(|why| format!("Error: {why}"))?;
+    if setup {
+        document.push_str("setup=1\n");
+    }
     record::journal_pending(at.dir, shape, launching, &document, caller, err)?;
     let published = publish_meta_and_seed_uuid(
         at.server,
@@ -2857,6 +2928,7 @@ fn exec_seats<'l>(
     at: Building<'_>,
     shape: &Session,
     launching: &'l [Launching],
+    setup: bool,
     err: &mut impl Write,
 ) -> io::Result<Result<Vec<(&'l Launching, String)>, String>> {
     let mut pending: Vec<(&Launching, String)> = Vec::with_capacity(launching.len());
@@ -2865,7 +2937,7 @@ fn exec_seats<'l>(
         if agent.pane.is_empty() {
             continue;
         }
-        match start_agent(shape, at.dir, at.core, agent, at.server, err)? {
+        match start_agent(shape, at.dir, at.core, agent, at.server, setup, err)? {
             Err(why) => return Ok(Err(format!("Error: {why}"))),
             Ok(Some(prompt)) => pending.push((agent, prompt)),
             Ok(None) => {}

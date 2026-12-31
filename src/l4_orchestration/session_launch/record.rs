@@ -138,6 +138,9 @@ pub(super) fn meta_document(
     row("started", &started);
     row("work_dir", &shape.work_dir.display().to_string());
     row("layout", &shape.layout);
+    if shape.resuming && sole_preserved("setup").is_some() {
+        row("setup", "1");
+    }
     row(
         "config",
         &env.global
