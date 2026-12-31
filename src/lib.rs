@@ -3152,6 +3152,7 @@ fn run_bare_attach(
     // AFTER the restore, so a restored session is drawn running, and BEFORE the
     // server is asked, so a fleet that is all stopped still lands.
     if app && !current_world(&preamble.home).1.sessions.is_empty() {
+        crate::app::keep_restored(restored.said);
         err.flush()?;
         error::with_status(failed, out.flush())?;
         return match run_dispatch(&own_app_argv(None), out, err) {
@@ -5443,6 +5444,21 @@ fn next_unsent(world: &listing::World) -> Option<(String, String, &'static str)>
     })
 }
 
+/// The first running session where an idle seat owes an ask from before its
+/// start: the line `ae next` prints for it, its name and its word.
+fn next_ask(world: &listing::World) -> Option<(String, String, &'static str)> {
+    let roots = inventory::Roots::under(&state_root()?);
+    let running = |session: &&digest::SessionEntry| session.status == digest::Status::Running;
+    world.sessions.iter().filter(running).find_map(|session| {
+        let mut entry = session.clone();
+        let owed = launch::owed_before_start(&roots.sessions().join(&entry.name), &entry);
+        launch::mark_owed(&mut entry, &owed);
+        let seat = &entry.agents.iter().find(|seat| seat.owes.is_some())?.name;
+        let line = format!("{}  attn:ask  rank:0  {seat}\n", entry.name);
+        Some((line, entry.name.clone(), "ask"))
+    })
+}
+
 fn run_next(
     tail: &[String],
     world: Option<&listing::World>,
@@ -5464,10 +5480,12 @@ fn run_next(
         &filters::Selection::running().select(&world.sessions, world.now),
         err,
     )?;
-    // A kept line that no window holds ranks under every present attention.
+    // A kept line that no window holds, then an ask from before the start,
+    // rank under every present attention.
     let named = next::choose(world)
         .map(|choice| (choice.line(), choice.name, choice.reason.as_str()))
-        .or_else(|| next_unsent(world));
+        .or_else(|| next_unsent(world))
+        .or_else(|| next_ask(world));
     let Some((line, name, reason)) = named else {
         writeln!(err, "{}", next::NOTHING)?;
         return Ok(next::EXIT_NONE);

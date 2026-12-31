@@ -11,6 +11,7 @@ pub(crate) const LAST: &str = "login-start.last";
 const PLIST: &str = "Library/LaunchAgents/io.ae.login-start.plist";
 const MARKER: &str = "<!-- Managed by ae login-start -->";
 const NOTICE: &str = "It starts at your next login. After a restart with FileVault on, somebody must unlock the disk first.";
+const ELSEWHERE: &str = "The login item covers only the default state root ~/.ae, not this one.";
 const SYSTEM: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
 fn home() -> io::Result<PathBuf> {
@@ -181,14 +182,31 @@ fn status(home: &Path) -> &'static str {
     }
 }
 
+/// Whether this call works on another state root than the one the login item
+/// restores, the default `$HOME/.ae`: a declared `AE_HOME` counts, also where
+/// an installed core does not use it.
+fn elsewhere(home: &Path) -> bool {
+    let root = home.join(".ae");
+    let declared = doors::ae_home();
+    let used = doors::state_root(shape::current());
+    let mut named = declared.into_iter().chain(used);
+    named.any(|path| path != root && !doors::same_path(&path, &root))
+}
+
 pub(crate) fn doctor_row(report: &mut doctor::Report) {
     use doctor::Level;
     if cfg!(target_os = "macos") {
-        let (level, word) = match home().map(|p| status(&p)) {
+        let home = home();
+        let (level, word) = match home.as_deref().map(status) {
             Ok(state @ ("on" | "off")) => (Level::Ok, state),
             _ => (Level::Warn, "refused"),
         };
-        report.push(level, "login-start", &format!("{word}. {NOTICE}"));
+        let words = if home.is_ok_and(|home| elsewhere(&home)) {
+            ELSEWHERE
+        } else {
+            NOTICE
+        };
+        report.push(level, "login-start", &format!("{word}. {words}"));
     }
 }
 

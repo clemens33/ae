@@ -1464,6 +1464,7 @@ fn agent_entries(
             let mut entry = AgentEntry {
                 ceiling: declared_state == Some("waiting-agent") && own == Some(Reason::Blocked),
                 conversation: None,
+                owes: None,
                 background_task: false,
                 auto_compact: None,
                 context_used_percent: None,

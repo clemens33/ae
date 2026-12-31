@@ -634,6 +634,8 @@ Use `ae login-start status` for the full report.
   your home directory and a literal `PATH`. That path contains the directories of tmux, git
   and the tools in your global profiles, followed by `/usr/bin:/bin:/usr/sbin:/sbin`.
   Run `on` again when a tool moves. The job starts without a shell.
+- The `login-start` row of `ae doctor` covers only the default state root, `~/.ae`. For another
+  state root it says so and promises no restart.
 - `status` reports `on`, `off`, `foreign file` or `broken link`. When available,
   `~/.ae/login-start.last` gives the last run's UTC time and its counts of starts and failures.
   The counts include the orchestrator and exclude sessions already running or deliberately stopped.
@@ -664,6 +666,9 @@ guide); the orchestrator seat is not among them and comes back only through the 
 autostart (see Autostart under `ae orchestrator`). Then, with a terminal on both stdin and stdout and at least one recorded session, running
 or stopped, it opens [the app](../app.md) on the fleet; apart from that autostart, it creates and
 resumes nothing itself.
+The app repeats the `ae: skipped …` and `… has open requests: …` lines of that restore as ae's
+own lines in the lane it opens on. An app that already runs is only focused, and then these lines
+stay on the terminal.
 
 After each successful crash restore, ae names workers it held back for a missing or unusable
 folder or for missing authority to run a composed profile. It reports any start text that
@@ -1404,6 +1409,11 @@ waiting-user > blocked = limit > throttled`; `stale` and request debt never qual
 When no session needs attention, `ae next` names a running session that keeps an unsent line
 which no window holds: `<session>  attn:unsent  rank:0  <seat>`, with exit code 0. A script
 that reads the exit code gets 0 for such a line, where it got non-zero before.
+
+When there is no such line either, `ae next` names a running session where an idle seat still
+owes an answer to an ask from before the session's last start:
+`<session>  attn:ask  rank:0  <seat>`, also with exit code 0. The app shows the asker under
+that seat in the sidebar.
 
 A damaged journal can hide a session that needs attention. Check stderr for warnings about
 `meta` and `events.jsonl` in running sessions and sessions whose status is unknown.

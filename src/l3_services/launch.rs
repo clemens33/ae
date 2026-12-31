@@ -695,6 +695,42 @@ fn request_sender(row: &crate::requests::Request) -> &str {
     }
 }
 
+/// The sender of an open ask each seat of `entry` owes from before the
+/// session's last start, by slot: what `ae next` counts and the app shows.
+pub(crate) fn owed_before_start(
+    dir: &Path,
+    entry: &crate::digest::SessionEntry,
+) -> std::collections::BTreeMap<String, String> {
+    let Some((start, inbox)) = entry.started_epoch.zip(OpenRequests::read(dir)) else {
+        return std::collections::BTreeMap::new();
+    };
+    let older = |row: &crate::requests::Request| {
+        crate::time::Timestamp::parse(&String::from_utf8_lossy(&row.at))
+            .is_some_and(|at| at.epoch() < start)
+    };
+    entry
+        .agents
+        .iter()
+        .filter_map(|seat| {
+            let slot = seat.slot.as_deref()?;
+            let (_, row) = inbox.for_seat(slot).find(|(_, row)| older(row))?;
+            Some((slot.to_owned(), request_sender(row).to_owned()))
+        })
+        .collect()
+}
+
+/// Names on each seat of `entry` that is observed idle the sender it owes.
+pub(crate) fn mark_owed(
+    entry: &mut crate::digest::SessionEntry,
+    owed: &std::collections::BTreeMap<String, String>,
+) {
+    for seat in &mut entry.agents {
+        let idle = seat.observed == crate::harness_state::HarnessState::Idle;
+        let slot = seat.slot.as_ref().filter(|_| idle);
+        seat.owes = slot.and_then(|slot| owed.get(slot)).cloned();
+    }
+}
+
 pub(crate) fn request_block(dir: &Path, slot: &str, agent: &str) -> Option<String> {
     let inbox = OpenRequests::read(dir)?;
     let mut owed = inbox.for_seat(slot);

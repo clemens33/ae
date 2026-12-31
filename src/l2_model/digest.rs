@@ -130,6 +130,9 @@ pub struct AgentEntry {
     /// published contract, and this is a rendering of facts `events[]` already
     /// carries rather than a new one.
     pub own_work: Option<crate::session::OwnWork>,
+    /// The sender of an open ask this seat owes from before the session's last
+    /// start, set while it is observed idle. TABLE only, same rule as `own_work`.
+    pub owes: Option<String>,
     /// The seat's observed model drift. TABLE only, same rule as `own_work`.
     pub model_drift: crate::model_drift::ModelDrift,
     /// An auto reseat attempt is open in the seat's current limit episode.

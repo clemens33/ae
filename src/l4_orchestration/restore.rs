@@ -344,11 +344,14 @@ impl Attempt {
         self.resumed.set(report);
     }
 
-    fn write_resumed(&self, out: &mut impl Write) -> std::io::Result<()> {
-        for line in self.resumed.take() {
+    /// Prints the report lines and gives back those the app shows again.
+    fn write_resumed(&self, out: &mut impl Write) -> std::io::Result<Vec<String>> {
+        let mut lines = self.resumed.take();
+        for line in &lines {
             writeln!(out, "{line}")?;
         }
-        Ok(())
+        lines.retain(|line| line.contains(" has open requests: "));
+        Ok(lines)
     }
 
     pub fn skip(&self, why: impl Into<String>) {
@@ -362,6 +365,8 @@ pub struct Report {
     pub restored: Vec<String>,
     pub failed: Vec<(String, String)>,
     pub held: Vec<(String, String)>,
+    /// The skip and open-request lines, for the app a terminal restore opens.
+    pub said: Vec<String>,
 }
 
 impl Report {
@@ -525,12 +530,14 @@ pub fn run(
     err: &mut impl Write,
 ) -> crate::error::Result<Report> {
     let restoring = verdicts.iter().any(|v| v.guard.is_some());
+    let mut report = Report::default();
     for verdict in verdicts
         .iter()
         .filter(|v| restoring || v.decision == Decision::Unproven)
     {
         if let Some(line) = skip_line(verdict) {
             writeln!(err, "{line}")?;
+            report.said.push(line);
         }
     }
     let fleet = crate::fleet_order();
@@ -538,7 +545,6 @@ pub fn run(
     let names = order(due.map(|v| v.name.clone()).collect(), |name| {
         fleet.place(name)
     });
-    let mut report = Report::default();
     for name in names {
         let Some(guard) = verdicts
             .iter()
@@ -567,12 +573,17 @@ pub fn run(
         match (code, attempt.skipped.take()) {
             (0, None) => {
                 crate::error::with_status(failed, writeln!(out, "ae: restored {name} ({label})"))?;
-                crate::error::with_status(failed, attempt.write_resumed(out))?;
+                let said = crate::error::with_status(failed, attempt.write_resumed(out))?;
+                report.said.extend(said);
                 report.restored.push(name);
             }
-            (0, Some(why)) => writeln!(err, "ae: skipped {name}: {why}")?,
+            (0, Some(why)) => {
+                let line = format!("ae: skipped {name}: {why}");
+                writeln!(err, "{line}")?;
+                report.said.push(line);
+            }
             (crate::orchestrator_autostart::NEEDS_HUMAN, _) => {
-                attempt.write_resumed(err)?;
+                report.said.extend(attempt.write_resumed(err)?);
                 err.write_all(&launch_out)?;
                 report.held(name, &launch_out);
             }

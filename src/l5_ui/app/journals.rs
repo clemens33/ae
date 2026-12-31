@@ -30,6 +30,11 @@ impl Journals {
         held.session(dir)
     }
 
+    /// [`Held::resets`] of the journal of `dir`.
+    pub(super) fn resets(&self, dir: &Path) -> u64 {
+        self.held.get(dir).map_or(0, Held::resets)
+    }
+
     /// Keep only the sessions under `dirs`.
     pub(super) fn retain(&mut self, dirs: &[PathBuf]) {
         self.held.retain(|dir, _| dirs.contains(dir));

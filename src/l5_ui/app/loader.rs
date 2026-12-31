@@ -28,7 +28,7 @@ use crate::console::link::Base;
 use crate::console::needs::{SeatRef, Section};
 use crate::console::target::{RoleRoute, prove_role};
 use crate::console::{self, Console, Panes, Reach, term};
-use crate::digest::Status;
+use crate::digest::{SessionEntry, Status};
 use crate::inventory::{FailedSource, ServerId};
 use crate::listing::World;
 use crate::session_menu::{self, CellRow};
@@ -599,6 +599,17 @@ pub(super) struct SettingsPaths {
     pub(super) local: Option<PathBuf>,
 }
 
+/// What a session's owed asks were read from: the journal's resets and cursor,
+/// the session's id and its start.
+type ReadOf = (u64, Option<crate::events::Cursor>, String, Option<i64>);
+
+/// A session's owed asks as last read.
+#[derive(Default)]
+struct Owed {
+    of: Option<ReadOf>,
+    asks: BTreeMap<String, String>,
+}
+
 /// Everything the reader holds between reads.
 #[allow(
     clippy::struct_excessive_bools,
@@ -673,6 +684,8 @@ pub(super) struct Reader {
     flight: Option<Flight>,
     /// The fleet's journals as last read.
     journals: Journals,
+    /// What [`Reader::world_read`] last read of each session's owed asks.
+    owed: BTreeMap<PathBuf, Owed>,
     /// The shown Statistics tab's watch on the store, if any.
     stats: Option<Watch>,
     /// The shown tool-statistics page's watch, if any.
@@ -789,6 +802,7 @@ impl Reader {
             history: crate::quota::HistoryCache::default(),
             flight: None,
             journals: Journals::default(),
+            owed: BTreeMap::new(),
             stats: None,
             tools: None,
             tools_cache: None,
@@ -1240,8 +1254,7 @@ impl Reader {
             answers.push(self.look(&name));
         }
         let now = Timestamp::now();
-        let journals = &mut self.journals;
-        let read = crate::fleet_read::world_read(&self.root, &mut |dir| journals.snapshot(dir));
+        let read = self.world_read();
         let crate::fleet_read::WorldRead {
             snapshot,
             world,
@@ -1333,6 +1346,39 @@ impl Reader {
         answers.push(Answer::ComposerRole { holder, route });
         answers.extend(self.ended());
         answers
+    }
+
+    /// `ae list`'s world, each idle seat of a running session marked with the
+    /// ask it owes. A journal is read for that again only when its bytes, the
+    /// session's id or its start changed.
+    fn world_read(&mut self) -> crate::fleet_read::WorldRead {
+        let journals = &mut self.journals;
+        let mut read = crate::fleet_read::world_read(&self.root, &mut |dir| journals.snapshot(dir));
+        let idle = |entry: &&mut SessionEntry| {
+            let idle = crate::harness_state::HarnessState::Idle;
+            entry.status == Status::Running && entry.agents.iter().any(|seat| seat.observed == idle)
+        };
+        for entry in read.world.sessions.iter_mut().filter(idle) {
+            let durable = read.snapshot.sessions.iter().find_map(|session| {
+                let durable = session.candidate.durable.as_ref()?;
+                (session.candidate.name == entry.name).then_some(durable)
+            });
+            let Some(durable) = durable else { continue };
+            let events = durable.snapshot.events.as_ref();
+            let of = (
+                journals.resets(&durable.path),
+                events.map(|events| events.cursor),
+                crate::meta::session_id_in(&durable.path),
+                entry.started_epoch,
+            );
+            let held = self.owed.entry(durable.path.clone()).or_default();
+            if held.of.as_ref() != Some(&of) {
+                held.asks = crate::launch::owed_before_start(&durable.path, entry);
+                held.of = Some(of);
+            }
+            crate::launch::mark_owed(entry, &held.asks);
+        }
+        read
     }
 
     /// What each pending End's records say now, carried by the fleet read: no
@@ -1555,6 +1601,7 @@ impl Reader {
             .retain(|name, (id, _, _)| ids.get(name) == Some(id));
         let fleet: Vec<PathBuf> = dirs.values().cloned().collect();
         self.journals.retain(&fleet);
+        self.owed.retain(|dir, _| fleet.contains(dir));
     }
 
     /// Keep the cached caption looks for this fleet's incarnations and

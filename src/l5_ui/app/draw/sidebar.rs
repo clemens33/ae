@@ -696,7 +696,8 @@ impl Cells {
 /// state word at the right end, in the human words
 /// ([`crate::theme::seat_word`]), never the verdict word. The seat's open
 /// REQUEST text stays in the chat header, not under the seat; only its own
-/// DECLARATION reason is drawn under it. An ask from a seat the roster lacks is
+/// DECLARATION reason and an ask it owes from before the start are drawn under
+/// it. An ask from a seat the roster lacks is
 /// a row of its own after the roster; a session ae has no seat facts for says
 /// why. Request debt closes the body as one dim row — `↩ <n> unanswered ·
 /// oldest <age>` — never a mark.
@@ -820,6 +821,7 @@ fn agent_block(
     };
     let mut rows = seat_rows(ctx, &seat, column, room);
     rows.extend(declaration_row(ctx, entry, &agent.name, room));
+    rows.extend(owed_row(ctx, entry, &agent.name, room));
     rows
 }
 
@@ -1008,6 +1010,33 @@ fn seat_row(ctx: &Ctx<'_, '_>, seat: &Seat<'_>, column: u16, room: u16) -> Vec<C
         });
     }
     rows
+}
+
+/// The dim row under seat `name` that still owes an ask from before the
+/// session's last start, naming who asked.
+fn owed_row(ctx: &Ctx<'_, '_>, entry: &SessionEntry, name: &str, room: u16) -> Option<Cells> {
+    let owes = entry
+        .agents
+        .iter()
+        .find(|agent| agent.name == name)?
+        .owes
+        .as_ref()?;
+    // As a declaration's words: under the name, dim.
+    let lead = 2;
+    let words = crate::board::terminal_text(&format!("open ask from {owes}"));
+    Some(Cells {
+        left: Line::from(vec![
+            Span::raw(" ".repeat(usize::from(lead))),
+            Span::styled(
+                fit(&words, "", room.saturating_sub(lead)),
+                ctx.paint.fg(|p| p.dim),
+            ),
+        ]),
+        right: None,
+        seat: Some(name.to_owned()),
+        continued: true,
+        toggle: false,
+    })
 }
 
 /// The dim row under seat `name`: its newest declaration's own reason and the

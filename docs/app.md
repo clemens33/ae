@@ -116,7 +116,8 @@ recorded config first.
   under each seat carries its newest declaration's own reason and the age of the
   declaration (`colimafix result · 12m`); `no reason given` when it left none,
   `reason unavailable` when the journal could not be read, never a reason ae
-  made up. The tmux picker and pane border omit the reason and age. The picker
+  made up. A seat that is idle and still owes an answer to an ask from before the session's last
+  start gets one more dim row, `open ask from <name>`. The tmux picker and pane border omit the reason and age. The picker
   says `waiting on an agent`. The border names the target when the seat declared
   one. In the 44-cell sidebar a long state such as `needs you (waiting on you)`
   can move the label to its second row. A seat with the

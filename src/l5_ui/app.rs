@@ -23,6 +23,7 @@ use std::rc::Rc;
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use ratatui_core::buffer::{Buffer, CellDiffOption};
@@ -209,6 +210,15 @@ const REFRESH: Duration = Duration::from_secs(crate::board::follow::POLL_SECS);
 const TICK: Duration = Duration::from_millis(100);
 /// The most of ae's own notices a session's lane shows.
 const NOTICES: usize = 5;
+
+/// What a restore of this process leaves for the app it opens next: its skip
+/// and open-request lines, taken by that app's first lane.
+static RESTORED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps `lines` for the lane the app of this process opens on.
+pub(crate) fn keep_restored(lines: Vec<String>) {
+    *RESTORED.lock().unwrap_or_else(PoisonError::into_inner) = lines;
+}
 /// The reserved opening of ae's composer target notices.
 const TARGET_NOTICE: &str = "Target: ";
 /// How long an armed key waits for its second press.
@@ -888,6 +898,18 @@ impl App {
         }
     }
 
+    /// The restore's lines, once, as ae's own lines in the lane the app opens
+    /// on, where they stay until a person has read them.
+    fn say_restored(&mut self) {
+        let Some(name) = self.model.selected().map(str::to_owned) else {
+            return;
+        };
+        let lines = std::mem::take(&mut *RESTORED.lock().unwrap_or_else(PoisonError::into_inner));
+        if !lines.is_empty() {
+            self.notice(&name, terminal_text(&lines.join("\n")));
+        }
+    }
+
     /// Fold one read of the fleet: a session that left it, or whose recorded
     /// identity changed, takes its last lane and look with it, and its input
     /// — once, named — when the read proves it (a changed `session_id`, or a
@@ -952,6 +974,7 @@ impl App {
         if self.model.selected().is_none() {
             self.model.restart(&self.fleet);
         }
+        self.say_restored();
         // The target is always the selection, and an incomplete read that omits
         // it moves nothing (R-B4 ext); a read that moved it or proved its own
         // incarnation stopped ends the writing HELD, never into browse (D3).

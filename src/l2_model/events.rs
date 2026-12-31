@@ -1286,9 +1286,25 @@ pub struct Held {
     key: Option<(u64, u64)>,
     drain: Option<Drain>,
     clean: bool,
+    /// How often the held prefix was thrown away. With the cursor it names the
+    /// bytes this reader has proven.
+    resets: u64,
 }
 
 impl Held {
+    /// An answer about the held bytes is keyed on this too: after a reset the
+    /// cursor alone can read as before.
+    pub(crate) const fn resets(&self) -> u64 {
+        self.resets
+    }
+
+    fn discard(&mut self) {
+        *self = Self {
+            resets: self.resets.wrapping_add(1),
+            ..Self::default()
+        };
+    }
+
     /// The file key last supplied to the proof.
     pub(crate) const fn key(&self) -> Option<(u64, u64)> {
         self.key
@@ -1306,7 +1322,7 @@ impl Held {
         // may adopt one after the exact byte proof; a known key never changes
         // without discarding the prefix.
         if (self.key.is_some() && self.key != key) || !bytes.starts_with(&self.bytes) {
-            *self = Self::default();
+            self.discard();
         }
         self.key = key;
         self.bytes.len()
@@ -1392,7 +1408,7 @@ impl Held {
         let (bytes, identity) = match log.read_bytes(Cursor::default()) {
             Ok(read) => read,
             Err(why) => {
-                *self = Self::default();
+                self.discard();
                 return Err(why);
             }
         };
