@@ -5424,6 +5424,25 @@ fn calling_session_name() -> Option<String> {
     transport::observe_viewer(&server, &pane)?.session
 }
 
+/// The first running session with a kept line that no window holds: the line
+/// `ae next` prints for it, its name and its word.
+fn next_unsent(world: &listing::World) -> Option<(String, String, &'static str)> {
+    let roots = inventory::Roots::under(&state_root()?);
+    let running = |session: &&digest::SessionEntry| session.status == digest::Status::Running;
+    world.sessions.iter().filter(running).find_map(|session| {
+        let kept = lifecycle::kept_lines(&roots.sessions().join(&session.name));
+        let (bytes, _) = kept.into_iter().find(|(_, held)| !held)?;
+        let seat = String::from_utf8_lossy(&bytes)
+            .strip_prefix('@')
+            .and_then(|rest| rest.split_whitespace().next())
+            .filter(|seat| config::is_agent_name(seat))
+            .map(str::to_owned)
+            .unwrap_or_default();
+        let line = format!("{}  attn:unsent  rank:0  {seat}\n", session.name);
+        Some((line, session.name.clone(), "unsent"))
+    })
+}
+
 fn run_next(
     tail: &[String],
     world: Option<&listing::World>,
@@ -5445,12 +5464,16 @@ fn run_next(
         &filters::Selection::running().select(&world.sessions, world.now),
         err,
     )?;
-    let Some(choice) = next::choose(world) else {
+    // A kept line that no window holds ranks under every present attention.
+    let named = next::choose(world)
+        .map(|choice| (choice.line(), choice.name, choice.reason.as_str()))
+        .or_else(|| next_unsent(world));
+    let Some((line, name, reason)) = named else {
         writeln!(err, "{}", next::NOTHING)?;
         return Ok(next::EXIT_NONE);
     };
     if !args.attach {
-        write!(out, "{}", choice.line())?;
+        write!(out, "{line}")?;
         return Ok(0);
     }
 
@@ -5458,17 +5481,13 @@ fn run_next(
         writeln!(err, "ae: {NO_STATE_ROOT}")?;
         return Ok(EXIT_UNAVAILABLE);
     };
-    let dir = inventory::Roots::under(&root).sessions().join(&choice.name);
+    let dir = inventory::Roots::under(&root).sessions().join(&name);
     let server = match meta::read_bytes(&dir)
         .map(|bytes| meta::Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector())
     {
         Ok(meta::ServerSelector::Positive(selector)) => inventory::ServerId::Selected(selector),
         Ok(meta::ServerSelector::Missing | meta::ServerSelector::Ambiguous) | Err(_) => {
-            writeln!(
-                err,
-                "ae next: '{}' has no usable recorded tmux server.",
-                choice.name
-            )?;
+            writeln!(err, "ae next: '{name}' has no usable recorded tmux server.")?;
             return Ok(next::EXIT_NONE);
         }
     };
@@ -5476,10 +5495,9 @@ fn run_next(
     // Re-validate EXACTLY: the session may have ended between the scan and the
     // jump. The target below is exact too; this remains the race guard between
     // choosing the session and asking tmux to focus it.
-    let still_there =
-        transport::session_names(&server).is_some_and(|names| names.contains(&choice.name));
+    let still_there = transport::session_names(&server).is_some_and(|names| names.contains(&name));
     if !still_there {
-        writeln!(err, "ae next: '{}' disappeared before attach.", choice.name)?;
+        writeln!(err, "ae next: '{name}' disappeared before attach.")?;
         return Ok(next::EXIT_NONE);
     }
 
@@ -5495,14 +5513,9 @@ fn run_next(
             .as_ref()
             .and_then(transport::observe_current_session)
             .as_deref()
-            == Some(&*choice.name)
+            == Some(&*name)
     {
-        writeln!(
-            out,
-            "ae next: already in '{}' (attn:{}).",
-            choice.name,
-            choice.reason.as_str()
-        )?;
+        writeln!(out, "ae next: already in '{name}' (attn:{reason}).")?;
         return Ok(0);
     }
     // Nothing may still be buffered when tmux takes the terminal.
@@ -5512,7 +5525,7 @@ fn run_next(
         &server,
         caller_server.as_ref(),
         inside,
-        &choice.name,
+        &name,
         out,
     )?)
 }

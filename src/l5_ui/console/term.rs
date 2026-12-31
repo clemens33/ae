@@ -1092,16 +1092,26 @@ impl Term {
             return Err(off("stdin is not a terminal"));
         };
         let declared = doors::declared_server(crate::shape::current());
+        let server = doors::launch_target(declared.as_ref());
+        let me = doors::calling_pane_id();
+        let mut recovery = crate::console::submit::Recovery::default();
+        recovery.parked = server
+            .as_ref()
+            .zip(me.as_deref())
+            .is_some_and(|(server, me)| {
+                let option = tmux::CHAT_PARKED_OPTION;
+                transport::observe_pane_option(server, me, option).as_deref() == Some("1")
+            });
         Ok(Self {
             root: Some(root),
             input: Input::new(pair.iter().map(|seat| seat.name.clone()).collect()),
-            recovery: crate::console::submit::Recovery::default(),
+            recovery,
             clipboard: None,
             clip: None,
             pair,
             reads: Reads(Some(reads)),
-            server: doors::launch_target(declared.as_ref()),
-            me: doors::calling_pane_id(),
+            server,
+            me,
             screen: Screen::styled(console.printed.style().clone()),
         })
     }
@@ -1182,7 +1192,15 @@ impl Term {
         let was = self.input.taking();
         let mut effects = self.input.tick(reading, Instant::now());
         crate::clipboard::sweep(&mut self.input);
-        if !was && self.input.taking() {
+        let mut fresh = !was && self.input.taking() && !self.recovery.parked;
+        if self.recovery.parked
+            && self.input.taking()
+            && self.input.draft().is_empty()
+            && self.seen(console)
+        {
+            (self.recovery.parked, fresh) = (false, true);
+        }
+        if fresh {
             if self.input.offering() {
                 effects.extend(self.input.reoffer());
             } else if self.input.draft().is_empty() {
@@ -1190,6 +1208,13 @@ impl Term {
             }
         }
         effects
+    }
+
+    /// Whether a line is kept here and a person's client shows this chat.
+    fn seen(&self, console: &Console) -> bool {
+        let at = self.server.as_ref().zip(self.me.as_deref());
+        !crate::store::draft_lines(console.dir()).is_empty()
+            && at.is_some_and(|(server, me)| transport::pane_shown(server, &console.name, me))
     }
 
     /// This process's own kept line, else the oldest orphan's claim offered.

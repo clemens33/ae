@@ -1815,6 +1815,22 @@ pub fn pane_tty_args(server: &ServerId, pane: &str) -> Vec<String> {
     args
 }
 
+/// Set on a chat pane that a launch opened: it takes no kept line until a
+/// person looks at it.
+pub(crate) const CHAT_PARKED_OPTION: &str = "@ae_chat_parked";
+
+/// The arguments listing the pane each client of `session` shows, control-mode
+/// clients left out.
+#[must_use]
+pub(crate) fn shown_panes_args(server: &ServerId, session: &str) -> Vec<String> {
+    let mut args = server_args(server);
+    args.extend(["list-clients", "-t"].map(ToOwned::to_owned));
+    args.push(session_target(session));
+    let words = ["-f", "#{?client_control_mode,0,1}", "-F", "#{pane_id}"];
+    args.extend(words.map(ToOwned::to_owned));
+    args
+}
+
 /// The pane option a chat or app sets to `yes` when rename may restart it.
 pub(crate) const CHAT_IDLE_OPTION: &str = "@ae_chat_idle";
 

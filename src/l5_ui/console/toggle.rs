@@ -14,7 +14,7 @@ use super::submit::first_console;
 use crate::inventory::ServerId;
 use crate::reader::{session_of, source_pane};
 use crate::session_tmux::{Op, argv, interpret_pane_id, picker_launcher};
-use crate::tmux::{CHAT_IDLE_OPTION, OptionScope, WindowPane, session_target};
+use crate::tmux::{CHAT_IDLE_OPTION, CHAT_PARKED_OPTION, OptionScope, WindowPane, session_target};
 use crate::{theme, transport};
 
 /// What the toggle does, decided from one pane listing.
@@ -248,9 +248,20 @@ pub(crate) struct Home<'a> {
     pub(crate) root: &'a Path,
     pub(crate) config: &'a Path,
     pub(crate) app: bool,
+    /// The chat takes no kept line until a person looks at it.
+    pub(crate) parked: bool,
 }
 
 impl<'a> Home<'a> {
+    /// The same launcher for a chat that no person opened: it takes no kept
+    /// line until someone looks at it.
+    pub(crate) fn unwatched(self) -> Self {
+        Self {
+            parked: true,
+            ..self
+        }
+    }
+
     /// The launcher of `root` and `config`, running `ae app` when the session
     /// recorded at `dir` says `chat = app`: the ONE derivation every opener —
     /// the toggle, a rename, a launch — builds its window from.
@@ -258,7 +269,12 @@ impl<'a> Home<'a> {
         let app = dir.is_some_and(|dir| {
             crate::config::session_chat_window(dir, config) == crate::config::ChatWindow::App
         });
-        Self { root, config, app }
+        Self {
+            root,
+            config,
+            app,
+            parked: false,
+        }
     }
 }
 
@@ -296,6 +312,10 @@ pub(crate) fn open(
     let pane = interpret_pane_id(created, &out).ok_or("tmux did not open the chat window")?;
     let finished =
         if transport::publish_option(server, OptionScope::Pane, &pane, "@ae_console", uuid) {
+            if home.parked {
+                let scope = OptionScope::Pane;
+                let _ = transport::publish_option(server, scope, &pane, CHAT_PARKED_OPTION, "1");
+            }
             let tmux = |op: &Op<'_>| transport::run_tmux_op(&argv(server, op)).0;
             let kept = tmux(&Op::SetWindowOption {
                 target: &pane,
@@ -577,6 +597,7 @@ mod tests {
             root,
             config,
             app: true,
+            parked: false,
         };
         assert_eq!(may_restart(&panes, "%3", "u", "u", &app), Ok(()));
         let chat = Home { app: false, ..app };

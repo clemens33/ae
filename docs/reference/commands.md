@@ -1399,6 +1399,10 @@ The attention navigator — the action half of `ae list`. Names the single
 severity ranking as `ae list`, over the reasons that need you (`dead >
 waiting-user > blocked = limit > throttled`; `stale` and request debt never qualify).
 
+When no session needs attention, `ae next` names a running session that keeps an unsent line
+which no window holds: `<session>  attn:unsent  rank:0  <seat>`, with exit code 0. A script
+that reads the exit code gets 0 for such a line, where it got non-zero before.
+
 A damaged journal can hide a session that needs attention. Check stderr for warnings about
 `meta` and `events.jsonl` in running sessions and sessions whose status is unknown.
 

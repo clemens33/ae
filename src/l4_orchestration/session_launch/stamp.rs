@@ -170,7 +170,8 @@ pub(super) fn open_first_chat(
     let opened = if uuid.is_empty() || uuid != crate::console::recorded_uuid(dir) {
         Err("the session id in its meta is not the one tmux carries".to_owned())
     } else {
-        crate::console::toggle::open(server, session, &uuid, true, home)
+        // Opened without a person: it must not hold a line they wait for.
+        crate::console::toggle::open(server, session, &uuid, true, home.unwatched())
     };
     let why = match opened {
         Ok(pane) => return Ok(Some(pane)),

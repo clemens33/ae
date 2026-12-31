@@ -318,6 +318,8 @@ pub(crate) struct Recovery {
     /// The waiting messages' records and this process's composer records.
     live: Arc<super::queue::Live>,
     queue: Option<super::queue::Queue>,
+    /// A chat that a launch opened takes no kept line until someone looks.
+    pub(crate) parked: bool,
 }
 
 impl Default for Recovery {
@@ -342,6 +344,7 @@ impl Recovery {
             records: std::collections::BTreeMap::default(),
             live: super::queue::Live::new(),
             queue: None,
+            parked: false,
         }
     }
 

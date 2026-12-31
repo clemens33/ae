@@ -1684,6 +1684,15 @@ pub fn observe_pane_frozen(server: &ServerId, pane: &str) -> Option<String> {
     raw_pane_option(server, &tmux::pane_frozen_args(server, pane))
 }
 
+/// Whether a client that is not control mode shows `pane` of `session` now.
+pub(crate) fn pane_shown(server: &ServerId, session: &str, pane: &str) -> bool {
+    if !addressable(server) {
+        return false;
+    }
+    let (succeeded, stdout) = run(PROGRAM, &tmux::shown_panes_args(server, session));
+    succeeded && stdout.lines().any(|shown| shown == pane)
+}
+
 pub(crate) fn observe_pane_option(server: &ServerId, pane: &str, name: &str) -> Option<String> {
     raw_pane_option(server, &tmux::pane_option_args(server, pane, name))
 }

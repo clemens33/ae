@@ -492,6 +492,9 @@ An unsent text from the app without a seat prefix says
 `unsent text from an earlier window · Enter restores · Esc discards`.
 When writing starts, a line from an earlier process is offered only if its
 lifetime lock proves that process gone. Unknown liveness skips the record.
+A chat that a launch or a restore opens takes no kept line until a client shows its pane
+(`@ae_chat_parked`). A control-mode client does not count. Until then plain `ae` offers the line
+in the app, and [`ae next`](reference/commands.md#ae-next-alias-ae-jump) names it.
 A line that ae can prove was queued and never typed says `queued, never sent`. The proof is a
 file `.queued.<record>` beside the record. ae removes it before it types the line. Without the
 proof, the offer says `kept line from an earlier window; may already have been sent`.
