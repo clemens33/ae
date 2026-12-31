@@ -50,6 +50,13 @@ pub struct SeatReset {
 }
 
 impl SeatReset {
+    pub(crate) fn reference(self) -> String {
+        match self.span {
+            Some(span) => format!("{}:{}", self.at, span as u32),
+            None => self.at.to_string(),
+        }
+    }
+
     fn parse(reference: &str) -> Option<Self> {
         let mut parts = reference.splitn(2, ':');
         let at = parts.next()?.parse().ok();

@@ -1589,10 +1589,14 @@ impl Advisory {
                 "",
             )
         } else {
-            (
-                format!("resets in {reset}"),
-                " before this pool can run out",
-            )
+            // A full window has run out already.
+            let full = self.judged.starts_with("100%");
+            let cause = if full {
+                ""
+            } else {
+                " before this pool can run out"
+            };
+            (format!("resets in {reset}"), cause)
         };
         let facts = format!(
             "quota {} · {}{} {} {} — {} at {}, {}",

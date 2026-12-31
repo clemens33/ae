@@ -91,6 +91,7 @@ use accounting::{
 };
 mod deadnotice;
 mod heldprompt;
+mod limittold;
 mod owed;
 mod ownernotice;
 mod recovery;
@@ -3315,6 +3316,7 @@ impl Cycle<'_> {
         let mut drawn_block = false;
         // Every seat whose limit latch stands after its accounting.
         let mut auto_seats: Vec<AutoSeat> = Vec::new();
+        let mut limited: Vec<limittold::Limited> = Vec::new();
         let mut request_hold = Some("the main pane could not be observed");
         // The return each seat on an automatic chain may make (#305), by slot.
         let mut homes: Vec<(String, crate::autoreseat::leg::HomeRead)> = Vec::new();
@@ -3389,7 +3391,9 @@ impl Cycle<'_> {
             let pins = self.seat_pin(&slot, tool);
             let pin = pins.model.clone();
             self.note_model(&capture, tool, &slot, &pins);
-            let throttle = throttle_class(&capture, bin);
+            // A newer turn under the limit row ends that limit, whatever the row still says.
+            let superseded = crate::watchdog::limit_superseded(&capture, bin);
+            let throttle = throttle_class(&capture, bin).filter(|_| !superseded);
             let throttle_quota = self.throttle_quota(&carry.quota, &slot, now, throttle.is_some());
             let own_room = self.own_room(&carry.quota, &slot, pin.as_deref(), now);
             let mut resume = self.start_read(
@@ -3627,7 +3631,7 @@ impl Cycle<'_> {
                 identity,
                 is_dead,
                 throttle,
-                limit_notice: crate::watchdog::limit_notice(&capture, bin),
+                limit_notice: crate::watchdog::limit_words(&capture, bin).filter(|_| !superseded),
                 limit_reset,
                 limit_woke_journal: limit_wake_in(&events, (self.session, &slot, agent), false),
                 limit_probed: None,
@@ -3992,6 +3996,8 @@ impl Cycle<'_> {
                     ),
                     now,
                 );
+                let drawn = (bin, capture.as_str(), pin.as_deref());
+                limited.extend(self.limit_read(&acting, carried, drawn, &carry.quota, err)?);
                 auto_seats.push(AutoSeat {
                     slot: slot.clone(),
                     agent: agent.to_owned(),
@@ -4164,6 +4170,7 @@ impl Cycle<'_> {
             self.tell_blocks((&by_slot, &observed), &events, drawn_block, now);
             self.dialog_leads(carry.dialog.census, (&by_slot, &observed), &events);
             self.tell_refusals((&by_slot, &observed), &events, now);
+            self.tell_limits(&limited, now, err)?;
         }
         self.dialog_owner(carry.dialog.census, err)?;
         self.auto_note(&mut carry.auto_noted, err)?;

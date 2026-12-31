@@ -1401,6 +1401,14 @@ fn newest_row<'a>(buf: &'a str, banner: &Banner) -> Option<(Vec<&'a str>, usize,
     Some((window, at, text))
 }
 
+/// [`limit_notice`] for a journal summary, where `·` reads `-` and `’` reads `'`: the column cut
+/// would draw both as `?`. The drawn frame still decides whether there is a notice.
+#[must_use]
+pub fn limit_words(buf: &str, agent_bin: &str) -> Option<String> {
+    let drawn = limit_notice(buf, agent_bin)?;
+    limit_notice(&buf.replace('·', "-").replace('’', "'"), agent_bin).or(Some(drawn))
+}
+
 /// The vendor's OWN usage-limit notice `buf` shows for `agent_bin`, or `None`
 /// — the limit half of [`throttle_class`]. The newest notice row inside the
 /// bottom window decides, and the notice is that row's text plus the rows its
@@ -1497,6 +1505,34 @@ fn answered_above_box(buf: &str) -> bool {
 #[must_use]
 pub fn limit_footer_idle(buf: &str, agent_bin: &str) -> bool {
     footer_row(buf, agent_bin).is_some()
+}
+
+/// Whether a newer turn follows the usage-limit row `buf` shows, so the limit it names is over.
+/// Doubt answers no: an echo alone, a slash command's `⎿` output or no readable box prove
+/// nothing, and a limit footer or menu names the limit of now.
+#[must_use]
+pub fn limit_superseded(buf: &str, agent_bin: &str) -> bool {
+    if footer_row(buf, agent_bin).is_some() || menu_notice(buf, agent_bin).is_some() {
+        return false;
+    }
+    let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
+    match agent_bin {
+        "claude" => claude_after_limit(buf).is_ok_and(|rows| {
+            rows.iter().any(|row| {
+                (row.starts_with(['⏺', '●', '∷'])
+                    || crate::harness_state::claude_spinner(row.trim()))
+                    && !limit_furniture(row.trim(), tool)
+            })
+        }),
+        "codex" => newest_row(buf, &CODEX_BANNER).is_some_and(|(window, at, _)| {
+            let mut rows = window[at + 1..].iter();
+            rows.any(|row| {
+                row.strip_prefix('›')
+                    .is_some_and(|typed| !typed.trim().is_empty())
+            }) && rows.any(|row| row.starts_with('•'))
+        }),
+        _ => false,
+    }
 }
 
 fn row_notice(buf: &str, agent_bin: &str) -> Option<String> {
@@ -1814,14 +1850,15 @@ fn agy_limit_standing(buf: &str) -> LimitStanding {
     }
 }
 
-fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
-    let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
+/// The rows Claude draws between its newest limit cell and the box below it, or why there are
+/// none to judge.
+fn claude_after_limit(buf: &str) -> Result<Vec<String>, LimitStanding> {
     let plain = crate::harness_state::claude_rows(buf).join("\n");
     let Some((window, at, _)) = newest_row(&plain, &CLAUDE_BANNER) else {
-        return LimitStanding::NoCell;
+        return Err(LimitStanding::NoCell);
     };
     if crate::harness_state::claude_rest_refused(buf) {
-        return LimitStanding::NoBox;
+        return Err(LimitStanding::NoBox);
     }
     let end = at
         + 1
@@ -1837,10 +1874,22 @@ fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
         .and_then(|prompt| prompt.checked_sub(1))
         .filter(|&rule| rule >= end && crate::harness_state::claude_border(window[rule].trim()))
     else {
-        return LimitStanding::NoBox;
+        return Err(LimitStanding::NoBox);
+    };
+    Ok(window[end..rule]
+        .iter()
+        .map(|&row| row.to_owned())
+        .collect())
+}
+
+fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
+    let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
+    let rows = match claude_after_limit(buf) {
+        Ok(rows) => rows,
+        Err(why) => return why,
     };
     let mut echo = false;
-    for row in &window[end..rule] {
+    for row in &rows {
         let text = row.trim().replace('\u{a0}', " ");
         if text.is_empty() {
             continue;

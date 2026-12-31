@@ -108,7 +108,7 @@ enum Evidence<'a> {
 
 /// The digest the login source `entry` records is journaled as, when one is
 /// proven: over its tool and its canonical path, which the journal never holds.
-fn source_of(entry: &RosterEntry) -> Option<String> {
+pub(super) fn source_of(entry: &RosterEntry) -> Option<String> {
     let found = crate::quota::recorded_identity(entry)?;
     let mut bytes = found.tool.as_str().as_bytes().to_vec();
     bytes.push(0);

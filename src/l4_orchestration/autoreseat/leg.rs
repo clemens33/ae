@@ -1461,6 +1461,16 @@ pub(crate) fn own_reset(
     pin: Option<&str>,
     now: i64,
 ) -> Option<super::LimitReset> {
+    own_reset_spanned(quota, entry, pin, now).map(|(reset, _)| reset)
+}
+
+/// [`own_reset`] with the length of the window that resets last.
+pub(crate) fn own_reset_spanned(
+    quota: Option<&crate::quota::Observation>,
+    entry: &crate::meta::RosterEntry,
+    pin: Option<&str>,
+    now: i64,
+) -> Option<(super::LimitReset, Option<u32>)> {
     let tool = crate::quota::recorded_identity(entry)?.tool;
     let scope = own_scope(quota, entry, pin, now)?;
     if scope.spend_capped {
@@ -1492,15 +1502,15 @@ pub(crate) fn own_reset(
             window.status == crate::quota::Status::Fresh && full(window) && !answered(key, window)
         })
         .collect();
-    let at = binding
+    let (at, minutes) = binding
         .iter()
-        .filter_map(|(_, window)| window.resets_at)
-        .max()?;
+        .filter_map(|(key, window)| Some((window.resets_at?, key.minutes)))
+        .max_by_key(|(at, _)| *at)?;
     let short = binding.iter().all(|(key, _)| {
         key.minutes
             .is_some_and(|minutes| !crate::quota::proven_long(Some(minutes)))
     });
-    Some(super::LimitReset { at, short })
+    Some((super::LimitReset { at, short }, minutes))
 }
 
 /// Every reading of the account `origin` names, as a return judges it: each

@@ -336,9 +336,14 @@ impl Cycle<'_> {
                 // TWO sets, never one: the advisory's lead pair above, and
                 // every seat proven to sit on a readable scope below.
                 let mut candidates = quota_ask_candidates(&self.roster, inputs.panes);
-                // A seat this cycle's auto step moves hears neither: a turn
-                // on its account could only fail.
-                let urgent = self.urgent_slots(&observation, inputs.panes, now);
+                // A seat this cycle's auto step moves hears neither, and neither
+                // does a seat at its limit: a turn on its account could only fail.
+                let mut urgent = self.urgent_slots(&observation, inputs.panes, now);
+                urgent.extend(self.roster.iter().filter_map(|seat| {
+                    let (slot, name) = (&seat.slot, &seat.name);
+                    crate::autoreseat::episode(inputs.events, self.session, slot, name)
+                        .map(|_| slot.clone())
+                }));
                 recipients.retain(|seat| !urgent.contains(&seat.slot));
                 candidates.retain(|seat| !urgent.contains(&seat.recipient.slot));
                 for candidate in &mut candidates {

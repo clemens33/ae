@@ -14165,8 +14165,8 @@ fn limitseen_the_orchestrator_books_the_december_menu_once_like_an_ordinary_seat
         };
         assert!(
             summary.starts_with("vendor usage limit reached")
-                // A quoted notice is ASCII: the middle dot of the frame reads `?`.
-                && summary.contains("You've hit your Fable limit ? resets Dec 28 at 3am"),
+                // A quoted notice is ASCII: the middle dot of the frame reads `-`.
+                && summary.contains("You've hit your Fable limit - resets Dec 28 at 3am"),
             "{summary}"
         );
         for (state, sweep) in limitseen_sweeps() {
