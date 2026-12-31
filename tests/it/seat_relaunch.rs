@@ -1772,10 +1772,10 @@ fn stopwords_one_server_by_socket_and_by_name() {
         assert!(made.is_ok(), "{made:?}");
         socket
     };
-    let socket = private(&tmp);
-    let (rig, keep) = Rig::b7_pair(Rig::on_server("words", Some(socket)));
+    let (rig, keep) = Rig::b7_pair(Rig::on_server("words", Some(private(&tmp))));
     let old = format!("socket\ntmux_server={}", rig.sock.display());
-    keep.b7_record(&keep.meta().replace(&old, "name\ntmux_server=ae"));
+    let named = "name\ntmux_server=ae";
+    keep.b7_record(&keep.meta().replace(&old, named));
     assert_eq!(keep.meta_row("tmux_server_kind"), "name");
     let env = [("TMUX_TMPDIR", tmp.display().to_string())];
     stopwords_check(&rig, &keep, &env);
@@ -1783,6 +1783,11 @@ fn stopwords_one_server_by_socket_and_by_name() {
     let _other = Rig::on_server("wother", Some(private(&rig.scratch)));
     let moved = [("TMUX_TMPDIR", rig.scratch.display().to_string())];
     stopwords_unsure(&rig, &moved);
+    // A space at the end of the socket path also distinguishes two live servers.
+    let _space = Rig::on_server("wspace", Some(rig.sock.with_file_name("ae ")));
+    rig.b7_record(&rig.meta().replace(&old, named));
+    keep.b7_record(&keep.meta().replace(named, &format!("{old} ")));
+    stopwords_unsure(&rig, &env);
 }
 
 fn stopwords_unsure(rig: &Rig, env: &[(&str, String)]) {
