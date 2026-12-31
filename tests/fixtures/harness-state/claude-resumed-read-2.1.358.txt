@@ -1,0 +1,13 @@
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Haiku 5.5 with low effort · Claude Max
+ ▝▝   ▝▝   ~/project
+  ✉ You've got mail · a letter from the Claude Code team · /letter to open
+❯ [redacted request]
+  [redacted]
+  [redacted]
+  Read 1 file (ctrl+o to expand)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  🧠 Haiku 5.5 (low)  📁 proj  🌿 main  ctx 4%  $0.01  5h 7%  7d 41%
+  ⏵⏵ bypass permissions on (shift+tab to cycle)

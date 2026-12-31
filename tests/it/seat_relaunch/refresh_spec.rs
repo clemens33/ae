@@ -1655,6 +1655,8 @@ fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
     live_witness("rfrecovers", Witness::Unknown, Witness::Same);
 }
 
+#[path = "deadclear_spec.rs"]
+mod deadclear_spec;
 #[path = "folder_refresh_spec.rs"]
 mod folder_refresh_spec;
 #[path = "left_refresh_spec.rs"]

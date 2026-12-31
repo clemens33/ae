@@ -6,6 +6,8 @@ redactions while TUI suffixes, line breaks, and recorded pane geometry were kept
 
 | Fixture | Tool/version | Frame | Geometry | Provenance |
 |---|---|---|---|---|
+| `claude-resumed-lines-2.1.358.txt` | Claude Code 2.1.358 | resumed after a stop, collapsed output | 100 wide | 2026-12-31, journey-again w6 park bob, numbered capture, trailing blank rows cropped, transcript and path redacted |
+| `claude-resumed-read-2.1.358.txt` | Claude Code 2.1.358 | resumed after a stop, collapsed read | 100 wide | 2026-12-31, journey-again w6.log:279–290 park lead, blank rows stripped in log, message and path redacted |
 | `codex-busy-280x40.txt` | Codex 0.153.4 | busy + visible prompt | 280x40 | `%485` |
 | `codex-idle-112x40.txt` | Codex 0.153.4 | idle | 112x40 | `%338` |
 | `claude-busy-280x40.txt` | Claude Code 2.1.267 | busy/Whisking | 280x40 | `%462` |
