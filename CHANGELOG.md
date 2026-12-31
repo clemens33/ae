@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.151] - 2026-12-31
+Release proof: hp whole receipt of f6c694a3e5520565763fb3e72633c0b6efe4b0c4
+- Pin how the watchdog compares the session file with the screen
+- Repair the Claude screens and pin an interrupted turn and a left file
+- Count settled session file and screen readings behind filestate
+- Recheck the live conversation and retain uncertainty and row evidence
+- Cache rollout launch checks across appends and refuse missing session records
+- Retry missing Codex launch markers while the prefix grows to 256 KiB
+- Filter turn records before decoding and prove the launch independently of the last row
+- Process repeated session rows through the same marker filter
+- Pin that a rollout taken over by another launch counts nothing more
+- Revoke foreign launch proof across appends and track completed rows separately from prefix cuts
+- Cover unreadable rows, oversized prefix records and the rollout scan limit
+- Use an equality assertion for the byte offset and match the two header variants
+- Pin that a contradictory account pair is out before the ranking
+- Exclude conflicting Claude accounts before automatic spawn ranks pairs
+- Document account conflicts before automatic spawn ranks pairs
+- Freeze the acceptance tests for direct delivery to Claude seats
+- Test a late ready, a large conversation and a retired sender
+- Start the sessions of the Claude delivery tests with their own config
+- Deliver physical agent messages to Claude Code through a launch-bound mod
+- Bind fallback to fresh readiness and bound delivery proof across seat changes
+- Read late Claude receipts to the transcript end and announce changes before drops
+- Drop the unneeded hashes of the fake client
+- Remove read-only folders with the scratch of a test
+- Accept the reply command of a checkout core
+- Test that a lost request closes on both sides
+- Bind the sender journal and settle both copies of a lost cross-session request
+- Name both delivery clients and the first version of filestate
+- Test that a lost message finds its sender by the session id
+- Route late Claude Code cleanup by session id across rename and shutdown
+- Test a waiting message in a live client and the marks and length of a conversation
+- Pin that a running Codex turn gets a message in its empty box
+- Rename one binding in the direct delivery tests
+- Type into an empty Codex composer during a running turn
+- Explain when ae types into a running Codex turn
+
 ## [v2026.12.150] - 2026-12-30
 Release proof: hp whole receipt of 67202ceacc7c66ac0e68ec390bb06fb8c0825ed6
 - Pin that ae hands a message for a Codex seat to the queue of its conversation
