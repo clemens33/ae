@@ -336,21 +336,7 @@ impl Seat {
             slot,
             tool: self.tool,
         };
-        let model = self.tool.input_model();
-        let ((styled, prompt), release) = crate::autotrust::seat_sample(&sample, || {
-            let (styled, prompt) =
-                crate::deliver::prompt_hold(server, pane, model, Some(self.tool));
-            Some((styled?, prompt))
-        })?;
-        let screen = crate::sgr::plain_text(&styled);
-        Some(Look {
-            tool: self.tool,
-            binary: self.binary.clone(),
-            state: crate::harness_state::classify_seat(&screen, self.tool, &release),
-            input: crate::deliver::region::occupancy(&styled, model),
-            screen,
-            prompt,
-        })
+        look_at(&sample, &self.binary)
     }
 
     /// Whether the seat is at rest now.
@@ -489,6 +475,28 @@ impl Seat {
             .append_event(&run.row(Timestamp::now(), phase, facts))
             .map_err(|why| why.to_string())
     }
+}
+
+/// One reading of the screen of `sample`'s seat under its release proof, `None`
+/// when tmux gave none. `ae refresh` judges it, and so does the hint that names
+/// that command.
+pub(crate) fn look_at(sample: &crate::autotrust::SampleSeat<'_>, binary: &str) -> Option<Look> {
+    let tool = sample.tool;
+    let model = tool.input_model();
+    let ((styled, prompt), release) = crate::autotrust::seat_sample(sample, || {
+        let (styled, prompt) =
+            crate::deliver::prompt_hold(sample.server, sample.pane, model, Some(tool));
+        Some((styled?, prompt))
+    })?;
+    let screen = crate::sgr::plain_text(&styled);
+    Some(Look {
+        tool,
+        binary: binary.to_owned(),
+        state: crate::harness_state::classify_seat(&screen, tool, &release),
+        input: crate::deliver::region::occupancy(&styled, model),
+        screen,
+        prompt,
+    })
 }
 
 #[cfg(test)]

@@ -810,33 +810,39 @@ pub(crate) fn recovery(dir: &Path, own: &str, raw: &str, error: &ResolveError) -
     else {
         return None;
     };
-    let record = RecoveryRecord::read(dir, &session)?;
-    let slot = record.slot(&target)?;
+    if gone(dir, &session, &target)? {
+        matches!(error, ResolveError::NotFound { .. }).then(|| format!(
+            "Error: the pane of {target} is closed. A stop ends every tool in {session}. Run ae stop {session} then ae {session}"
+        ))
+    } else {
+        Some(format!(
+            "Error: session '{session}' is stopped. Run ae {session}"
+        ))
+    }
+}
+
+/// The proof `send` and the views share: every pane on the recorded server is
+/// owned by a record and none is the seat's. `true` when its session runs, so
+/// its pane is closed; `false` when no pane of the session is left.
+pub(crate) fn gone(dir: &Path, session: &str, target: &str) -> Option<bool> {
+    let record = RecoveryRecord::read(dir, session)?;
+    let slot = record.slot(target)?;
     let listing = recovery_listing(&record.server)?;
     let panes = census(&listing, None)?;
     // Even a matching sibling must prove ownership in its own record.
     for row in &panes {
         if row.session == session {
-            if row.slot == slot
-                || row.agent == target
-                || !record.owns(row, &record.server, &session)
+            if row.slot == slot || row.agent == target || !record.owns(row, &record.server, session)
             {
                 return None;
             }
         } else if row.uuid == record.uuid
-            || !RecoveryRecord::read(dir, row.session)?.owns(row, &record.server, &session)
+            || !RecoveryRecord::read(dir, row.session)?.owns(row, &record.server, session)
         {
             return None;
         }
     }
-    if !panes.iter().any(|r| r.session == session) {
-        return Some(format!(
-            "Error: session '{session}' is stopped. Run ae {session}"
-        ));
-    }
-    matches!(error, ResolveError::NotFound { .. }).then(|| format!(
-        "Error: the pane of {target} is closed. A stop ends every tool in {session}. Run ae stop {session} then ae {session}"
-    ))
+    Some(panes.iter().any(|r| r.session == session))
 }
 
 struct RecoveryRecord {

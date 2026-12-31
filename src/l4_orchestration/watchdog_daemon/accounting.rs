@@ -998,7 +998,10 @@ pub(super) fn dead_before(prior: &PaneState, activity: &Activity) -> bool {
 /// name cannot give), a spawn, reseat or `ae _run` start of the seat. The
 /// journal is read without the session-start cut-off the outstanding alert
 /// has, so a latch rebuilt after a restart never clears on that cut-off alone;
-/// [`DeathEpisode::Unread`] keeps the outstanding-alert rule.
+/// [`DeathEpisode::Unread`] keeps the outstanding-alert rule. A spawn, reseat
+/// or start says only that a tool may run again: the latch opens, and the
+/// closer waits for the reading that sees the tool
+/// ([`DeathEpisode::Restarted`]).
 /// An UNKNOWN snapshot is not evidence of life, so a probe gap — and a
 /// reading that says the process is still gone — keeps the latch and returns
 /// `None`. On a clear it emits the one closer and hands back the episode the
@@ -1016,24 +1019,27 @@ fn clear_death_latch(
     (seen, activity): (&Observation, &Activity),
     effects: &mut Vec<Effect>,
 ) -> Option<PaneState> {
-    if !dead_before(prior, activity) {
+    let alive = matches!(seen.descendancy, Descendancy::Present);
+    let restarted = activity.death == DeathEpisode::Restarted;
+    if !(dead_before(prior, activity) || restarted && alive) {
         return None;
     }
     let closed = match activity.death {
         DeathEpisode::Unread => seen.outstanding_alert.is_none(),
         DeathEpisode::Open(_) => false,
-        DeathEpisode::Closed => true,
+        DeathEpisode::Restarted | DeathEpisode::Closed => true,
     };
-    let back = matches!(seen.descendancy, Descendancy::Present) || closed;
-    if !back {
+    if !(alive || closed) {
         return None;
     }
+    // A restarted death with no tool in sight only opens the latch: the views
+    // keep it until the tool is seen, and a new death is alerted again.
     if activity.death == DeathEpisode::Open(Death::PaneGone) {
         effects.push(Effect::Emit {
             action: BACK_ACTION,
             summary: "pane back — agent visible in session again".to_owned(),
         });
-    } else {
+    } else if alive || !restarted {
         effects.push(Effect::Emit {
             action: "dead-cleared",
             summary: "agent process back — resumed in place".to_owned(),

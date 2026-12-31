@@ -2898,6 +2898,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         || claude_end_notice(output, pane.rows[pane.lower])
         || current.as_deref().is_some_and(claude_compacted)
         || claude_banner(output)
+        || claude_folded(output)
         || claude_rest_notice(&pane.rows[..=pane.prompt])
         || claude_restored(&pane.rows[..=pane.prompt])
     {
@@ -3279,6 +3280,33 @@ pub(crate) fn claude_done(line: &str) -> bool {
 /// reads the frame as ready, never as proof that compaction happened.
 fn claude_compacted(line: &str) -> bool {
     line == "⎿  Compacted (ctrl+o to see full summary)"
+}
+
+/// Whether the newest output is one of the two folded tool results. A resumed
+/// conversation whose turn was cut ends on it, with no done row. A line count
+/// closes a tool result, under its `⎿` row: a command that prints it reads
+/// alike. A read count follows the message rows with no blank row between.
+/// Accepted limit: a typed message that ends in exactly that row reads idle.
+fn claude_folded(rows: &[&str]) -> bool {
+    let Some((last, above)) = rows.split_last() else {
+        return false;
+    };
+    let Some(row) = drawn(last).strip_suffix(" (ctrl+o to expand)") else {
+        return false;
+    };
+    let count = |n: &str| !n.is_empty() && n.bytes().all(|byte| byte.is_ascii_digit());
+    let lines = row.strip_prefix("     … +");
+    if let Some(n) = lines.and_then(|rest| rest.strip_suffix(" lines")) {
+        let mut upward = above.iter().rev().map(|row| drawn(row));
+        let head = upward.find(|row| !row.is_empty() && !row.starts_with("     "));
+        return count(n) && head.is_some_and(|row| row.starts_with("  ⎿"));
+    }
+    row.strip_prefix("  Read ")
+        .and_then(|read| {
+            read.strip_suffix(" file")
+                .or_else(|| read.strip_suffix(" files"))
+        })
+        .is_some_and(count)
 }
 
 /// Whether the newest output over the empty box of `rows` is the whole block

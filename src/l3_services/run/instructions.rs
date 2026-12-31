@@ -22,6 +22,8 @@ use crate::digest::StaleInstructions;
 use crate::policy::files::{self, OnDisk};
 use crate::policy::{Age, Channel, Class, Now, Verdict, verdict};
 use crate::procs::{Place, Starts};
+use crate::refresh_facts::{Look, Refusal};
+use crate::time::Timestamp;
 use crate::tool::ToolKind;
 use std::path::Path;
 
@@ -156,7 +158,7 @@ pub(crate) fn fact(
     name: Name<'_>,
     observed: Observed,
     clock: Clock,
-    pane: Option<&str>,
+    look: impl FnOnce() -> Option<Look>,
 ) -> Option<StaleInstructions> {
     let Observed {
         verdict,
@@ -174,18 +176,16 @@ pub(crate) fn fact(
     } else {
         Age::NoWatchdog
     };
-    let mut recover = verdict
+    let recover = verdict
         .class()
-        .and_then(|class| owed_way_back(dir, meta, slot, name, class));
-    if let Some(command) = &recover
-        && command.starts_with("ae refresh ")
-        && let Some(id) = pane
-        && draft_present(dir, meta, name.word, slot, id)
-    {
-        recover = Some(format!(
-            "Check and clear the input box first, then {command}"
-        ));
-    }
+        .and_then(|class| owed_way_back(dir, meta, slot, name, class))
+        .map(|way| {
+            if way.starts_with("ae refresh ") {
+                refresh_now(dir, meta, slot, look, way)
+            } else {
+                way
+            }
+        });
     Some(StaleInstructions::Owed {
         verdict,
         age,
@@ -276,19 +276,34 @@ fn awaiting_id(meta: &[u8], slot: &str, tool: ToolKind) -> bool {
     !crate::launch::takes_launch_session_id(tool)
 }
 
-/// Only a positive sighting calls for clearing a draft. Old boxes
-/// have no paste receipt, even when the words look familiar.
-fn draft_present(dir: &Path, meta: &[u8], session: &str, slot: &str, pane: &str) -> bool {
-    let Ok(server) = crate::tracked::named_server(dir, session, session) else {
-        return false;
+/// `command`, a refresh that ae names, behind what the person does first when
+/// `ae refresh` would refuse what `look` shows of the seat now. A screen that ae
+/// cannot read proves no rest.
+fn refresh_now(
+    dir: &Path,
+    meta: &[u8],
+    slot: &str,
+    look: impl FnOnce() -> Option<Look>,
+    command: String,
+) -> String {
+    let why = look().map_or(Some(Refusal::UnknownFrame), |look| {
+        crate::refresh_facts::quiet(&look)
+            .err()
+            .map(|refused| refused.why)
+    });
+    let agent = row(meta, "seat", slot).unwrap_or_default();
+    let declared = crate::state::quiet_until(dir, agent).filter(|until| *until > Timestamp::now());
+    let first = match why.or(declared.map(|_| Refusal::Working)) {
+        None => return command,
+        Some(Refusal::Prompt) => return "answer the question in its pane first".to_owned(),
+        Some(Refusal::Draft) => "Check and clear the input box first, then",
+        Some(Refusal::Working) => "after its declared work ends,",
+        Some(Refusal::Busy) => "after its turn ends,",
+        Some(Refusal::Limit) => "after its usage limit resets,",
+        Some(Refusal::Background) => "end its background job first, then",
+        Some(_) => "look at its pane first and press nothing blind, then",
     };
-    let tool = ToolKind::from_binary_name(row(meta, "agent_bin", slot).unwrap_or_default());
-    crate::transport::capture_screen(&server, pane, crate::tmux::Styling::Escapes).is_some_and(
-        |frame| {
-            crate::deliver::box_occupancy(&frame, tool)
-                == crate::deliver::region::Occupancy::Occupied
-        },
-    )
+    format!("{first} {command}")
 }
 
 /// The command that gives `slot` its current instructions and keeps its
@@ -895,7 +910,7 @@ mod tests {
                 now: 1_000,
                 watched,
             };
-            fact(&dir, &meta, "main", name("sess"), observed, clock, None)
+            fact(&dir, &meta, "main", name("sess"), observed, clock, || None)
         };
         let age = |watched: bool| match shows(Verdict::Stale, true, watched) {
             Some(StaleInstructions::Owed { age, .. }) => age,

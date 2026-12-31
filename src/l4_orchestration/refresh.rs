@@ -11,6 +11,8 @@ mod run_steps;
 mod seat;
 mod site;
 
+pub(crate) use seat::look_at;
+
 use crate::error::Result;
 use crate::inventory::ServerId;
 use crate::refresh_facts::{Refusal, Refused};

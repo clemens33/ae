@@ -285,6 +285,7 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
             &runtimes,
         );
         attach_unread_relays(root, &snapshot, &mut world);
+        say_closed(&snapshot, &panes, &mut world);
         if DISPLAY {
             mark_cut_turns(&mut world, &snapshot);
         }
@@ -545,7 +546,8 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
 /// What tmux says RIGHT NOW about every classified candidate, in snapshot
 /// order, and each Running record's panes it listed. Each server holding a
 /// Running record is asked ONCE (`list-panes -a`), the branch riding on that
-/// same format.
+/// same format. A seat that this listing cannot place costs one more listing,
+/// and so does each seat that it reads as dead with no pane ([`say_closed`]).
 fn observed_runtimes(
     snapshot: &liveness::Snapshot,
 ) -> (Vec<session::SessionRuntime>, ListedPanes, SeatPids) {
@@ -602,7 +604,11 @@ fn observed_runtimes(
                 .meta
                 .as_ref()
                 .zip(session)
-                .map(|(meta, rows)| agents_from_panes(&rows.panes, meta));
+                .map(|(meta, rows)| {
+                    let mut agents = agents_from_panes(&rows.panes, meta);
+                    close_unproven(&record.path, &record.name, meta, &mut agents);
+                    agents
+                });
             if let Some(agents) = listed {
                 runtime.agents.clone_from(agents);
             }
@@ -610,6 +616,42 @@ fn observed_runtimes(
         })
         .collect();
     (runtimes, panes, pids)
+}
+
+/// The monitor and the chat are unmarked panes, so a seat with no pane reads
+/// unknown. The proof `ae send` uses tells a closed one apart: it is dead.
+fn close_unproven(
+    dir: &std::path::Path,
+    session: &str,
+    meta: &meta::Meta,
+    agents: &mut [session::AgentRuntime],
+) {
+    for agent in agents.iter_mut().filter(|agent| agent.alive.is_none()) {
+        let seat = meta.roster().iter().find(|seat| seat.slot == agent.slot);
+        if seat.and_then(|seat| crate::tracked::gone(dir, session, &seat.name)) == Some(true) {
+            (agent.alive, agent.alert) = (Some(false), Some(crate::attention::Reason::Dead));
+        }
+    }
+}
+
+/// Every view of a seat whose pane is gone says that the pane is closed. A slot
+/// that no pane of the session carries proves none: the pane may have moved.
+fn say_closed(snapshot: &liveness::Snapshot, panes: &ListedPanes, world: &mut listing::World) {
+    for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
+        let record = classified.candidate.durable.as_ref();
+        let listed = record.and_then(|record| panes.get(&record.path)?.as_ref());
+        let dead = Some(crate::attention::Reason::Dead);
+        let closed = |seat: &&session::AgentRuntime| seat.alert == dead;
+        for gone in listed.into_iter().flatten().filter(closed) {
+            let slot = Some(gone.slot.as_str());
+            if let Some(agent) = entry.agents.iter_mut().find(|a| a.slot.as_deref() == slot)
+                && record.and_then(|r| crate::tracked::gone(&r.path, &r.name, &agent.name))
+                    == Some(true)
+            {
+                agent.say_pane_closed(&entry.name, world.now);
+            }
+        }
+    }
 }
 
 /// What tmux says RIGHT NOW of each roster seat of session `name` on `server`;

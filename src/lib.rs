@@ -1602,6 +1602,7 @@ fn enrich_table_and_brief(
                 .then(|| SeatLook {
                     agent: agent.name.clone(),
                     slot: seat.slot.clone(),
+                    binary: seat.binary.clone().unwrap_or_default(),
                     pane: listed.and_then(|pane| pane.pid),
                     pane_id: listed.and_then(|pane| pane.pane_id.clone()),
                     held: policy::files::read_proof(&record.path, &seat.slot),
@@ -1637,6 +1638,7 @@ struct SeatLook {
     pane_id: Option<String>,
     agent: String,
     slot: String,
+    binary: String,
     /// The root process of its pane, where one pane was listed.
     pane: Option<u32>,
     held: policy::files::OnDisk,
@@ -1664,20 +1666,25 @@ fn seat_facts(
         .into_iter()
         .filter_map(|seat| {
             let slot = seat.slot.as_str();
+            // What `ae refresh` would see, read only where the fact names it.
+            let look = || -> Option<refresh_facts::Look> {
+                let server = tracked::named_server(dir, name.word, name.word).ok()?;
+                let sample = autotrust::SampleSeat {
+                    server: &server,
+                    pane: seat.pane_id.as_deref()?,
+                    dir,
+                    session: name.word,
+                    slot,
+                    tool: tool::ToolKind::from_binary_name(&seat.binary),
+                };
+                refresh::look_at(&sample, &seat.binary)
+            };
             let fact = if run::instructions::is_charter_seat(dir, slot) {
                 run::instructions::judge(dir, bytes, slot, name)
             } else {
                 run::instructions::observe(dir, bytes, (slot, seat.pane), &seat.held, starts)
                     .and_then(|observed| {
-                        run::instructions::fact(
-                            dir,
-                            bytes,
-                            slot,
-                            name,
-                            observed,
-                            clock,
-                            seat.pane_id.as_deref(),
-                        )
+                        run::instructions::fact(dir, bytes, slot, name, observed, clock, look)
                     })
             };
             fact.map(|fact| (seat.agent, fact))

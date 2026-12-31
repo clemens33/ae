@@ -2,7 +2,8 @@
 //! journal remembers whether the spawner was told, including a held or
 //! uncertain paste. A proven refusal leaves the notice owed. A worker
 //! action, return, spawn, reseat or conversation start ends the episode.
-//! Human alerts and spawner notices have independent latches.
+//! Human alerts and spawner notices have independent latches. A start, spawn
+//! or reseat leaves the human's alert standing until the tool is seen.
 
 use std::io::Write;
 
@@ -64,6 +65,9 @@ pub enum DeathEpisode {
     Unread,
     /// The human was alerted in the current episode, first on this leg.
     Open(Death),
+    /// A start, spawn or reseat ended the episode, and no record ended the
+    /// alert before it: the views still show the seat dead.
+    Restarted,
     /// No dead alert follows the seat's newest closer.
     Closed,
 }
@@ -228,12 +232,32 @@ fn episode(events: &[Event], session: SessionKey<'_>, (slot, agent): (&str, &str
 /// incarnation starting, so it ends the episode too: a session resume or a
 /// re-run in place writes no other record the seat's death could end at.
 fn closes(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
-    crate::watchdog::event_is_actor_in(event, session, slot, agent)
+    ends(event, session, slot, agent)
         || (crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
             && (matches!(
                 event.action.as_str(),
-                "dead-cleared" | BACK_ACTION | "spawn" | crate::reseat::RESEAT_ACTION
+                "spawn" | crate::reseat::RESEAT_ACTION
             ) || crate::conversation::decode(event).is_some()))
+}
+
+/// Whether the record says that the death is over: the seat's own record, or a
+/// retraction or return addressed to it. A start, spawn or reseat only says
+/// that a tool may run again.
+fn ends(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
+    crate::watchdog::event_is_actor_in(event, session, slot, agent)
+        || (crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
+            && matches!(event.action.as_str(), "dead-cleared" | BACK_ACTION))
+}
+
+/// Whether no record ended the newest human dead alert for the seat.
+fn unended(events: &[Event], session: SessionKey<'_>, (slot, agent): (&str, &str)) -> bool {
+    let since_end = events.iter().rev();
+    since_end
+        .take_while(|event| !ends(event, session, slot, agent))
+        .any(|event| {
+            Death::of_alert(event).is_some()
+                && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
+        })
 }
 
 /// Whether a watchdog record belongs to the dead latch and is therefore routed
@@ -255,9 +279,11 @@ pub(super) fn death_episode(
     session: SessionKey<'_>,
     seat: (&str, &str),
 ) -> DeathEpisode {
-    episode(events, session, seat)
-        .alerted
-        .map_or(DeathEpisode::Closed, DeathEpisode::Open)
+    match episode(events, session, seat).alerted {
+        Some(leg) => DeathEpisode::Open(leg),
+        None if unended(events, session, seat) => DeathEpisode::Restarted,
+        None => DeathEpisode::Closed,
+    }
 }
 
 /// Whether the journal holds a notice for the seat at all, which is the cheap

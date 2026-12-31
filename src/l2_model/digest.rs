@@ -320,6 +320,10 @@ pub(crate) type TypedWait<'a> = (
     Option<crate::wait_on::Class>,
 );
 
+/// The action of the record that says a seat's pane is closed. A view makes it
+/// from the pane listing; no journal holds it.
+const PANE_CLOSED: &str = "pane-closed";
+
 /// A watchdog shell death, optionally qualified by the tool's startup output.
 pub(crate) const SHELL_ALERT: &str = "agent process dead — dropped to shell";
 
@@ -353,15 +357,38 @@ impl AgentEntry {
         }
     }
 
-    /// Only a qualified startup alert adds words to the ordinary dead mark.
+    /// Only a qualified startup alert or a closed pane adds words to the
+    /// ordinary dead mark.
     pub(crate) fn startup_failure(&self) -> Option<String> {
         let observed = self.observed_attention.as_ref()?;
         let record = observed.record.as_ref()?;
-        (observed.reason == Reason::Dead
-            && record.action == "alert"
+        let failed_start = record.action == "alert"
             && record.summary != SHELL_ALERT
-            && shell_alert(&record.summary))
-        .then(|| printable_line(&record.summary))
+            && shell_alert(&record.summary);
+        (observed.reason == Reason::Dead && (failed_start || record.action == PANE_CLOSED))
+            .then(|| printable_line(&record.summary))
+    }
+
+    /// The seat's pane is closed: the views say so instead of how its tool
+    /// ended, with the way back that keeps the conversations.
+    pub(crate) fn say_pane_closed(&mut self, session: &str, now: Timestamp) {
+        let at = self
+            .observed_attention
+            .as_ref()
+            .and_then(|seen| seen.record.as_ref())
+            .map_or(now, |record| record.at);
+        self.observed_attention = Some(ObservedAttention {
+            reason: Reason::Dead,
+            record: Some(ObservedAttentionRecord {
+                action: PANE_CLOSED.to_owned(),
+                summary: format!(
+                    "pane closed; run ae stop {session} then ae {session} (ends every tool in {session})"
+                ),
+                at,
+                seat_unreachable: false,
+                unreachable_lead: false,
+            }),
+        });
     }
 
     /// A CURRENT typed wait: its target, whether the world proved it absent,
