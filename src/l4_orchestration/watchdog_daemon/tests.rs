@@ -14090,7 +14090,7 @@ fn limitseen_menu() -> Observation {
     Observation {
         hash: quiet_hash(LIMITSEEN_MENU),
         throttle: crate::watchdog::throttle_class(LIMITSEEN_MENU, "claude"),
-        limit_notice: crate::watchdog::limit_notice(LIMITSEEN_MENU, "claude"),
+        limit_notice: crate::watchdog::limit_words(LIMITSEEN_MENU, "claude"),
         human_prompt: crate::watchdog::human_prompt_class(LIMITSEEN_MENU, "claude"),
         ..seen()
     }
@@ -14166,7 +14166,9 @@ fn limitseen_the_orchestrator_books_the_december_menu_once_like_an_ordinary_seat
         assert!(
             summary.starts_with("vendor usage limit reached")
                 // A quoted notice is ASCII: the middle dot of the frame reads `-`.
-                && summary.contains("You've hit your Fable limit - resets Dec 28 at 3am"),
+                && summary.contains("You've hit your Fable limit - resets Dec 28 at 3am")
+                && summary.ends_with("Use your limit reset to reset it now: clau.de/reset")
+                && !summary.contains("??"),
             "{summary}"
         );
         for (state, sweep) in limitseen_sweeps() {
