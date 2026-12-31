@@ -272,6 +272,10 @@ struct Bench {
 
 impl Bench {
     fn new(session: &'static str) -> Self {
+        Self::with_peer(session, "cl-work --model fable")
+    }
+
+    fn with_peer(session: &'static str, profile: &str) -> Self {
         let rig = Rig::new(session, &["claude", "codex"], None);
         let home = rig.scratch.join(".claude-work");
         let tools = rig.scratch.join("tools");
@@ -298,7 +302,7 @@ impl Bench {
         let config = format!(
             "[clients]\nclaude = {bin}/claude\ncodex = {bin}/codex\n\
              cl-work = {bin}/claude config_home=$HOME/.claude-work\n\n\
-             [profiles]\nleadp = \"claude --model fable\"\npeerp = \"cl-work --model fable\"\n\
+             [profiles]\nleadp = \"claude --model fable\"\npeerp = \"{profile}\"\n\
              cxp = \"codex -m sol\"\n\n\
              [features]\ndirect = on\n\n[roster]\nlead = leadp\n\n\
              [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\nchat = off\n\
@@ -1770,6 +1774,20 @@ fn hookstate165_only_a_supported_release_gets_the_second_module() {
     assert_eq!(folders.len(), 2, "{both:?}");
     assert!(folders.contains(&plugin));
     assert_eq!(bench.log("state-dirs").lines().count(), 2);
+}
+
+#[test]
+fn direct_probes_the_client_and_passes_the_plugin_after_the_profiles_env() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::with_peer("cdoorenv", "env AE_TEST_PROFILE=work cl-work --model fable");
+    assert_eq!(bench.log("asked"), "one\n", "ask Claude in its own account");
+    let start = bench.last_start();
+    assert_eq!(&start[4], "--plugin-dir", "{start:?}");
+    assert!(PathBuf::from(&start[5]).join("hooks/register.js").is_file());
+    assert_eq!(start[6..8], ["--model", "fable"]);
+    bench.through("an env-prefixed seat");
 }
 
 #[path = "claude_direct_end_spec.rs"]

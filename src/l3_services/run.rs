@@ -2372,6 +2372,19 @@ fn measure_version(plan: &Plan, at: usize, more: &[(String, String)]) -> crate::
     }
 }
 
+/// The release of the client that `plan` starts. Behind a profile's own `env` the client is not the
+/// first word: it is asked there, with the assignments of that `env`. The question cannot run under
+/// its `-i` or `-u`, so then no answer of it names the release.
+fn client_release(plan: &Plan) -> crate::toolversion::Seen {
+    match nested_env_prefix(&plan.argv) {
+        Some((inner, _)) if inner.clear || !inner.unset.is_empty() => {
+            crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
+        }
+        Some((inner, at)) => measure_version(plan, at, &inner.assign),
+        None => measure_version(plan, 0, &[]),
+    }
+}
+
 /// Measure this start's harness and publish `version.<slot>` BEFORE the exec,
 /// under `[workspace] version_probe = on` of the global config, and never in
 /// the start's way: a write that fails is said and the seat launches anyway.
@@ -2423,9 +2436,11 @@ fn record_version(
         if restricted {
             crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
         } else {
-            measure_version(plan, 0, &[])
+            client_release(plan)
         }
     });
+    // A mod goes after the client word, which a profile's own `env` can precede.
+    let client = nested_env_prefix(&plan.argv).map_or(1, |(_, at)| at + 1);
     if direct
         && let Some(crate::toolversion::Seen::Release(release)) = &seen
         && crate::deliver::direct::supported(release)
@@ -2433,7 +2448,8 @@ fn record_version(
             crate::deliver::direct::prepare(dir, slot, &plan.context_stamp.launch_id)
     {
         plan.set.push(("AE_DIRECT_DIR".to_owned(), folder));
-        plan.argv.splice(1..1, ["--plugin-dir".to_owned(), plugin]);
+        plan.argv
+            .splice(client..client, ["--plugin-dir".to_owned(), plugin]);
     }
     if hooked
         && let Some(crate::toolversion::Seen::Release(release)) = &seen
@@ -2442,10 +2458,8 @@ fn record_version(
             crate::hookfile::prepare(dir, slot, &plan.context_stamp.launch_id)
     {
         plan.set.push(("AE_HOOKSTATE_DIR".to_owned(), folder));
-        // Behind a profile's own `env` the client is not the first word.
-        let at = nested_env_prefix(&plan.argv).map_or(1, |(_, client)| client + 1);
         plan.argv
-            .splice(at..at, ["--plugin-dir".to_owned(), plugin]);
+            .splice(client..client, ["--plugin-dir".to_owned(), plugin]);
     }
     // A composed seat that was not asked above is asked for its prompt.
     renew_prompt(dir, slot, id, plan, seen.as_ref().filter(|_| !restricted));
@@ -2520,7 +2534,7 @@ fn renew_prompt(
     asked: Option<&crate::toolversion::Seen>,
 ) {
     use crate::policy::files::{OnDisk, read_proof};
-    use crate::toolversion::{Seen, Why};
+    use crate::toolversion::Seen;
 
     let Some(render) = plan.context_stamp.instructions.as_deref() else {
         return;
@@ -2536,15 +2550,7 @@ fn renew_prompt(
     {
         return;
     }
-    // Behind a profile's own `env` the client is not the first word. The question cannot
-    // run under its `-i` or `-u`, so then no answer of it names the release.
-    let seen = match nested_env_prefix(&plan.argv) {
-        Some((inner, _)) if inner.clear || !inner.unset.is_empty() => Seen::Unknown(Why::Failed),
-        Some((inner, at)) => measure_version(plan, at, &inner.assign),
-        None => asked
-            .cloned()
-            .unwrap_or_else(|| measure_version(plan, 0, &[])),
-    };
+    let seen = asked.cloned().unwrap_or_else(|| client_release(plan));
     match seen {
         Seen::Release(word) if crate::toolversion::release_parts(&word) < SNAPSHOT_SINCE => {}
         Seen::Release(_) => {
