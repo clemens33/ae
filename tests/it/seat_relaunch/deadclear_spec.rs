@@ -34,6 +34,11 @@ fn die(f: &RefreshRig) {
 
 fn repair(f: &RefreshRig) {
     f.control(super::CLAUDE_DONE);
+    // The original shell predates prepare_meta. A new shell inherits the session's private
+    // HOME and AE_HOME for the pasted _run line, and restores cooked input after the fake.
+    let shell = ["respawn-pane", "-k", "-t", &f.pane, "exec /bin/sh"];
+    assert!(f.rig.tmux(&shell).0);
+    assert!(f.rig.wait_until(&f.pane, crate::support::is_shell));
     f.success(&["_relaunch", &f.rig.dir.to_string_lossy(), "lead"]);
     await_fact("the tool is running again", || {
         f.rig
