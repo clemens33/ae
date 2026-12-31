@@ -571,7 +571,9 @@ answer. Any other draft, a near miss such as `D12 1 please`, keeps its tag. The 
 focus, the chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches
 **Send**, then **Attach image**. The draft grows with its lines up to 40%
 of the window and then scrolls. Enter or **Send** sends; Alt+Enter
-or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
+or Shift+Enter starts a new line. On a touch screen whose keyboard is open, Return starts a new line
+and **Send** sends: the page takes the keyboard as open when more than 150 px of its height is gone.
+A floating or split keyboard takes none, so Return sends there. No hint line names the keys. The placeholder names the route:
 `Message ae` when the orchestrator's seat has its session's name, else
 `Message <seat> in <session>`.
 The bar has two rows: the draft over its full width, and under it the chip at the left, and

@@ -63,6 +63,26 @@ function enterKey(event) {
   return event.altKey || event.shiftKey ? "newline" : "send";
 }
 
+// An on-screen keyboard takes far more of the height than the browser's own bars.
+const KEYBOARD_PX = 150;
+// The most height seen at each width, so also a keyboard that shrinks the whole
+// page (Android) shows as height taken.
+const tallest = new Map();
+
+// Whether a touch screen shows its keyboard, on which Return breaks a line and
+// the button sends. A pinch zoom takes no height. A floating or split keyboard
+// takes none either, so it is not seen.
+function touchKeyboard() {
+  const view = window.visualViewport;
+  const shown = view ? view.height * view.scale : window.innerHeight;
+  const most = Math.max(tallest.get(window.innerWidth) || 0, window.innerHeight, shown);
+  tallest.set(window.innerWidth, most);
+  return most - shown > KEYBOARD_PX && window.matchMedia("(pointer: coarse)").matches;
+}
+touchKeyboard();
+window.addEventListener("resize", touchKeyboard);
+window.visualViewport?.addEventListener("resize", touchKeyboard);
+
 // The keydown of a one-line field that sends: an Enter is kept from the
 // browser, so a form is never submitted on its own, and only a plain Enter
 // sends. A line break has no place in such a field, so Alt or Shift with Enter
@@ -3155,9 +3175,10 @@ function Composer({ route, slug, desk, news, steer, tick, signedOut }) {
     }
   };
 
-  // Enter sends; Alt+Enter and Shift+Enter start a new line. Shift+Enter is the
-  // textarea's own; Alt+Enter has no portable default, so the break is put in here.
-  // Any key but a lone modifier counts as typed, before an Enter sends.
+  // Enter sends; Alt+Enter and Shift+Enter start a new line, as does Return on a
+  // touch screen's keyboard. Shift+Enter and that Return are the textarea's own;
+  // Alt+Enter has no portable default, so the break is put in here. Any key but a
+  // lone modifier counts as typed, before an Enter sends.
   const onKeyDown = (event) => {
     if (!MODIFIERS.has(event.key)) {
       typed();
@@ -3166,7 +3187,7 @@ function Composer({ route, slug, desk, news, steer, tick, signedOut }) {
       return;
     }
     const asks = enterKey(event);
-    if (asks === "send") {
+    if (asks === "send" && !touchKeyboard()) {
       event.preventDefault();
       send();
     } else if (asks === "newline" && event.altKey) {
