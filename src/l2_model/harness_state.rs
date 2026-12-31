@@ -3323,7 +3323,7 @@ fn claude_cut_command(rows: &[&str]) -> bool {
         automatically and may be half done. Check what it completed before you continue or rerun \
         it. If it could have brought the machine down, for example by using too much memory, do \
         the work another way.";
-    let many = |n: &str| n.parse::<u32>().is_ok_and(|v| v > 1 && n == v.to_string());
+    let many = |n: &str| canonical_decimal(n).is_some_and(|n| n > 1);
     let summary = |row: &str| {
         let ran = row.strip_prefix("  Ran ").unwrap_or_default();
         let plural = ran.strip_suffix(" shell commands · 1 failed");
@@ -3337,11 +3337,11 @@ fn claude_cut_command(rows: &[&str]) -> bool {
     };
     let tool = rows[..head].iter().rfind(|row| !row.starts_with("     "));
     let name = tool.and_then(|row| row.strip_prefix(['⏺', '●']));
-    let text = drawn(rows[head]).trim_start_matches([' ', '⎿', '\u{a0}']);
-    let code = text.strip_prefix("Error: Exit code ");
+    // Only the client's own elbow: a command that prints the block draws a second one.
+    let code = drawn(rows[head]).strip_prefix("  ⎿ \u{a0}Error: Exit code ");
     let rest = rows[head + 1..].join(" ");
     name.is_some_and(|name| name.starts_with(" Bash("))
-        && code.is_some_and(|code| code.parse::<u8>().is_ok())
+        && matches!(code.and_then(canonical_decimal), Some(0..=255))
         && rest.split_whitespace().eq(NOTICE.split_whitespace())
 }
 
