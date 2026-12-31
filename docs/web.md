@@ -905,9 +905,10 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   literal text and the page holds no `img` and no inline script (`hostile-literal`); the scheme's
   page background (`theme`); and no horizontal scroll with the draft box inside the viewport
   (`fits`).
-- A wide cell types a draft, clicks a topic row and checks that the card opens while the draft
-  keeps its text (`draft-kept`) and the focus (`focus-kept`). A narrow cell takes the same draft
-  through Overview, the topic and back to Chat (`draft-kept`).
+- A wide cell types a draft under All, clicks a topic row and checks that the card opens with that
+  topic's own draft while All keeps the typed text (`draft-kept`), and that the composer keeps the
+  focus (`focus-kept`). A narrow cell takes the same way through Overview, the topic and back to
+  Chat (`draft-kept`).
 - Every cell checks the Revisit line: the oldest quiet topic shows, Next cycles through the
   fixture's three quiet topics and wraps (`revisit`), and on a narrow screen the walk dialog fits
   the viewport with the focus on Keep (`walk-fits`).
@@ -969,8 +970,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   orchestrator. Every cell's console check counts a `/favicon.ico` error like any other, and each
   wide cell checks the page's icon (`favicon`).
 - The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
-  views stay as they were, and the narrow composer keeps the chip, the draft and **Send** in one
-  row. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
+  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip stays
+  32 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
   window, the agent's bubble shares both edges with the composer bar and the owner's its right
   edge, and under a long draft a 16-character tag shows whole with its **×** inside the chip. The
   chip has the draft's font and sits under the draft at the left, **Send** sits under the draft
@@ -1013,9 +1014,9 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   composer is at most 100 px high: the draft is one line over the bar's full width, and under it
   the chip at the left and **Send** at the right share one centre. The bar keeps the agent turn's
   edges, and no hint line shows. At 760 px the tag and an enabled **Send** share that row. At 759
-  and 360 px the chip, the draft and **Send** share one row, the field keeps its two-line minimum
-  and its padding, the placeholder names the route, and no hint line shows. A three-line draft
-  grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
+  and 360 px the draft takes the first row and the chip and **Send** the row under it, the field
+  keeps its one-line minimum and its padding, the placeholder names the route, and no hint line
+  shows. A three-line draft grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
   keeps the one field, its draft, caret and focus.
 - The restyle cases follow on a listener of their own (`rs-*`), at 1588 x 671 dark and light.
   The side columns have the rail colour and the chat and composer the reading colour, with no
