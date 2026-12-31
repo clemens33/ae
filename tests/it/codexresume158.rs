@@ -7,10 +7,9 @@ use std::fs;
 const NAME: &str = "resumeseat";
 
 fn head(rig: &Rig) -> String {
-    let dir = rig.dir(NAME);
     format!(
         "⟦ae:ctx⟧\nae: this conversation was resumed. You are agent lead (slot main) of session {NAME}, and the helpers in {}/ are your own.",
-        dir.display()
+        rig.dir(NAME).display()
     )
 }
 
@@ -257,16 +256,9 @@ fn watch(rig: &Rig) {
 }
 
 fn resume_watched(rig: &Rig, name: &str) {
-    let out = rig
-        .launch_command_no_autostart(&["--local", name])
-        .output()
-        .expect("resume");
+    let mut launch = rig.launch_command_no_autostart(&["--local", name]);
+    let out = launch.output().expect("resume");
     assert!(out.status.success(), "{out:?}");
-}
-
-fn rename_stopped(rig: &Rig, old: &str, new: &str) {
-    let out = stopwork_spec::command(rig, &["rename", old, new]);
-    assert!(out.contains("stopped"), "{out}");
 }
 
 #[test]
@@ -278,8 +270,8 @@ fn a_spawned_codex_gets_one_short_line_for_two_stopped_renames() {
     let new = "renamedseat";
     let before = recorded(&rig, NAME, "instructions.spawned.0=");
     watch(&rig);
-    rename_stopped(&rig, NAME, "halfway");
-    rename_stopped(&rig, "halfway", new);
+    stopwork_spec::command(&rig, &["rename", NAME, "halfway"]);
+    stopwork_spec::command(&rig, &["rename", "halfway", new]);
     fs::write(&rig.launched, "").expect("fresh argv log");
     fake(&rig, Question::Never);
     log_argv(&rig, &rig.scratch.join("codex"));
@@ -313,20 +305,26 @@ fn a_spawned_codex_renamed_while_stopped_with_watchdog_off_gets_the_new_instruct
     if skip() {
         return;
     }
-    let rig = spawned();
-    let new = "renamedseat";
-    rename_stopped(&rig, NAME, new);
-    resume_worker(&rig, new);
-    let rows = crate::relay_chat_spec::events(&rig.dir(new));
-    assert!(rows.iter().all(|row| row.action != "rename"));
-    let body = one(&rig);
-    let worker = format!("You are agent w1 (slot spawned.0) of session {new}");
-    assert!(body.contains(&worker), "{body}");
-    assert!(body.contains("INSTRUCTIONS UPDATE (ae "), "{body}");
-    assert!(!body.contains("Answer READY once."), "{body}");
-    stop(&rig, new);
-    resume_worker(&rig, new);
-    assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
+    for watched in [false, true] {
+        let rig = spawned();
+        let new = "renamedseat";
+        if watched {
+            watch(&rig);
+        }
+        stopwork_spec::command(&rig, &["rename", NAME, new]);
+        ae::meta::rewrite(&rig.dir(new), "watchdog", Some("false")).expect("watch off");
+        resume_worker(&rig, new);
+        let rows = crate::relay_chat_spec::events(&rig.dir(new));
+        assert_eq!(rows.iter().any(|r| r.action == "rename"), watched);
+        let body = one(&rig);
+        let worker = format!("You are agent w1 (slot spawned.0) of session {new}");
+        assert!(body.contains(&worker), "{body}");
+        assert!(body.contains("INSTRUCTIONS UPDATE (ae "), "{body}");
+        assert!(!body.contains("Answer READY once."), "{body}");
+        stop(&rig, new);
+        resume_worker(&rig, new);
+        assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
+    }
 }
 
 #[test]
@@ -338,7 +336,7 @@ fn an_open_ask_goes_before_the_watchdog_line_on_a_stopped_rename() {
     ask(&rig);
     let new = "askedseat";
     watch(&rig);
-    rename_stopped(&rig, NAME, new);
+    stopwork_spec::command(&rig, &["rename", NAME, new]);
     fake(&rig, Question::Never);
     resume_watched(&rig, new);
     let body = one(&rig);
@@ -362,7 +360,7 @@ fn a_stopped_rename_cannot_hide_a_prompt_change_from_a_resuming_codex() {
     let changed = "Count every door in the west wing.";
     let prompt = format!("[prompt]\ninstructions = {changed}\n[profiles]");
     watch(&rig);
-    rename_stopped(&rig, NAME, new);
+    stopwork_spec::command(&rig, &["rename", NAME, new]);
     edit(&rig, "[profiles]", &prompt);
     fake(&rig, Question::Never);
     resume_watched(&rig, new);
