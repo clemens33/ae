@@ -2365,9 +2365,9 @@ struct Carry {
     files: crate::board::filestate::Carry,
     /// What the hook state decision keeps of each seat; none once the switch was seen off.
     hooks: Option<crate::hookfile::Memories>,
-    /// The seats whose held question the last look presented, each with whether its screen was
-    /// busy or idle.
-    asked: std::collections::BTreeMap<String, bool>,
+    /// The seats whose held question the last look presented, each with the start it was read
+    /// under and whether its screen was busy or idle.
+    asked: std::collections::BTreeMap<String, (String, bool)>,
     slim: Vec<slim::Start>,
     api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
@@ -3647,13 +3647,17 @@ impl Cycle<'_> {
                 attempt
             };
             // The question that the seat's module holds open and no reader of the screen knows.
-            // A failed process read proves no start: it keeps the one the ask was named under.
-            let unread = || carried.prompt_start.clone().filter(|_| table.is_none());
+            // A failed process read proves no start: a held ask keeps the one it was read under.
+            let was = carry.asked.remove(&slot);
+            let under = start.clone().or_else(|| {
+                let (under, _) = was.as_ref().filter(|_| table.is_none())?;
+                Some(under.clone())
+            });
             let asked = (hooked && tool.names_its_conversation())
-                .then(|| start.clone().or_else(unread))
+                .then_some(under.as_deref())
                 .flatten()
                 .zip(self.roster.iter().find(|entry| entry.slot == slot))
-                .and_then(|(start, entry)| crate::hookfile::asking(self.meta_dir, entry, &start));
+                .and_then(|(start, entry)| crate::hookfile::asking(self.meta_dir, entry, start));
             // A fresh watchdog does not name again what stands.
             let cycles = self.knobs.human_prompt_cycles;
             if carried.human_prompt_streak == 0
@@ -3666,12 +3670,12 @@ impl Cycle<'_> {
             }
             // A named question stays over one busy or idle look, and two in a row end it.
             let calm = harness.frame.is_busy() || harness.frame == HarnessState::Idle;
-            let was = carry.asked.remove(&slot);
-            let bridged = carried.human_prompt_streak >= cycles && was != Some(true);
+            let calm_before = was.as_ref().is_some_and(|(_, calm)| *calm);
+            let bridged = carried.human_prompt_streak >= cycles && !calm_before;
             let asked = asked.filter(|_| !calm || bridged);
             let recorded_ask = asked.is_some();
-            if recorded_ask {
-                carry.asked.insert(slot.clone(), calm);
+            if let Some(under) = under.filter(|_| recorded_ask) {
+                carry.asked.insert(slot.clone(), (under, calm));
             }
             let mut seen = Observation {
                 now_epoch: now,
