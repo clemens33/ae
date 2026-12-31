@@ -21,11 +21,13 @@ pub enum Feature {
     Direct,
     /// Compare transcript and pane verdicts for diagnostics.
     Filestate,
+    /// Record the state of a Claude seat from the hooks of its client.
+    Hookstate,
 }
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Compose,
         Self::Fleet,
         Self::Lean,
@@ -33,6 +35,7 @@ impl Feature {
         Self::Slim,
         Self::Direct,
         Self::Filestate,
+        Self::Hookstate,
     ];
 
     /// Global config key and command argument.
@@ -43,6 +46,7 @@ impl Feature {
             Self::Slim => "slim",
             Self::Direct => "direct",
             Self::Filestate => "filestate",
+            Self::Hookstate => "hookstate",
             Self::Fleet => "fleet",
             Self::Lean => "lean",
             Self::Worktree => "worktree",
@@ -64,6 +68,7 @@ impl Feature {
             Self::Slim => "2026.12.137",
             Self::Direct => "2026.12.150",
             Self::Filestate => "2026.12.151",
+            Self::Hookstate => "2027.1.1",
         }
     }
 
@@ -81,6 +86,9 @@ impl Feature {
             Self::Direct => "Deliver agent messages directly to Codex or Claude Code",
             Self::Filestate => {
                 "Compare Claude and Codex session files with the screen in ae doctor"
+            }
+            Self::Hookstate => {
+                "Record the state of a Claude seat through a mod; nothing reads it yet"
             }
         }
     }

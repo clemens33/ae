@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 mod carrier;
 mod claude;
-pub(crate) use carrier::{prepare, supported};
+pub(crate) use carrier::{materialize, prepare, private, supported};
 pub(crate) use claude::settle;
 
 struct Queue {

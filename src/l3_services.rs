@@ -20,6 +20,7 @@ pub(crate) mod fleet_read;
 pub mod fleetfeed;
 pub mod forkid;
 pub mod go_usage;
+pub(crate) mod hookfile;
 pub mod init;
 pub mod install;
 pub mod launch;

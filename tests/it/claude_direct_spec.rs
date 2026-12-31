@@ -75,6 +75,7 @@ my ($name) = grep { $ENV{$_} =~ m{/direct/[^/]+/?\z} } sort keys %ENV;
 my $door = defined $name ? $ENV{$name} =~ s{/\z}{}r : '';
 sub names { opendir(my $dir, $_[0]) or return (); return sort grep { !/\A\./ } readdir($dir); }
 my @found = map { names("$door/$_") } qw(inbox held receipts);
+add("$home/state-dirs", "$ENV{AE_HOOKSTATE_DIR}\n") if exists $ENV{AE_HOOKSTATE_DIR};
 add("$home/starts", join(',', map { js($_) } $sid, $name // '', $door, "@found", @ARGV) =~ s/.*/[$&]\n/sr);
 my $mod = $door ne '' && -f(($flag{'--plugin-dir'} // '') . '/hooks/register.js');
 my $key = Cwd::getcwd() =~ s/[^A-Za-z0-9]/-/gr;
@@ -1716,6 +1717,59 @@ fn queued_at(tag: &'static str, frame: &str, title: &str) {
     assert!(!said.out.contains(title), "{said:?}");
     assert_eq!(bench.log("bytes"), bytes, "no answer or second delivery");
     assert_eq!(bench.files("held").len(), held + 1);
+}
+
+/// The probe is independent of direct delivery. Compare every argument of the same resume.
+#[test]
+fn hookstate165_only_a_supported_release_gets_the_second_module() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("hsfloor");
+    let root = bench.rig.dir(bench.session).join("hookstate");
+    assert!(!root.exists() && bench.log("state-dirs").is_empty());
+    bench.switch("direct = on", "direct = off");
+    bench.relaunch();
+    let plain = bench.last_start();
+    let asked = bench.log("asked");
+    assert!(!plain.iter().any(|arg| arg == "--plugin-dir"));
+    bench.switch("direct = off", "direct = off\nhookstate = off");
+    bench.relaunch();
+    assert_eq!(bench.last_start(), plain);
+    assert_eq!(bench.log("asked"), asked);
+    assert!(!root.exists() && bench.log("state-dirs").is_empty());
+
+    bench.switch("hookstate = off", "hookstate = on");
+    for version in ["2.1.334 (Claude Code)", "unknown"] {
+        bench.mark("version", version);
+        bench.relaunch();
+        assert_eq!(bench.last_start(), plain, "{version}");
+        assert!(bench.log("state-dirs").is_empty());
+    }
+    bench.mark("version", "2.1.335 (Claude Code)");
+    bench.relaunch();
+    let mut start = bench.last_start();
+    let at = start.iter().position(|arg| arg == "--plugin-dir");
+    let at = at.unwrap_or_else(|| panic!("no state module: {start:?}"));
+    let plugin = PathBuf::from(&start[at + 1]);
+    assert!(plugin.join("hooks/register.js").is_file());
+    drop(start.drain(at..at + 2));
+    assert_eq!(start, plain);
+    let dir = PathBuf::from(bench.log("state-dirs").trim());
+    assert!(dir.is_dir() && dir.parent() == Some(root.as_path()));
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    assert!(name.starts_with(&format!("{SLOT}.")), "{dir:?}");
+    bench.switch("direct = off", "direct = on");
+    bench.relaunch();
+    let both = bench.last_start();
+    let folders: BTreeSet<_> = both
+        .windows(2)
+        .filter(|pair| pair[0] == "--plugin-dir")
+        .map(|pair| PathBuf::from(&pair[1]))
+        .collect();
+    assert_eq!(folders.len(), 2, "{both:?}");
+    assert!(folders.contains(&plugin));
+    assert_eq!(bench.log("state-dirs").lines().count(), 2);
 }
 
 #[path = "claude_direct_end_spec.rs"]

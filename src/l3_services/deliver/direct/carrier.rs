@@ -1,4 +1,4 @@
-//! Publish the exact embedded mod once. Never repair a tree a client could have loaded.
+//! Publish an exact embedded mod once. Never repair a tree a client could have loaded.
 use crate::store::{self, SourceRead};
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt as _, PermissionsExt as _};
@@ -33,7 +33,8 @@ pub(super) fn active(dir: &Path, slot: &str) -> bool {
             .is_ok_and(|read| matches!(read, SourceRead::Ready(_)))
 }
 
-fn private(root: &Path) -> Option<()> {
+/// `root` as a private folder of its own, or the real folder that is there.
+pub(crate) fn private(root: &Path) -> Option<()> {
     mkdir(root).or_else(|| store::prove_real_directory(root).ok())
 }
 
@@ -41,7 +42,8 @@ pub(crate) fn prepare(dir: &Path, slot: &str, token: &str) -> Option<(String, St
     let root = dir.join("direct");
     let launch = crate::launch::generate_uuid();
     let door = folder(&root, slot, &launch)?;
-    let plugin = materialize(dir.parent()?.parent()?)?;
+    let base = dir.parent()?.parent()?;
+    let plugin = materialize(base, META, SCRIPT, "Using pane delivery.")?;
     private(&root)?;
     mkdir(&door)?;
     for name in ["inbox", "held", "receipts"] {
@@ -52,16 +54,23 @@ pub(crate) fn prepare(dir: &Path, slot: &str, token: &str) -> Option<(String, St
     Some((plugin, door.to_str()?.to_owned()))
 }
 
-fn materialize(base: &Path) -> Option<String> {
+/// The plugin folder `<base>/mod/<hash>` of the mod that `manifest` names and `script` is;
+/// `without` is said when the tree there is not the published one.
+pub(crate) fn materialize(
+    base: &Path,
+    manifest: &str,
+    script: &str,
+    without: &str,
+) -> Option<String> {
     let root = base.join("mod");
     private(&root)?;
-    let hash = crate::install::sha256_hex(format!("{META}\n{HOOKS}\n{SCRIPT}").as_bytes());
+    let hash = crate::install::sha256_hex(format!("{manifest}\n{HOOKS}\n{script}").as_bytes());
     let path = root.join(hash);
     let folders = [("hooks", 2), (".claude-plugin", 1), ("", 2)];
     let members = [
-        (".claude-plugin/plugin.json", META),
+        (".claude-plugin/plugin.json", manifest),
         ("hooks/hooks.json", HOOKS),
-        ("hooks/register.js", SCRIPT),
+        ("hooks/register.js", script),
     ];
     if matches!(store::classify_directory(&path), Err(SourceRead::Absent)) {
         let stage = root.join(crate::launch::generate_uuid());
@@ -93,7 +102,7 @@ fn materialize(base: &Path) -> Option<String> {
             || store::node_meta(&sub).ok()?.permissions().mode() & 0o777 != 0o500
         {
             eprintln!(
-                "ae: unexpected files or permissions in {}. Using pane delivery.",
+                "ae: unexpected files or permissions in {}. {without}",
                 sub.display()
             );
             return None;

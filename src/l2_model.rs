@@ -25,6 +25,7 @@ pub mod filters;
 pub mod fleet_state;
 pub mod goal;
 pub mod harness_state;
+pub mod hookstate;
 pub mod inventory;
 pub mod launch_cmd;
 pub mod liveness;

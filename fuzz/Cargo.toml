@@ -811,3 +811,10 @@ path = "fuzz_targets/fleet_state.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hookstate_record"
+path = "fuzz_targets/hookstate_record.rs"
+test = false
+doc = false
+bench = false

@@ -2408,14 +2408,18 @@ fn record_version(
         && meta
             .as_deref()
             .is_some_and(|bytes| !matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
-    let direct = plan.tool == ToolKind::carrier()
-        && global
-            .as_deref()
-            .is_some_and(|path| crate::features::on(path, crate::features::Feature::Direct))
+    let carries = |feature| {
+        plan.tool == ToolKind::carrier()
+            && global
+                .as_deref()
+                .is_some_and(|path| crate::features::on(path, feature))
+    };
+    let direct = carries(crate::features::Feature::Direct)
         && meta
             .as_deref()
             .is_some_and(|bytes| matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
-    let seen = (probe.asks() || steers || direct).then(|| {
+    let hooked = carries(crate::features::Feature::Hookstate);
+    let seen = (probe.asks() || steers || direct || hooked).then(|| {
         if restricted {
             crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
         } else {
@@ -2430,6 +2434,18 @@ fn record_version(
     {
         plan.set.push(("AE_DIRECT_DIR".to_owned(), folder));
         plan.argv.splice(1..1, ["--plugin-dir".to_owned(), plugin]);
+    }
+    if hooked
+        && let Some(crate::toolversion::Seen::Release(release)) = &seen
+        && crate::hookfile::supported(release)
+        && let Some((plugin, folder)) =
+            crate::hookfile::prepare(dir, slot, &plan.context_stamp.launch_id)
+    {
+        plan.set.push(("AE_HOOKSTATE_DIR".to_owned(), folder));
+        // Behind a profile's own `env` the client is not the first word.
+        let at = nested_env_prefix(&plan.argv).map_or(1, |(_, client)| client + 1);
+        plan.argv
+            .splice(at..at, ["--plugin-dir".to_owned(), plugin]);
     }
     // A composed seat that was not asked above is asked for its prompt.
     renew_prompt(dir, slot, id, plan, seen.as_ref().filter(|_| !restricted));

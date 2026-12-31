@@ -1,0 +1,120 @@
+// ae keeps the state of this start in one file: ids, a phase, a class word and a time. It never
+// keeps text of the conversation, never answers for a hook, and never delays a turn.
+const LOGIN = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hold', 'verification_required', 'cloud_credential_error']
+
+let dir, pid
+let [session, prompt, phase, kind] = ['', '', '', '']
+let back = null // what a question or a compaction stands over
+let count = 0
+let chain = Promise.resolve()
+
+// Writes land in the order of the events; each record is taken when its event arrives.
+function save($) {
+  if (!session || !phase) return chain
+  const record = { v: 1, n: ++count, pid: 0, session, prompt, phase, class: kind, at: Date.now() }
+  chain = chain.then(async () => {
+    if (!dir) {
+      dir = await $.env.get('AE_HOOKSTATE_DIR')
+      pid = Number((await $.process.hookEnv()).CLAUDE_PID)
+    }
+    if (!dir) return
+    await $.fs.write(dir + '/state.tmp', JSON.stringify({ ...record, pid }))
+    await $.fs.rename(dir + '/state.tmp', dir + '/state')
+  }).catch(() => {})
+  return chain
+}
+
+function set($, next, word = '') {
+  phase = next
+  kind = word
+  back = null
+  return save($)
+}
+
+function over($, next, word = '') {
+  if (phase === next && kind === word) return
+  if (phase !== 'asks' && phase !== 'compacting') back = [phase, kind]
+  phase = next
+  kind = word
+  save($)
+}
+
+function under($, was) {
+  if (phase !== was || !back) return
+  ;[phase, kind] = back
+  back = null
+  save($)
+}
+
+// The ids of an event of the main thread. An event of a subagent is not the seat's state. Only
+// the event of a turn names the turn: a compaction carries the id of its command.
+function mine(event, turn) {
+  if (event.agent_id || event.agentId) return false
+  session = event.session_id
+  if (turn) prompt = event.prompt_id ?? prompt
+  return true
+}
+
+export function register(on) {
+  on('classic.SessionStart', async ($, event, next) => {
+    if (event.source !== 'compact' && mine(event)) {
+      prompt = ''
+      set($, 'ended')
+    }
+    return next(event)
+  })
+
+  // A hook of the person can block a prompt or a stop: the old phase stays until the answer.
+  on('classic.UserPromptSubmit', async ($, event, next) => {
+    const result = await next(event)
+    if (result?.block === undefined && mine(event, true)) set($, 'running')
+    return result
+  })
+
+  on('classic.Stop', async ($, event, next) => {
+    const result = await next(event)
+    if (result?.block !== undefined || !mine(event, true)) return result
+    // A subagent can ask while the main turn ends: the question stays on top.
+    if (phase === 'asks') back = ['ended', '']
+    else set($, 'ended')
+    return result
+  })
+
+  on('classic.StopFailure', async ($, event, next) => {
+    const word = event.error === 'rate_limit' ? 'limit' : LOGIN.includes(event.error) ? 'login' : 'api'
+    if (mine(event, true)) set($, 'failed', word)
+    return next(event)
+  })
+
+  on('classic.Interrupt', async ($, event, next) => {
+    if (mine(event, true)) set($, event.reason === 'permission_denied' ? 'refused' : 'interrupted')
+    return next(event)
+  })
+
+  on('classic.PermissionRequest', async ($, event, next) => {
+    if (mine(event, true)) over($, 'asks', event.tool_name === 'AskUserQuestion' ? 'question' : 'permission')
+    return next(event)
+  })
+
+  on('classic.PreCompact', async ($, event, next) => {
+    if (mine(event)) over($, 'compacting')
+    return next(event)
+  })
+
+  on('classic.PostCompact', async ($, event, next) => {
+    if (mine(event)) under($, 'compacting')
+    return next(event)
+  })
+
+  on('classic.SessionEnd', async ($, event, next) => {
+    if (mine(event)) await set($, 'gone')
+    return next(event)
+  })
+
+  // It names the questions that no hook names, and it is the one sign that a question was answered.
+  on('session.state', async ($, event, next) => {
+    if (event.status !== 'waiting') under($, 'asks')
+    else if (phase !== 'asks') over($, 'asks', event.waitingFor === 'permission prompt' ? 'permission' : 'question')
+    return next(event)
+  })
+}

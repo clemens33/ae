@@ -2202,6 +2202,10 @@ Each command reads the global config again.
   in `filestate.json`. Only `ae doctor` displays the counts. Delivery and recovery use the screen.
 - `fleet` enables `ae fleet run` and `ae fleet status`. It tells seats that can
   spawn workers when to use the pool.
+- `hookstate` adds a second Claude Code mod to each Claude seat that starts after the switch is on, from
+  Claude Code 2.1.335. The mod writes the state of the seat to `<session>/hookstate/`: the phase, the
+  class of a failure and ids, never text. In this release nothing reads that record.
+  A composed seat that clears variables gets no mod.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.
 - `worktree` enables [spawn --worktree](helpers.md#start-a-worker-in-a-new-worktree) in local sessions.
