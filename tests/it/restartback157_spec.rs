@@ -32,7 +32,7 @@ fn the_beat_belongs_to_the_session_start_and_so_does_the_stop() {
     let log = crate::session_launch::launchx_trace_command(&mut resume, &fleet.scratch);
     let tmux = fleet.scratch.join("trace-bin/tmux");
     let script = fs::read_to_string(&tmux).expect("wrapper");
-    let fail = r#"exit 1 if grep { $_ eq 'new-session' } @ARGV;"#;
+    let fail = r"exit 1 if grep { $_ eq 'new-session' } @ARGV;";
     fs::write(tmux, script.replace("exec {", &format!("{fail}\nexec {{"))).expect("failure");
     assert!(!resume.output().expect("failed create").status.success());
     let trace = fs::read_to_string(log).expect("trace");
