@@ -1399,8 +1399,6 @@ fn the_debt_step_observes_a_worker_on_an_unmeasured_tool() {
 }
 
 mod renamequiet {
-    //! A rename is one submitted turn only when the launch can account for its text.
-
     use super::*;
 
     fn launch(tag: &str) -> (Rig, PathBuf) {
@@ -1453,6 +1451,7 @@ mod renamequiet {
     #[test]
     fn burst_reaches_each_seat_once_and_keeps_each_verdict() {
         let mut rig = Rig::new("rqburst");
+        rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", "1"]);
         turn_fixture(&rig);
         let overlay = lead_config(&rig);
         ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
