@@ -145,7 +145,7 @@ pub(super) fn submit(
         if refused.is_none()
             && taken(&door, &file, &mut since)
             && super::super::running_claude(request)
-            && target.live(seat).as_ref() == Some(&start)
+            && target.live(seat).as_ref() == Some(start)
         {
             // The text can have entered or been refused while the screen was read.
             if entered() {
