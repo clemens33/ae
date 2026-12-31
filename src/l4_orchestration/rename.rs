@@ -5508,6 +5508,32 @@ mod tests {
         );
     }
 
+    /// Without a claim the move refuses even a link to a direct sibling, which the sweep
+    /// alone would take. The source, its id, that link and an older path stay as they are.
+    #[test]
+    fn the_state_move_takes_no_helper_link_without_a_claim() {
+        let root = scratch("state-dest-helper");
+        let sessions = root.join("sessions");
+        let intent = trap_intent("sold", "snew", "/o/sold", "/o/snew");
+        let meta = format!("session=sold\nsession_id={}\n", intent.uuid);
+        let source = cell(&sessions, "sold", None).join("meta");
+        std::fs::write(&source, &meta).unwrap();
+        let _held = ["snew", "sold"].map(|name| crate::lifecycle::lock(&root, name).unwrap());
+        let links = [("snew", "sthird"), ("sprior", "snew")];
+        for (path, name) in links {
+            std::os::unix::fs::symlink(sessions.join(name), sessions.join(path)).unwrap();
+        }
+        let refused = do_state_move(&root, &intent);
+        for (path, name) in links {
+            let leads = std::fs::read_link(sessions.join(path)).ok();
+            assert_eq!(leads, Some(sessions.join(name)), "{path}: {refused:?}");
+        }
+        assert_eq!(std::fs::read_to_string(source).unwrap(), meta);
+        let why = refused.expect_err("an unclaimed link refuses");
+        assert!(why.contains("became a symlink mid-transaction"), "{why}");
+        std::fs::remove_dir_all(root).expect("scratch cleanup");
+    }
+
     /// B7: the helper core prefers the recorded pin while it exists, else the
     /// running core. Smallest defeating mutation: always the running core
     /// (a pinned session repairs away from its pin).
