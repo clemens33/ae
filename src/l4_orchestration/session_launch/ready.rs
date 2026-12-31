@@ -120,7 +120,10 @@ impl LaunchTurn {
         let (body, claim) = update.flatten().unzip();
         // Nothing owed: no turn.
         asks.as_ref().or(body.as_ref())?;
-        let head = Some("ae: this conversation was resumed.".to_owned());
+        let head = Some(format!(
+            "ae: this conversation was resumed. You are agent {agent} (slot {slot}) of session {session}, and the helpers in {}/ are your own.",
+            dir.display()
+        ));
         let said = [head, asks, cut(dir, session, slot)];
         let said = said.into_iter().flatten().collect::<Vec<_>>().join(" ");
         let text = said + body.as_deref().unwrap_or_default();
