@@ -1442,9 +1442,13 @@ pub(crate) fn keep_renamed(dir: &Path, slot: &str, old: &str) {
 }
 
 /// [`keep_renamed`] for a stopped seat, where its exact resume hands the text
-/// again. Any other seat keeps the old digest, so the watchdog still sends it.
+/// again. Any other seat keeps the old digest, so the watchdog still sends it:
+/// a Codex resume ignores the text it is handed.
 pub(crate) fn keep_renamed_stopped(dir: &Path, slot: &str, old: &str) {
-    if read_seat(dir, slot, None).is_ok_and(|seat| hands_context(seat.tool, true)) {
+    if read_seat(dir, slot, None).is_ok_and(|seat| {
+        let channel = seat.tool.adapter().launch.context;
+        channel != ContextChannel::DeveloperInstructions && hands_context(seat.tool, true)
+    }) {
         keep_renamed(dir, slot, old);
     }
 }

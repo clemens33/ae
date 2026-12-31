@@ -316,6 +316,13 @@ pub(super) fn meta_document(
         if let Some(value) = sole_preserved(&key) {
             row(&key, &value);
         }
+        // What the seat was handed. An exact Codex resume gets no new text: `_run` writes no row.
+        let key = format!("instructions.{}", agent.slot);
+        if shape.resuming
+            && let Some(value) = sole_preserved(&key)
+        {
+            row(&key, &value);
+        }
         // The seat-dir row carries from the RAW prior bytes, judged before any
         // parse: a present-but-unusable row refuses the whole rebuild, and the
         // caller publishes only on Ok — so the prior meta is never half-moved.
