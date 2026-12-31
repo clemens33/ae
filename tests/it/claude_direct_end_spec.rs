@@ -6,12 +6,15 @@
 //! no session has its id, and never because its record cannot be read for a moment. A proved loss
 //! closes the request at the recipient, also without a sender. An uncertain delivery stays open.
 //!
+//! The last three tests are green on 05c6de3be. Each names the changed line that makes it red.
+//!
 //! The bench, the fake client and the watchdog are those of `claude_direct_spec.rs`.
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 
-use super::{Bench, PEER, Said, Watch, ae, skip};
+use super::{Bench, PEER, Said, Watch, ae, list, skip};
 
 /// The lead of the session `far` asks the worker of the bench, whose client keeps the text in its
 /// queue. The id of the request, and the id of the message.
@@ -120,8 +123,8 @@ fn a_renamed_sender_hears_of_its_lost_message() {
     let (open, shown) = bench.request(moved, &asked);
     assert!(!open && shown.contains("not delivered"), "{shown}");
     closed(&bench, &asked);
-    let other = bench.endings(far, "");
-    assert!(other.is_empty(), "not for this session: {other:?}");
+    let other = [bench.endings(far, ""), bench.endings(bench.session, "")].concat();
+    assert!(other.is_empty(), "only for the sender: {other:?}");
 }
 
 /// RED on 845b81b27: the sender hears nothing.
@@ -154,4 +157,84 @@ fn a_rename_of_the_own_session_loses_no_result() {
     let (open, shown) = bench.request(moved, &asked);
     assert!(!open && shown.contains("not delivered"), "{shown}");
     closed(&bench, &asked);
+}
+
+/// The file of the one conversation of the worker.
+#[track_caller]
+fn transcript(bench: &Bench) -> PathBuf {
+    let folders = list(&bench.home.join("projects"));
+    let mut files: Vec<_> = folders.iter().flat_map(|folder| list(folder)).collect();
+    assert_eq!(files.len(), 1, "SETUP: one conversation: {files:?}");
+    files.remove(0)
+}
+
+/// Red if `resolve` in `deliver/direct/claude.rs` asks for `== launch`: the watchdog then reports the
+/// end of a message that its client can still take.
+#[test]
+fn a_message_that_waits_in_a_live_client_has_no_end_yet() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cdoorstill");
+    bench.through("the working way");
+    let queued = bench.abandon("WAITS: in the queue of the client", "held");
+    bench.mark("hold", "");
+    let untouched = bench.abandon("not claimed yet", "inbox");
+    let mut watch = Watch::start(&bench);
+    watch.cycles(3);
+    assert_eq!(bench.endings(bench.session, ""), [""; 0], "both can arrive");
+    bench.say("drop");
+    bench.release(&untouched);
+    watch.cycles(3);
+    bench.ended(bench.session, &queued, "not delivered");
+    let ends = bench.endings(bench.session, "");
+    assert_eq!(ends.len(), 1, "a delivery needs no word: {ends:?}");
+}
+
+/// Red if `direct_row` in `board/claude.rs` asks for both marks (`&&` for `||`). Claude Code 2.1.358
+/// wrote turns of a person with the source `queued`, and typed ones without an origin.
+#[test]
+fn one_mark_is_enough_for_the_turn_of_a_person() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cdoormarks");
+    bench.through("the working way");
+    let file = transcript(&bench);
+    let good = fs::read_to_string(&file).unwrap_or_default();
+    for (mark, other) in [
+        ("\"origin\":{\"kind\":\"human\"},", ""),
+        ("\"promptSource\":\"typed\"", "\"promptSource\":\"queued\""),
+    ] {
+        let next = good.replace(mark, other);
+        assert_ne!(next, good, "SETUP: the turn had {mark}");
+        assert!(fs::write(&file, next).is_ok(), "SETUP: without {mark}");
+        bench.relaunch();
+        bench.through(mark);
+    }
+}
+
+/// Red if `proof` in `board/claude.rs` stops after its first window (`drain` for `!drain`), or finds
+/// no turn in a window that starts inside a record (`<` for `>`).
+#[test]
+fn a_long_record_hides_no_delivery_and_no_turn() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cdoorlong");
+    bench.through("the working way");
+    bench.abandon("WAITS: behind a long record", "held");
+    let file = transcript(&bench);
+    let rows = fs::read_to_string(&file).unwrap_or_default();
+    let long = format!(
+        "{rows}{{\"type\":\"progress\",\"text\":\"{}\"}}\n",
+        "x".repeat(9 << 20)
+    );
+    assert!(fs::write(&file, long).is_ok(), "SETUP: a long record");
+    bench.say("enter");
+    bench.relaunch();
+    assert_eq!(bench.endings(bench.session, ""), [""; 0], "it arrived");
+    let stop = bench.run("interrupt", &[PEER, "stop that"], "lead");
+    assert_eq!(stop.code, Some(0), "SETUP: a typed turn: {stop:?}");
+    bench.through("behind the long record");
 }
