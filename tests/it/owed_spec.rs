@@ -1764,6 +1764,46 @@ mod limittold160 {
         );
     }
 
+    #[test]
+    fn a_shared_unknown_reset_covers_only_the_first_clock_learned() {
+        let world = World::new("ltshared");
+        let id = "ae-20261230T100000Z-01020310";
+        open(&world, LEAD, "ask", id);
+        for seat in [COLEAD, KID] {
+            world.runs_on_an_account(seat);
+            limited(&world, seat);
+        }
+        let mut watch = Watch::start(&world, "lt-shared");
+        watch.cycles(3);
+        let first = owner(&world);
+        assert!(
+            first.contains("colead, kid") && first.contains("unknown"),
+            "{first}"
+        );
+        world.got(LEAD, id, 1);
+        let early = now() + 3_600;
+        let late = early + 7_200;
+        for (seat, at) in [(COLEAD, early), (KID, late)] {
+            let time = screen_time(&world, at);
+            show(&world, seat, &format!("{ROW}{time}"), &time);
+            watch.cycles(3);
+            if seat == COLEAD {
+                assert_eq!(owner(&world), first);
+                world.got(LEAD, id, 1);
+            }
+        }
+        assert_eq!(count(&world, "limit-reset"), 2, "{}", world.journal());
+        let lines = lines(&world);
+        assert_eq!(lines.len(), 2, "{}", world.journal());
+        let reset = clock(&world, late);
+        assert!(
+            lines[1].contains(KID) && !lines[1].contains(COLEAD) && lines[1].contains(&reset),
+            "{lines:?}"
+        );
+        world.got(LEAD, id, 2);
+        assert!(world.pasted(LEAD, id)[1].contains(&reset));
+    }
+
     fn open(world: &World, actor: &str, action: &str, id: &str) {
         let (slot, _) = place(actor);
         let (target, _) = place(KID);
