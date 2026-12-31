@@ -80,7 +80,9 @@ fn start(rig: &Rig, journal: &str) -> String {
 /// A seat whose recorded conversation is still there. It started once with it, so ae has the
 /// fingerprint of its instructions.
 fn kept(tag: &str, tool: &str) -> Rig {
-    let rig = Rig::new(tag, tool, "main", Some(ID), true);
+    // Codex records the fingerprint on creation. Only a proven pane submit can
+    // advance it on an exact resume, and this rig exercises _run alone.
+    let rig = Rig::new(tag, tool, "main", Some(ID), tool != "codex");
     let project = std::fs::canonicalize(&rig.project).expect("the physical project");
     let store = if tool == "claude" {
         let key = ae::carry::project_key(&project);
@@ -258,6 +260,8 @@ fn nothing_else_changes_the_context_or_its_fingerprint() {
         let open = start(&rig, &ask(5));
         assert_eq!(print(), printed, "{tool}");
         if tool == "codex" {
+            let last = rig.decisions().last().map(|event| event.action.clone());
+            assert_eq!(last.as_deref(), Some("conversation-resumed"));
             assert_eq!(open, before);
         }
     }
