@@ -94,6 +94,19 @@ pub(crate) struct Seat<'a> {
     pub(crate) slot: &'a str,
 }
 
+impl<'a> Seat<'a> {
+    /// The pane of `request` as the seat of the session in `dir`.
+    pub(super) fn of(request: &'a Request<'_>, dir: &'a Path) -> Self {
+        Self {
+            server: request.server,
+            pane: request.pane,
+            dir,
+            session: session_of(request),
+            slot: request.pane_slot,
+        }
+    }
+}
+
 /// The tool start the seat's meta records now.
 struct Recorded {
     session_uuid: String,
@@ -221,13 +234,7 @@ pub(crate) fn look(seat: Seat<'_>) -> Result<SeatStart, Unseen> {
 fn eligible<'a>(request: &'a Request<'_>, dir: &'a Path, modelled: bool) -> Option<Seat<'a>> {
     let allowed = request.shape == Shape::Send
         || (request.shape == Shape::Context && crate::watchdog::context_update(request.action));
-    (allowed && modelled && !request.pane_slot.is_empty()).then_some(Seat {
-        server: request.server,
-        pane: request.pane,
-        dir,
-        session: session_of(request),
-        slot: request.pane_slot,
-    })
+    (allowed && modelled && !request.pane_slot.is_empty()).then(|| Seat::of(request, dir))
 }
 
 /// The session the target seat belongs to.

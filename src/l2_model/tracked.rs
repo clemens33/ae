@@ -1002,11 +1002,19 @@ fn recovery_listing(server: &ServerId) -> Option<String> {
     let path = Path::new(text);
     let recorded = match server {
         ServerId::Selected(meta::Selector::Socket(socket)) => socket.to_str() == Some(text),
-        ServerId::Selected(meta::Selector::Name(name)) => path.file_name()? == name.as_str(),
+        ServerId::Selected(meta::Selector::Name(name)) => {
+            let tmpdir = crate::doors::tmux_tmpdir_env();
+            named_server_answers(path, name.as_str(), tmpdir.as_deref())
+        }
         ServerId::Ambient => false,
     };
     (out.is_empty() && recorded && store::node_meta(path).ok()?.file_type().is_socket())
         .then(String::new)
+}
+
+/// A name record holds no socket folder: `TMUX_TMPDIR` can mean another server.
+fn named_server_answers(path: &Path, name: &str, tmpdir: Option<&std::ffi::OsStr>) -> bool {
+    tmpdir.is_none() && path.file_name().is_some_and(|file| file == name)
 }
 
 /// Why a roster did not answer. A retry never helps a stopped session, so it
@@ -6175,6 +6183,14 @@ mod tests {
         );
         assert!(super::census(&listing, None).is_some());
         assert!(super::census(&listing.replace(UUID_B, UUID), None).is_none());
+    }
+
+    #[test]
+    fn waitname_a_name_proves_its_server_only_without_tmux_tmpdir() {
+        let moved = Some(std::ffi::OsStr::new("/t"));
+        assert!(super::named_server_answers("/s/ae".as_ref(), "ae", None));
+        assert!(!super::named_server_answers("/s/ae".as_ref(), "ae", moved));
+        assert!(!super::named_server_answers("/s/ae".as_ref(), "x", None));
     }
 
     #[test]

@@ -240,12 +240,15 @@ fn remember(
     crate::store::open(dir).append_event(&line).ok()
 }
 
-/// Once add can have reached the server, every exit returns a receipt.
+/// Once add can have reached the server, every exit returns a receipt and the start.
 pub(super) fn attempt(
     request: &Request<'_>,
     framed: &str,
     input: (InputModel, Option<ToolKind>),
-) -> Option<Result<DeliveryVerification, &'static str>> {
+) -> Option<(
+    Result<DeliveryVerification, &'static str>,
+    receipt::SeatStart,
+)> {
     let dir = super::target_meta_dir(request);
     let global = crate::config::global_config_of(&dir)?;
     if !crate::features::on(&global, crate::features::Feature::Direct) {
@@ -269,37 +272,29 @@ pub(super) fn attempt(
     if request.actor != sender.as_deref().unwrap_or(&agent.name) {
         return None;
     }
-    let seat = receipt::Seat {
-        server: request.server,
-        pane: request.pane,
-        dir: &dir,
-        session: if request.target_session.is_empty() {
-            request.own_session
-        } else {
-            request.target_session
-        },
-        slot: request.pane_slot,
-    };
+    let seat = receipt::Seat::of(request, &dir);
     let target = Target::read(&dir, seat.slot)?;
-    if target.tool == ToolKind::carrier() {
-        if !carrier::active(&dir, seat.slot) {
-            return None;
-        }
-        return claude::submit(seat, &target, request, framed, (&uuid, &agent.slot));
+    let carried = target.tool == ToolKind::carrier();
+    if carried && !carrier::active(&dir, seat.slot) {
+        return None;
     }
     let start = target.live(seat)?;
+    if carried {
+        let sender = (&*uuid, &*agent.slot);
+        return claude::submit(seat, &target, request, framed, sender, &start)
+            .map(|sent| (sent, start));
+    }
     let cursor = board::launch_cursor(&target.entry, &target.launch)?;
     if super::running_codex(request, input) {
         // None hands off to ordinary typing. Never lend this frame to a
         // replacement, even if it is already drawing the same empty box.
         if target.live(seat).as_ref() != Some(&start) {
-            return Some(Err(
-                "the seat changed or could no longer be proved before typing",
-            ));
+            let refused = "the seat changed or could no longer be proved before typing";
+            return Some((Err(refused), start));
         }
         return None;
     }
-    codex(seat, &target, request, framed, &start, &cursor).map(Ok)
+    codex(seat, &target, request, framed, &start, &cursor).map(|proof| (Ok(proof), start))
 }
 
 fn codex(

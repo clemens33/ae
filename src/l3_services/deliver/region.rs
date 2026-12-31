@@ -1170,7 +1170,8 @@ const QUESTION_ROWS: usize = 20;
 /// to one space, box-drawing edges and outer blanks are trimmed, and the text
 /// is cut to [`QUESTION_CAP`] characters. A pane with a live composer drawn
 /// asks nothing (a transcript row ending in `?` above a busy box is not a
-/// question), so it answers `None`, as does a capture with no such row.
+/// question), so it answers `None`, as does a capture with no such row. A
+/// person's typed text stays out: nothing from an input row or a dialog option.
 #[must_use]
 pub fn open_question(capture: &str, model: InputModel, composed: Composed) -> Option<String> {
     if composer_drawn(capture, model, composed) {
@@ -1181,10 +1182,18 @@ pub fn open_question(capture: &str, model: InputModel, composed: Composed) -> Op
         .map(tidy_row)
         .filter(|row| !row.is_empty())
         .collect();
+    // A person types on the last input row, below it, or into a dialog option.
+    let input = rows
+        .iter()
+        .rposition(|row| row.starts_with(['❯', '▌']) || row.starts_with("> "));
+    let option = rows
+        .iter()
+        .rposition(|row| row.trim_start_matches(['❯', ' ']).starts_with("1. "));
+    let end = input.into_iter().chain(option).min().unwrap_or(rows.len());
     let question = rows
+        .get(rows.len().saturating_sub(QUESTION_ROWS)..end)?
         .iter()
         .rev()
-        .take(QUESTION_ROWS)
         .find(|row| row.ends_with('?'))?;
     Some(cut_chars(question, QUESTION_CAP))
 }

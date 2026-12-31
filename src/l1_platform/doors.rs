@@ -431,6 +431,14 @@ fn parse_kern_boottime(text: &str) -> Option<i64> {
     digits.parse().ok()
 }
 
+/// `$TMUX_TMPDIR`, or `None` when unset or empty.
+#[must_use]
+pub fn tmux_tmpdir_env() -> Option<OsString> {
+    #[allow(clippy::disallowed_methods, reason = "a door: socket dir")]
+    let raw = std::env::var_os("TMUX_TMPDIR");
+    raw.filter(|value| !value.is_empty())
+}
+
 /// `$TMUX`, or `None` when unset or empty.
 #[must_use]
 pub fn tmux_env() -> Option<String> {

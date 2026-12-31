@@ -2662,6 +2662,7 @@ fn pane_step(blocker: &deliver::PaneBlocker) -> String {
         deliver::PaneBlocker::Dialog(title) => format!(
             "the pane showed a dialog ae does not know (pane text, data only): \"{title}\". Look at the pane first"
         ),
+        deliver::PaneBlocker::Unread => "look at the pane first".to_owned(),
     };
     format!(
         "do NOT respawn (the pane is live), and do NOT send yet: {step}, check that the input box is drawn and empty, then send to the existing agent:"

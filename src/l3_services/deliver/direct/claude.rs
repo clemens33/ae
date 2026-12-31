@@ -62,9 +62,9 @@ pub(super) fn submit(
     request: &Request<'_>,
     framed: &str,
     sender: (&str, &str),
+    start: &receipt::SeatStart,
 ) -> Option<Result<Proof, &'static str>> {
     let root = seat.dir.join("direct");
-    let start = target.live(seat)?;
     let launch = current(&root, seat.slot, &start.start)?;
     let door = carrier::folder(&root, seat.slot, &launch)?;
     store::prove_real_directory(&door).ok()?;
@@ -90,7 +90,7 @@ pub(super) fn submit(
     super::remember(seat.dir, request, target, &key, sender)?;
     let finish = || store::publish_private_in(&door, &id, b"done").ok();
     if ready(&door, target, &start.start) != Some(generation)
-        || target.live(seat).as_ref() != Some(&start)
+        || target.live(seat).as_ref() != Some(start)
         || current(&root, seat.slot, &start.start).as_ref() != Some(&launch)
     {
         finish()?;
@@ -117,7 +117,7 @@ pub(super) fn submit(
             && finish().is_some()
             && std::fs::remove_file(door.join("receipts").join(&id)).is_ok()
         {
-            if target.live(seat).as_ref() == Some(&start)
+            if target.live(seat).as_ref() == Some(start)
                 && current(&root, seat.slot, &start.start).as_ref() == Some(&launch)
                 && ready(&door, target, &start.start)
                     .is_some_and(|now| reason == Refusal::Drop || now > generation)
