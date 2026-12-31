@@ -779,10 +779,18 @@ fn exec_between_facts(
 ) -> std::io::Result<std::io::Error> {
     record_start(dir, slot, plan, start, FactKind::StartAttempted, err)?;
     stamp_context(dir, slot, &plan.context_stamp, err)?;
-    // A resume ignores new developer instructions (codex-cli 0.180.0): an exact one keeps the row.
-    let kept = plan.tool.adapter().launch.context == ContextChannel::DeveloperInstructions;
-    if !(kept && plan.mode == Mode::Resume && plan.fresh.is_none()) {
+    // A resume ignores new developer instructions (codex-cli 0.180.0): an exact one keeps the row,
+    // unless an update turn is open, which may have reached the conversation.
+    let kept = plan.tool.adapter().launch.context == ContextChannel::DeveloperInstructions
+        && plan.mode == Mode::Resume
+        && plan.fresh.is_none();
+    let launch = &plan.context_stamp.launch_id;
+    if !kept {
         stamp_instructions(dir, slot, &plan.context_stamp, err)?;
+    } else if crate::meta::read_bytes(dir)
+        .is_ok_and(|now| crate::meta::instructions_uncertain(&now, slot, launch))
+    {
+        let _ = crate::meta::set_instructions(dir, slot, launch, None);
     }
     stamp_chat_style(dir, slot, &plan.context_stamp, err);
     stamp_voice(dir, slot, plan, err)?;

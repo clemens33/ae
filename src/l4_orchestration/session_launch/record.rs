@@ -317,11 +317,14 @@ pub(super) fn meta_document(
             row(&key, &value);
         }
         // What the seat was handed. An exact Codex resume gets no new text: `_run` writes no row.
-        let key = format!("instructions.{}", agent.slot);
+        // With an update turn open the row proves nothing: it goes, and the resume owes the text.
+        let launch = &agent.launch_id;
         if shape.resuming
-            && let Some(value) = sole_preserved(&key)
+            && !meta::instructions_uncertain(&prior_meta, &agent.slot, launch)
+            && let Some(held) = meta::instructions_held(&prior_meta, &agent.slot, launch)
         {
-            row(&key, &value);
+            let key = format!("instructions.{}", agent.slot);
+            row(&key, &format!("{launch}:{held}"));
         }
         // The seat-dir row carries from the RAW prior bytes, judged before any
         // parse: a present-but-unusable row refuses the whole rebuild, and the
