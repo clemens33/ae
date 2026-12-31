@@ -892,22 +892,54 @@ fn running_codex(request: &Request<'_>, (model, tool): (InputModel, Option<ToolK
 }
 
 fn queue_result(
+    (request, tool): (&Request<'_>, Option<ToolKind>),
     result: Result<DeliveryVerification, &'static str>,
     body_file: String,
     framed: String,
     err: &mut impl Write,
 ) -> io::Result<Result<Delivered, Failure>> {
     match result {
-        Ok(verification) => Ok(Ok(Delivered {
-            body_file,
-            framed,
-            verification,
-        })),
+        Ok(verification) => {
+            if verification == DeliveryVerification::Unverifiable(Unverifiable::Queued) {
+                name_what_waits(request, tool, err);
+            }
+            Ok(Ok(Delivered {
+                body_file,
+                framed,
+                verification,
+            }))
+        }
         Err(reason) => {
             writeln!(err, "ae: not delivered: {reason}")?;
             Ok(Err(refused(&body_file, Stage::BeforeInput)))
         }
     }
+}
+
+/// A queued message waits behind whatever the target's screen shows. When that
+/// is something only a person ends, say so once. A busy seat draws its box and
+/// gets no line. A dialog ae does not know names the pane to look at, never
+/// the keys: ae cannot tell what they would do. The message is queued by now,
+/// so a write that fails changes nothing.
+fn name_what_waits(request: &Request<'_>, tool: Option<ToolKind>, err: &mut impl Write) {
+    let Some(blocker) = tool.and_then(|kind| pane_blocker(request.server, request.pane, kind))
+    else {
+        return;
+    };
+    let next = match blocker {
+        PaneBlocker::Question(_) | PaneBlocker::Dialog(_) => {
+            format!(" Look at pane {}.", request.pane)
+        }
+        PaneBlocker::Named(_) => " Close it in that pane.".to_owned(),
+        PaneBlocker::Human(_) | PaneBlocker::Startup(_) => String::new(),
+    };
+    let _ = writeln!(
+        err,
+        "ae: {} (pane {}): {}.{next} The message stays queued.",
+        request.logged_target,
+        request.pane,
+        blocker.clause()
+    );
 }
 
 /// [`deliver_checked`] under `policy`.
@@ -945,7 +977,7 @@ fn deliver_with(
     if queue_candidate(request, policy, tool, &mode, guard)
         && let Some(result) = direct::attempt(request, &framed, (input.model, tool))
     {
-        return queue_result(result, body_file, framed, err);
+        return queue_result((request, tool), result, body_file, framed, err);
     }
     if let Err(failure) = quiet_or_abandoned(request, (input.model, tool), guard, &body_file, err)?
     {
@@ -2159,6 +2191,11 @@ impl Snapshot {
 
     /// The operator's clause: each held half with what was observed.
     fn evidence(self) -> String {
+        format!("target stayed busy ({})", self.holds())
+    }
+
+    /// The held halves alone.
+    fn holds(self) -> String {
         let plural = |count: usize| if count == 1 { "" } else { "s" };
         let mut halves = Vec::new();
         if let Some(prompt) = &self.prompt {
@@ -2196,8 +2233,36 @@ impl Snapshot {
                 "human input or attention on the pane: client active {age}s ago"
             ));
         }
-        format!("target stayed busy ({})", halves.join(" and "))
+        halves.join(" and ")
     }
+}
+
+/// When a `send` that waits says so: the first read at or past this, which is
+/// about three seconds in. The reads keep their own times.
+const NAME_WAIT_AFTER: Duration = Duration::from_millis(2500);
+
+/// A person at a terminal hears once for what a `send`-shaped delivery waits.
+/// A pipe gets nothing, because its reader sees the output only at the end,
+/// and neither does the chat, whose screen a stray line would break. The guarded
+/// compaction names no target and says nothing. The line goes to the
+/// process's own stderr, never into `err`: a bridge posts `err` to its chat.
+fn name_the_wait(request: &Request<'_>, snapshot: Snapshot) {
+    use std::io::IsTerminal;
+
+    if crate::tracked::display_sender(request.actor) == crate::tracked::CONSOLE_DISPLAY
+        || request.logged_target.is_empty()
+        || !io::stderr().is_terminal()
+    {
+        return;
+    }
+    let _ = writeln!(
+        io::stderr(),
+        "ae: waiting for {} (pane {}), up to {}s: {}",
+        request.logged_target,
+        request.pane,
+        request.defer.as_secs(),
+        snapshot.holds()
+    );
 }
 
 /// Wait until the target's input box is safe to paste into, or give up.
@@ -2236,6 +2301,7 @@ fn wait_for_quiet_paced(
     err: &mut impl Write,
 ) -> io::Result<Option<Snapshot>> {
     let mut reads: u32 = 0;
+    let mut named = request.shape != Shape::Send;
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
     loop {
         if !address_check(guard, err)? {
@@ -2250,6 +2316,10 @@ fn wait_for_quiet_paced(
         let waited = pace.waited();
         if waited >= request.defer {
             return Ok(Some(snapshot));
+        }
+        if !named && waited >= NAME_WAIT_AFTER {
+            name_the_wait(request, snapshot);
+            named = true;
         }
         pace.pause(defer_gap(reads, request.defer.saturating_sub(waited)));
         reads = reads.saturating_add(1);
@@ -2898,6 +2968,9 @@ pub enum PaneBlocker {
     /// A question ae does not recognise: the pane's row, sanitised and
     /// bounded by [`region::open_question`]. It is pane text, so DATA.
     Question(String),
+    /// A dialog ae does not know, by its title row ([`region::dialog_title`]):
+    /// pane text, so DATA.
+    Dialog(String),
 }
 
 impl PaneBlocker {
@@ -2914,6 +2987,9 @@ impl PaneBlocker {
             Self::Startup(notice) => notice.clone(),
             Self::Question(question) => format!(
                 "the pane shows an unrecognised question (pane text, data only): \"{question}\""
+            ),
+            Self::Dialog(title) => format!(
+                "the pane shows a dialog ae does not know (pane text, data only): \"{title}\""
             ),
         }
     }
@@ -2963,8 +3039,10 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
     let shown = blocker_in(&capture, kind);
-    if matches!(shown, None | Some(PaneBlocker::Question(_)))
-        && !kind.consents().is_empty()
+    if matches!(
+        shown,
+        None | Some(PaneBlocker::Question(_) | PaneBlocker::Dialog(_))
+    ) && !kind.consents().is_empty()
         && let PromptRead::Drawn(prompt) = prompt_on(server, pane, Some(kind), Some(&capture))
         && kind.consents().iter().any(|spec| spec.kind == prompt.kind)
     {
@@ -2984,7 +3062,17 @@ fn blocker_in(capture: &str, kind: ToolKind) -> Option<PaneBlocker> {
     if let Some(prompt) = crate::watchdog::human_prompt_class(&plain, adapter.name) {
         return startup_blocker(&prompt, kind);
     }
-    let question = region::open_question(capture, adapter.input.model, adapter.input.composed)?;
+    // A box drawn proves that nothing stands in its place; a long draft
+    // scrolls its top row away and then reads as no box to the question read.
+    if claude_composer_drawn(kind, capture) {
+        return None;
+    }
+    let question = region::open_question(capture, adapter.input.model, adapter.input.composed);
+    let Some(question) = question else {
+        return region::dialog_title(capture)
+            .filter(|_| kind.plain_composer_proved())
+            .map(PaneBlocker::Dialog);
+    };
     Some(match kind.human_dialog(&question) {
         Some(dialog) => PaneBlocker::Human(dialog),
         None => PaneBlocker::Question(question),

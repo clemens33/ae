@@ -1495,6 +1495,17 @@ fn frame(
     )
 }
 
+/// Whether the seat's box holds a draft, by the styled screen the delivery
+/// gate reads: a dialog reads as no box and a hint as an empty one. The words
+/// themselves are never read out.
+fn holds_draft(target: &Target, tool: ToolKind) -> bool {
+    transport::capture_screen(&target.server, &target.pane, crate::tmux::Styling::Escapes)
+        .is_some_and(|frame| {
+            crate::deliver::box_occupancy(&frame, tool)
+                == crate::deliver::region::Occupancy::Occupied
+        })
+}
+
 /// A turn can run even when the ordinary frame reader sees no empty box.
 /// A Codex draft already requires --stop-unknown. With the flag, a hung
 /// seat can still move if both captures prove the same bytes. The separate
@@ -2077,6 +2088,19 @@ fn stop_running_tool(
                 target.pane
             )?;
             return Ok(Stop::Refused(CauseClass::BackgroundTask));
+        }
+        // A stop would lose what the box holds, so a person is offered no
+        // flag. The watchdog's own move records its command as it was.
+        if parsed.route == Route::Manual && holds_draft(target, tool) {
+            writeln!(
+                err,
+                "Error: frame not proven (unsent text in the input box) — send or clear the text \
+                 of '{}' in pane {}, then run: {}. Nothing was reseated.",
+                target.agent,
+                target.pane,
+                owner_command(parsed)
+            )?;
+            return Ok(Stop::Refused(CauseClass::UnknownFrame));
         }
         writeln!(
             err,

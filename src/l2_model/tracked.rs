@@ -758,6 +758,8 @@ pub enum ResolveError {
     CrossSessionEmpty,
     /// The named session is not on the server.
     SessionNotFound(String),
+    /// The named session is proven stopped on its recorded server.
+    SessionStopped(String),
     /// More than one pane carries the target identity.
     Ambiguous {
         /// The name as typed.
@@ -986,22 +988,37 @@ impl RecoveryPane<'_> {
     }
 }
 
-/// Only a clean refusal on the recorded socket is equivalent to an empty
-/// server. An unlinked socket can still have a live owner.
+/// Only a clean refusal on the recorded server's own socket is equivalent to
+/// an empty server. An unlinked socket can still have a live owner.
 fn recovery_listing(server: &ServerId) -> Option<String> {
     use std::os::unix::fs::FileTypeExt as _;
     let (ok, out, err) = transport::recovery_listing(server)?;
     if ok {
         return (err.is_empty() && out.ends_with('\n')).then_some(out);
     }
-    let ServerId::Selected(meta::Selector::Socket(path)) = server else {
-        return None;
+    let text = err
+        .strip_prefix("no server running on ")?
+        .strip_suffix('\n')?;
+    let path = Path::new(text);
+    let recorded = match server {
+        ServerId::Selected(meta::Selector::Socket(socket)) => socket.to_str() == Some(text),
+        ServerId::Selected(meta::Selector::Name(name)) => path.file_name()? == name.as_str(),
+        ServerId::Ambient => false,
     };
-    (out.is_empty()
-        && crate::tmux::read_failure(&err) == crate::tmux::Absence::Proven
-        && err == format!("no server running on {}\n", path.to_str()?)
-        && store::node_meta(path).ok()?.file_type().is_socket())
-    .then(String::new)
+    (out.is_empty() && recorded && store::node_meta(path).ok()?.file_type().is_socket())
+        .then(String::new)
+}
+
+/// Why a roster did not answer. A retry never helps a stopped session, so it
+/// reads stopped where [`recovery`] proves that, and unreadable elsewhere.
+fn no_roster(dir: &Path, own: &str, raw: &str, session: &str) -> ResolveError {
+    let unread = ResolveError::RosterUnreadable {
+        session: session.to_owned(),
+    };
+    match recovery(dir, own, raw, &unread) {
+        Some(_) => ResolveError::SessionStopped(session.to_owned()),
+        None => unread,
+    }
 }
 
 fn census<'a>(listing: &'a str, only: Option<&str>) -> Option<Vec<RecoveryPane<'a>>> {
@@ -1177,6 +1194,9 @@ impl ResolveError {
                 "Error: cross-session target must be @session:agent".to_owned()
             }
             Self::SessionNotFound(session) => format!("Error: session '{session}' not found"),
+            Self::SessionStopped(session) => {
+                format!("Error: session '{session}' is stopped. Run ae {session}")
+            }
             Self::Ambiguous { target, session } => {
                 format!("Error: ambiguous name '{target}' in session '{session}'")
             }
@@ -1323,6 +1343,7 @@ pub fn resolve_on(
     if let Some(hit) = take_test_resolve() {
         return Ok(hit);
     }
+    let raw = target;
     let (server, pane, agent, named) = match lookup(target, own_session)? {
         Lookup::Pane(pane) => {
             // A raw pane id is an unambiguous address on its own server, so there
@@ -1360,9 +1381,7 @@ pub fn resolve_on(
             // a positive roster (even empty) is authoritative on the first read.
             let roster = transport::observe_agents(&server, &session)
                 .or_else(|| transport::observe_agents(&server, &session))
-                .ok_or_else(|| ResolveError::RosterUnreadable {
-                    session: session.clone(),
-                })?;
+                .ok_or_else(|| no_roster(dir, own_session, raw, &session))?;
             let (pane, agent) = pick(&roster, &target, &session, own_session)?;
             (server, pane.to_owned(), agent, true)
         }

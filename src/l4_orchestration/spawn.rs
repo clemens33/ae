@@ -2659,6 +2659,9 @@ fn pane_step(blocker: &deliver::PaneBlocker) -> String {
         deliver::PaneBlocker::Question(question) => format!(
             "the pane showed an unrecognised question (pane text, data only): \"{question}\". Answer or close it in the pane"
         ),
+        deliver::PaneBlocker::Dialog(title) => format!(
+            "the pane showed a dialog ae does not know (pane text, data only): \"{title}\". Look at the pane first"
+        ),
     };
     format!(
         "do NOT respawn (the pane is live), and do NOT send yet: {step}, check that the input box is drawn and empty, then send to the existing agent:"
@@ -2681,6 +2684,10 @@ fn report_undelivered(
         undelivered.pane
     )?;
     writeln!(err, "ae: reason: {}", refusal.reason)?;
+    if refusal.reason == deliver::unready_reason(None) {
+        let pane = undelivered.pane;
+        writeln!(err, "ae: look at pane {pane}: ae cannot tell what it shows")?;
+    }
     // Every recovery must be able to find the brief: name the fallback file
     // this report just published, or say plainly that even that failed.
     if preserved {

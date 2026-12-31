@@ -1189,6 +1189,30 @@ pub fn open_question(capture: &str, model: InputModel, composed: Composed) -> Op
     Some(cut_chars(question, QUESTION_CAP))
 }
 
+/// How the key footer of a dialog of claude begins, in any case.
+const DIALOG_FOOTER: &str = "enter to confirm ·";
+
+/// The title of a dialog ae does not know: the last non-empty row is a key
+/// footer, and the title is the first row under the last rule above it. Pane
+/// text, cleaned and cut like [`open_question`]. The caller rules out a drawn
+/// composer, which a dialog stands in place of.
+#[must_use]
+pub fn dialog_title(capture: &str) -> Option<String> {
+    let plain = plain_text(capture);
+    let rows: Vec<&str> = plain.lines().filter(|row| !row.trim().is_empty()).collect();
+    let (last, above) = rows.split_last()?;
+    if !last.trim().to_lowercase().starts_with(DIALOG_FOOTER) {
+        return None;
+    }
+    let rule = above.iter().rposition(|row| row.trim().starts_with('─'))?;
+    let title = above
+        .iter()
+        .skip(rule + 1)
+        .map(|row| tidy_row(row))
+        .find(|row| !row.is_empty())?;
+    Some(cut_chars(&title, QUESTION_CAP))
+}
+
 /// `row` as one clean line of text: every control character removed, every
 /// run of blanks one space, and no blank or box-drawing cell at either end.
 fn tidy_row(row: &str) -> String {
