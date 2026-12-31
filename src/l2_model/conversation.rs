@@ -477,9 +477,15 @@ pub(crate) fn cut_row(event: &Event, session: SessionKey<'_>, slot: &str, agent:
         && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
 }
 
-/// Whether `recorded` opened new, with no act, cut turn, delivery or spawn prompt of its seat.
+/// Whether the start that wrote `record` opened a conversation for a seat with no earlier use on
+/// record: every start before it opened new or found nothing, the first one new, and no act, cut
+/// turn, delivery or spawn prompt of the seat came before it.
 #[must_use]
-pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), recorded: &str) -> bool {
+pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record: &Record) -> bool {
+    let lost = |how: Start| matches!(how, Start::Lost(Cause::NoId | Cause::NotFound));
+    if !lost(record.start) {
+        return record.start == Start::New;
+    }
     let Ok(events) = crate::watchdog::login::ledger(crate::store::open(dir).events_source()) else {
         return false;
     };
@@ -487,6 +493,11 @@ pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record
     let pinned = crate::meta::session_id_in(dir);
     let key = SessionKey::new(session, &pinned);
     let to = |event: &&Event| crate::watchdog::event_is_addressed_to_in(event, key, slot, agent);
+    // Only what the journal held when this start chose counts.
+    let chose = |event: &Event| matches!(decode(event), Some(Ok(row)) if row == *record);
+    let Some(events) = events.iter().rposition(chose).map(|at| &events[..at]) else {
+        return false;
+    };
     let used = events.iter().any(|event| {
         crate::watchdog::event_is_actor_in(event, key, slot, agent)
             || cut_row(event, key, slot, agent)
@@ -499,11 +510,22 @@ pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record
     let spawns = |event: &&Event| to(event) && matches!(&*event.action, "spawn" | "spawn-failed");
     let spawn = events.iter().rfind(spawns);
     let briefed = spawn.is_some_and(|row| row.action == "spawn" && row.summary.is_some());
-    let id = Some(recorded)
-        .filter(|id| id_probeable(id))
-        .unwrap_or(PENDING);
-    let newest = events.iter().rev().filter(to).find_map(decode);
-    !used && !briefed && matches!(newest, Some(Ok(row)) if row.start == Start::New && row.id == id)
+    let Ok(starts) = events
+        .iter()
+        .filter(to)
+        .filter_map(decode)
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let recorded = record.prior.as_deref().unwrap_or(PENDING);
+    !used
+        && !briefed
+        && starts.first().is_some_and(|row| row.start == Start::New)
+        && starts
+            .iter()
+            .all(|row| row.start == Start::New || lost(row.start))
+        && starts.last().is_some_and(|row| row.id == recorded)
 }
 
 /// What `_run` says on stderr about a loss; a launched id is the

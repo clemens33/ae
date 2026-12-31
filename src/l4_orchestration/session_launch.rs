@@ -3121,14 +3121,19 @@ fn report_resumed_seats(
             Some(true),
             pid,
             &table,
-        ) && let Some(message) = crate::conversation::said(&record, &agent.name).or_else(|| {
-            (record.start == crate::conversation::Start::New).then(|| {
-                format!(
-                    "{}: no earlier use on record; it starts a new conversation (a turn typed only in its pane is not recorded)",
-                    agent.name
-                )
-            })
-        }) {
+        ) && let Some(message) = crate::conversation::never_used(
+            at.dir,
+            (name, agent.slot.as_str(), agent.name.as_str()),
+            &record,
+        )
+        .then(|| {
+            format!(
+                "{}: no earlier use on record; it starts a new conversation (a turn typed only in its pane is not recorded)",
+                agent.name
+            )
+        })
+        .or_else(|| crate::conversation::said(&record, &agent.name))
+        {
             lines.push(format!("Session '{name}': {message}"));
         }
     }
