@@ -811,7 +811,7 @@ impl App {
                 }
                 let asked = self
                     .writer_input_mut()
-                    .is_some_and(|input| std::mem::take(&mut input.kept_wanted));
+                    .is_some_and(|input| input.kept_wanted.take().is_some());
                 if asked && let Some(key) = self.writer.as_ref().map(Binding::key) {
                     self.offer_next(&key, true);
                 }

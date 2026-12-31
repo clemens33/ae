@@ -1358,7 +1358,7 @@ impl Term {
         };
         let mut effects: Vec<Effect> = effects.into_iter().map(act).collect();
         // A launch-opened chat that nobody looked at takes no kept line.
-        if std::mem::take(&mut self.input.kept_wanted) && !self.recovery.parked {
+        if self.input.kept_wanted.take().is_some() && !self.recovery.parked {
             effects.extend(self.claim_kept(console));
         }
         effects.extend(self.waiting(console));

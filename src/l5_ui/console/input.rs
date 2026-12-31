@@ -1773,8 +1773,8 @@ pub struct Input {
     reoffer: Option<Instant>,
     /// The quiet waiting line this console printed last.
     pub(crate) quiet: Option<String>,
-    /// The next kept line was asked for: a discard, or an empty Enter.
-    pub(crate) kept_wanted: bool,
+    /// When the next kept line was asked for: a discard, or an empty Enter.
+    pub(crate) kept_wanted: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -2252,7 +2252,7 @@ impl Input {
 
     pub(crate) fn discarded(&mut self) {
         self.offer = None;
-        self.kept_wanted = true;
+        self.kept_wanted = Some(Instant::now());
     }
 
     /// One terminal read, stamped when the read returned.
@@ -2415,7 +2415,7 @@ impl Input {
         let effect = match entered {
             None => return None,
             Some(Entered::Empty) => {
-                self.kept_wanted = true;
+                self.kept_wanted = Some(Instant::now());
                 return None;
             }
             Some(Entered::Over) => Effect::Print(format!(
