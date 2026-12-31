@@ -69,7 +69,7 @@ fn views(f: &RefreshRig, dead: bool) {
     let list = f.success(&["list"]);
     assert_eq!(list.contains("attn:dead"), dead, "{list}");
     let (code, out, err) = f.run(None, &["next"]);
-    assert_eq!(code, Some(if dead { 0 } else { 1 }), "{out} {err}");
+    assert_eq!(code, Some(i32::from(!dead)), "{out} {err}");
     assert_eq!(out.contains("attn:dead"), dead, "{out}");
     let brief = words(&f.status());
     assert_eq!(brief.contains("lead dead"), dead, "{brief}");
