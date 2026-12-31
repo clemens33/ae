@@ -282,9 +282,14 @@ function api(path, init) {
   }));
 }
 
-// A send its deadline cut is made once more before anything is said of it.
+// A send its deadline cut is made once more before anything is said of it. The
+// deadline covers the body too, so the body is read inside the retry.
+const sendWhole = async (init) => {
+  const answer = await api("send", init);
+  return new Response(await answer.text(), answer);
+};
 const postSend = (init) =>
-  api("send", init).catch((error) => (error.name === "TimeoutError" ? api("send", init) : Promise.reject(error)));
+  sendWhole(init).catch((error) => (error.name === "TimeoutError" ? sendWhole(init) : Promise.reject(error)));
 
 const posted = (body) => ({
   method: "POST",

@@ -468,6 +468,11 @@ impl Draft {
     }
 }
 
+/// Whether `body` is the whole posted draft of the line `name`.
+pub(super) fn line_of(name: &str, body: &[u8]) -> bool {
+    Draft::parse(body).is_some_and(|draft| nonce::claim_name(&draft.nonce) == name)
+}
+
 /// What a control names: exactly its `name`, hex of `len`, and a step when
 /// `steps` lists the ones it takes.
 fn control(
@@ -572,15 +577,6 @@ impl Sending {
         let Some(facts) = self.proved(&draft.route) else {
             return Response::refusal(409, CHANGED);
         };
-        // The bridge's rule: a decision the journal proves answered takes no second
-        // tap. Read outside the lock, as the journal may be long.
-        if let Some(why) = draft
-            .decide
-            .as_ref()
-            .and_then(|it| answered(&facts.dir, it))
-        {
-            return Response::refusal(409, &why);
-        }
         // The seat as it stands now, read before the lock: tmux answers
         // slowly, and a post never waits for another.
         let bound = bind(&facts);
@@ -612,6 +608,13 @@ impl Sending {
             && !self.decision_stands(&facts.dir, decide)
         {
             return Response::refusal(409, DECISION_CHANGED);
+        }
+        // The bridge's rule: an answered decision takes no second tap. Read under
+        // the lock, so no web answer leaves the queue past it.
+        if let Some(decide) = &draft.decide
+            && let Some(why) = answered(&facts.dir, decide, None)
+        {
+            return Response::refusal(409, &why);
         }
         if let Some(decide) = &draft.decide
             && (gate.entries.values())
@@ -668,7 +671,7 @@ impl Sending {
                 answer
             }
             Err(refused) => {
-                self.claims.forget_line(&name);
+                drop(self.claims.forget_line(&name));
                 refused
             }
         }
@@ -733,7 +736,7 @@ impl Sending {
                 .unwrap_or_default();
             match gate.waiting.close(Some(&id)) {
                 Close::Withdrawn(_) => {
-                    self.claims.forget_line(&name);
+                    drop(self.claims.forget_line(&name));
                     // A draft an earlier attempt may have typed leaves unknown.
                     let receipt =
                         self.leave(&mut gate, &record, (Word::Refused, WITHDRAWN.to_owned()));
@@ -777,14 +780,14 @@ impl Sending {
     /// One kept line as the page draws it; `None` once it is proven sent.
     fn row(&self, gate: &Gate, line: claim::Line) -> Option<Value> {
         let draft = line.body.as_deref().and_then(Draft::parse);
-        let (state, words, retry) = match gate.names.get(&line.name) {
-            _ if draft.is_none() => (
+        let (state, words, retry) = match (gate.names.get(&line.name), &draft) {
+            (_, None) => (
                 "unreadable",
                 "this kept line cannot be read".to_owned(),
                 false,
             ),
-            Some(record) => stands(gate, record)?,
-            None => ("kept", self.left_words(gate, &line.name)?, false),
+            (Some(record), _) => stands(gate, record)?,
+            (None, Some(draft)) => ("kept", self.left_words(gate, &line.name, draft)?, false),
         };
         let (nonce, text) = draft.map_or((String::new(), Value::Null), |draft| {
             let shown = super::chat::plain(&draft.text, super::chat::BODY_MAX);
@@ -803,7 +806,7 @@ impl Sending {
 
     /// What is true of a line that waits here no more, by its kept answer or its
     /// claim: only a claim that was never written proves it was never sent.
-    fn left_words(&self, gate: &Gate, name: &str) -> Option<String> {
+    fn left_words(&self, gate: &Gate, name: &str, draft: &Draft) -> Option<String> {
         let claim = match gate.retired.get(name) {
             Some(retired) => Some(retired.receipt.clone()),
             None => match self.claims.lookup(name) {
@@ -812,9 +815,11 @@ impl Sending {
                 Lookup::Unreadable => None,
             },
         };
+        let payload = crate::install::sha256_hex(draft.text.as_bytes());
+        let claim = claim.filter(|claim| claim.payload == payload && claim.route == draft.route);
         match claim.and_then(|claim| claim.outcome) {
             Some(outcome) if outcome.word == Word::Sent => {
-                self.claims.forget_line(name);
+                drop(self.claims.forget_line(name));
                 None
             }
             Some(outcome) if outcome.word != Word::Unknown => {
@@ -836,7 +841,10 @@ impl Sending {
         if self.gate().names.contains_key(&name) {
             return Response::refusal(409, "this line is waiting: withdraw it first");
         }
-        self.claims.forget_line(&name);
+        if let Err(why) = self.claims.forget_line(&name) {
+            let why = format!("ae web could not remove this kept line: {why}");
+            return Response::refusal(409, &words_of(&why));
+        }
         Response::json(200, &Value::obj([("cleared", Value::Bool(true))]))
     }
 
@@ -1082,11 +1090,13 @@ impl Sending {
             turned.set(Turned::Route);
             return Err(CHANGED.to_owned());
         };
-        if let Some(decide) = &entry.decide
-            && !self.decision_stands(&now.dir, decide)
-        {
-            turned.set(Turned::Decision);
-            return Err(DECISION_CHANGED.to_owned());
+        if let Some(decide) = &entry.decide {
+            if !self.decision_stands(&now.dir, decide) {
+                turned.set(Turned::Decision);
+                return Err(DECISION_CHANGED.to_owned());
+            }
+            // The last moment before input: another client may have answered it.
+            answered(&now.dir, decide, Some(&entry.id)).map_or(Ok(()), Err)?;
         }
         *admitted = Some((now, role));
         Ok(())
@@ -1433,7 +1443,7 @@ impl Sending {
             (word, words)
         };
         if word == Word::Sent {
-            self.claims.forget_line(&entry.name);
+            drop(self.claims.forget_line(&entry.name));
         }
         let outcome = Some(claim::Outcome {
             word,
@@ -1589,10 +1599,14 @@ fn held(gate: &Gate, name: &str, payload: &str, route: &str) -> Option<Response>
 }
 
 /// The refusal of `decide` once the journal of the seat at `dir` proves a choice.
-fn answered(dir: &Path, decide: &Decide) -> Option<String> {
+/// A journal that already holds the ask `own` proves nothing against that ask.
+fn answered(dir: &Path, decide: &Decide, own: Option<&str>) -> Option<String> {
     let board = crate::deskstore::read(dir).ok()??;
     let item = (board.items.iter()).find(|item| item.id.to_string() == decide.item)?;
     let events = super::topics::journal(dir).1;
+    if own.is_some_and(|own| events.iter().any(|it| it.reference.as_deref() == Some(own))) {
+        return None;
+    }
     let (n, label) = super::topics::proved(dir, &board, item, &events)?;
     Some(crate::deskcheck::answered::answered_words(
         item.id, n, &label,

@@ -321,6 +321,7 @@ impl Claims {
         make_dir(&self.web)?;
         store::prove_real_directory(&self.web)?;
         make_dir(&self.lines)?;
+        store::prove_real_directory(&self.lines)?;
         let mut record = format!("{at}\n").into_bytes();
         record.extend_from_slice(body);
         store::publish_private_in(&self.lines, name, &record)?;
@@ -330,17 +331,25 @@ impl Claims {
     }
 
     /// Forget the line of `name`, if it is kept.
-    pub fn forget_line(&self, name: &str) {
-        if plain(name).is_ok()
-            && matches!(real(&self.lines), Ok(true))
-            && std::fs::remove_file(self.lines.join(name)).is_ok()
-        {
-            drop(sync_dir(&self.lines));
+    ///
+    /// # Errors
+    ///
+    /// A directory that is no real directory, or a record that could not be
+    /// removed: it is then still kept.
+    pub fn forget_line(&self, name: &str) -> io::Result<()> {
+        plain(name)?;
+        if !real(&self.web)? || !real(&self.lines)? {
+            return Ok(());
+        }
+        match std::fs::remove_file(self.lines.join(name)) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => sync_dir(&self.lines),
         }
     }
 
     /// The kept lines, oldest first; a readable one kept more than [`KEEP`]
-    /// seconds before listener second `now` is forgotten instead.
+    /// seconds before listener second `now` is forgotten instead. Readable is
+    /// a whole record under its own name.
     #[must_use]
     pub fn lines(&self, now: u64) -> Vec<Line> {
         if !matches!(real(&self.web), Ok(true)) || !matches!(real(&self.lines), Ok(true)) {
@@ -353,14 +362,14 @@ impl Claims {
                 Ok(SourceRead::Ready(record)) => kept(&record),
                 _ => None,
             };
+            let record = record.filter(|(_, body)| super::send::line_of(&name, body));
             let (at, body) = record.map_or((0, None), |(at, body)| (at, Some(body)));
             Line { name, at, body }
         };
         let mut lines = Vec::new();
-        for line in names(&self.lines).into_iter().take(LINES).map(read) {
-            if line.body.is_some() && line.at.saturating_add(KEEP) < now {
-                self.forget_line(&line.name);
-            } else {
+        for line in names(&self.lines, LINES).into_iter().map(read) {
+            let old = line.body.is_some() && line.at.saturating_add(KEEP) < now;
+            if !old || self.forget_line(&line.name).is_err() {
                 lines.push(line);
             }
         }
@@ -369,17 +378,18 @@ impl Claims {
     }
 
     /// Remove every claim created, and every readable line kept, more than
-    /// [`KEEP`] seconds before listener second `now`. Anything unreadable stays.
-    /// The lines go first, so none outlives the claim that says it may have landed.
+    /// [`KEEP`] seconds before listener second `now`. Anything unreadable stays,
+    /// and so does the claim of a line still kept: it says what may have landed.
     pub fn prune(&self, now: u64) {
         drop(self.lines(now));
         if !matches!(real(&self.web), Ok(true)) || store::prove_real_directory(&self.dir).is_err() {
             return;
         }
         let mut removed = false;
-        for name in names(&self.dir) {
+        for name in names(&self.dir, usize::MAX) {
             if let Lookup::Known(claim) = self.lookup(&name)
                 && claim.created.saturating_add(KEEP) < now
+                && store::source_presence(&self.lines.join(&name)) == SourcePresence::Absent
             {
                 removed |= std::fs::remove_file(self.dir.join(&name)).is_ok();
             }
@@ -442,8 +452,8 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     synced
 }
 
-/// The claim names in the claim directory; none when it cannot be listed.
-fn names(dir: &Path) -> Vec<String> {
+/// The first `most` claim names in `dir`; none when it cannot be listed.
+fn names(dir: &Path, most: usize) -> Vec<String> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: lists the web claim directory for the seven-day prune — see clippy.toml"
@@ -458,6 +468,7 @@ fn names(dir: &Path) -> Vec<String> {
             entries
                 .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
                 .filter(|name| auth::is_hex(name, 64))
+                .take(most)
                 .collect()
         })
         .unwrap_or_default()
