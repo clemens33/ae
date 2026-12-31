@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.152] - 2026-12-31
+Release proof: hp whole receipt of cffe70c42471905893738576175ae15461113d47
+- Pin the read-only setups report before it exists
+- Allow the shell history that a stopped test session leaves
+- Preview eligible setups and explain why a seat is unavailable
+- Compare helper links by their target in the setups tests
+- Explain how to preview setup recipes and check profile admission
+- Test peek with a number, a question that keeps a message out, and what retire says about a tree it keeps
+- Count peek rows from the last text and explain retire and delivery refusals
+- Test that one tap on a decision drops the coleads its option names and pin charter 16
+- Test a tap in a journal that begins after the board and after a repaired board
+- Test that an accepted tap outlives a busy colead and a changed board
+- Test that a newer tap ends the earlier one and that an unwritten approval approves nothing
+- Test that a newer tap with lost words still ends the earlier one
+- Let one owner tap approve a colead drop in each named session
+- Keep a stripped test journal free of a blank line
+- Require refresh to resume each seat in its recorded folder
+- Refresh a seat in its own folder and name a lost folder to restore
+- Pin a start with a setup before it exists
+- Rename two bindings that lint takes for each other
+- Rename a running session in the alias test and split the moved account cases
+- Pin inherited accounts, running attach, changed pairs and lost Git for setups
+- Pin a changed own client and a named Git cause for setups
+- Launch fresh sessions with the approved seats of a named setup
+- Move the account at the version question and split the recorded pair test
+- Recheck each chosen setup account just before starting its tool
+- Explain admission and account checks for a new setup session
+
 ## [v2026.12.151] - 2026-12-31
 Release proof: hp whole receipt of f6c694a3e5520565763fb3e72633c0b6efe4b0c4
 - Pin how the watchdog compares the session file with the screen
