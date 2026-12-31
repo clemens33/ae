@@ -9,6 +9,9 @@ use super::*;
 use crate::draftclaim_spec::{KEPT_WARN, OFFER_WARN, offer_shown};
 use std::fs;
 
+#[path = "keptnext159_spec.rs"]
+mod keptnext159_spec;
+
 const LINE: &str = "check-keep-157";
 const BODY: &[u8] = b"@lead check-keep-157";
 const PROOF: &str = "queued, never sent";
