@@ -112,10 +112,7 @@ fn check_cut(rig: &Rig, open: bool) {
 
 fn resume_cut(rig: &Rig) {
     let lines = start(rig, SESSION).join("\n");
-    assert!(
-        !lines.contains("lead starts its first conversation"),
-        "{lines}"
-    );
+    assert!(!lines.contains("lead: no earlier use on record"), "{lines}");
     let count = lines.matches("lead was cut in a turn").count();
     assert_eq!(count, 1, "{lines}");
 }
@@ -249,22 +246,30 @@ fn a_busy_reading_hides_the_warning_even_without_a_transcript() {
 }
 
 #[test]
-fn the_same_missing_store_means_first_conversation_for_only_the_untouched_seat() {
+fn a_lost_store_does_not_prove_there_was_never_a_turn_in_the_pane() {
     if skip() {
         return;
     }
-    let rig = launch("swfirst", &["bob"]);
+    let rig = launch("swfirst", &["bob", "amy"]);
+    let id = recorded(&rig, SESSION, "harness_session.worker.1=");
+    let project = std::fs::canonicalize(&rig.project).expect("physical project");
+    let key = ae::carry::project_key(&project);
+    let lines = [user(&Timestamp::now().to_string(), "typed in the pane")];
+    let path = plant_transcript(&rig.scratch.join(".claude"), &key, &id, &lines);
     let lost = recorded(&rig, SESSION, "harness_session.main=");
     declare(&rig, "lead", "done");
     command(&rig, &["stop", SESSION]);
+    std::fs::remove_file(path).expect("the pane-only turn disappears with the store");
     let report = start(&rig, SESSION).join("\n");
-    let first = "bob starts its first conversation";
-    assert!(report.contains(first), "{report}");
-    assert!(
-        !report.lines().any(|line| line.contains("bob")
-            && (line.contains("fresh") || line.contains("lost") || line.contains("not resumed"))),
-        "{report}"
-    );
+    assert!(!report.contains("first conversation"), "{report}");
+    for name in ["bob", "amy"] {
+        let fact = format!(
+            "{name}: no earlier use on record; it starts a new conversation (a turn typed only in its pane is not recorded)"
+        );
+        assert!(report.contains(&fact), "{report}");
+        let warning = |line: &str| line.contains(name) && line.contains("not resumed");
+        assert!(!report.lines().any(warning), "{report}");
+    }
     assert!(
         report.contains(&format!("{} was not resumed", &lost[..8])),
         "{report}"
@@ -290,4 +295,87 @@ fn the_stop_still_names_the_turn_when_the_journal_cannot_append() {
     let text = command(&rig, &["stop", SESSION]);
     assert!(text.contains("stopped while lead was working"), "{text}");
     assert!(!rig.tmux(&["has-session", "-t", SESSION]).0);
+}
+
+#[test]
+fn a_busy_journal_cannot_charge_the_stop_a_wait_for_each_seat() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swlock", &["bob"]);
+    for who in ["lead", "bob"] {
+        draw(&rig, who, TURN, "Enchanting");
+    }
+    let path = ae::store::lock_path(&rig.dir(SESSION).join(ae::store::EVENTS));
+    let held = std::fs::File::create(path).expect("events lock");
+    held.lock().expect("hold the real journal lock");
+    let before = Instant::now();
+    let (rc, out, err) = public(&rig, &["stop", SESSION]);
+    let elapsed = before.elapsed();
+    drop(held);
+    assert_eq!(rc, Some(0), "{out} {err}");
+    assert!(elapsed.as_secs() < 4, "{elapsed:?} {out} {err}");
+    let warnings = err.matches("the cut turns were not recorded").count();
+    assert_eq!(warnings, 1, "{err}");
+    for who in ["lead", "bob"] {
+        let phrase = format!("stopped while {who} was working");
+        assert!(out.contains(&phrase), "{out}");
+    }
+}
+
+#[test]
+fn only_the_watchdog_of_this_session_can_report_a_cut() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swauthor", &["bob", "amy", "eve"]);
+    command(&rig, &["stop", SESSION]);
+    let uuid = recorded(&rig, SESSION, "session_id=");
+    let other = "11111111-2222-4333-8444-555555555555";
+    for (agent, slot, session_id, actor) in [
+        ("lead", "main", uuid.as_str(), "human"),
+        ("bob", "worker.0", other, "watchdog"),
+        ("amy", "worker.1", uuid.as_str(), "watchdog"),
+        ("eve", "", uuid.as_str(), "watchdog"),
+    ] {
+        let seat = ae::effort_journal::DiscardSeat {
+            session: SESSION,
+            session_id,
+            slot,
+            agent,
+        };
+        let now = Timestamp::now();
+        let tomorrow = Timestamp::from_epoch(now.epoch() + 86_400);
+        let at = if agent == "amy" { tomorrow } else { now };
+        let line = ae::effort_journal::line(at, &seat, "turn-cut", "", ae::conversation::CUT_WORDS);
+        let row = line.replace("watchdog", actor);
+        let event = ae::events::Event::parse_line(&row).expect("a cut row");
+        assert_eq!(event.actor, actor);
+        ae::store::open(&rig.dir(SESSION))
+            .append_event(&format!("{row}\n"))
+            .expect("seed");
+    }
+    let lines = start(&rig, SESSION).join("\n");
+    assert!(!lines.contains("was cut in a turn"), "{lines}");
+    for who in ["lead", "bob", "eve"] {
+        let note = format!("{who}: no earlier use on record");
+        assert!(lines.contains(&note), "{lines}");
+    }
+    check_cut(&rig, false);
+}
+
+#[test]
+fn a_real_cut_follows_the_session_through_a_stopped_rename() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swrename", &[]);
+    draw(&rig, "lead", TURN, "Enchanting");
+    command(&rig, &["stop", SESSION]);
+    command(&rig, &["rename", SESSION, "renamed"]);
+    let lines = start(&rig, "renamed").join("\n");
+    assert!(lines.contains("lead was cut in a turn"), "{lines}");
+    assert!(!lines.contains("lead: no earlier use on record"), "{lines}");
+    let advice = command(&rig, &["next"]);
+    assert!(advice.contains("was cut in a turn"), "{advice}");
 }
