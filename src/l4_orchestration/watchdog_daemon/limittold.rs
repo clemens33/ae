@@ -153,9 +153,9 @@ impl Cycle<'_> {
         let span = quoted
             .and_then(|(_, minutes)| LimitSpan::of_minutes(minutes?))
             .or(drawn);
-        // A screen time counts only inside its own window, so it never names a far day.
+        // A screen time counts only inside its window, or the longest one where none is named.
         let at = quoted.map(|(reset, _)| reset.at).or_else(|| {
-            let longest = i64::from(span? as u32) * 60 + 600;
+            let longest = i64::from(span.unwrap_or(LimitSpan::Weekly) as u32) * 60 + 600;
             let since = Timestamp::from_epoch(since);
             let offset = self.zone_offset()?;
             let at = crate::orchestrator::idle::limit_reset(capture, bin, since, offset)?.epoch();
