@@ -1533,7 +1533,7 @@ mod renamequiet {
         assert_eq!(notices.len(), usize::from(!edited));
         for row in notices {
             assert_eq!(row.target_slot.value(), Some("main"));
-            assert_eq!(row.summary.as_deref(), Some("rqstop -> quiet"));
+            assert_eq!(row.summary.as_deref(), Some("dlrqstop -> quiet"));
         }
         rig.tmux(&["new-session", "-d", "-s", &rig.home]);
         let pane = window(&rig);
