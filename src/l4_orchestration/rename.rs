@@ -3857,7 +3857,7 @@ fn complete_transaction_until_held(
     }
     if intent.phase == PHASE_ASSETS_PUBLISHED {
         // A resume hands a seat its text again: under the new name it is the same.
-        // Codex ignores it there, so `keep_renamed_stopped` leaves that seat owed.
+        // Claude and Codex can keep the old one, so `keep_renamed_stopped` leaves them owed.
         let dir = crate::lifecycle::sessions_dir(root).join(&intent.new);
         let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
         let watched = crate::session_launch::watchdog_enabled_for_session(&dir);

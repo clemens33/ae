@@ -6,7 +6,6 @@ use super::{
     launch, meta, transport, write_private,
 };
 use crate::policy::files::{OnDisk, proved_start, read_proof};
-use crate::tool::ContextChannel;
 
 /// Phase 1 of a seat launch: hand one agent's pane the command that BECOMES
 /// its agent, and wait for the tool to take the pane over.
@@ -73,6 +72,13 @@ pub(super) fn start_agent(
         );
     }
     let proves = resuming_seat && agent.tool.proves_instructions();
+    // `_run` may still await `--version` (3 s at most); the turn reads the proof it records next.
+    for _ in 0..u32::from(proves) * 40 {
+        match transport::observe_pane_probe(server, &agent.pane) {
+            Some(now) if now.command == launched => std::thread::sleep(START_POLL),
+            _ => break,
+        }
+    }
     let seat = (&*shape.name, &*agent.slot, &*agent.name);
     let resumed = proves.then(|| LaunchTurn::resumed(dir, seat, agent.tool, &before));
     Ok(Ok(resumed.flatten()))
@@ -115,9 +121,9 @@ impl LaunchTurn {
             return (!text.is_empty()).then_some(Self { text, claim: None });
         };
         let asks = launch::request_block(dir, slot, agent);
-        let developer = tool.adapter().launch.context == ContextChannel::DeveloperInstructions;
-        let update = developer.then(|| claim_update(dir, session, slot, &proven));
-        let (body, claim) = update.flatten().unzip();
+        // A row that this start did not move to the render is owed: Codex takes no new
+        // instructions on a resume, and `_run` kept or dropped a Claude row for the same reason.
+        let (body, claim) = claim_update(dir, session, slot, &proven).unzip();
         // Nothing owed: no turn.
         asks.as_ref().or(body.as_ref())?;
         let head = Some(format!(

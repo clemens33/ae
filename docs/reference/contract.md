@@ -403,6 +403,16 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 | **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]` (2.1.332). Version 2.1.358 draws `+1 line` for one break. ae accepts `line` or `lines` for the exact positive count N of CR and LF characters. With none, both versions draw `[Pasted text #K]`. | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
 | **`_run` re-run** | exact resume when the recorded id passes the tool's store probe (or the tool has no probe); a gone conversation takes the fallback above; the installed pane line names the command link, so the re-run survives `ae upgrade`. The `relaunch` helper is that re-run performed FOR a proven-dead seat, under the lifecycle lock | same | same | same | same | same | same |
 
+- **Claude keeps the prompt of the first request.** Claude Code 2.1.267 and later records the system
+  prompt at the first request of a conversation and sends that record again on each resume. An exact
+  resume adds `--system-prompt-snapshot off` when the record can differ from this start's prompt: the
+  start proof does not show that the conversation opened with this text in this launch and was never
+  given another. Only then does ae ask `--version` for this. An older release renders the prompt again
+  and gets no option. A release that ae cannot name gets no option, and ae drops
+  `instructions.<slot>`, so the resume turn carries the text. A failed or slow `--version` answer
+  names no release, and neither does a profile whose own `env` clears or unsets variables. A profile
+  that sets the option keeps its value; with a value other than `off`, the row stays. A stopped
+  rename leaves the row of a Claude or Codex seat: the next start records what it hands.
 - **The delivery gate reads the seat's own input box.** Claude Code draws its prompt in the first column.
   An indented `>`, `❯` or `▌` can belong to a draft or the status line.
   Matching rules above and below the box bound its contents even under a wider transcript row.

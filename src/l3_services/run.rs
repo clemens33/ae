@@ -755,7 +755,7 @@ pub fn run(
     }
     record_choice(dir, slot, &choice, err)?;
     record_launch(dir, slot, &plan, err)?;
-    record_version(dir, slot, &mut plan, err)?;
+    record_version(dir, slot, &texts.id, &mut plan, err)?;
     let key = &choice.0.start_key;
     let expected = setup.as_ref();
     let why = exec_between_facts(dir, slot, &plan, (key, &texts), &marker, expected, err)?;
@@ -779,11 +779,12 @@ fn exec_between_facts(
 ) -> std::io::Result<std::io::Error> {
     record_start(dir, slot, plan, start, FactKind::StartAttempted, err)?;
     stamp_context(dir, slot, &plan.context_stamp, err)?;
-    // A resume ignores new developer instructions (codex-cli 0.180.0): an exact one keeps the row,
-    // unless an update turn is open, which may have reached the conversation.
-    let kept = plan.tool.adapter().launch.context == ContextChannel::DeveloperInstructions
-        && plan.mode == Mode::Resume
-        && plan.fresh.is_none();
+    // A resume ignores new developer instructions (codex-cli 0.180.0), and Claude keeps its recorded
+    // prompt unless the argv says `off`: an exact one keeps the row, unless an update turn is open,
+    // which may have reached the conversation.
+    let records = plan.tool.adapter().launch.context == ContextChannel::DeveloperInstructions
+        || snapshot_setting(&plan.argv).is_some_and(|value| value != "off");
+    let kept = records && plan.mode == Mode::Resume && plan.fresh.is_none();
     let launch = &plan.context_stamp.launch_id;
     if !kept {
         stamp_instructions(dir, slot, &plan.context_stamp, err)?;
@@ -1450,13 +1451,12 @@ pub(crate) fn keep_renamed(dir: &Path, slot: &str, old: &str) {
 }
 
 /// [`keep_renamed`] for a stopped seat, where its exact resume hands the text
-/// again. Any other seat keeps the old digest, so the watchdog still sends it:
-/// a Codex resume ignores the text it is handed.
+/// again. A Claude or Codex resume can keep the earlier text: their row stays
+/// until a start records what it hands, so the watchdog still tells them.
 pub(crate) fn keep_renamed_stopped(dir: &Path, slot: &str, old: &str) {
-    if read_seat(dir, slot, None).is_ok_and(|seat| {
-        let channel = seat.tool.adapter().launch.context;
-        channel != ContextChannel::DeveloperInstructions && hands_context(seat.tool, true)
-    }) {
+    if read_seat(dir, slot, None)
+        .is_ok_and(|seat| !seat.tool.proves_instructions() && hands_context(seat.tool, true))
+    {
         keep_renamed(dir, slot, old);
     }
 }
@@ -2339,25 +2339,26 @@ fn record_launch(dir: &Path, slot: &str, plan: &Plan, err: &mut impl Write) -> s
 
 /// What this start learned of its harness's release, as the row records it.
 /// Only a program whose binary ae classifies as a harness is asked, with the
-/// one fixed argument `--version`, and only the start's own `set` assignments
-/// reach it; a wrapper such as `cc` or `codex-work` is never run and never
-/// believed. Every failure is a reason, never a guess. NAMED RESIDUAL: the
-/// profile's `env -i` (`plan.clear`) and `env -u` (`plan.unset`) are not
-/// applied to the question, so the answer is the binary's own in ae's
-/// environment plus the `set` assignments, not the start's exact one.
-fn measure_version(plan: &Plan) -> crate::toolversion::Seen {
+/// one fixed argument `--version`, at argv word `at`, and only the `set` and
+/// `more` assignments reach it; a wrapper such as `cc` or `codex-work` is
+/// never run and never believed. Every failure is a reason, never a guess.
+/// NAMED RESIDUAL: the profile's `env -i` (`plan.clear`) and `env -u`
+/// (`plan.unset`) are not applied to the question, so the answer is the
+/// binary's own in ae's environment plus the assignments, not the start's one.
+fn measure_version(plan: &Plan, at: usize, more: &[(String, String)]) -> crate::toolversion::Seen {
     use crate::toolversion::{Seen, Why};
     use crate::transport::VersionRun;
 
     if !plan.tool.is_known() {
         return Seen::Unknown(Why::Unclassified);
     }
-    let Some(program) = plan.argv.first() else {
+    let Some(program) = plan.argv.get(at) else {
         return Seen::Unknown(Why::Failed);
     };
     let envs: Vec<(&str, &str)> = plan
         .set
         .iter()
+        .chain(more)
         .map(|(name, value)| (name.as_str(), value.as_str()))
         .collect();
     match crate::transport::run_tool_version(program, &envs) {
@@ -2382,9 +2383,12 @@ fn measure_version(plan: &Plan) -> crate::toolversion::Seen {
 /// busy steer needs the release ([`steer`]). The same rewrite records whether
 /// both steer pins go into this start's argv, and only a record the guard
 /// wrote puts them there.
+///
+/// An exact Claude resume of conversation `id` may need the release too ([`renew_prompt`]).
 fn record_version(
     dir: &Path,
     slot: &str,
+    id: &str,
     plan: &mut Plan,
     err: &mut impl Write,
 ) -> std::io::Result<()> {
@@ -2415,7 +2419,7 @@ fn record_version(
         if restricted {
             crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)
         } else {
-            measure_version(plan)
+            measure_version(plan, 0, &[])
         }
     });
     if direct
@@ -2427,6 +2431,8 @@ fn record_version(
         plan.set.push(("AE_DIRECT_DIR".to_owned(), folder));
         plan.argv.splice(1..1, ["--plugin-dir".to_owned(), plugin]);
     }
+    // A composed seat that was not asked above is asked for its prompt.
+    renew_prompt(dir, slot, id, plan, seen.as_ref().filter(|_| !restricted));
     let seen = seen.filter(|_| probe.asks() || steers);
     if seen.is_none() {
         let stale = meta.as_deref().is_some_and(|bytes| {
@@ -2468,6 +2474,71 @@ fn record_version(
         }
     }
     Ok(())
+}
+
+/// Claude sends the system prompt of a conversation's first request again on each resume, whatever
+/// the argv appends. This option set to `off` renders the prompt of the start.
+const SNAPSHOT_FLAG: &str = "--system-prompt-snapshot";
+/// The release that added the option and that record (Claude Code CHANGELOG, 2.1.267).
+const SNAPSHOT_SINCE: [u32; 4] = [2, 1, 267, 0];
+
+/// The value of [`SNAPSHOT_FLAG`] on `argv`, where the last one counts.
+fn snapshot_setting(argv: &[String]) -> Option<&str> {
+    argv.iter()
+        .enumerate()
+        .rev()
+        .find_map(|(at, word)| match word.strip_prefix(SNAPSHOT_FLAG)? {
+            "" => Some(argv.get(at + 1).map_or("", String::as_str)),
+            rest => rest.strip_prefix('='),
+        })
+}
+
+/// Give an exact Claude resume the prompt of this start, when its conversation
+/// may hold another one and the argv does not decide it. A release that ae
+/// cannot name drops the row, so the resume turn carries the text.
+fn renew_prompt(
+    dir: &Path,
+    slot: &str,
+    id: &str,
+    plan: &mut Plan,
+    asked: Option<&crate::toolversion::Seen>,
+) {
+    use crate::policy::files::{OnDisk, read_proof};
+    use crate::toolversion::{Seen, Why};
+
+    let Some(render) = plan.context_stamp.instructions.as_deref() else {
+        return;
+    };
+    let launch = &plan.context_stamp.launch_id;
+    // Only a tool that takes its context as an appended system prompt records it.
+    let ContextChannel::SystemPromptFlag(flag) = plan.tool.adapter().launch.context else {
+        return;
+    };
+    if plan.resume_dir.is_none()
+        || snapshot_setting(&plan.argv).is_some()
+        || matches!(read_proof(dir, slot), OnDisk::Proof(proof) if proof.only(launch, id, render))
+    {
+        return;
+    }
+    // Behind a profile's own `env` the client is not the first word. The question cannot
+    // run under its `-i` or `-u`, so then no answer of it names the release.
+    let seen = match nested_env_prefix(&plan.argv) {
+        Some((inner, _)) if inner.clear || !inner.unset.is_empty() => Seen::Unknown(Why::Failed),
+        Some((inner, at)) => measure_version(plan, at, &inner.assign),
+        None => asked
+            .cloned()
+            .unwrap_or_else(|| measure_version(plan, 0, &[])),
+    };
+    match seen {
+        Seen::Release(word) if crate::toolversion::release_parts(&word) < SNAPSHOT_SINCE => {}
+        Seen::Release(_) => {
+            let prompt = plan.argv.iter().position(|w| w == flag);
+            let at = prompt.unwrap_or(plan.argv.len());
+            plan.argv
+                .splice(at..at, [SNAPSHOT_FLAG.to_owned(), "off".to_owned()]);
+        }
+        Seen::Unknown(_) => plan.context_stamp.instructions = None,
+    }
 }
 
 /// The layers a codex start reads its config from: its argv, the environment

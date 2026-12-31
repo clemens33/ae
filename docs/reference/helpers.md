@@ -572,6 +572,7 @@ Each start checks the names again. The worker hears which tools are missing and 
 with the available tools. The next start restores any names that have returned.
 Automatic reseat skips incompatible profiles and reports once when it exhausts the list.
 A slim Claude worker uses `--system-prompt-snapshot off` to receive updated limits.
+An exact resume of another Claude seat adds it when the conversation can hold an older prompt.
 Each Claude resume costs one extra cache write. A Codex resume retains the original instructions.
 After a change to the limits, use `ae refresh` for a fresh conversation.
 

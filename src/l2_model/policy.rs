@@ -237,6 +237,17 @@ impl Proof {
             && held.conversation == now.conversation
     }
 
+    /// Whether launch `launch_id` goes on with conversation `id`, which opened
+    /// with `render` and was never given another text: a prompt that a client
+    /// recorded for it is then `render`.
+    #[must_use]
+    pub fn only(&self, launch_id: &str, id: &str, render: &str) -> bool {
+        self.binding.launch_id == launch_id
+            && self.binding.conversation == id
+            && self.origin.as_deref() == Some(render)
+            && self.exposed.is_empty()
+    }
+
     /// The proof after an exact resume bound as `now`, which put `handed` on
     /// its argv. The caller has shown that it [`Self::continues`] and that the
     /// conversation exists. The second value says whether its render was added,
