@@ -1035,6 +1035,76 @@ fn automatic_carried_reseat_gets_one_authorized_continuation_and_keeps_its_conve
 }
 
 #[test]
+fn limitact160_manual_carry_starts_one_real_resume_turn_for_the_requests_still_owed() {
+    use crate::o6ctx_spec::bcrash_context_spec::{between, id};
+
+    for tag in ["owedcarry", "owedkeep"] {
+        let rig = Rig::new(tag);
+        let target = if tag == "owedkeep" {
+            super::keepconv_spec::configured(
+                &rig,
+                "--model opus --effort high",
+                "--model sonnet --effort low",
+            );
+            "fake-keep-target"
+        } else {
+            running_seat(&rig);
+            "fake-claude-b"
+        };
+        stamp_session(&rig);
+        let uuid = rig.meta_row("session_id");
+        let here = [rig.session.as_str(), uuid.as_str()];
+        let (from, to) = (["lead", "main"], ["scout", "spawned.0"]);
+        for row in [
+            between(here, "ask", 1, from, to),
+            between(here, "assign", 2, from, to),
+            between(here, "ask", 3, from, to),
+            between(here, "reply", 3, to, from),
+        ] {
+            assert!(ae::store::open(&rig.dir).append_event(&row).is_ok());
+        }
+
+        let (code, out, err) = reseat(&rig, target);
+        assert_eq!(code, Some(0), "out={out} err={err}");
+        assert!(rig.launched().contains(&format!("--resume {ID}")));
+        let wire = rig.received().replace('\r', "\n");
+        assert!(wire.ends_with('\n'), "missing submit: {wire:?}");
+        assert_eq!(wire.matches("⟦ae:").count(), 1, "{wire:?}");
+        assert!(
+            wire.contains("ae: this conversation was resumed."),
+            "{wire:?}"
+        );
+        let listed = format!("were open: {} from lead, {} from lead.", id(1), id(2));
+        assert!(wire.contains(&listed), "{wire:?}");
+        assert!(
+            !wire.contains(&id(3)) && !wire.contains("delete the old branch"),
+            "{wire:?}"
+        );
+        assert_eq!(wire.matches("requests inbox").count(), 1, "{wire:?}");
+    }
+}
+
+#[test]
+fn limitact160_automatic_carry_with_an_open_ask_still_submits_only_its_continuation() {
+    let rig = Rig::new("owedauto");
+    automatic_carry(&rig, "fake-claude-b");
+    let row = format!(
+        r#"{{"ts":"{AUTO_KEY}","actor":"lead","actor_slot":"main","actor_session":"{0}","action":"ask","target":"scout","target_slot":"spawned.0","target_session":"{0}","ref":"ae-20260925T100000Z-00000001"}}"#,
+        rig.session,
+    );
+    assert!(
+        ae::store::open(&rig.dir)
+            .append_event(&format!("{row}\n"))
+            .is_ok()
+    );
+    let (code, err) = automatic_leg(&rig);
+    assert_eq!(code, Some(0), "{err}");
+    let received = rig.received();
+    assert_eq!(received.matches("⟦ae:").count(), 1, "{received}");
+    assert!(received.to_lowercase().contains("authorized"), "{received}");
+}
+
+#[test]
 fn fresh_automatic_and_manual_carried_reseats_do_not_get_a_second_continuation() {
     let manual = Rig::new("manualnokick");
     dead_seat(&manual);

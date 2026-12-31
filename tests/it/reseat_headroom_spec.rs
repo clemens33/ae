@@ -2371,3 +2371,103 @@ mod leadat;
 
 #[path = "slim_auto_spec.rs"]
 mod slim_auto_spec;
+
+fn limitact_seat(tag: &str, declared: Option<&str>) -> (Rig, String) {
+    let rig = Rig::new(tag);
+    let account = |home: &str| family_command(&rig, home, "--model opus");
+    family_config(
+        &rig,
+        &[
+            ("source", account("home-a")),
+            ("full", account("home-b")),
+            ("spare", account("home-c")),
+        ],
+        declared,
+        "auto_reseat = off",
+    );
+    quota(&rig, "home-a", &[("weekly_all", 100.0)], 0);
+    quota(&rig, "home-b", &[("weekly_all", 100.0)], 0);
+    let pane = family_source(&rig);
+    // A real, marked session with no competing dead main seat for ae next.
+    assert!(
+        rig.tmux(&[
+            "set-environment",
+            "-t",
+            &rig.session,
+            "AE_SESSION",
+            &rig.session
+        ])
+        .0
+    );
+    isolate(&rig, &rig.main_pane);
+    rebind(&rig, "profile.main", "fake-source");
+    rebind(&rig, "agent_bin.main", "claude");
+    rig.start(&rig.main_pane, "main", "claude");
+    family_open(&rig, &pane, true);
+    (rig, pane)
+}
+
+fn limitact_advice(rig: &Rig, pane: &str, want: &str, profile: Option<&str>) {
+    let pid = rig.tool_pid(pane, "claude");
+    assert!(pid.is_some());
+    let command = format!("ae reseat {} scout --using ", rig.session);
+    let check = |words: &str| {
+        assert!(words.contains(want), "{want:?} absent: {words}");
+        assert_eq!(
+            words.matches(&command).count(),
+            usize::from(profile.is_some()),
+            "{words}"
+        );
+        if let Some(name) = profile {
+            assert!(words.contains(&format!("{command}fake-{name}")), "{words}");
+        }
+    };
+    let next = core(rig).arg("next").output().expect("next");
+    let line = String::from_utf8_lossy(&next.stdout);
+    assert!(
+        next.status.success() && line.contains("attn:limit"),
+        "{next:?}"
+    );
+    check(&line);
+    let refusal = core(rig)
+        .args(["reseat", &rig.session, "scout"])
+        .output()
+        .expect("advice");
+    assert!(!refusal.status.success(), "{refusal:?}");
+    check(&String::from_utf8_lossy(&refusal.stderr));
+    unchanged(rig, pane, "fake-source", pid);
+}
+
+#[test]
+fn limitact160_next_and_reseat_skip_the_full_first_choice_even_with_auto_moves_off() {
+    let (rig, pane) = limitact_seat("actroom", Some("fake-full fake-spare"));
+    quota(&rig, "home-c", &[("weekly_all", 15.0)], 0);
+    limitact_advice(&rig, &pane, "--using fake-spare", Some("spare"));
+}
+
+#[test]
+fn limitact160_a_derived_twin_without_a_reading_is_explicitly_unknown() {
+    let (rig, pane) = limitact_seat("actunknown", None);
+    std::fs::create_dir_all(rig.scratch.join("home-c")).expect("unmeasured login");
+    limitact_advice(&rig, &pane, "quota is unknown", Some("spare"));
+}
+
+#[test]
+fn limitact160_no_candidate_has_room_so_name_the_first_reset_instead_of_a_command() {
+    let (rig, pane) = limitact_seat("actfull", Some("fake-full fake-spare"));
+    quota_reset(&rig, "home-c", &[("weekly_all", 100.0)], 0, 7_200);
+    let earliest = std::fs::read_to_string(rig.scratch.join("home-c/.claude.json")).expect("quota");
+    let at = earliest
+        .split_once(r#""resets_at":""#)
+        .expect("stamp")
+        .1
+        .split('"')
+        .next()
+        .expect("UTC");
+    limitact_advice(
+        &rig,
+        &pane,
+        &format!("no profile has room; earliest reset {at}"),
+        None,
+    );
+}
