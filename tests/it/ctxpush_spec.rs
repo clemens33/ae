@@ -1420,7 +1420,7 @@ mod renamequiet {
 
     fn rename(rig: &mut Rig, new: &str) -> String {
         let out = command(rig, &["rename", &rig.home, new]);
-        rig.home = new.to_owned();
+        new.clone_into(&mut rig.home);
         rig.tool.dir.set_file_name(new);
         out
     }
@@ -1531,7 +1531,7 @@ mod renamequiet {
         assert!(rows(&rig, "rename").is_empty());
         rig.tmux(&["new-session", "-d", "-s", &rig.home]);
         let pane = window(&rig);
-        rig.tool.pane = pane.trim().to_owned();
+        pane.trim().clone_into(&mut rig.tool.pane);
         rig.tmux(&["set-option", "-t", &rig.home, "@ae_session_uuid", &uuid]);
         for (key, val) in [("@ae_slot", "main"), ("@ae_agent", "lead")] {
             rig.tmux(&["set-option", "-p", "-t", &rig.tool.pane, key, val]);
