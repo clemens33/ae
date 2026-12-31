@@ -939,11 +939,11 @@ the quota reading names the time and auto reseat will not move the seat. A line 
 time is not repeated for that limit, and a later window gets its own line.
 
 The owner hears one voice. The limit line leaves a seat out once the automatic move wrote its own
-line about that episode, or once an unconfirmed probe of the orchestrator was told. While the move
-judges a seat, the limit line waits for that line at most two minutes after the first sight. A hold
-that the move only journals is no line. A later line of the move still goes out. The limit line
-also waits while the orchestrator's probe is due or running, until two minutes after the due time
-or the try.
+line about that episode, or once an unconfirmed probe of the orchestrator was told after the first
+sight of that limit. While the move judges a seat, the limit line waits for that line at most two
+minutes after the first sight. A hold that the move only journals is no line. A later line of the
+move still goes out. The limit line also waits while the orchestrator's probe is due or running,
+until two minutes after the due time or the try.
 
 A seat with an open request to a limited seat gets one `limit-waiting` turn per pool and window,
 with the request ids. A seat that is limited itself gets it after its own reset, if the other seat

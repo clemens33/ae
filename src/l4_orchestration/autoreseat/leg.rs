@@ -3366,7 +3366,7 @@ const STAYS_HEAD: &str = "auto reseat: orchestrator stays: ";
 /// Whether the owner was already told, for the episode keyed `reference`, that
 /// the orchestrator's due move stays undone: the notice's own chat line, which
 /// carries the key, is the receipt.
-fn stays_told(events: &[crate::events::Event], reference: &str) -> bool {
+pub(crate) fn stays_told(events: &[crate::events::Event], reference: &str) -> bool {
     events.iter().any(|event| {
         event.actor == WATCHDOG_ACTOR
             && event.action == "chat"

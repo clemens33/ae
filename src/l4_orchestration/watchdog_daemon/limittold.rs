@@ -2,6 +2,7 @@
 
 use super::owed::settles;
 use super::{ACTOR, Acting, Cycle, Event, PaneState, QuotaCarry, Timestamp, Write, told_of};
+use crate::autoreseat::leg::stays_told;
 use crate::autoreseat::{Ineligible, Outcome, Seat, eligible, episode, reset_wait};
 use crate::events::{Identity, SessionKey};
 use crate::meta::RosterEntry;
@@ -318,15 +319,22 @@ impl Cycle<'_> {
     fn spoken(&self, seat: &Limited, events: &[Event]) -> bool {
         let open = episode(events, self.session, &seat.slot, &seat.agent);
         let key = open.map(|open| open.reference().to_owned());
-        // The move's lines carry its episode; the one that keeps the orchestrator is bare.
-        let own = key.map(|key| (format!("reseat:{}:{key}:", seat.slot), key));
-        let probe = seat.start.as_ref();
-        let probe = probe.map(|start| format!("{LIMIT_PROBE_ACTION}-unconfirmed:{start}:"));
-        events.iter().filter_map(told_of).any(|told| {
-            let moved = |(line, key): &(String, String)| told.starts_with(line) || told == key;
-            own.as_ref().is_some_and(moved)
-                || probe.as_ref().is_some_and(|line| told.starts_with(line))
-        })
+        // A bare episode is the line that keeps the orchestrator, and only its main has one.
+        let main = self.meta_agent && seat.slot == "main";
+        let stays = key
+            .as_deref()
+            .is_some_and(|key| main && stays_told(events, key));
+        let own = key.map(|key| format!("reseat:{}:{key}:", seat.slot));
+        // An unconfirmed probe speaks for the latch it was sent on, not for a later limit.
+        let start = seat.start.as_ref();
+        let probe = start.map(|start| format!("{LIMIT_PROBE_ACTION}-unconfirmed:{start}:"));
+        stays
+            || events.iter().any(|row| {
+                let told = told_of(row).unwrap_or_default();
+                let probed = probe.as_ref().filter(|_| row.ts.epoch() >= seat.since);
+                own.as_ref().is_some_and(|line| told.starts_with(line))
+                    || probed.is_some_and(|line| told.starts_with(line))
+            })
     }
 
     /// One turn to each live seat that is not itself limited and has an open request to a seat
