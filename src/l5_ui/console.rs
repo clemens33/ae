@@ -2763,7 +2763,7 @@ pub(crate) mod tests {
         // Claude makes its config home at start; without one the store is unreadable.
         fs::create_dir_all(rig.0.join("claude")).expect("a config home");
         let meta = rig.0.join("s/meta");
-        let pair = fs::read_to_string(&meta).expect("meta")
+        let pair = rig.text("meta")
             + "seat.worker.0=colead\nagent_bin.worker.0=opencode\nharness_session.worker.0=pending\n";
         fs::write(&meta, pair).expect("lead pair");
         let standing = || {
