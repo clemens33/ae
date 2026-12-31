@@ -458,17 +458,15 @@ pub(crate) fn turn_with_input(capture: &str, tool: ToolKind) -> bool {
     }
 }
 
-/// At 40 columns the mode row can offer only the start of the interrupt label.
+/// Whether any footer row offers to interrupt a turn. At 40 columns the mode
+/// row can offer only the start of the label.
 fn claude_offer(footer: &[&str]) -> bool {
     let mode = footer.iter().rev().map(|row| row.trim()).find(|row| {
         claude_mode(row)
             || row.starts_with("-- VISUAL -- ")
             || row.starts_with("-- VISUAL LINE -- ")
     });
-    mode.is_some_and(interrupt_offered)
-        || footer
-            .iter()
-            .any(|row| row.trim_start().starts_with(['⏵', '⏸']) && row.contains("esc to interrupt"))
+    mode.is_some_and(interrupt_offered) || footer.iter().any(|row| row.contains("esc to interrupt"))
 }
 
 /// Check the box geometry after the styled capture proved it occupied.
@@ -2677,7 +2675,7 @@ pub(crate) fn claude_mode(row: &str) -> bool {
 /// Claude Code 2.1.358 cuts the interrupt cell to `esc to i…` at 40 columns.
 fn interrupt_offered(mode: &str) -> bool {
     let offer = "esc to interrupt";
-    mode.split(" · ").skip(1).any(|cell| {
+    mode.split(" · ").skip(1).map(str::trim_start).any(|cell| {
         cell.starts_with(offer)
             || cell
                 .strip_suffix('…')
@@ -2898,7 +2896,7 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         || claude_end_notice(output, pane.rows[pane.lower])
         || current.as_deref().is_some_and(claude_compacted)
         || claude_banner(output)
-        || claude_folded(output)
+        || claude_folded(output) && !claude_offer(&pane.rows[pane.lower + 1..])
         || claude_rest_notice(&pane.rows[..=pane.prompt])
         || claude_restored(&pane.rows[..=pane.prompt])
     {

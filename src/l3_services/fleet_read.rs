@@ -246,6 +246,9 @@ pub(crate) type SeatPids = std::collections::BTreeMap<
 pub(crate) type ListedPanes =
     std::collections::BTreeMap<std::path::PathBuf, Option<Vec<session::AgentRuntime>>>;
 
+/// The slots whose pane one read proved closed, by state directory.
+type ClosedSeats = std::collections::BTreeMap<std::path::PathBuf, Vec<String>>;
+
 /// Display inventory may recognize a stale socket. The watchdog and the live
 /// scan keep strict discovery, sharing the same observation order and cache.
 pub(crate) struct Reader<const DISPLAY: bool>;
@@ -278,14 +281,14 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
                 hook(root);
             }
         });
-        let (runtimes, panes, pids) = observed_runtimes(&snapshot);
+        let (runtimes, panes, pids, closed) = observed_runtimes(&snapshot);
         let mut world = listing::Presentation::enter(&snapshot).world_with(
             time::Timestamp::now(),
             session::DEFAULT_UNANSWERED_SECS,
             &runtimes,
         );
         attach_unread_relays(root, &snapshot, &mut world);
-        say_closed(&snapshot, &panes, &mut world);
+        say_closed(&snapshot, &closed, &mut world);
         if DISPLAY {
             mark_cut_turns(&mut world, &snapshot);
         }
@@ -546,13 +549,20 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
 /// What tmux says RIGHT NOW about every classified candidate, in snapshot
 /// order, and each Running record's panes it listed. Each server holding a
 /// Running record is asked ONCE (`list-panes -a`), the branch riding on that
-/// same format. A seat that this listing cannot place costs one more listing,
-/// and so does each seat that it reads as dead with no pane ([`say_closed`]).
+/// same format. Seats with no pane cost one ownership census per server for the
+/// whole read ([`close_unproven`]).
 fn observed_runtimes(
     snapshot: &liveness::Snapshot,
-) -> (Vec<session::SessionRuntime>, ListedPanes, SeatPids) {
+) -> (
+    Vec<session::SessionRuntime>,
+    ListedPanes,
+    SeatPids,
+    ClosedSeats,
+) {
     let mut panes = ListedPanes::new();
     let mut pids = SeatPids::new();
+    let mut closed = ClosedSeats::new();
+    let mut proofs = crate::tracked::Proofs::default();
     let mut asked: Vec<(inventory::ServerId, Option<tmux::ServerPanes>)> = Vec::new();
     let runtimes = snapshot
         .sessions
@@ -605,8 +615,10 @@ fn observed_runtimes(
                 .as_ref()
                 .zip(session)
                 .map(|(meta, rows)| {
+                    let (dir, name) = (&record.path, &record.name);
                     let mut agents = agents_from_panes(&rows.panes, meta);
-                    close_unproven(&record.path, &record.name, meta, &mut agents);
+                    let gone = close_unproven(&mut proofs, dir, name, meta, &mut agents);
+                    closed.insert(dir.clone(), gone);
                     agents
                 });
             if let Some(agents) = listed {
@@ -615,39 +627,42 @@ fn observed_runtimes(
             runtime
         })
         .collect();
-    (runtimes, panes, pids)
+    (runtimes, panes, pids, closed)
 }
 
 /// The monitor and the chat are unmarked panes, so a seat with no pane reads
-/// unknown. The proof `ae send` uses tells a closed one apart: it is dead.
+/// unknown or dead. The proof `ae send` uses tells a closed one apart: it is
+/// dead. Each seat with no pane is proved here, once; the slots proved closed
+/// are returned. A slot that any pane of the server carries proves none.
 fn close_unproven(
+    proofs: &mut crate::tracked::Proofs,
     dir: &std::path::Path,
     session: &str,
     meta: &meta::Meta,
     agents: &mut [session::AgentRuntime],
-) {
-    for agent in agents.iter_mut().filter(|agent| agent.alive.is_none()) {
+) -> Vec<String> {
+    let mut closed = Vec::new();
+    let paneless = agents
+        .iter_mut()
+        .filter(|agent| agent.pane_id.is_none() && agent.alive != Some(true));
+    for agent in paneless {
         let seat = meta.roster().iter().find(|seat| seat.slot == agent.slot);
-        if seat.and_then(|seat| crate::tracked::gone(dir, session, &seat.name)) == Some(true) {
+        if seat.and_then(|seat| proofs.gone(dir, session, &seat.name)) == Some(true) {
             (agent.alive, agent.alert) = (Some(false), Some(crate::attention::Reason::Dead));
+            closed.push(agent.slot.clone());
         }
     }
+    closed
 }
 
-/// Every view of a seat whose pane is gone says that the pane is closed. A slot
-/// that no pane of the session carries proves none: the pane may have moved.
-fn say_closed(snapshot: &liveness::Snapshot, panes: &ListedPanes, world: &mut listing::World) {
+/// Every view of a seat whose pane is proved closed says so.
+fn say_closed(snapshot: &liveness::Snapshot, closed: &ClosedSeats, world: &mut listing::World) {
     for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
         let record = classified.candidate.durable.as_ref();
-        let listed = record.and_then(|record| panes.get(&record.path)?.as_ref());
-        let dead = Some(crate::attention::Reason::Dead);
-        let closed = |seat: &&session::AgentRuntime| seat.alert == dead;
-        for gone in listed.into_iter().flatten().filter(closed) {
-            let slot = Some(gone.slot.as_str());
-            if let Some(agent) = entry.agents.iter_mut().find(|a| a.slot.as_deref() == slot)
-                && record.and_then(|r| crate::tracked::gone(&r.path, &r.name, &agent.name))
-                    == Some(true)
-            {
+        let slots = record.and_then(|record| closed.get(&record.path));
+        for slot in slots.into_iter().flatten() {
+            let held = |agent: &&mut digest::AgentEntry| agent.slot.as_ref() == Some(slot);
+            if let Some(agent) = entry.agents.iter_mut().find(held) {
                 agent.say_pane_closed(&entry.name, world.now);
             }
         }
@@ -951,7 +966,7 @@ mod tests {
             ],
             incomplete: Vec::new(),
         };
-        let (runtimes, panes, _) = super::observed_runtimes(&snapshot);
+        let (runtimes, panes, _, _) = super::observed_runtimes(&snapshot);
         let statuses: Vec<Status> = runtimes.iter().map(|runtime| runtime.status).collect();
         assert_eq!(statuses, [Status::Running, Status::Stopped]);
         let listed = std::path::PathBuf::from("/ae-no-such-root/up");

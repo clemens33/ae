@@ -65,8 +65,8 @@ pub enum DeathEpisode {
     Unread,
     /// The human was alerted in the current episode, first on this leg.
     Open(Death),
-    /// A start, spawn or reseat ended the episode, and no record ended the
-    /// alert before it: the views still show the seat dead.
+    /// The watchdog saw the seat die, a whole start record followed and no
+    /// record ended the alert: the views still show the seat dead.
     Restarted,
     /// No dead alert follows the seat's newest closer.
     Closed,
@@ -249,15 +249,27 @@ fn ends(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool
             && matches!(event.action.as_str(), "dead-cleared" | BACK_ACTION))
 }
 
-/// Whether no record ended the newest human dead alert for the seat.
-fn unended(events: &[Event], session: SessionKey<'_>, (slot, agent): (&str, &str)) -> bool {
+/// Whether the watchdog saw the seat die, no record ended that alert and a
+/// whole start record of the seat followed it. A row that the watchdog did not
+/// write is no death, and a damaged start record starts nothing.
+fn restarted(events: &[Event], session: SessionKey<'_>, (slot, agent): (&str, &str)) -> bool {
+    let mut started = false;
     let since_end = events.iter().rev();
-    since_end
-        .take_while(|event| !ends(event, session, slot, agent))
-        .any(|event| {
-            Death::of_alert(event).is_some()
-                && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
-        })
+    for event in since_end.take_while(|event| !ends(event, session, slot, agent)) {
+        if !crate::watchdog::event_is_addressed_to_in(event, session, slot, agent) {
+            continue;
+        }
+        if event.actor == crate::watchdog::WATCHDOG_ACTOR && Death::of_alert(event).is_some() {
+            return started;
+        }
+        let own =
+            |record: crate::conversation::Record| record.start_key.split(':').next() == Some(slot);
+        let action = event.action.as_str();
+        started |= action == "spawn"
+            || action == crate::reseat::RESEAT_ACTION
+            || crate::conversation::decode(event).is_some_and(|read| read.is_ok_and(own));
+    }
+    false
 }
 
 /// Whether a watchdog record belongs to the dead latch and is therefore routed
@@ -281,7 +293,7 @@ pub(super) fn death_episode(
 ) -> DeathEpisode {
     match episode(events, session, seat).alerted {
         Some(leg) => DeathEpisode::Open(leg),
-        None if unended(events, session, seat) => DeathEpisode::Restarted,
+        None if restarted(events, session, seat) => DeathEpisode::Restarted,
         None => DeathEpisode::Closed,
     }
 }

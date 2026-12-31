@@ -105,7 +105,7 @@ pub struct DurableRecord {
 }
 
 /// A tmux server ae holds a pointer to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ServerId {
     /// The server this invocation's ordinary transport already selected, with
     /// no explicit selector of its own.

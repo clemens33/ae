@@ -810,7 +810,7 @@ pub(crate) fn recovery(dir: &Path, own: &str, raw: &str, error: &ResolveError) -
     else {
         return None;
     };
-    if gone(dir, &session, &target)? {
+    if Proofs::default().gone(dir, &session, &target)? {
         matches!(error, ResolveError::NotFound { .. }).then(|| format!(
             "Error: the pane of {target} is closed. A stop ends every tool in {session}. Run ae stop {session} then ae {session}"
         ))
@@ -821,28 +821,50 @@ pub(crate) fn recovery(dir: &Path, own: &str, raw: &str, error: &ResolveError) -
     }
 }
 
-/// The proof `send` and the views share: every pane on the recorded server is
-/// owned by a record and none is the seat's. `true` when its session runs, so
-/// its pane is closed; `false` when no pane of the session is left.
-pub(crate) fn gone(dir: &Path, session: &str, target: &str) -> Option<bool> {
-    let record = RecoveryRecord::read(dir, session)?;
-    let slot = record.slot(target)?;
-    let listing = recovery_listing(&record.server)?;
-    let panes = census(&listing, None)?;
-    // Even a matching sibling must prove ownership in its own record.
-    for row in &panes {
-        if row.session == session {
-            if row.slot == slot || row.agent == target || !record.owns(row, &record.server, session)
+/// The proof `send` and the views share, for one read: one census per server
+/// and one record per session, however many seats it proves.
+#[derive(Default)]
+pub(crate) struct Proofs {
+    listings: std::collections::BTreeMap<ServerId, Option<std::rc::Rc<str>>>,
+    records: std::collections::BTreeMap<PathBuf, Option<std::rc::Rc<RecoveryRecord>>>,
+}
+
+impl Proofs {
+    /// Every pane on the recorded server is owned by a record and none is the
+    /// seat's. `true` when its session runs, so its pane is closed; `false`
+    /// when no pane of the session is left.
+    pub(crate) fn gone(&mut self, dir: &Path, session: &str, target: &str) -> Option<bool> {
+        let record = self.record(dir, session)?;
+        let slot = record.slot(target)?;
+        let ask = || recovery_listing(&record.server).map(std::rc::Rc::<str>::from);
+        let server = record.server.clone();
+        let listing = self.listings.entry(server).or_insert_with(ask).clone()?;
+        let panes = census(&listing, None)?;
+        // Even a matching sibling must prove ownership in its own record.
+        for row in &panes {
+            if row.session == session {
+                if row.slot == slot
+                    || row.agent == target
+                    || !record.owns(row, &record.server, session)
+                {
+                    return None;
+                }
+            } else if row.uuid == record.uuid
+                || !self
+                    .record(dir, row.session)?
+                    .owns(row, &record.server, session)
             {
                 return None;
             }
-        } else if row.uuid == record.uuid
-            || !RecoveryRecord::read(dir, row.session)?.owns(row, &record.server, session)
-        {
-            return None;
         }
+        Some(panes.iter().any(|r| r.session == session))
     }
-    Some(panes.iter().any(|r| r.session == session))
+
+    fn record(&mut self, dir: &Path, session: &str) -> Option<std::rc::Rc<RecoveryRecord>> {
+        let folder = participant_dir(dir, session).ok()?;
+        let read = || RecoveryRecord::read(dir, session).map(std::rc::Rc::new);
+        self.records.entry(folder).or_insert_with(read).clone()
+    }
 }
 
 struct RecoveryRecord {
