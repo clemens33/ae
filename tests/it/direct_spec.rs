@@ -336,9 +336,9 @@ impl Bench {
     fn send_late(&self, when: &str, text: &str) -> Said {
         let file = self.rig.bin.join("tmux");
         let late = LATE.replace("__HOME__", &self.home.display().to_string());
-        let made = fs::write(&file, late.replace("__WHEN__", when));
+        let written = fs::write(&file, late.replace("__WHEN__", when));
         let mode = fs::Permissions::from_mode(0o755);
-        assert!(made.is_ok() && fs::set_permissions(&file, mode).is_ok());
+        assert!(written.is_ok() && fs::set_permissions(&file, mode).is_ok());
         crate::warm::script(&file);
         let path = format!("{}:{}", self.rig.bin.display(), crate::cli::shadowed_path());
         let mut send = self.inside("send", &[PEER, text], "lead");
