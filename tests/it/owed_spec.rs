@@ -1509,6 +1509,12 @@ mod limittold160 {
                 "limit - resets"
             };
             assert!(world.rows(expected) > 0, "{}", world.journal());
+            if tag == "ltcx" {
+                let noise = format!("{row}\n\n›garbage\n{answer}\n› Explain this codebase");
+                show(&world, KID, &noise, "garbage");
+                watch.cycles(2);
+                assert_eq!(count(&world, "alert-cleared"), 0, "{}", world.journal());
+            }
             let (tail, extra) = if tag == "ltcx" {
                 ("\n› Explain this codebase", "")
             } else {
@@ -1694,6 +1700,68 @@ mod limittold160 {
         assert!(week.contains(KID) && week.contains("must act"), "{week}");
         assert!(!week.contains("wakes"));
         assert_eq!(world.rows(":10080"), 1);
+    }
+
+    #[test]
+    fn a_late_clock_binds_only_the_window_that_first_lacked_it() {
+        let world = World::new("ltbind");
+        let id = "ae-20261230T100000Z-01020308";
+        open(&world, LEAD, "ask", id);
+        limited(&world, KID);
+        let mut watch = Watch::start(&world, "lt-bind");
+        watch.cycles(3);
+        assert!(owner(&world).contains("unknown"));
+        world.got(LEAD, id, 1);
+        let reset = now() + 3_600;
+        let first = format!("{ROW}{}", screen_time(&world, reset));
+        show(&world, KID, &first, "resets");
+        watch.cycles(2);
+        assert_eq!(count(&world, "limit-reset"), 1, "{}", world.journal());
+        assert!(owner(&world).contains("unknown"));
+        world.got(LEAD, id, 1);
+        show(&world, KID, "⏺ FREE", "FREE");
+        watch.cycles(2);
+        assert_eq!(count(&world, "alert-cleared"), 1, "{}", world.journal());
+        let later = reset + 7_200;
+        let second = format!("{ROW}{}", screen_time(&world, later));
+        show(&world, KID, &second, "resets");
+        watch.cycles(3);
+        assert_eq!(lines(&world).len(), 2, "{}", world.journal());
+        world.got(LEAD, id, 2);
+        assert!(world.pasted(LEAD, id)[1].contains(&clock(&world, later)));
+    }
+
+    #[test]
+    fn two_resets_on_one_account_keep_their_own_seats_and_times() {
+        let world = World::new("ltsplit");
+        let id = "ae-20261230T100000Z-01020309";
+        open(&world, LEAD, "ask", id);
+        let early = now() + 3_600;
+        let seats = [(KID, early), (COLEAD, early + 7_200)];
+        for (seat, at) in seats {
+            world.runs_on_an_account(seat);
+            let row = format!("{ROW}{}", screen_time(&world, at));
+            show(&world, seat, &row, "resets");
+        }
+        let mut watch = Watch::start(&world, "lt-split");
+        watch.cycles(3);
+        let lines = lines(&world);
+        assert_eq!(lines.len(), 2, "{}", world.journal());
+        for (seat, at) in seats {
+            let reset = clock(&world, at);
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.contains(seat) && line.contains(&reset)),
+                "{lines:?}"
+            );
+        }
+        world.got(LEAD, id, 1);
+        let turn = &world.pasted(LEAD, id)[0];
+        assert!(
+            turn.contains(&clock(&world, early)) && !turn.contains(COLEAD),
+            "{turn}"
+        );
     }
 
     fn open(world: &World, actor: &str, action: &str, id: &str) {
