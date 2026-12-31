@@ -2,6 +2,64 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.157] - 2026-12-31
+Release proof: hp whole receipt of 1041c36851e8a36d7a505809d02d07b9813ff006
+- Pin resume identity and stopped rename delivery through the watchdog
+- Name the seat and the session at the head of a resume turn
+- Tell a seat one short line after a stopped rename too
+- Require the full resume update when the watchdog stops after rename
+- Give a resumed seat the whole text when the watchdog is off
+- Expect the delivery rig’s full stopped session name in the rename row
+- Pin waiting line offers and per-seat restore progress in the app, chat and CLI
+- Show every waiting line, offer the next after Esc, and name each starting seat
+- Offer an unsent text before filling it, leave a parked chat alone, and clear progress on rollback
+- Record when the next kept line was asked for, so Input stays within three bool fields
+- Pin who hears about a usage limit and when the mark clears
+- Read a limit's reset time from one watchdog row
+- Tell the owner once about a usage limit and end the mark on a newer turn
+- Tell each seat that waits on a limited one once
+- Describe who hears about a usage limit
+- Pin Codex login expiry to the drawn cell and recovery evidence
+- See and tell an expired Codex login like the Claude one
+- Read a Codex box with a second row as a draft
+- Pin the resume turn owed after reseat and advice when a seat reaches its limit
+- Name the move at a limit, and resume a carried seat with what is still open
+- Judge the advised move by the live rules, and keep the own reset with no alternate
+- Say what the first skip reason proves about a candidate
+- Pin local reset times and accepted messages to limited seats
+- Say when a limit lifts, and tell the person that a line to a limited seat waits
+- Pin that a refused line to a limited seat does not say it waits
+- Say that a line waits only once the queue has it
+- Pin separate usage windows, late reset evidence and a malformed Codex echo
+- Give each reset its own line, let a later window speak again and require the Codex prompt mark
+- Pin the second reset after a shared notice with no clock
+- Compare two known reset times before a line without a time covers its latch
+- Name the reset under a limited seat that has no published seat facts
+- Show a fresh turn before the recovered waiter receives the usage notice
+- Pin the last line of the December limit notice at the reset hint
+- Stop a quoted limit notice at the rule under it
+- Read five Codex login cells without panes and pin the nudge hold through recovery
+- Send no idle nudge to a seat whose login may have expired
+- Pin the dated Codex reset for owner and waiter without inferring a window
+- Read a dated reset from a limit that names no window
+- Pin same-day Codex clocks in idle and limit notices
+- Read a Codex clock without a date as that day of the first sight
+- Pin resume progress, the proven Codex turn and legacy limit redraws
+- Pin Claude snapshot ownership and first prompt evidence on exact resumes
+- Keep the composed Claude receipt under its account directory during the release probe
+- Give a resumed Claude seat the prompt that ae records as handed
+- Pin one owner line per limit and the deadline for a waiting seat
+- Keep the limit line away where the automatic move or the probe speaks
+- Take a limit row saved by v2026.12.156 as the same limit
+- Keep older probe receipts and simultaneous main notices from silencing a new limit
+- Let the second latch pass its own move grace before counting notices
+- Silence a limit line only for its own latch and seat
+- Count the next usage limit independently of fleet overview warnings
+- Wait for the Codex rename notice and allow the versionless Claude seat its own row
+- Answer Claude release probes before the launch and worker fakes record a start
+- Answer Claude release probes before the carry and context fixtures record a launch
+- Require the live system prompt on a normal Claude resume from slim
+
 ## [v2026.12.156] - 2026-12-31
 Release proof: hp whole receipt of 5bf1618e853af930696cc2b82ba5d9114b864142
 - Freeze keptline157 recovery, delivery proof and loss warnings across restart
