@@ -5483,7 +5483,19 @@ fn run_next(
     // A kept line that no window holds, then an ask from before the start,
     // rank under every present attention.
     let named = next::choose(world)
-        .map(|choice| (choice.line(), choice.name, choice.reason.as_str()))
+        .map(|choice| {
+            // A seat at its limit also gets the command that moves it, or the first reset.
+            let advice = state_root()
+                .filter(|_| choice.reason == crate::attention::Reason::Limit)
+                .and_then(|root| {
+                    autoreseat::leg::room_advice(&root, &choice.name, &choice.agent, world.now)
+                });
+            let line = advice.map_or_else(
+                || choice.line(),
+                |more| format!("{}  {more}\n", choice.line().trim_end()),
+            );
+            (line, choice.name, choice.reason.as_str())
+        })
         .or_else(|| next_unsent(world))
         .or_else(|| next_ask(world));
     let Some((line, name, reason)) = named else {

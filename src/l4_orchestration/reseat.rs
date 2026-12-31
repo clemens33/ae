@@ -319,6 +319,32 @@ pub(crate) enum StopPolicy {
     Limit,
 }
 
+const NEEDS_PROFILE: &str = "Error: reseat needs --using <profile>.";
+
+/// Say why the words are not a move. A move that lacks only its profile also gets the one
+/// ae would take, or the first reset. Nothing moves by it.
+fn refuse_words(
+    root: &Path,
+    tail: &[String],
+    line: &str,
+    now: Timestamp,
+    err: &mut impl Write,
+) -> io::Result<u8> {
+    writeln!(err, "{line}")?;
+    let mut names = tail.iter().filter(|word| !word.starts_with('-'));
+    if line == NEEDS_PROFILE
+        && let (Some(session), Some(agent)) = (names.next(), names.next())
+        && crate::session_launch::name::is_session_name(session)
+        && let Some(advice) = crate::autoreseat::leg::room_advice(root, session, agent, now)
+    {
+        writeln!(err, "{advice}")?;
+    }
+    if line != RESEAT_USAGE {
+        writeln!(err, "{RESEAT_USAGE}")?;
+    }
+    Ok(EXIT_USAGE)
+}
+
 /// Parse `<session> <agent> --using <profile>`.
 ///
 /// The flag may sit anywhere, as `spawn`'s does, because that is where a hand
@@ -371,7 +397,7 @@ fn parse(tail: &[String]) -> Result<Parsed, String> {
         return Err("Error: --conversation takes no --fast or --no-fast.".to_owned());
     }
     if profile.is_empty() && tier.is_none() && choice.is_none() && !no_slim {
-        return Err("Error: reseat needs --using <profile>.".to_owned());
+        return Err(NEEDS_PROFILE.to_owned());
     }
     // A tier-only move names no profile: [`recorded_profile`] fills in the one
     // the seat records, with its client, before anything is admitted.
@@ -2371,13 +2397,7 @@ pub(crate) fn run(
     }
     let parsed = match parse(tail) {
         Ok(parsed) => parsed,
-        Err(line) => {
-            writeln!(err, "{line}")?;
-            if line != RESEAT_USAGE {
-                writeln!(err, "{RESEAT_USAGE}")?;
-            }
-            return Ok(EXIT_USAGE);
-        }
+        Err(line) => return refuse_words(root, tail, &line, now, err),
     };
     let mut parsed = parsed;
     recorded_profile(root, &mut parsed);
@@ -2801,13 +2821,7 @@ pub(crate) fn run_as_orchestrator(
 ) -> io::Result<u8> {
     let mut parsed = match parse(tail) {
         Ok(parsed) => parsed,
-        Err(line) => {
-            writeln!(err, "{line}")?;
-            if line != RESEAT_USAGE {
-                writeln!(err, "{RESEAT_USAGE}")?;
-            }
-            return Ok(EXIT_USAGE);
-        }
+        Err(line) => return refuse_words(root, tail, &line, now, err),
     };
     // The owner replays the command as typed: a tier-only move stays one.
     let owner = owner_command(&parsed);
@@ -3428,6 +3442,8 @@ fn move_seat(
         err,
     )?;
     choice::published(ask.parsed, prepared.choice, out)?;
+    // What the seat was before its new tool starts: the turn of a refresh is judged by it.
+    let held = crate::session_launch::held(&seat.dir, &seat.target.slot);
     let started = progress.during(": its tool has not started yet", || {
         crate::seat_relaunch::start(&seat.dir, &seat.target, &after, ask.now, RESEAT_VERB, err)
     })?;
@@ -3460,7 +3476,7 @@ fn move_seat(
             dir,
             target,
             &after,
-            resuming_seat,
+            (resuming_seat, &held),
             ask.parsed,
             seed.as_deref(),
             &mut at,
@@ -5515,7 +5531,7 @@ fn finish(
     dir: &Path,
     target: &Target,
     proven: &Proven,
-    resuming_seat: bool,
+    (resuming_seat, held): (bool, &(Option<String>, String)),
     parsed: &Parsed,
     seed: Option<&str>,
     at: &mut Record<'_>,
@@ -5550,10 +5566,18 @@ fn finish(
     if elsewhere && opened.is_some() {
         at.carry = Carried::Elsewhere;
     }
-    // The tool's OWN launch turn first, where its adapter has one: codex's
-    // rollout does not exist until a user turn, and the registration handshake
-    // it carries must not be buried under a 24 KB seed.
-    let prompt = crate::launch::initial_prompt_for(tool, dir, &target.slot);
+    // A conversation that came along still owes what is open, so it gets the turn of a
+    // refresh. A move of ae's own has its continuation for that: never two turns.
+    let goes_on = resuming_seat
+        && matches!(at.carry.fate(), Fate::Carried | Fate::Kept)
+        && !matches!(parsed.route, Route::Automatic | Route::Requested)
+        && tool.proves_instructions();
+    let owed = goes_on
+        .then(|| {
+            let seat = (&*proven.seat.session, &*target.slot, &*target.agent);
+            crate::session_launch::LaunchTurn::resumed(dir, seat, tool, held)
+        })
+        .flatten();
     let mut deliver = |text: &str| {
         let submit = || {
             crate::session_launch::deliver_launch_turn(
@@ -5573,13 +5597,21 @@ fn finish(
             progress.during(": it has not accepted the start text yet", submit)
         }
     };
-    let launch_turn = if prompt.is_empty()
-        || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
-    {
-        None
-    } else {
-        Some(deliver(&prompt)?)
+    // The tool's OWN launch turn first, where its adapter has one: codex's
+    // rollout does not exist until a user turn, and the registration handshake
+    // it carries must not be buried under a 24 KB seed. The turn of a refresh
+    // takes its place.
+    let registration = crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
+        .then(|| crate::launch::initial_prompt_for(tool, dir, &target.slot))
+        .filter(|prompt| !prompt.is_empty());
+    let prompt = owed.as_ref().map(|turn| turn.text.clone()).or(registration);
+    let launch_turn = match prompt {
+        Some(prompt) => Some(deliver(&prompt)?),
+        None => None,
     };
+    if let Some((turn, outcome)) = owed.zip(launch_turn) {
+        turn.settle(dir, &target.slot, outcome);
+    }
     // THE SEED, as ae's own setup turn: `deliver_launch_turn` pastes its text
     // verbatim, so the marker is put on here by the ONE owner that spells it.
     // A CARRIED seat is handed none: it resumed the conversation itself, and a

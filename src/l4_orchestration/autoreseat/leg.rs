@@ -1894,6 +1894,88 @@ pub(crate) fn pair_pressure(root: &Path, dir: &Path, now: Timestamp) -> Vec<(Str
         .collect()
 }
 
+/// What a person can do about the limit of `agent` of `session`: the command that moves it to
+/// a profile with room, by the rules of the automatic move, or else the first reset. It is
+/// advice: it reads, moves nothing and asks no switch of the automatic move. `None` when no
+/// other profile is listed, or what stops each one is not quota.
+pub(crate) fn room_advice(
+    root: &Path,
+    session: &str,
+    agent: &str,
+    now: Timestamp,
+) -> Option<String> {
+    let dir = crate::inventory::Roots::under(root)
+        .sessions()
+        .join(session);
+    let bytes = crate::meta::read_bytes(&dir).ok()?;
+    let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    let seat = meta.roster().iter().find(|row| row.name == agent)?;
+    let (slot, profile) = (seat.slot.as_str(), seat.profile.as_deref()?);
+    let settings = Settings::off(Vec::new());
+    let list = listed_for(&settings, &dir, &bytes, seat, &declared_row(root, profile));
+    let events = crate::watchdog_daemon::read_events(&dir);
+    let observed = read_quota_at(root, &dir, &meta, now);
+    let at = now.epoch();
+    let judged = move_candidates(
+        &list,
+        |to| crate::reseat::resolved(&dir, to),
+        (
+            &super::left_profiles(&events, session, slot, agent),
+            &super::left_on_headroom(&events, session, slot, agent),
+        ),
+        observed.as_ref(),
+        &super::latched_identities(meta.roster(), &events, session, slot),
+        at,
+        &super::left_limits(&events, session, slot, agent),
+    );
+    let lead_pair = crate::lifecycle::meta_value(&bytes, "layout") == "lead-pair";
+    let pair = pair_of(&dir, &bytes, meta.roster(), lead_pair, slot);
+    let route = super::Route::Move {
+        seat_profile: profile,
+    };
+    let choice = super::choose_seat(&settings, route, &judged, at, None, pair.as_ref());
+    if let Some((to, tier)) = choice.pick {
+        let doubt = if tier == super::Tier::Unknown {
+            " (its quota is unknown)"
+        } else {
+            ""
+        };
+        return Some(format!("ae reseat {session} {agent} --using {to}{doubt}"));
+    }
+    let spent = |candidate: &&Candidate| {
+        let why = super::passed_over(candidate, at, None);
+        matches!(
+            why,
+            Some(Skip::Exhausted | Skip::PeerLatched | Skip::LeftOnLimit)
+        )
+    };
+    judged.iter().find(spent)?;
+    // A profile has room again when the last of its full windows resets.
+    let reopens = |candidate: &&Candidate| -> Option<i64> {
+        let full = (candidate.windows.iter())
+            .filter(|window| super::usable(window) && window.judged >= super::FULL);
+        let resets = full.map(|window| window.resets_at);
+        resets.collect::<Option<Vec<_>>>()?.into_iter().max()
+    };
+    let pin = crate::reseat::resolved(&dir, profile).and_then(|found| found.pin);
+    let own = own_reset(observed.as_ref(), seat, pin.as_deref(), at).map(|reset| reset.at);
+    let resets = judged.iter().filter(spent).filter_map(reopens).chain(own);
+    let first = resets.filter(|reset| *reset > at).min();
+    let first = first.map(|reset| format!("; earliest reset {}", Timestamp::from_epoch(reset)));
+    Some(format!("no profile has room{}", first.unwrap_or_default()))
+}
+
+/// The `[auto_reseat]` row of `profile` in the global config: the person's choice for a move,
+/// also with the automatic move off.
+fn declared_row(root: &Path, profile: &str) -> Vec<String> {
+    let file = crate::doors::config_file(crate::shape::current(), root);
+    let text = crate::config::read_global_text(&file).ok().flatten();
+    let entries = crate::config::section_entries(&file, &text.unwrap_or_default(), "auto_reseat");
+    let mut rows = super::candidate_map(&entries.unwrap_or_default(), &mut Vec::new());
+    rows.retain(|(key, _)| key == profile);
+    rows.pop().map_or_else(Vec::new, |(_, list)| list)
+}
+
 /// Why a candidate was passed over, as a record says it.
 fn skip_word(skip: Skip) -> std::borrow::Cow<'static, str> {
     use std::borrow::Cow::{Borrowed, Owned};

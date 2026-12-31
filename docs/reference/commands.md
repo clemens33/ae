@@ -1423,6 +1423,11 @@ $ ae next
 my-feature  attn:blocked  rank:3  codex:coworker  waits at a question: Trust this folder?
 ```
 
+For `limit`, that field is the command that moves the seat to a profile with room, or else the
+first reset: `ae reseat my-feature colead --using spare`, `... (its quota is unknown)` or
+`no profile has room; earliest reset 2026-01-07T16:45:00Z`. ae moves nothing by it. The candidates
+are the ones an automatic move would take, also with `auto_reseat` off.
+
 After the agent name, read the rest of the line as one optional field.
 The text can contain two consecutive spaces. A script that saves the line also saves this text.
 For `waiting-user` or `blocked`, `ae next` can show the reason the agent last stated.
@@ -4454,6 +4459,12 @@ longer answer.
 ae reseat my-feature colead --using lunam
 ae reseat my-feature colead --using opus56x@cc-work   # same preset, another account
 ```
+
+Without `--using` the refusal also prints the same advice as `ae next`: the command with a profile
+that has room, or the first reset.
+
+A seat that keeps its conversation (`carried` or `kept`) and still owes requests gets one turn that
+names them, as `refresh` does. A move ae itself makes has its continuation for that instead.
 
 When stderr goes to a terminal, ae names the seat and the first step that takes
 three seconds. It may be waiting for an idle shell after the stop, the new tool
