@@ -59,6 +59,36 @@ pub struct Count {
     pub unavailable: bool,
     /// The unread relay count or its proof failure.
     pub unread_relays: Option<crate::digest::UnreadRelayCount>,
+    /// The first [`DEAD_SHOWN`] dead seats of the running sessions as (session, seat).
+    pub dead: Vec<(String, String)>,
+    /// How many dead seats there are.
+    pub dead_total: usize,
+}
+
+/// The most dead seats one count names.
+pub const DEAD_SHOWN: usize = 20;
+
+/// The dead seats of the running sessions, by `ae list`'s rule. A name that
+/// `relaunch` would refuse is left out: the page offers the command to paste.
+fn dead_seats(world: &World) -> Vec<(String, String)> {
+    world
+        .sessions
+        .iter()
+        .filter(|entry| {
+            entry.status == Status::Running && crate::config::is_session_name(&entry.name)
+        })
+        .flat_map(|entry| {
+            entry
+                .agents
+                .iter()
+                .filter(|agent| {
+                    (agent.alive == Some(false)
+                        || agent.reason == Some(crate::attention::Reason::Dead))
+                        && crate::config::is_agent_name(&agent.name)
+                })
+                .map(|agent| (entry.name.clone(), agent.name.clone()))
+        })
+        .collect()
 }
 
 /// The [`Count`] of one fleet read, folded as the app's reader folds it: the
@@ -114,6 +144,9 @@ pub(crate) fn fold(
             .iter()
             .filter(|entry| Some(entry.name.as_str()) != holder)
     };
+    let mut dead = dead_seats(world);
+    let dead_total = dead.len();
+    dead.truncate(DEAD_SHOWN);
     Count {
         sessions: others()
             .filter(|entry| entry.status == Status::Running)
@@ -125,6 +158,8 @@ pub(crate) fn fold(
         partial: sum.unknown || others().any(|entry| entry.status == Status::Unknown),
         unavailable: false,
         unread_relays: world.unread_relay_count(),
+        dead,
+        dead_total,
     }
 }
 
@@ -288,9 +323,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use super::{Count, IDLE, STALE, Slot, Watch, due, fold};
+    use super::{Count, DEAD_SHOWN, IDLE, STALE, Slot, Watch, due, fold};
     use crate::attention::Reason;
-    use crate::digest::{SessionEntry, Status};
+    use crate::digest::{AgentEntry, SessionEntry, Status};
     use crate::listing::World;
     use crate::time::Timestamp;
     use crate::web::clock::{Clock, ManualClock};
@@ -447,6 +482,51 @@ mod tests {
         assert_eq!(super::unavailable(&world), None);
     }
 
+    /// The dead seats are those of running sessions `ae list` marks dead; at
+    /// most [`DEAD_SHOWN`] are named, and `dead_total` counts them all.
+    #[test]
+    fn the_dead_seats_of_running_sessions_are_named_up_to_the_cap() {
+        let seat = |name: &str, alive, reason| AgentEntry {
+            name: name.to_owned(),
+            alive,
+            reason,
+            ..AgentEntry::default()
+        };
+        let now = Timestamp::from_epoch(1_000);
+        let mut needs = |_: &str, _: &Path| Err("no needs in this test".to_owned());
+        let mut count = |sessions| {
+            let world = World::new(now, sessions);
+            fold(&world, &BTreeMap::new(), None, None, now, &mut needs)
+        };
+        let mut live = SessionEntry::new("live", Status::Running);
+        live.agents = vec![
+            seat("up", Some(true), None),
+            seat("gone", Some(false), None),
+            seat("flagged", Some(true), Some(Reason::Dead)),
+            seat("unseen", None, None),
+        ];
+        let mut stopped = SessionEntry::new("stopped", Status::Stopped);
+        stopped.agents = vec![seat("cold", Some(false), None)];
+        let mut unknown = SessionEntry::new("unknown", Status::Unknown);
+        unknown.agents = vec![seat("lost", Some(false), None)];
+        let named = count(vec![live, stopped, unknown]);
+        let seats: Vec<(&str, &str)> = named
+            .dead
+            .iter()
+            .map(|(session, seat)| (session.as_str(), seat.as_str()))
+            .collect();
+        assert_eq!(seats, [("live", "gone"), ("live", "flagged")]);
+        assert_eq!(named.dead_total, 2);
+
+        let mut many = SessionEntry::new("many", Status::Running);
+        many.agents = (0..=DEAD_SHOWN)
+            .map(|n| seat(&format!("seat{n}"), Some(false), None))
+            .collect();
+        let capped = count(vec![many]);
+        assert_eq!(capped.dead.len(), DEAD_SHOWN);
+        assert_eq!(capped.dead_total, DEAD_SHOWN + 1);
+    }
+
     /// A count is kept while it is younger than STALE, and none from then on
     /// (the plan: the newest read's count while younger than STALE, else none).
     #[test]
@@ -461,6 +541,8 @@ mod tests {
             partial: false,
             unavailable: false,
             unread_relays: None,
+            dead: Vec::new(),
+            dead_total: 0,
         };
         let watch = Watch {
             slot: Arc::new(Mutex::new(Slot {

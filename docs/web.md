@@ -194,7 +194,9 @@ that the listener has no fresh fleet counts: no read has finished yet, a source 
 failed, or the newest read is older than 15 s. `ae web` reads the fleet every 5 s, but only while
 a signed-in page has asked for `/api/state` within the last minute, and no answer waits for the
 read. `GET /api/state` carries the counts as `fleet` (`sessions`, `agents`, `working`, `background`, `needy`,
-`partial`), or `null`. The `ae app` sidebar summary shows no session count; the `≡ N sessions` of
+`partial`, `dead`, `dead_total`), or `null`. `dead` names the first 20 dead seats of the running
+sessions (`session`, `seat`), by the rule `ae list` marks them with, and `dead_total` counts them
+all; a seat whose name `relaunch` would refuse is not among them. The `ae app` sidebar summary shows no session count; the `≡ N sessions` of
 its orchestrator panel header is another count (every running session `ae list` reads, the
 orchestrator included), so the two can differ.
 
@@ -325,7 +327,10 @@ a topic and is selected when the page loads. Below it come the heading **Topics*
 a topic is in the first one that fits, and an empty group is not shown:
 
 1. **Needs you:** the state `needs`, or an open DECIDE item tags the topic. The topic leaves the
-   group when its last DECIDE item ends, unless its state is `needs`.
+   group when its last DECIDE item ends, unless its state is `needs`. Dead seats stand here too,
+   one row each: `<seat> · <session>`, then the way back, `ae @<session> relaunch <seat>`. The page
+   runs no command: the row's text selects whole, so you can copy it. Past twenty, a line says
+   `and N more`.
 2. **Waiting for a reply:** your own open ask tags the topic and nothing in it needs you. You have
    nothing to do; the orchestrator owes you the answer. A topic with a DECIDE item stays in
    **Needs you**.
@@ -561,12 +566,19 @@ of the window and then scrolls. Enter or **Send** sends; Alt+Enter
 or Shift+Enter starts a new line. No hint line names the keys. The placeholder names the route:
 `Message ae` when the orchestrator's seat has its session's name, else
 `Message <seat> in <session>`.
-On a desktop the bar is as wide as the messages and has two rows: the draft over the bar's full
-width, and under it the chip at the left, and **Attach image** and **Send** at the right. An empty
-draft is one line, a long placeholder ends in an ellipsis, and so does a slug longer than about 24
-characters. On a narrow screen the chip, the draft, **Attach image** and **Send** share one row.
+The bar has two rows: the draft over its full width, and under it the chip at the left, and
+**Attach image** and **Send** at the right. An empty draft is one line and a long placeholder ends
+in an ellipsis. On a desktop the bar is as wide as the messages and a slug longer than about 24
+characters ends in an ellipsis; on a narrow screen it wraps, so the whole name shows. While the
+draft is tagged, the name of **Send** is `Send to #<slug>`.
 An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
-or Cmd with Enter sends like Enter. Selecting a topic keeps the draft and the focus.
+or Cmd with Enter sends like Enter.
+
+A draft belongs to the topic it was typed in, and **ae** has its own: selecting another topic
+shows that one's draft and keeps the focus, and a reload keeps them all. While an attempt is open
+or an image is being saved, the composer stays on that draft and its chip. A receipt that stays
+over another topic's draft names its own first, `#<slug> ·`. A draft whose topic was renamed or
+removed, or closed after you began it, moves below the **ae** draft, and a note there says so.
 
 A paste (Cmd+V or Ctrl+V) of a clipboard image into the draft works like `^V` in the TUI chat
 ([chat](chat.md), "Input"). A paste that carries an image is the image, also when it carries

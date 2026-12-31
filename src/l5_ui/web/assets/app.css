@@ -171,7 +171,12 @@ main:has(> .resize[data-drag]) { user-select: none; }
 .sg-fold[aria-expanded="true"]::before, .hist-box[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 .sgroup[data-group="needs"] .sg { color: var(--need); }
 .sgroup[data-group="reply"] .sg { color: var(--mute); }
-.chat { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chat-agent-bg); }
+/* A dead seat: its name, then the command that brings it back, selected whole by one press. */
+.side li.dead { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 2px 10px; padding: 6px 8px; overflow-wrap: anywhere; }
+.side li.dead .dot { margin: 6.5px 0 0 .5px; }
+.side li.dead code { grid-column: 2; font-size: var(--small); color: var(--mute); user-select: all; -webkit-user-select: all; }
+.side li.dead-more { padding: 2px 8px 6px 26px; font-size: var(--small); color: var(--mute); }
+.chat {position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--chat-agent-bg); }
 .panel {
   min-width: 0; overflow: auto; scrollbar-gutter: stable; padding: 12px 12px 24px;
   background: var(--rail); font-size: var(--ui);
@@ -342,19 +347,20 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   box-shadow: inset 2px 0 var(--need); border-radius: var(--r-s);
 }
 .composer { flex: none; z-index: 3; padding: 8px 18px 12px; background: var(--read); }
-/* The composer is one bar: the tag chip, the draft and Send inside one border. The bar has a
-   1 px focus ring while anything in it has focus, and a halo only while the draft has; the
-   chip's remove button and Send show their own 2 px ring. The draft grows with its lines up to
-   40% of the window, then scrolls. */
+/* The composer is one bar: the draft on its own row, so it never squeezes the tag chip below,
+   then the chip, Attach image and Send, all inside one border. The bar has a 1 px focus ring
+   while anything in it has focus, and a halo only while the draft has; the chip's remove button
+   and Send show their own 2 px ring. The draft grows with its lines up to 40% of the window,
+   then scrolls. */
 .composer .bar {
-  display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 6px;
-  background: var(--raise); border: 1px solid var(--edge); border-radius: var(--r);
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; column-gap: 6px;
+  padding: 4px 4px 4px 6px; background: var(--raise); border: 1px solid var(--edge); border-radius: var(--r);
 }
 .composer .bar:focus-within { outline: 1px solid var(--focus); outline-offset: -1px; }
 .composer .bar:has(textarea:focus) { box-shadow: 0 0 0 3px var(--halo); }
 .composer textarea {
-  flex: 1 1 auto; display: block; min-width: 0; resize: none; field-sizing: content;
-  min-height: calc(3em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
+  grid-area: 1 / 1 / 2 / -1; display: block; min-width: 0; resize: none; field-sizing: content;
+  min-height: calc(1.5em + 12px); max-height: 40vh; overflow-y: auto; margin: 0;
   font: inherit; color: var(--strong); background: transparent; border: 0; padding: 6px 6px; outline: none;
 }
 /* While image files are dragged over the composer, the bar is a dashed accent outline on the
@@ -372,24 +378,25 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .composer .kept li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 2px 0; }
 .composer .kept .wait-controls { margin: 0; }
 .composer .tag-chip {
-  flex: 0 1 auto; display: inline-flex; align-items: center; min-width: 0; max-width: 40%; margin-bottom: 3px; padding-left: 10px;
+  grid-area: 2 / 1; justify-self: start; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; padding-left: 10px;
   border-radius: var(--r-s); background: var(--accent-soft); color: var(--strong); font-size: .86em; white-space: nowrap;
 }
-/* A long slug is cut with an ellipsis, so the remove button stays inside the chip. */
+/* A long slug is cut with an ellipsis, so the remove button stays inside the chip; a narrow
+   screen wraps it instead, because the name says where the line goes. */
 .composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.2em; line-height: 1; color: var(--ink); }
 .composer .tag-chip button:hover:enabled { color: var(--strong); }
 .composer .tag-chip button:disabled { color: var(--mute); cursor: default; }
 /* Attach image is a quiet paperclip left of Send, in the ink of the chip's ×. It follows Send in
-   the DOM, so Tab from the draft still reaches Send first; order draws it before Send. */
+   the DOM, so Tab from the draft still reaches Send first; its grid cell draws it before Send. */
 .composer .attach {
-  flex: none; order: 1; display: inline-grid; place-items: center; width: 36px; height: 36px;
+  grid-area: 2 / 2; display: inline-grid; place-items: center; width: 36px; height: 36px;
   border-radius: var(--r-s); color: var(--ink);
 }
 .composer .attach:hover:enabled { color: var(--strong); background: var(--soft); }
 .composer .attach:disabled { color: var(--mute); cursor: default; }
 .composer .send {
-  flex: none; order: 2; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
+  grid-area: 2 / 3; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
   background: var(--accent); color: var(--on-accent); font-size: var(--ui); font-weight: 500; border: 1px solid var(--accent);
 }
 :is(.composer .send, .dq-go, .btn.pri, .dq-choice[data-recommended]):hover:enabled { filter: brightness(1.08); }
@@ -551,19 +558,13 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .bub { padding-right: max(13px, calc(100% - 811px)); }
   .msg.you .bub { max-width: min(82%, 720px); padding-right: 14px; }
   .composer { overflow: hidden; scrollbar-gutter: stable both-edges; }
-  .composer .bar {
-    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; row-gap: 0; padding: 4px 6px;
-  }
-  .composer textarea { grid-area: 1 / 1 / 2 / -1; min-height: calc(1.5em + 12px); }
+  .composer .bar { padding: 4px 6px; }
   .composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .composer .tag-chip {
-    grid-area: 2 / 1; justify-self: start; max-width: 100%; height: calc(1.5em + 4px); margin: 0; padding-left: 6px;
-    font-size: inherit;
-  }
+  .composer .tag-chip { height: calc(1.5em + 4px); padding-left: 6px; font-size: inherit; }
   .composer .tag-name { max-width: 24ch; }
   .composer .tag-chip button { align-self: stretch; min-width: 28px; min-height: 0; }
-  .composer .attach { grid-area: 2 / 2; width: 32px; height: 32px; }
-  .composer .send { grid-area: 2 / 3; min-height: 32px; padding: 4px 14px; }
+  .composer .attach { width: 32px; height: 32px; }
+  .composer .send { min-height: 32px; padding: 4px 14px; }
   .dlinks .link { min-height: 24px; }
   /* A mouse needs no 44 px target: the desk's controls are 34 px with 14 px text. */
   .dq-choice, .dq-go, .dq-btn, .panel .dq .dq-input, .jump { min-height: 34px; font-size: var(--ui); }
@@ -583,6 +584,8 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
   .pq .rv-next { flex: none; }
   .stream { padding: 14px 12px 6px; }
   .composer { padding: 8px 12px 10px; }
+  .composer .tag-chip { white-space: normal; }
+  .composer .tag-name { overflow-wrap: anywhere; }
   .msg { max-width: 94%; }
   main { grid-template-columns: minmax(0, 1fr); max-width: none; }
   .left, .chat, .panel { display: none; border: 0; }

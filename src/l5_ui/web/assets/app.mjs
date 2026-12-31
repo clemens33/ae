@@ -240,18 +240,42 @@ function keep(secret) {
 }
 
 // What the tab kept of the composer: a draft ae web does not hold, or an attempt
-// whose answer never came, which may have carried.
+// whose answer never came, which may have carried. The draft on screen belongs
+// to the topic `home`; `drafts` are the other topics', by slug.
 function storedDraft() {
+  const none = { text: "", body: "", tag: "", images: [], home: "", untag: false, shut: false, drafts: [] };
   try {
     const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
     if (saved && typeof saved.text === "string" && typeof saved.body === "string" && Array.isArray(saved.images)) {
       reached.add(draftNonce(saved.body));
-      return saved;
+      return { ...none, home: saved.tag || "", ...saved };
     }
   } catch (_) {
     // Nothing kept, or nothing this page can read.
   }
-  return { text: "", body: "", tag: "", images: [] };
+  return none;
+}
+
+// A topic with no draft.
+const NO_DRAFT = { text: "", images: [], untag: false, shut: false, accepted: false };
+
+// `more` added below the draft `base`, its images numbered on from those of `base`.
+function joined(base, more) {
+  if (!base.text && !base.images.length) {
+    return { ...more };
+  }
+  const lead = base.text + "\n";
+  let text = more.text;
+  let top = base.images.reduce((most, image) => Math.max(most, image.n), 0);
+  let shift = 0;
+  const images = [...more.images].sort((a, b) => a.at - b.at).map(({ n, path, at }) => {
+    const label = imageLabel(++top);
+    text = text.slice(0, at + shift) + label + text.slice(at + shift + imageLabel(n).length);
+    const moved = { n: top, path, at: lead.length + at + shift };
+    shift += label.length - imageLabel(n).length;
+    return moved;
+  });
+  return { ...base, text: lead + text, images: [...base.images, ...images], accepted: false };
 }
 
 function keepDraft(saved) {
@@ -835,6 +859,32 @@ function SideRow({ slug, label, title, group, pinned, unread, decisions, active,
   </button>`;
 }
 
+// The dead seats the fleet read names, and how many there are; none without it.
+function deadSeats(fleet) {
+  const rows = Array.isArray(fleet?.dead) ? fleet.dead : [];
+  return { rows, total: Math.max(rows.length, Number.isInteger(fleet?.dead_total) ? fleet.dead_total : 0) };
+}
+
+// Each dead seat with its way back, a command to copy: the page runs none.
+function DeadSeats({ dead }) {
+  const more = dead.total - dead.rows.length;
+  return html`${dead.rows.map(({ session, seat }) => html`<li
+      class="dead" data-role="dead-seat" data-session=${session} data-seat=${seat} key=${session + " " + seat}
+    >
+      <span class="dot needs_you"></span>
+      <span class="nm">${seat + " · " + session}</span>
+      <code data-role="dead-way">${"ae @" + session + " relaunch " + seat}</code>
+    </li>`)}
+    ${more > 0 ? html`<li class="dead-more" data-role="dead-more">and ${more} more</li>` : null}`;
+}
+
+// The side panel's shown groups. Needs you also shows for what is not a topic.
+function shownGroups(lists, also) {
+  const shown = lists.filter(({ group }) => !group.hidden);
+  return !also || shown.some(({ group }) => group.id === "needs") ? shown
+    : [{ group: SIDE_GROUPS[0], topics: [] }, ...shown];
+}
+
 // The tooltip of the side panel's first row, the chat without a topic.
 const WHOLE_CHAT = "The whole ae chat. A message from here has no topic.";
 const SIDE_ROWS = "button:is([data-role=side-all],[data-role=side-row])";
@@ -879,7 +929,7 @@ const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW)?.cl
 // hides the panel, it neither scrolls nor reads a scroll. Whether the last group
 // is open lives in this page only. Opening it scrolls the group into view when it
 // is cut off: whole when it fits, else its heading at the top.
-function SidePanel({ lists, unread, active, select }) {
+function SidePanel({ lists, unread, active, select, dead }) {
   const panel = useRef(null);
   const follow = useRef(true);
   const last = useRef(active);
@@ -967,11 +1017,12 @@ function SidePanel({ lists, unread, active, select }) {
       <ul><li><${SideRow} slug="" label="ae orchestrator" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
       <h2 class="side-head">Topics</h2>
     </div>
-    ${lists.filter(({ group }) => !group.hidden).map(({ group, topics }) => {
+    ${shownGroups(lists, dead.total).map(({ group, topics }) => {
       const rows = group.fold && !unfolded ? topics.filter(({ row }) => row.slug === active) : topics;
       const heading = "side-" + group.id + "-head";
       const list = "side-" + group.id + "-list";
-      const label = html`${group.label} <span>${topics.length}</span>`;
+      const extra = group.id === "needs" && dead.total ? dead : null;
+      const label = html`${group.label} <span>${topics.length + (extra ? extra.total : 0)}</span>`;
       return html`<div class="sgroup" data-group=${group.id} key=${group.id}>
         <h2 class=${group.fold ? "sg fold-heading" : "sg"} id=${heading}>
           ${group.fold ? html`<button
@@ -987,7 +1038,8 @@ function SidePanel({ lists, unread, active, select }) {
               }}
             >${label}</button>` : label}
         </h2>
-        <ul id=${list} aria-labelledby=${heading}>${rows.map((entry) => topic(entry, group.id))}</ul>
+        <ul id=${list} aria-labelledby=${heading}>${rows.map((entry) => topic(entry, group.id))}${extra
+          ? html`<${DeadSeats} dead=${extra} />` : null}</ul>
       </div>`;
     })}
   </nav>`;
@@ -2655,9 +2707,23 @@ function KeptLines({ tick, skip }) {
 // `selectionRow`) is sent as the bare line `D<n> <k>` with the decision's bind,
 // the same line the answer controls send, because a tagged line is ordinary
 // conversation and no target can prove it as a board answer.
-function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tick, signedOut }) {
+//
+// A draft belongs to the topic it was typed in, "" for All: selecting another
+// topic shows that one's draft. A draft whose topic is gone or was closed goes
+// to All.
+function Composer({ route, slug, desk, news, steer, tick, signedOut }) {
   const [saved] = useState(storedDraft);
   const [text, setText] = useState(saved.text);
+  // Whose draft is on screen, and whether it goes without its tag. The ref is the
+  // owner at once: one render can change the topic and the board together.
+  const [home, setHome] = useState(saved.home);
+  const owner = useRef(saved.home);
+  const [untag, setUntag] = useState(saved.untag);
+  // The topics whose draft was moved to All.
+  const [moved, setMoved] = useState([]);
+  // Whether its topic was closed when the draft was begun; the other drafts.
+  const shut = useRef(saved.shut);
+  const parked = useRef(new Map(saved.drafts));
   const [sending, setSending] = useState(false);
   const [attempt, setAttempt] = useState(saved.body);
   const [carried, setCarried] = useState(saved.tag);
@@ -2679,17 +2745,76 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
   const shown = useRef(saved.text);
   const saving = useRef(false);
   const frozen = sending || Boolean(attempt);
-  const tag = untagged ? "" : slug;
+  const decide = desk ? desk.decide : [];
+  const tag = untag ? "" : home;
   const chip = frozen ? carried : tag;
   const ready = Boolean(attempt || (route && text.trim() && !pasting));
   // Whether the draft takes a picked or dropped image now: as Send, it does
   // not while a send is open, without a route or while an image is saved.
   const takes = !frozen && Boolean(route) && !pasting;
 
+  // The draft on screen follows the selected topic, once no send or image save is open.
+  useLayoutEffect(() => {
+    if (home === slug || frozen || pasting) {
+      return;
+    }
+    if (text || held.current.length) {
+      parked.current.set(home, {
+        text, images: held.current, untag, shut: shut.current, accepted: accepted.current,
+      });
+    }
+    const next = parked.current.get(slug) || NO_DRAFT;
+    parked.current.delete(slug);
+    held.current = next.images;
+    shown.current = next.text;
+    accepted.current = next.accepted;
+    shut.current = next.shut;
+    owner.current = slug;
+    setText(next.text);
+    setUntag(next.untag);
+    setHome(slug);
+    // A note that stays on screen over another draft names its own topic.
+    setNote((now) => (now && now.about === undefined ? { ...now, about: home } : now));
+  }, [slug, frozen, pasting]);
+
+  useLayoutEffect(() => {
+    if (!desk) {
+      return;
+    }
+    for (const [from, draft] of [...parked.current]) {
+      const row = deskRow(desk, from);
+      // A row that says closed is proof; a missing one only on a board read whole.
+      const lost = row ? row.state === "closed" && !draft.shut : !desk.gaps?.length;
+      if (!from || !lost) {
+        continue;
+      }
+      parked.current.delete(from);
+      const all = owner.current
+        ? parked.current.get("") || NO_DRAFT
+        : { ...NO_DRAFT, text: shown.current, images: held.current };
+      const whole = joined(all, draft);
+      if (owner.current) {
+        parked.current.set("", whole);
+      } else {
+        held.current = whole.images;
+        shown.current = whole.text;
+        accepted.current = false;
+        setText(whole.text);
+      }
+      setMoved((list) => [...list, from]);
+    }
+  }, [desk, home]);
+
   useEffect(() => {
     const unheld = !accepted.current && (text || attempt);
-    keepDraft(unheld ? { text, body: attempt, tag: carried, images: held.current } : null);
-  }, [text, attempt, note]);
+    const drafts = [...parked.current].filter(([, draft]) => !draft.accepted);
+    keepDraft(unheld || drafts.length
+      ? {
+        text: unheld ? text : "", body: unheld ? attempt : "", tag: carried,
+        images: unheld ? held.current : [], home, untag, shut: shut.current, drafts,
+      }
+      : null);
+  }, [text, attempt, note, home, untag, moved]);
 
   // The first key in the draft after a send clears a line that only reports: a
   // delivered receipt, or a wait that ended without an answer. A refused or
@@ -2707,6 +2832,9 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
     accepted.current = false;
     typed();
     const next = field.value;
+    if (!shown.current) {
+      shut.current = Boolean(desk && deskRow(desk, home)?.state === "closed");
+    }
     const { kept, released } = moveImages(held.current, shown.current, next, field.selectionEnd);
     held.current = kept;
     shown.current = next;
@@ -2730,7 +2858,10 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
       held.current = [];
       shown.current = "";
       setText("");
-      setUntagged(false);
+      setUntag(false);
+      if (!home) {
+        setMoved([]);
+      }
     }
   };
 
@@ -3076,11 +3207,14 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
     <${KeptLines} tick=${tick} skip=${attempt ? draftNonce(attempt) : ""} />
     ${note
       ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
-          ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
+          ${note.about !== undefined && note.about !== home ? (note.about ? "#" + note.about : "All") + " · " : null}${
+          note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
           ${idShown(note) ? html` <span class="mute sm">${note.id}</span>` : null}
         </p>
         ${note.nonce ? html`<${WaitControls} note=${note} />` : null}`
       : null}
+    ${!home && text ? moved.map((from) => html`<p class="steer" data-role="draft-moved" role="status" key=${from}>
+      Your draft for #${from} moved to All: that topic is closed or gone.</p>`) : null}
     ${steer ? html`<p class="steer" data-role="steer" role="status">${steer}</p>` : null}
     <div class="bar" data-role="composer-bar">
       ${chip
@@ -3092,7 +3226,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
               aria-label=${"Send without #" + chip}
               disabled=${frozen}
               onMouseDown=${(event) => event.preventDefault()}
-              onClick=${() => setUntagged(true)}
+              onClick=${() => setUntag(true)}
             >×</button>
           </span>`
         : null}
@@ -3111,7 +3245,8 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tic
         onSelect=${snap}
         onPaste=${onPaste}
       ></textarea>
-      <button type="submit" class="send" disabled=${sending || !ready}>
+      <button type="submit" class="send" disabled=${sending || !ready}
+        aria-label=${!sending && !attempt && chip ? "Send to #" + chip : null}>
         ${sending ? "Sending" : attempt ? againLabel(note) : "Send"}
       </button>
       <button
@@ -3580,12 +3715,11 @@ function App() {
   const tag = useRef("");
   // The selected topic, "" for All; `shut`, its slug while it may stay selected
   // although closed with no row of its own ("" else; it lives in this page
-  // only); whether its draft goes untagged; the selected topic's card, that
-  // answer's tag; and what a narrow screen shows, the chat or the panel.
+  // only); the selected topic's card, that answer's tag; and what a narrow
+  // screen shows, the chat or the panel.
   const [chosen, setChosen] = useState("");
   const [shut, setShut] = useState("");
   const [pins, writePin] = usePins();
-  const [untagged, setUntagged] = useState(false);
   const [card, setCard] = useState(null);
   const [view, setView] = useState("chat");
   // Why the selected topic's last read failed, `null` after a good one; `lost`
@@ -3667,7 +3801,6 @@ function App() {
     setCard(null);
     setChosen("");
     setShut("");
-    setUntagged(false);
   };
   // Selects a topic, "" for All, and shows the chat or the panel on a narrow
   // screen. A topic with no row of its own has one while it is selected.
@@ -3679,7 +3812,6 @@ function App() {
       cardTag.current = "";
       setCard(null);
       setChosen(slug);
-      setUntagged(false);
     }
     const row = deskRow(desk, slug);
     setShut(row && row.state === "closed" && !keeps(row, pins) ? slug : "");
@@ -3986,7 +4118,7 @@ function App() {
       : null}
     <main>
       <div class="left">
-        <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
+        <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} dead=${deadSeats(state && state.fleet)} />
         <${Standing} state=${state} signedOut=${signedOut} />
       </div>
       <${Handle} column=${LEFT} />
@@ -4007,10 +4139,8 @@ function App() {
         <${Composer}
           route=${state ? state.route : null}
           slug=${active}
-          untagged=${untagged}
-          setUntagged=${setUntagged}
+          desk=${desk}
           news=${news}
-          decide=${desk ? desk.decide : []}
           steer=${state ? state.chat.steer : null}
           tick=${tick}
           signedOut=${signedOut}

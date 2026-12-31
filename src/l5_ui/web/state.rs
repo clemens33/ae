@@ -415,6 +415,7 @@ fn push_fleet(out: &mut String, fleet: Option<&fleet::Count>) {
                     count.needy,
                     count.partial
                 );
+                push_dead(out, count);
             }
             match &count.unread_relays {
                 Some(crate::digest::UnreadRelayCount::Known {
@@ -436,6 +437,24 @@ fn push_fleet(out: &mut String, fleet: Option<&fleet::Count>) {
         }
         None => out.push_str("null"),
     }
+}
+
+/// The named dead seats and how many there are.
+fn push_dead(out: &mut String, count: &fleet::Count) {
+    use std::fmt::Write as _;
+    out.push_str(",\"dead\":[");
+    for (at, (session, seat)) in count.dead.iter().enumerate() {
+        out.push_str(if at > 0 {
+            ",{\"session\":"
+        } else {
+            "{\"session\":"
+        });
+        string(out, session);
+        out.push_str(",\"seat\":");
+        string(out, seat);
+        out.push('}');
+    }
+    let _ = write!(out, "],\"dead_total\":{}", count.dead_total);
 }
 
 /// The topics a row may tag: every card of the desk.
@@ -1889,6 +1908,8 @@ mod tests {
                 partial: true,
                 unavailable: false,
                 unread_relays: None,
+                dead: vec![("review".to_owned(), "gate".to_owned())],
+                dead_total: 21,
             }),
             ..Read::default()
         };
@@ -1911,6 +1932,8 @@ mod tests {
                 ("background", "2".to_owned()),
                 ("needy", "2".to_owned()),
                 ("partial", "true".to_owned()),
+                ("dead", r#"[{"session":"review","seat":"gate"}]"#.to_owned()),
+                ("dead_total", "21".to_owned()),
             ],
             "{text}"
         );
