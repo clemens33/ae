@@ -276,6 +276,10 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .hist-box .hist { margin-top: 8px; padding: 0; list-style: none; }
 .hist-box .hist > li + li { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .views { display: none; }
+.need-n {
+  display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: var(--small);
+  line-height: 18px; background: var(--need); color: var(--read); font-variant-numeric: tabular-nums;
+}
 /* The chat is read, not boxed: an agent's turn is text on the chat's own surface, its name over
    it, and its text starts where the draft's does. Only your own turn and a decision have a tone
    behind them. */

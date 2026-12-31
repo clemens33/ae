@@ -501,6 +501,17 @@ pub(crate) fn answered_words(id: Id, n: usize, label: &str) -> String {
 
 /// Only a proved choice blocks another choice from the phone.
 pub(crate) fn answer(dir: &Path, board: &Desk, item: &Item, events: &[Event]) -> Option<usize> {
+    chosen(dir, board, item, events).map(|(choice, _)| choice)
+}
+
+/// The option of `item` the journal proves the owner chose, and the console ask
+/// whose line carried it.
+pub(crate) fn chosen(
+    dir: &Path,
+    board: &Desk,
+    item: &Item,
+    events: &[Event],
+) -> Option<(usize, String)> {
     let history = audits(events);
     if unexplained(board, &history).is_some() {
         return None;
@@ -512,7 +523,7 @@ pub(crate) fn answer(dir: &Path, board: &Desk, item: &Item, events: &[Event]) ->
         .iter()
         .rev()
         .find(|p| p.item == id && p.at > changed && (1..=offered).contains(&p.choice))
-        .map(|p| p.choice)
+        .map(|p| (p.choice, p.ask.clone()))
 }
 
 /// The line of an item with at least one relay for its present opening.

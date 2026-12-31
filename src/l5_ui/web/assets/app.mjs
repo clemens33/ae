@@ -751,7 +751,8 @@ const GROUPS = {
   unreadable: "Unreadable",
 };
 
-function TopicRow({ row, group, choose }) {
+function TopicRow({ row, group, owed, choose }) {
+  const mine = decides(row, owed);
   const waits = row.waits.length;
   // A press keeps the focus where it was, so a draft being typed stays focused.
   return html`<button
@@ -762,12 +763,14 @@ function TopicRow({ row, group, choose }) {
     <span class=${"dot " + group}></span>
     <span class="nm">${row.title || row.slug}</span>
     <span class="meta" title=${row.reviewed}>${when(row.reviewed)}</span>
-    <span class="ln">#${row.slug}${waits ? " · waits on you (" + waits + ")" : ""}</span>
+    <span class="ln">#${row.slug}${mine ? " · waits on you (" + mine + ")" : waits ? " · waiting for a reply (" + waits + ")" : ""}</span>
   </button>`;
 }
 
-// How many open DECIDE items name a topic, and the words for them.
-const decides = (row) => row.waits.filter((wait) => wait.kind === "decide").length;
+// The DECIDE items that still need the person, by id; how many of them name a
+// topic; and the words for them.
+const owedItems = (desk) => new Set((desk ? desk.decide : []).filter((row) => row.needs_you).map((row) => row.item));
+const decides = (row, owed) => row.waits.filter((wait) => wait.kind === "decide" && owed?.has(wait.item)).length;
 const decisionWords = (count) => count + (count === 1 ? " decision" : " decisions");
 
 // The side panel's groups, top to bottom. A topic sits in the first group whose
@@ -776,9 +779,9 @@ const decisionWords = (count) => count + (count === 1 ? " decision" : " decision
 // it. The last group is folded: a topic there shows while the fold is open or
 // while it is the selected one.
 const SIDE_GROUPS = [
-  // Needs you: the state `needs` or an open DECIDE item. A topic that only owes the
-  // owner a reply to his own open ask waits in the next group, because he has nothing to do.
-  { id: "needs", label: "Needs you", has: (row) => row.state === "needs" || decides(row) > 0 },
+  // Needs you: the state `needs` or a DECIDE item that still needs the person. A topic that
+  // waits only for a reply waits in the next group, because there is nothing to do.
+  { id: "needs", label: "Needs you", has: (row, pins, owed) => row.state === "needs" || decides(row, owed) > 0 },
   { id: "reply", label: "Waiting for a reply", has: (row) => row.waits.length > 0 },
   { id: "moving", label: "Moving", has: (row) => row.state === "moving" },
   { id: "pinned", label: "Pinned", has: (row, pins) => pins.includes(row.slug) },
@@ -786,7 +789,7 @@ const SIDE_GROUPS = [
   { id: "closed", label: "Closed", hidden: true, has: (row) => row.state === "closed" },
   { id: "rest", label: "Quiet, parked", fold: true, has: () => true },
 ];
-const groupOf = (row, pins) => SIDE_GROUPS.find((group) => group.has(row, pins));
+const groupOf = (row, pins, owed) => SIDE_GROUPS.find((group) => group.has(row, pins, owed));
 
 // Whether a topic has a row of its own, neither folded nor hidden; `keepsUnpinned`
 // asks the same as if the topic were not pinned.
@@ -823,11 +826,12 @@ function sideGroups(desk, pins, turns) {
     }
   }
   const lists = SIDE_GROUPS.map((group) => ({ group, topics: [] }));
+  const owed = owedItems(desk);
   for (const { group: server, rows } of desk.groups) {
     for (const row of rows) {
       // In microseconds, as a turn's time is; an unreadable review counts as 0.
       const at = Math.max(Date.parse(row.reviewed) * 1000 || 0, spoken.get(row.slug) || 0);
-      const list = lists[SIDE_GROUPS.indexOf(groupOf(row, pins))];
+      const list = lists[SIDE_GROUPS.indexOf(groupOf(row, pins, owed))];
       list.topics.push({ row, server, pinned: pins.includes(row.slug), at });
     }
   }
@@ -929,7 +933,7 @@ const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW)?.cl
 // hides the panel, it neither scrolls nor reads a scroll. Whether the last group
 // is open lives in this page only. Opening it scrolls the group into view when it
 // is cut off: whole when it fits, else its heading at the top.
-function SidePanel({ lists, unread, active, select, dead }) {
+function SidePanel({ lists, unread, active, select, dead, owed, untagged, overview }) {
   const panel = useRef(null);
   const follow = useRef(true);
   const last = useRef(active);
@@ -985,7 +989,7 @@ function SidePanel({ lists, unread, active, select, dead }) {
   const topic = ({ row, server, pinned }, side) => {
     const title = row.title || row.slug;
     const count = unread.get(row.slug) || 0;
-    const open = decides(row);
+    const open = decides(row, owed);
     const words = [
       title,
       "#" + row.slug,
@@ -1017,12 +1021,13 @@ function SidePanel({ lists, unread, active, select, dead }) {
       <ul><li><${SideRow} slug="" label="ae orchestrator" title=${WHOLE_CHAT} active=${!active} select=${pick} /></li></ul>
       <h2 class="side-head">Topics</h2>
     </div>
-    ${shownGroups(lists, dead.total).map(({ group, topics }) => {
+    ${shownGroups(lists, dead.total || untagged).map(({ group, topics }) => {
       const rows = group.fold && !unfolded ? topics.filter(({ row }) => row.slug === active) : topics;
       const heading = "side-" + group.id + "-head";
       const list = "side-" + group.id + "-list";
       const extra = group.id === "needs" && dead.total ? dead : null;
-      const label = html`${group.label} <span>${topics.length + (extra ? extra.total : 0)}</span>`;
+      const loose = group.id === "needs" ? untagged : 0;
+      const label = html`${group.label} <span>${topics.length + (extra ? extra.total : 0) + loose}</span>`;
       return html`<div class="sgroup" data-group=${group.id} key=${group.id}>
         <h2 class=${group.fold ? "sg fold-heading" : "sg"} id=${heading}>
           ${group.fold ? html`<button
@@ -1038,8 +1043,12 @@ function SidePanel({ lists, unread, active, select, dead }) {
               }}
             >${label}</button>` : label}
         </h2>
-        <ul id=${list} aria-labelledby=${heading}>${rows.map((entry) => topic(entry, group.id))}${extra
-          ? html`<${DeadSeats} dead=${extra} />` : null}</ul>
+        <ul id=${list} aria-labelledby=${heading}>${rows.map((entry) => topic(entry, group.id))}${loose
+          ? html`<li key="untagged"><button
+              type="button" class="tab" data-role="untagged-needs"
+              onMouseDown=${(press) => press.preventDefault()} onClick=${overview}
+            ><span class="dot needs_you"></span><span class="tl">${decisionWords(loose) + " without a topic"}</span></button></li>`
+          : null}${extra ? html`<${DeadSeats} dead=${extra} />` : null}</ul>
       </div>`;
     })}
   </nav>`;
@@ -1096,12 +1105,13 @@ function decisionLine(row) {
 function AllPanel({ desk, lists, open, revisit, lines, route }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLowerCase();
+  const owed = owedItems(desk);
   const all = [];
   for (const { topics } of lists) {
     for (const { row, server } of topics) {
       const words = (row.slug + " " + (row.title || "")).toLowerCase();
       if (!needle || words.includes(needle)) {
-        all.push(html`<${TopicRow} key=${"a" + row.slug} row=${row} group=${server} choose=${open} />`);
+        all.push(html`<${TopicRow} key=${"a" + row.slug} row=${row} group=${server} owed=${owed} choose=${open} />`);
       }
     }
   }
@@ -1219,7 +1229,8 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
   // wait shows the button disabled and says why, a closed or unreadable one
   // shows none.
   const closable = Boolean(card.verdict);
-  const blocked = card.group === "needs_you";
+  const needs = card.group === "needs_you";
+  const blocked = needs || (card.waits.length > 0 && !["closed", "unreadable"].includes(card.group));
   const stranded = closable && !route;
   return html`<aside class="panel card" data-panel="topic" data-slug=${card.slug} aria-label="Topic">
     <div class="hd">
@@ -1296,7 +1307,7 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
     ${stranded ? html`<p class="note" data-role="no-route">${NO_ROUTE}</p>` : null}
     ${outcome ? html`<p class="note cl-note" role="status">${outcome}</p>` : null}
     ${blocked
-      ? html`<p class="note">This topic is under Needs you, so it cannot be closed from here.</p>`
+      ? html`<p class="note">${needs ? "This topic is under Needs you" : "This topic waits for a reply"}, so it cannot be closed from here.</p>`
       : null}
   </aside>`;
 }
@@ -2301,7 +2312,9 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
     ${heading(choices ? choices.question : withoutLegacyMarker(text))}
     ${answered
-      ? html`<p class="dq-text">Answered: ${answered.n}) ${answered.label}</p>`
+      ? html`<p class="dq-text">Answered: ${answered.n}) ${answered.label}</p>${decision.needs_you
+          ? html`<p class="note" data-role="not-delivered">The orchestrator did not get it. Send ${item + " " + answered.n} again from the chat.</p>`
+          : null}`
       : choices
       ? html`<fieldset class="dq-choices" data-role="choices" disabled=${!live} aria-label=${"Options for " + item}>
             ${choices.options.map(
@@ -3631,8 +3644,10 @@ function Walk({ walk, route, state, stop }) {
         : doc.failed
           ? "Cannot read #" + slug + ": " + doc.failed
           : !eligible
-            ? (single ? "This topic cannot be closed now: it is " : "No longer quiet: it is now ") +
-              (GROUPS[card.group] || card.group) + "."
+            ? card.waits.length && card.group !== "needs_you"
+              ? (single ? "This topic cannot be closed now: it" : "No longer quiet: it now") + " waits for a reply."
+              : (single ? "This topic cannot be closed now: it is " : "No longer quiet: it is now ") +
+                (GROUPS[card.group] || card.group) + "."
             : null;
     body = html`${single
         ? null
@@ -3741,6 +3756,17 @@ function App() {
   // A selected topic that lost its place shows All at once.
   const active = chosenRow && selectable(chosenRow, pins, shut) ? chosen : "";
   const lists = desk ? sideGroups(desk, pins, state.chat.rows) : [];
+  // What still needs the person: each decision to answer, each topic in state
+  // `needs` that has none, and each dead seat.
+  const owed = owedItems(desk);
+  const asking = desk ? desk.decide.filter((row) => row.needs_you) : [];
+  const untagged = asking.filter((row) => row.tags.length === 0).length;
+  const stated = desk
+    ? desk.groups.flatMap((group) => group.rows).filter((row) => row.state === "needs" && !decides(row, owed)).length
+    : 0;
+  const dead = deadSeats(state && state.fleet);
+  const needs = asking.length + stated + dead.total;
+  const badge = () => (needs ? html` <span class="need-n" data-role="needs-count">${needs}</span>` : null);
   const book = useRef(null);
   book.current = book.current || newBook();
   if (state && book.current.state !== state) {
@@ -4118,7 +4144,16 @@ function App() {
       : null}
     <main>
       <div class="left">
-        <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} dead=${deadSeats(state && state.fleet)} />
+        <${SidePanel}
+          lists=${lists}
+          unread=${unread}
+          active=${active}
+          select=${selectTab}
+          dead=${dead}
+          owed=${owed}
+          untagged=${untagged}
+          overview=${() => openTopic("")}
+        />
         <${Standing} state=${state} signedOut=${signedOut} />
       </div>
       <${Handle} column=${LEFT} />
@@ -4156,13 +4191,13 @@ function App() {
         class=${view === "topics" ? "on" : ""}
         onClick=${() => setView("topics")}
       >
-        Topics
+        Topics${badge()}
       </button>
       <button type="button" data-role="view-chat" class=${view === "chat" ? "on" : ""} onClick=${() => setView("chat")}>
         Chat
       </button>
       <button type="button" data-role="view-panel" class=${view === "panel" ? "on" : ""} onClick=${() => setView("panel")}>
-        ${active ? "Topic" : "Overview"}
+        ${active ? "Topic" : "Overview"}${active ? null : badge()}
       </button>
     </nav>
     ${walk

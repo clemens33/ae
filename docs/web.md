@@ -326,14 +326,16 @@ A panel on the left lists the topics. Its first row, **ae orchestrator** with a 
 a topic and is selected when the page loads. Below it come the heading **Topics** and these groups;
 a topic is in the first one that fits, and an empty group is not shown:
 
-1. **Needs you:** the state `needs`, or an open DECIDE item tags the topic. The topic leaves the
-   group when its last DECIDE item ends, unless its state is `needs`. Dead seats stand here too,
+1. **Needs you:** the state `needs`, or a DECIDE item that still needs you tags the topic: one
+   without an answer, or whose answer did not reach the orchestrator. The topic leaves the group
+   when no such item is left, unless its state is `needs`. A row under the topics says
+   `1 decision without a topic` or `N decisions without a topic` for the ones that tag none; a press
+   opens the **ae** row's panel. Dead seats stand here too,
    one row each: `<seat> · <session>`, then the way back, `ae @<session> relaunch <seat>`. The page
    runs no command: the row's text selects whole, so you can copy it. Past twenty, a line says
    `and N more`.
-2. **Waiting for a reply:** your own open ask tags the topic and nothing in it needs you. You have
-   nothing to do; the orchestrator owes you the answer. A topic with a DECIDE item stays in
-   **Needs you**.
+2. **Waiting for a reply:** your own open ask or a DECIDE item you answered tags the topic and
+   nothing in it needs you. You have nothing to do; the orchestrator owes you the next step.
 3. **Moving:** the state `moving`.
 4. **Pinned:** a pinned topic that fits no group above.
 5. **Unreadable:** a filed topic (one with a title, a state or a review) whose state word cannot
@@ -347,7 +349,8 @@ Inside a group the topic with the newest activity comes first: the later of its 
 newest chat turn that tags it. The last group starts folded. Its heading opens or folds it, and a
 reload folds it again; while folded, it still shows the selected topic. A row shows the state dot,
 the title in at most two lines (the row's tooltip has the whole title, the slug, the state and the
-counts), the unread number and the number of open DECIDE items that tag the topic ("1 decision").
+counts), the unread number and the number of DECIDE items that tag the topic and still need you
+("1 decision").
 The count is at the right of the title's first line, under the unread number when the row shows
 both. It is in the need colour, and in the text colour on a selected or hovered row. Opening the
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
@@ -380,8 +383,8 @@ last group when its button has focus.
   another topic is disabled and the card says why. Your browser keeps the pins (see
   [Security](#security)). A pin can outlive its topic: when the limit is reached and no pinned
   topic shows, clearing the site's data in the browser frees the pins.
-- **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits for
-  you on it (see **Needs you**); **All topics** still lists it. When the selected topic closes with
+- **Closed topics.** A closed topic leaves the panel unless it is pinned or something waits on it
+  (see **Needs you** and **Waiting for a reply**); **All topics** still lists it. When the selected topic closes with
   neither, the page shows **ae**, also when you had opened it from the last group. It also
 shows **ae**
   when the last wait of a selected closed topic ends and the topic is not pinned. A topic that is
@@ -403,7 +406,9 @@ shows **ae**
   line down. **All topics** lists every topic: the side panel's topics in its order (its groups, the
   folded one too, each newest activity first) and also each closed topic that the panel leaves
   out. A decision that tags no topic is answered there. A tagged one shows its question when it
-  offers options, else its text without the trailing tags, and a link to each tag's topic.
+  offers options, else its text without the trailing tags, and a link to each tag's topic. A topic
+  row there says `#<slug> · waits on you (N)` for the decisions that need you, else
+  `#<slug> · waiting for a reply (N)`.
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
@@ -461,9 +466,10 @@ shows **ae**
   A decision's question has no bar beside it. An ordinary option has a 1 px edge and no fill, the
   recommended one has the accent fill, and a thin rule parts one decision from the next.
 - **Last reviewed** is the time of the topic's newest record, whatever it carries.
-- A topic needs you when its state is `needs` or when something waits for you on it: a DECIDE item
-  on the orchestrator's board, or your own open ask from `ae chat`, whose text tags it with
-  `#<slug>`. The card of a tagged topic shows each DECIDE item that tags it with its answer (see
+- A topic needs you when its state is `needs` or when a DECIDE item on the orchestrator's board
+  that tags it with `#<slug>` has no answer, or an answer that did not reach the orchestrator. Your
+  own open ask from `ae chat` that tags it, and a decision you answered, make it wait for a reply.
+  The card of a tagged topic shows each DECIDE item that tags it with its answer (see
   [Owner lines](#owner-lines-from-the-desk)).
 - A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.
 - A memo over 8 MiB shows none of its topics, and the column names it until `ae web` restarts.
@@ -483,7 +489,9 @@ you drag a handle, its keys, a double click and other presses on it change nothi
 takes 180 to 480 px and the right panel 240 to 560 px, and the chat column keeps at least 360 px.
 On a window too narrow for both widths the right panel gives way first, and the widths come back
 when the window has room. Below 1100 px both side columns are 240 px and have no handle, and below
-760 px the page shows one view at a time. Your browser keeps each width you set (see
+760 px the page shows one view at a time. There the **Topics** tab at the bottom carries the number
+of open needs, as does the **Overview** tab: the decisions that need you, the topics in state
+`needs` without one and the dead seats. Your browser keeps each width you set (see
 [Security](#security)).
 
 ## Revisit and the walk
@@ -752,7 +760,8 @@ it waits `cap-full`.
   Wait` in place of its options. A post with its bind gets `409 D1 is answered: 2) Wait. Type D1
   <other number> to change it.`, the words of the Telegram bridge, and a post while another answer
   for it waits gets `409 D1 has a waiting answer: withdraw it first`. `D1 <n>` typed in the
-  composer goes as that bare line, which changes the answer.
+  composer goes as that bare line, which changes the answer. An answer the orchestrator did not get,
+  one pasted and held or discarded, still needs you: the card says so and the decision counts.
 - **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
   over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
   composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.

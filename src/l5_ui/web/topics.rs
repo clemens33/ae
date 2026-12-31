@@ -57,6 +57,9 @@ pub struct DecideItem {
     pub tags: Vec<String>,
     /// The option the journal proves the owner chose, and its words.
     pub answered: Option<(usize, String)>,
+    /// Whether the person still has to answer: no proved choice, or one whose
+    /// line never reached the seat.
+    pub needs_you: bool,
 }
 
 /// The archives left out, by reason.
@@ -120,9 +123,9 @@ struct Seat {
     uuid: String,
 }
 
-/// The desk column of state root `root`.
+/// The desk column of state root `root`, grouped as the page shows it.
 pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
-    gather(root, sticky, live_seat).0
+    gather(root, sticky, live_seat, true).0
 }
 
 /// [`collect`] and the `session_id` of the live seat it read: the incarnation
@@ -142,7 +145,7 @@ fn seated(
     sticky: &mut Sticky,
     mut seat_of: impl FnMut(&Path, &mut Vec<String>) -> Option<Seat>,
 ) -> (Column, Option<String>) {
-    let (column, seat) = gather(root, sticky, &mut seat_of);
+    let (column, seat) = gather(root, sticky, &mut seat_of, false);
     let still = seat_of(root, &mut Vec::new());
     let uuid = seat
         .filter(|first| {
@@ -155,11 +158,13 @@ fn seated(
     (column, uuid)
 }
 
-/// The column of `root` and the seat `seat_of` proved before its reads.
+/// The column of `root` and the seat `seat_of` proved before its reads; `page`
+/// groups it as the page does ([`arrange`]).
 fn gather(
     root: &Path,
     sticky: &mut Sticky,
     seat_of: impl FnOnce(&Path, &mut Vec<String>) -> Option<Seat>,
+    page: bool,
 ) -> (Column, Option<Seat>) {
     let mut column = Column::default();
     let seat = seat_of(root, &mut column.gaps);
@@ -190,7 +195,8 @@ fn gather(
         decide_waits(seat, &events, &mut column);
         ask_waits(seat, (&records, &events), &mut column);
     }
-    column.groups = arrange(topic::cards(&memos), &column.waits);
+    let decide = page.then_some(column.decide.as_slice());
+    column.groups = arrange(topic::cards(&memos), &column.waits, decide);
     (column, seat)
 }
 
@@ -247,7 +253,16 @@ fn newest(sources: &[topic::Source]) -> BTreeMap<String, topic::Origin> {
 /// cards of `cards`, sorted by slug as [`topic::cards`] returns them, and one
 /// bare card for each slug a wait tags that no memo files, inserted at its
 /// place so the order the search needs holds for the next slug.
-fn arrange(mut cards: Vec<Card>, waits: &BTreeMap<String, Vec<Wait>>) -> Vec<(Group, Vec<Card>)> {
+///
+/// A tagged wait puts its card in Needs You. The page passes the board's
+/// decisions and asks the person only what is theirs: a decision still open for
+/// them, never their own unanswered line. A bare card it leaves out of Needs You
+/// is Quiet, as no record makes it unreadable.
+fn arrange(
+    mut cards: Vec<Card>,
+    waits: &BTreeMap<String, Vec<Wait>>,
+    decide: Option<&[DecideItem]>,
+) -> Vec<(Group, Vec<Card>)> {
     for slug in waits.keys() {
         if let Err(at) = cards.binary_search_by(|card| card.slug.as_str().cmp(slug)) {
             cards.insert(at, Card::bare(slug));
@@ -258,7 +273,16 @@ fn arrange(mut cards: Vec<Card>, waits: &BTreeMap<String, Vec<Wait>>) -> Vec<(Gr
         .map(|group| (*group, Vec::new()))
         .collect();
     for card in cards {
-        let group = topic::group(&card, waits.contains_key(&card.slug));
+        let owed = match decide {
+            Some(decide) => decide
+                .iter()
+                .any(|item| item.needs_you && item.tags.contains(&card.slug)),
+            None => waits.contains_key(&card.slug),
+        };
+        let group = match topic::group(&card, owed) {
+            Group::Unreadable if card == Card::bare(&card.slug) => Group::Quiet,
+            group => group,
+        };
         if let Some((_, list)) = groups.iter_mut().find(|(each, _)| *each == group) {
             list.push(card);
         }
@@ -459,19 +483,27 @@ pub(super) fn journal(dir: &Path) -> (Vec<u8>, Vec<Event>) {
     (records, events)
 }
 
-/// The option of `item` the journal proves the owner chose, and its words.
+/// The option of `item` the journal proves the owner chose and its words, and
+/// whether that line reached the seat.
 pub(super) fn proved(
     dir: &Path,
     board: &crate::desk::Desk,
     item: &crate::desk::Item,
     events: &[Event],
-) -> Option<(usize, String)> {
-    let n = crate::deskcheck::answered::answer(dir, board, item, events)?;
+) -> Option<((usize, String), bool)> {
+    use crate::console::submit::{Outcome, read_back};
+
+    let (n, ask) = crate::deskcheck::answered::chosen(dir, board, item, events)?;
     let label = crate::choice::parse(&item.text)?
         .options
         .into_iter()
         .nth(n - 1)?;
-    Some((n, label))
+    // Pasted and held, or abandoned, the line never reached the seat.
+    let held = matches!(
+        read_back(events, &ask, ""),
+        Outcome::Held(_) | Outcome::NotDelivered(_)
+    );
+    Some(((n, label), !held))
 }
 
 /// The DECIDE items of the seat's board.
@@ -497,11 +529,13 @@ fn decide_waits(seat: &Seat, events: &[Event], column: &mut Column) {
             id: None,
             item: Some(item.id),
         };
+        let proof = proved(&seat.dir, &desk, item, events);
         column.decide.push(DecideItem {
             item: item.id,
             text: item.text.clone(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
-            answered: proved(&seat.dir, &desk, item, events),
+            needs_you: !matches!(proof, Some((_, true))),
+            answered: proof.map(|(answered, _)| answered),
         });
         join(column, &tags, wait, true);
     }
@@ -858,7 +892,7 @@ mod tests {
                 (slug.to_owned(), vec![wait])
             })
             .collect();
-        let groups = arrange(cards, &waits);
+        let groups = arrange(cards, &waits, None);
         let words: Vec<(Group, Vec<&str>)> = groups
             .iter()
             .map(|(group, cards)| {

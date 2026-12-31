@@ -705,6 +705,8 @@ fn revisit(out: &mut String, desk: &topics::Column) {
         .iter()
         .filter(|(each, _)| *each == Group::Quiet)
         .flat_map(|(_, cards)| cards)
+        // A topic that still waits, as for your own line, is not for the walk.
+        .filter(|card| !desk.waits.contains_key(&card.slug))
         .collect();
     out.push('[');
     for (at, entry) in crate::topic::revisit(&quiet).iter().enumerate() {
@@ -874,6 +876,7 @@ fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
         } else {
             out.push_str("null");
         }
+        let _ = write!(out, ",\"needs_you\":{}", each.needs_you);
         out.push_str(",\"bind\":");
         string(out, &decide_bind(key, &id, &each.text));
         out.push('}');
@@ -985,7 +988,9 @@ pub fn topic(read: &Read, slug: &str) -> Option<(Arc<[u8]>, String)> {
         None => out.push_str("null"),
     }
     out.push_str(",\"verdict\":");
-    match crate::topic::verdicts(&card.slug, *group) {
+    // An open wait holds the topic: it cannot be closed or walked.
+    let held = read.desk.waits.contains_key(&card.slug);
+    match crate::topic::verdicts(&card.slug, *group).filter(|_| !held) {
         Some(lines) => {
             out.push_str("{\"keep\":");
             label(&mut out, &lines.keep);
@@ -1696,6 +1701,7 @@ mod tests {
                     text: format!("choose #a #b {number}"),
                     tags: vec!["a".to_owned(), "b".to_owned()],
                     answered: None,
+                    needs_you: true,
                 })
                 .collect(),
             gaps: vec!["the first gap".to_owned(), "the second gap".to_owned()],
@@ -1997,6 +2003,7 @@ mod tests {
             text: text.to_owned(),
             tags: Vec::new(),
             answered: None,
+            needs_you: true,
         };
         let mut out = String::new();
         decisions(
