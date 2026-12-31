@@ -803,7 +803,9 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
         2,
         "end.rs may probe the absence only in boot_proved_stopped and in gone_words"
     );
-    // `gone_words` only words a refusal or a count. A new caller must show that it acts on nothing.
+    // `gone_words` words a refusal. Its one effect on a selection: `stop all` (lifecycle.rs)
+    // leaves out the sessions that are down since a restart, so it stops fewer, never more.
+    // A new caller must show that it ends and removes nothing.
     for (file, expected) in [
         ("src/l4_orchestration/lifecycle/end.rs", 3),
         ("src/l4_orchestration/lifecycle/bound.rs", 1),
@@ -815,6 +817,14 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
             "{file}: gone_words gained (or lost) a caller"
         );
     }
+    assert_eq!(
+        count_in(
+            "src/l4_orchestration/lifecycle.rs",
+            "fn stop_all_names(root: &Path, err: &mut impl Write) -> io::Result<Vec<String>> {\n    let (gone, names): (Vec<_>, Vec<_>) = all_sessions(root).into_iter().partition(|name| {\n        end::gone_words("
+        ),
+        1,
+        "only stop_all_names may leave a session out by gone_words"
+    );
     assert_eq!(
         holders("gone_words(").len(),
         3,
