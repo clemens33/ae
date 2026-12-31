@@ -55,7 +55,7 @@ fn draw(rig: &Rig, who: &str, frame: &str, witness: &str) {
             pane,
             bin.to_str().expect("tool"),
             "-e",
-            "$|=1; print while <>; sleep 600;",
+            "$|=1; print while <>; sleep 600",
             file.to_str().expect("frame"),
         ],
     ] {
