@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.156] - 2026-12-31
+Release proof: hp whole receipt of 5bf1618e853af930696cc2b82ba5d9114b864142
+- Freeze keptline157 recovery, delivery proof and loss warnings across restart
+- Say a queued line was never sent and what stop and end do with it
+- Leave a restored line to the app until someone looks at the chat
+- Pin the loss warning after a refused edit and ownership when chat parking fails
+- Pin that an unsaved returned line is not counted as on disk
+- Give the parked chat view check its own name
+- Warn about words that no record holds and park a chat only with its mark
+- Pin recovery after a late seat launch, interrupted turns and stale working declarations
+- Bring every crashed session back and name the turns that a restart cut
+- Keep the JSON state and name no cut after a local command
+- Remove the old beat on resume and keep the record unchanged
+- Pin when a resumed Codex or Claude seat receives a turn
+- Pin the existing pending case as the Mac caller of the shared relaunch helper
+- Give a resumed seat a turn only for what ae owes it
+- Pin the cut ledger read and establish the Codex fingerprint on creation
+- Name the pasted update in the proof before a resume turn
+- Drop the hashes a raw string without quotes does not need
+- Pin what the app, next and doctor tell the person after a restart
+- Show what a restart left open in the app, ae next and doctor
+- Pin spawned Codex silence and the one update owed after a stopped rename
+- Keep the handed instructions row across a session resume
+- Require a corrective turn after an unconfirmed update and prompt rollback
+- Owe the text again while an update turn is open
+- Check one Claude reminder for exactly the open asks at each resume
+- Pin the parked pane stamp before the initial chat starts
+- Answer an unset parked mark in the chat colour stand-in
+- Give the app loader its own name for the world read
+- Link the app loader note to the renamed read
+- Expect the proven words for lines that waited behind a lease
+- Distinguish proven queued drafts from uncertain offers across window claims
+
 ## [v2026.12.155] - 2026-12-31
 Release proof: hp whole receipt of bc91aa34be1a8fc226eadf4111950c893dc61ef0
 - Specify first-use coverage, live list status, reply confirmation and fold controls
