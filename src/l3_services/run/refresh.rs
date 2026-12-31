@@ -2,6 +2,7 @@
 //! Only the command searches a dated store or reads the conversation itself.
 
 use crate::conversation::Probe;
+use crate::doors::StrictDirError;
 use crate::refresh_facts::{Refusal, Refused};
 use crate::store::SourceRead;
 use crate::tool::{StoreProbe, ToolKind};
@@ -14,6 +15,7 @@ const MARKER_CAP: u64 = 4096;
 /// A reason to refuse. A failed read gives advice no evidence of absence.
 pub(crate) enum Gap {
     NoId,
+    /// The seat's own directory is gone, leads elsewhere or has an unusable row.
     Directory(String),
     Unreadable(String),
     NoMarker,
@@ -46,20 +48,23 @@ impl Gap {
     }
 }
 
-/// A restart runs in the session directory. A different spelling can still name it.
+/// The directory a restart runs in, by the proof that the restart itself uses:
+/// the seat's own recorded one, else the session's.
 pub(crate) fn work_dir(bytes: &[u8], slot: &str, session: &str) -> Result<PathBuf, Gap> {
-    let canonical = |dir: &str| {
-        crate::doors::canonical_strict_dir(Path::new(dir))
-            .map_err(|_| Gap::Unreadable(format!("{dir} is not a directory that ae can read")))
+    let canonical = crate::doors::canonical_strict_dir(Path::new(session))
+        .map_err(|_| Gap::Unreadable(format!("{session} is not a directory that ae can read")))?;
+    let Some(own) = meta::raw_seat_work_dir(bytes, slot).map_err(Gap::Directory)? else {
+        return Ok(canonical);
     };
-    let session = canonical(session)?;
-    match meta::raw_seat_work_dir(bytes, slot).map_err(Gap::Unreadable)? {
-        Some(own) if canonical(&own)? != session => Err(Gap::Directory(format!(
-            "it works in {own}, and a restart runs in {}",
-            session.display()
-        ))),
-        _ => Ok(session),
-    }
+    let parsed = meta::Meta::parse(&String::from_utf8_lossy(bytes));
+    meta::checked_pane_start_dir(&parsed, slot, session, canonical)
+        .map(PathBuf::from)
+        .map_err(
+            |why| match crate::doors::canonical_strict_dir(Path::new(&own)) {
+                Err(StrictDirError::Unreadable { .. }) => Gap::Unreadable(why),
+                _ => Gap::Directory(why),
+            },
+        )
 }
 
 /// An id that a start can look for in its store.

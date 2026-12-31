@@ -214,19 +214,27 @@ pub(crate) fn owed_way_back(
         return Some("wait for its first turn, or answer a question in its pane".to_owned());
     }
     let route = || recovery(dir, meta, slot, super::context_route(tool), name);
+    let session = crate::meta::first_value(meta, "work_dir").unwrap_or_default();
+    let work = refresh::work_dir(meta, slot, &String::from_utf8_lossy(session));
+    // Without its folder a seat has no render to compare, so any class can meet this.
+    if channel == Channel::Measured
+        && let Err(refresh::Gap::Directory(why)) = work
+    {
+        return Some(match crate::meta::raw_seat_work_dir(meta, slot) {
+            Ok(Some(own)) => format!("restore its folder {own}"),
+            _ => why,
+        });
+    }
     if channel == Channel::Measured
         && matches!(class, Class::Unproved | Class::Stale)
         && let Some(command) = refresh_command(dir, meta, slot, name)
     {
         let id = row(meta, "harness_session", slot).unwrap_or_default();
-        let check = refresh::conversation(id).and_then(|()| {
-            let session = crate::meta::first_value(meta, "work_dir").unwrap_or_default();
-            let work = refresh::work_dir(meta, slot, &String::from_utf8_lossy(session))?;
-            refresh::records(dir, meta, slot, tool, id, &work)
-        });
+        let check = refresh::conversation(id)
+            .and_then(|()| refresh::records(dir, meta, slot, tool, id, &work?));
         let reason = match check {
             Err(refresh::Gap::NoId) => "ae has not recorded its id",
-            Err(refresh::Gap::Directory(_)) => "it works in a directory of its own",
+            Err(refresh::Gap::Directory(why)) => return Some(why),
             Err(refresh::Gap::NoMarker) => "its start marker is gone",
             Err(refresh::Gap::NoHome) => return way_back(class, &channel, route),
             Err(refresh::Gap::NoFile) => match refresh::strict(dir, meta, slot, id) {

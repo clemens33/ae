@@ -243,16 +243,22 @@ impl Seat {
                 Refusal::NoConversation,
                 "its conversation id is not captured yet",
             ),
-            Some(other) => refused(
-                Refusal::Proof,
-                format!("instructions {}", other.shown().unwrap_or_default()),
-            ),
+            Some(other) => {
+                // A lost folder leaves no render to compare. Name the folder then.
+                if let Ok(bytes) = meta::read_bytes(&self.dir) {
+                    self.work_dir(&bytes)?;
+                }
+                refused(
+                    Refusal::Proof,
+                    format!("instructions {}", other.shown().unwrap_or_default()),
+                )
+            }
             None => refused(Refusal::Proof, "the seat changed while ae read it"),
         }
     }
 
     /// The conversation file as it is before the stop, when an exact resume has
-    /// all it needs: the recorded tool, the session's own directory, the start
+    /// all it needs: the recorded tool, the directory it works in, the start
     /// marker and that one readable file.
     pub(super) fn resumable(&self) -> Admitted<Baseline> {
         let bytes = meta::read_bytes(&self.dir)
@@ -291,7 +297,7 @@ impl Seat {
             .or_else(|why| refused(Refusal::Store, why))
     }
 
-    /// The directory a restart runs in, when it is the seat's own too.
+    /// The directory a restart runs in: the seat's own, else the session's.
     fn work_dir(&self, bytes: &[u8]) -> Admitted<PathBuf> {
         let wrong = |why: String| Refused::new(Refusal::WorkDir, why);
         let session = crate::seat_relaunch::usable_work_dir(bytes).map_err(wrong)?;

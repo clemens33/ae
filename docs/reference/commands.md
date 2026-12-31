@@ -900,8 +900,9 @@ This includes a new Codex worker that has yet to report its id.
 
 For other seats, ae checks these records before it recommends a refresh.
 
-1. If ae lacks a usable conversation id, the seat works in a different directory
-   from the session or the start marker is gone, ae names the reason to start fresh.
+1. If ae lacks a usable conversation id or the start marker is gone, ae names the reason
+   to start fresh. If the seat's own folder is gone or leads elsewhere, ae names the
+   folder to restore. After the repair, ae checks the remaining records.
 2. If the records lack a config home, ae gives the stop and resume advice below.
 3. If the Claude Code transcript is missing, end the tool in its pane.
    Run `ae @<session> relaunch <agent>` to start a fresh conversation.
@@ -4319,7 +4320,7 @@ tool provably works in.
 | `compact-lock`, `turn-lock` | another refresh or `ae compact` runs; the watchdog hands the seat an update |
 | `watchdog` | the running watchdog does not take the turn lock (restart it), the session's helpers belong to another ae (run `ae upgrade`), ae cannot prove which process it is, or one starts right now |
 | `no-conversation`, `overflow`, `proof`, `current` | no conversation to resume; too many texts reached it, so it needs a fresh conversation; the proof is damaged or of another start; nothing to do |
-| `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a directory of its own, no start marker, not exactly one conversation file, a default store that no longer leads to the recorded one |
+| `tool`, `work-dir`, `start-marker`, `store` | an exact resume is not certain: another tool, a working folder that is gone or leads elsewhere, no start marker, not exactly one conversation file, a default store that no longer leads to the recorded one |
 | `working` | the seat declared `working --until` a later time |
 | `prompt`, `limit`, `draft`, `busy`, `background`, `footer`, `unknown-frame` | the frame does not prove an idle seat |
 | `client-activity` | a client that views the pane typed after the command began |
