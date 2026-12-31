@@ -1412,7 +1412,7 @@ pub fn limit_words(buf: &str, agent_bin: &str) -> Option<String> {
 /// The vendor's OWN usage-limit notice `buf` shows for `agent_bin`, or `None`
 /// — the limit half of [`throttle_class`]. The newest notice row inside the
 /// bottom window decides, and the notice is that row's text plus the rows its
-/// cell continues on up to the first blank row, joined and projected through
+/// cell continues on up to the first blank or rule row, joined and projected through
 /// the one menu-text cutter: the part a human needs is when it resets, and
 /// codex wraps that onto the next row. A tool that draws its limit as a MENU
 /// instead ([`limit_menu`]) has no such row: its notice is the menu's options,
@@ -1540,7 +1540,7 @@ fn row_notice(buf: &str, agent_bin: &str) -> Option<String> {
             window[at + 1..]
                 .iter()
                 .map(|row| row.trim())
-                .take_while(|row| !row.is_empty()),
+                .take_while(|row| !row.is_empty() && !row.starts_with(['─', '▔'])),
         )
         .collect::<Vec<_>>()
         .join(" ");
