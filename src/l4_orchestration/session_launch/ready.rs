@@ -434,16 +434,23 @@ fn turn_under_lock(
     // NO select-pane: `paste-buffer -t` writes to the NAMED pane, and
     // selecting mid-send routes the human's in-flight keystrokes into the
     // target — acute under lead-pair, where two agents share window 0.
+    // The composer model too: a question drawn after the re-proof gets no byte.
     deliver::stage_into_empty(
         server,
         (&deliver::first_turn::buffer_name(slot), prompt.as_bytes()),
         pane,
-        (gate, crate::tool::InputModel::Unmodelled, None),
+        (gate, tool.input_model(), None),
         None,
         || (!current()).then_some(()),
     )
     .map_err(|why| match why {
-        NotStaged::Gone(()) => stopped(Stage::BeforeInput),
+        NotStaged::Failure(StageFailure::Occupied(held)) if current() => {
+            failed(format!("{} — nothing was pasted", held.describe()))
+        }
+        // A dead seat draws no box either: it is the stop that counts.
+        NotStaged::Gone(()) | NotStaged::Failure(StageFailure::Occupied(_)) => {
+            stopped(Stage::BeforeInput)
+        }
         NotStaged::Failure(StageFailure::Held(state)) => failed(format!(
             "{} — nothing was pasted",
             deliver::DeferHeld::of_voice(state).describe()
