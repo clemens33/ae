@@ -1,5 +1,5 @@
 //! A resumed conversation gets one turn only for work it owes. Inspect the fake's actual input.
-use super::super::codexfast_spec::{ID, register_conversation};
+use super::super::codexfast_spec::{ID, log_argv, logged, register_conversation, spawn};
 use super::*;
 use crate::codexfake::{Question, taken};
 use std::fs;
@@ -24,7 +24,7 @@ fn registered() -> Rig {
     native(&rig, "codex");
     fake(&rig, Question::Never);
     start(&rig, NAME);
-    register_conversation(&rig, NAME, ".codex");
+    register_conversation(&rig, NAME, ".codex", "main");
     stop(&rig, NAME);
     rig
 }
@@ -185,4 +185,72 @@ fn claude_receives_the_ask_at_the_pane_on_an_exact_resume() {
         }
     });
     assert_eq!(typed.matches(request.as_str()).count(), 1, "{typed}");
+}
+
+fn spawned() -> Rig {
+    let rig = Rig::new(NAME, &["claude", "codex"], None);
+    rig.without_chat();
+    native(&rig, "claude");
+    let script = native(&rig, "codex");
+    fake(&rig, Question::Never);
+    log_argv(&rig, &script);
+    start(&rig, NAME);
+    let sid = recorded(&rig, NAME, "harness_session.main=");
+    let project = fs::canonicalize(&rig.project).expect("project");
+    plant_transcript(&rig.scratch.join(".claude"), &project, &sid);
+    let out = spawn(
+        &rig,
+        NAME,
+        &["w1", "--using", "codex", "--", "Answer READY once."],
+    );
+    assert!(out.status.success(), "{out:?}");
+    logged(&rig, "Answer READY once.");
+    register_conversation(&rig, NAME, ".codex", "spawned.0");
+    stop(&rig, NAME);
+    rig
+}
+
+fn resume_worker(rig: &Rig, name: &str) {
+    fs::write(&rig.launched, "").expect("fresh argv log");
+    fake(rig, Question::Never);
+    log_argv(rig, &rig.scratch.join("codex"));
+    start(rig, name);
+    logged(rig, &format!("resume {ID}"));
+    assert_eq!(recorded(rig, name, "harness_session.spawned.0="), ID);
+}
+
+#[test]
+fn a_spawned_codex_with_a_brief_stays_silent_across_two_restarts() {
+    if skip() {
+        return;
+    }
+    let rig = spawned();
+    let stamp = || recorded(&rig, NAME, "instructions.spawned.0=");
+    let before = stamp();
+    for _ in 0..2 {
+        resume_worker(&rig, NAME);
+        assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
+        assert_eq!(stamp(), before);
+        stop(&rig, NAME);
+    }
+}
+
+#[test]
+fn a_spawned_codex_renamed_while_stopped_gets_the_new_instructions_once() {
+    if skip() {
+        return;
+    }
+    let rig = spawned();
+    let new = "renamedseat";
+    let (code, out, err) = public(&rig, &["rename", NAME, new]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(out.contains("stopped"), "{out}");
+    resume_worker(&rig, new);
+    let body = one(&rig);
+    let prefix = format!("{HEADER}\n\nINSTRUCTIONS UPDATE (ae ");
+    assert!(body.starts_with(&prefix) && body.contains(new), "{body}");
+    assert!(!body.contains("Answer READY once."), "{body}");
+    stop(&rig, new);
+    resume_worker(&rig, new);
+    assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
 }

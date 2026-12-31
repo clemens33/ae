@@ -1514,7 +1514,7 @@ mod renamequiet {
     }
 
     #[test]
-    fn a_stopped_rename_resumes_the_same_conversation_current() {
+    fn a_stopped_rename_owes_the_same_codex_conversation_its_new_text() {
         resume(false);
         resume(true);
     }
@@ -1543,11 +1543,8 @@ mod renamequiet {
             value(&read(&rig.tool.dir.join("meta")), "harness_session.main"),
             CODEX_ID
         );
-        if edited {
-            expect_stale(&rig, &["lead"]);
-        } else {
-            current(&rig, &overlay);
-        }
+        // _run alone has not submitted the new instructions to the resumed Codex.
+        expect_stale(&rig, &["lead"]);
     }
 
     fn fallback(tag: &str, change: impl FnOnce(&Rig, &Path)) {

@@ -46,7 +46,7 @@ fn tiers(rig: &Rig, session: &str, slot: &str) -> Vec<String> {
         .collect()
 }
 
-fn logged(rig: &Rig, marker: &str) -> String {
+pub(super) fn logged(rig: &Rig, marker: &str) -> String {
     let deadline = Instant::now() + Duration::from_secs(8);
     loop {
         let log = fs::read_to_string(&rig.launched).unwrap_or_default();
@@ -131,7 +131,7 @@ fn roster_fast_applies_to_one_seat_and_survives_a_stopped_resume() {
     assert_eq!(tiers(&rig, "cfstandard", "main"), ["default"]);
 }
 
-fn spawn(rig: &Rig, session: &str, args: &[&str]) -> std::process::Output {
+pub(super) fn spawn(rig: &Rig, session: &str, args: &[&str]) -> std::process::Output {
     helper(&rig.dir(session).join("spawn"))
         .args(args)
         .env("HOME", &rig.scratch)
@@ -246,15 +246,17 @@ fn roster_tier_for_a_claude_seat_refuses_before_launch() {
     assert!(!rig.launched.exists());
 }
 
-pub(super) fn register_conversation(rig: &Rig, session: &str, home: &str) {
+pub(super) fn register_conversation(rig: &Rig, session: &str, home: &str, slot: &str) {
     let meta = rig.meta(session);
-    let row = |key| {
+    let row = |key: &str| {
         meta.lines()
             .find_map(|line| line.strip_prefix(key))
             .expect("published launch identity")
     };
-    let floor = row("capture_floor.main=").parse().expect("epoch");
-    let token = row("launch_id.main=");
+    let floor = row(&format!("capture_floor.{slot}="))
+        .parse()
+        .expect("epoch");
+    let token = row(&format!("launch_id.{slot}="));
     let born = ae::time::Timestamp::from_epoch(floor).to_string();
     let date = born[..10].replace('-', "/");
     let day = rig.scratch.join(home).join("sessions").join(date);
@@ -269,7 +271,7 @@ pub(super) fn register_conversation(rig: &Rig, session: &str, home: &str) {
         ),
     ).expect("fake Codex persists the developer token and conversation id");
     let registered = helper(&rig.dir(session).join("_register-sid"))
-        .args(["main", ID])
+        .args([slot, ID])
         .env("HOME", &rig.scratch)
         .output()
         .expect("register rollout");
@@ -287,6 +289,10 @@ fn drawing_codex(rig: &Rig, script: &std::path::Path) {
             ..crate::codexfake::Plan::KNOWN
         },
     );
+    log_argv(rig, script);
+}
+
+pub(super) fn log_argv(rig: &Rig, script: &std::path::Path) {
     let fake = fs::read_to_string(script).expect("the installed fake");
     let head = "use warnings;\n";
     assert!(fake.contains(head), "SETUP: where the argv log goes");
@@ -334,7 +340,7 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
         &["--local", session, "--seat", "orchestrator=codex@alt"],
     );
     assert!(!rig.launch_argv().is_empty());
-    register_conversation(&rig, session, "codex-alt");
+    register_conversation(&rig, session, "codex-alt", "main");
     let pane = rig
         .panes(session)
         .into_iter()
