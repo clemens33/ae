@@ -1196,7 +1196,7 @@ impl Term {
         if self.recovery.parked
             && self.input.taking()
             && self.input.draft().is_empty()
-            && self.seen(console)
+            && self.chat_shown(console)
         {
             (self.recovery.parked, fresh) = (false, true);
         }
@@ -1211,7 +1211,7 @@ impl Term {
     }
 
     /// Whether a line is kept here and a person's client shows this chat.
-    fn seen(&self, console: &Console) -> bool {
+    fn chat_shown(&self, console: &Console) -> bool {
         let at = self.server.as_ref().zip(self.me.as_deref());
         !crate::store::draft_lines(console.dir()).is_empty()
             && at.is_some_and(|(server, me)| transport::pane_shown(server, &console.name, me))
