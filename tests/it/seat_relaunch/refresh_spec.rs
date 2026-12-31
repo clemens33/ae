@@ -1383,7 +1383,16 @@ fn refresh_human_stale_claude_resumes_compacts_and_proves_current() {
     // A prior possible update turn B remains in the proof on exact resume.
     let proof = fixture.rig.dir.join("policy.main");
     set_row(&proof, "exposed", &format!("{}:kept", "b".repeat(64)));
+    crate::deadtool::claude_release(&fixture.rig.scratch.join("tools/claude"), "2.1.358");
     let (mut child, pid, ask) = refresh_checkpoint(&fixture, None, &[]);
+    let launch = fixture.argv(pid);
+    let words: Vec<_> = launch.split('\0').collect();
+    assert!(
+        words
+            .windows(2)
+            .any(|pair| pair == ["--system-prompt-snapshot", "off"]),
+        "{words:?}"
+    );
     let work = fs::canonicalize(fixture.rig.scratch.join("work")).expect("session folder");
     folder_refresh_spec::check_cwd(&fixture, pid, &work);
     let busy = IDLE

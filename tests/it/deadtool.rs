@@ -88,6 +88,18 @@ pub(crate) fn script(path: &Path, body: &str) {
     crate::warm::script(path);
 }
 
+/// The release probe calls the executable alone. Keep the pane process named claude.
+pub(crate) fn claude_release(bin: &Path, release: &str) {
+    let client = bin.with_extension("native").join("claude");
+    assert!(std::fs::create_dir(bin.with_extension("native")).is_ok());
+    assert!(std::fs::rename(bin, &client).is_ok());
+    let body = format!(
+        "if [ \"$1\" = --version ]; then echo '{release} (Claude Code)'; exit 0; fi\nexec '{}' \"$@\"",
+        client.display()
+    );
+    script(bin, &body);
+}
+
 /// The program at `path` prints `text` and ends, as a client does with a wrong flag.
 pub(crate) fn ends(path: &Path, text: &str) {
     ends_after(path, 0, text);

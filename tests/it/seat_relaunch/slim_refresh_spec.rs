@@ -54,6 +54,14 @@ fn a_refresh_of_a_slim_seat_reads_the_core_text_before_it_stops_the_client() {
     });
     let argv = read(&fixture.rig.scratch.join(format!("argv.{next}")));
     let words: Vec<&str> = argv.split('\0').collect();
+    assert_eq!(
+        words
+            .iter()
+            .filter(|word| word.starts_with("--system-prompt-snapshot"))
+            .count(),
+        1,
+        "{words:?}"
+    );
     for pair in [
         ["--resume", CONVERSATION],
         ["--system-prompt-snapshot", "off"],

@@ -756,6 +756,7 @@ fn a_stopped_composed_worker_resumes_as_the_same_seat() {
         return;
     }
     let bench = Bench::new("ssresume");
+    crate::deadtool::claude_release(&bench.rig.bin.join("b/claude"), "2.1.358");
     let word = "cc-work:fable-5-2:high+mcp=none+skill=none";
     bench.spawn(WORKER, word).accepted("a composed worker");
     let first = bench.start("claude", "b", 1);
@@ -765,10 +766,15 @@ fn a_stopped_composed_worker_resumes_as_the_same_seat() {
     // that ae itself reads, beside the one the harness is handed.
     let project = fs::canonicalize(&bench.rig.project).expect("SETUP: the project");
     plant_transcript(&bench.rig.scratch.join(".claude-work"), &project, &id);
+    bench.edit_config(
+        "[profiles]",
+        "[prompt]\ninstructions = Count twice.\n[profiles]",
+    );
     bench.stop();
     bench.launch().accepted("the session resumes");
     let again = bench.start("claude", "b", 2);
     bench.assert_claude(&again, Some("high"), &["mcp", "skill"]);
+    assert_eq!(again.values(&["--system-prompt-snapshot"]), ["off"]);
     assert_eq!(again.values(&["--resume"]), [id.as_str()], "{again:?}");
     bench.assert_roster(word);
 }

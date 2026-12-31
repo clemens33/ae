@@ -157,46 +157,190 @@ fn a_new_render_is_owed_until_submit_and_shares_one_turn_with_the_ask() {
     assert!(all.contains("Count the green doors twice."), "{all}");
 }
 
-#[test]
-fn claude_receives_the_ask_at_the_pane_on_an_exact_resume() {
-    if skip() {
-        return;
-    }
-    let rig = Rig::new(NAME, &["claude"], None);
-    rig.without_chat();
-    let file = native(&rig, "claude");
+fn capture_claude(rig: &Rig) -> std::path::PathBuf {
+    let file = native(rig, "claude");
     let script = fs::read_to_string(&file).expect("fake");
     let log = rig.scratch.join("typed");
     let capture = format!(
         "open(my $keys, '>>', '{}') or die; while (sysread(STDIN,my $key,1)) {{ syswrite($keys,$key); }}",
         log.display()
     );
-    fs::write(file, edit_once(&script, "while (1) { sleep 1; }", &capture)).expect("record input");
-    start(&rig, NAME);
-    let sid = recorded(&rig, NAME, "harness_session.main=");
-    let project = fs::canonicalize(&rig.project).expect("project");
-    plant_transcript(&rig.scratch.join(".claude"), &project, &sid);
-    stop(&rig, NAME);
-    edit(
-        &rig,
-        "[profiles]",
-        "[prompt]\ninstructions = Count again.\n[profiles]",
-    );
-    start(&rig, NAME);
-    stop(&rig, NAME);
-    assert_eq!(fs::read(&log).expect("quiet Claude"), b"");
-    let request = ask(&rig);
-    start(&rig, NAME);
-    assert_eq!(recorded(&rig, NAME, "harness_session.main="), sid);
-    let typed = evidence("Claude submit", || {
-        let text = fs::read_to_string(&log).map_err(|why| why.to_string())?;
+    let script = edit_once(&script, r#"join(" ", @ARGV)"#, r#"join("\0", @ARGV), "\0""#);
+    fs::write(
+        &file,
+        edit_once(&script, "while (1) { sleep 1; }", &capture),
+    )
+    .expect("record input");
+    file
+}
+
+fn submitted(log: &std::path::Path) -> String {
+    evidence("Claude submit", || {
+        let text = fs::read_to_string(log).map_err(|why| why.to_string())?;
         let body = text.replace('\r', "\n");
         if body.ends_with('\n') {
             Ok(body)
         } else {
             Err(body)
         }
-    });
+    })
+}
+
+const OFF: &str = "--system-prompt-snapshot off";
+
+fn change_prompt(rig: &Rig) {
+    edit(
+        rig,
+        "[profiles]",
+        "[prompt]\ninstructions = Always count twice.\n[profiles]",
+    );
+}
+
+fn snapshot_start(rig: &Rig, session: &str, id: &str, setting: &str) -> String {
+    fs::write(&rig.launched, "").expect("fresh receipt");
+    start(rig, session);
+    let argv = rig.launch_argv();
+    let words: Vec<_> = argv.split('\0').collect();
+    assert!(words.contains(&"--append-system-prompt"), "{argv}");
+    let count = argv.matches("--system-prompt-snapshot").count();
+    assert_eq!(count, usize::from(!setting.is_empty()), "{words:?}");
+    let wanted = setting.replace(' ', "\0");
+    assert!(argv.contains(&wanted), "{words:?}");
+    if id.is_empty() {
+        assert!(words.contains(&"--session-id"), "{argv}");
+    } else {
+        assert!(argv.contains(&format!("--resume\0{id}\0")), "{argv}");
+    }
+    argv
+}
+
+fn snapshot_stopped(name: &str, setting: &str, release: &str) -> (Rig, String) {
+    let rig = Rig::new(name, &["claude"], None);
+    rig.without_chat();
+    let script = capture_claude(&rig);
+    if !setting.is_empty() {
+        let end = format!("{}\"", script.display());
+        edit(&rig, &end, &format!("{} {setting}\"", script.display()));
+    }
+    crate::deadtool::claude_release(&rig.bin.join("claude"), release);
+    snapshot_start(&rig, name, "", setting);
+    let id = recorded(&rig, name, "harness_session.main=");
+    let project = fs::canonicalize(&rig.project).expect("project");
+    plant_transcript(&rig.scratch.join(".claude"), &project, &id);
+    stop(&rig, name);
+    (rig, id)
+}
+
+#[test]
+fn claudesnap163_an_exact_restart_uses_the_current_prompt() {
+    if skip() {
+        return;
+    }
+    let name = "snapfirst";
+    let (rig, id) = snapshot_stopped(name, "", "2.1.267");
+    snapshot_start(&rig, name, &id, "");
+    stop(&rig, name);
+    change_prompt(&rig);
+    let resumed = snapshot_start(&rig, name, &id, OFF);
+    assert!(resumed.contains("Always count twice."), "{resumed}");
+    assert_eq!(fs::read(rig.scratch.join("typed")).expect("quiet"), b"");
+    stop(&rig, name);
+    snapshot_start(&rig, name, &id, OFF);
+}
+
+#[test]
+fn claudesnap163_an_older_conversation_has_no_proof_of_its_first_prompt() {
+    if skip() {
+        return;
+    }
+    let name = "snaplegacy";
+    let (rig, id) = snapshot_stopped(name, "", "2.1.358");
+    fs::remove_file(rig.dir(name).join("policy.main")).expect("remove start proof");
+    snapshot_start(&rig, name, &id, OFF);
+}
+
+#[test]
+fn claudesnap163_a_stopped_rename_tells_the_same_conversation_its_new_folder() {
+    if skip() {
+        return;
+    }
+    let name = "snapold";
+    let (rig, id) = snapshot_stopped(name, "", "2.1.267");
+    let new = "snapnew";
+    stopwork_spec::command(&rig, &["rename", name, "snapmiddle"]);
+    stopwork_spec::command(&rig, &["rename", "snapmiddle", new]);
+    let resumed = snapshot_start(&rig, new, &id, OFF);
+    assert!(
+        resumed.contains(&rig.dir(new).display().to_string()),
+        "{resumed}"
+    );
+    assert!(!resumed.contains("snapmiddle"), "{resumed}");
+    assert!(resumed.contains(&format!("Session: {new}.")), "{resumed}");
+    let typed = fs::read(rig.scratch.join("typed")).expect("quiet rename");
+    assert!(typed.is_empty());
+}
+
+#[test]
+fn claudesnap163_the_profile_owns_its_snapshot_setting_on_an_exact_resume() {
+    if skip() {
+        return;
+    }
+    let on = "--system-prompt-snapshot on";
+    let off = "--system-prompt-snapshot=off";
+    for (name, version, setting, handed) in [
+        ("snapon", "2.1.358", on, false),
+        ("snapoff", "2.1.358", off, true),
+        ("snapoldbin", "2.1.266", "", true),
+        ("snapunknown", "", "", false),
+    ] {
+        let (rig, id) = snapshot_stopped(name, setting, version);
+        if setting == on {
+            snapshot_start(&rig, name, &id, on);
+            stop(&rig, name);
+            assert_eq!(fs::read(rig.scratch.join("typed")).expect("quiet"), b"");
+        }
+        let before = recorded(&rig, name, "instructions.main=");
+        change_prompt(&rig);
+        snapshot_start(&rig, name, &id, setting);
+        let log = rig.scratch.join("typed");
+        if handed {
+            assert_ne!(recorded(&rig, name, "instructions.main="), before);
+            assert!(fs::read(log).expect("quiet seat").is_empty());
+        } else {
+            let turn = submitted(&log);
+            assert_eq!(turn.matches("Always count twice.").count(), 1, "{turn}");
+            assert_eq!(turn.matches("INSTRUCTIONS UPDATE").count(), 1, "{turn}");
+            if version.is_empty() {
+                stop(&rig, name);
+                assert_ne!(recorded(&rig, name, "instructions.main="), before);
+                let bin = rig.bin.join("claude");
+                let shim = fs::read_to_string(&bin).expect("version shim");
+                fs::write(
+                    &bin,
+                    shim.replace(" (Claude Code)", "2.1.358 (Claude Code)"),
+                )
+                .expect("upgrade");
+                snapshot_start(&rig, name, &id, OFF);
+            }
+        }
+    }
+}
+
+#[test]
+fn claude_receives_the_ask_at_the_pane_on_an_exact_resume() {
+    if skip() {
+        return;
+    }
+    let (rig, sid) = snapshot_stopped(NAME, "", "2.1.358");
+    let log = rig.scratch.join("typed");
+    change_prompt(&rig);
+    start(&rig, NAME);
+    stop(&rig, NAME);
+    assert_eq!(fs::read(&log).expect("quiet Claude"), b"");
+    let request = ask(&rig);
+    start(&rig, NAME);
+    assert_eq!(recorded(&rig, NAME, "harness_session.main="), sid);
+    let typed = submitted(&log);
     let reminder = format!("{} {request}", head(&rig));
     assert!(typed.contains(&reminder), "{typed}");
     assert_eq!(typed.matches(request.as_str()).count(), 1, "{typed}");
