@@ -684,7 +684,7 @@ pub(super) struct Reader {
     flight: Option<Flight>,
     /// The fleet's journals as last read.
     journals: Journals,
-    /// What [`Reader::world_read`] last read of each session's owed asks.
+    /// What [`Reader::read_world`] last read of each session's owed asks.
     owed: BTreeMap<PathBuf, Owed>,
     /// The shown Statistics tab's watch on the store, if any.
     stats: Option<Watch>,
