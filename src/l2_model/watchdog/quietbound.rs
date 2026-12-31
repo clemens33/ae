@@ -110,12 +110,13 @@ impl QuietBound<'_> {
     }
 }
 
-/// Whether `event` ends the seat at `slot` / `agent` or gives its slot a new
-/// seat: a `retire` addressed to it, or in the retire writer's own shape (the
-/// slot with no session key at all) naming its slot; or a `spawn` addressed to
-/// it (the spawn writer names the new seat, keyless). A retire that carries any
-/// session key is judged by its route alone, so one for another session, or a
-/// malformed route, cancels nothing here.
+/// Whether `event` ends the seat at `slot` / `agent`, gives its slot a new seat
+/// or starts it again: a `retire` addressed to it, or in the retire writer's own
+/// shape (the slot with no session key at all) naming its slot; a `spawn`
+/// addressed to it (the spawn writer names the new seat, keyless); or a start
+/// row of the seat, since the job it waited on ended with the earlier process. A
+/// retire that carries any session key is judged by its route alone, so one for
+/// another session, or a malformed route, cancels nothing here.
 fn cancels(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
     match event.action.as_str() {
         "retire" => {
@@ -125,7 +126,7 @@ fn cancels(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> b
             slot_only || event_is_addressed_to_in(event, session, slot, agent)
         }
         "spawn" => event_is_addressed_to_in(event, session, slot, agent),
-        _ => false,
+        _ => crate::conversation::start_row(event, session, slot, agent),
     }
 }
 

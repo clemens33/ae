@@ -302,7 +302,7 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
     }
 }
 
-/// A seat whose turn a stop cut, with none since, needs the human unless its pane is busy.
+/// A seat whose turn was cut, with none since, needs the human unless its pane is busy.
 fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
     let home = doors::home();
     for (entry, classified) in world.sessions.iter_mut().zip(&snapshot.sessions) {
@@ -330,7 +330,7 @@ fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
             };
             let at = (record.name.as_str(), record.path.as_path());
             let ever = (home.as_deref(), i64::MAX);
-            let Some(cut) = crate::board::open_cut(&read.events, at, row, ever) else {
+            let Some((cut, words)) = crate::board::open_cut(&read.events, at, row, ever) else {
                 continue;
             };
             let binary = row.binary.as_deref().unwrap_or_default();
@@ -344,7 +344,7 @@ fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
                 reason: Reason::Blocked,
                 record: Some(digest::ObservedAttentionRecord {
                     action: crate::conversation::TURN_CUT.to_owned(),
-                    summary: crate::conversation::CUT_WORDS.to_owned(),
+                    summary: words.to_owned(),
                     at: cut,
                     seat_unreachable: false,
                     unreachable_lead: false,

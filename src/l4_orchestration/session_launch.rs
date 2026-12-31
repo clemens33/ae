@@ -1853,6 +1853,10 @@ fn build(
             return Ok(EXIT_FAILED);
         }
     };
+    // Before any tool writes its transcript again.
+    if shape.resuming {
+        journal_restart_cuts((&dir, &shape.name), home.as_deref(), err);
+    }
     let at = Building {
         server: &server,
         dir: &dir,
@@ -2445,14 +2449,72 @@ fn restamp_found_dir(
         writeln!(err, "Error: could not create {} ({why})", dir.display())?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    if let Err(why) =
-        crate::store::open(dir).stamp_launch_attempt(crate::time::Timestamp::now().epoch())
-    {
+    let now = crate::time::Timestamp::now().epoch();
+    let mut stamped = crate::store::open(dir).stamp_launch_attempt(now);
+    // A resume's own start until its record names one; a spawn or a relaunch never moves it.
+    if stamped.is_ok() && node_exists(&dir.join(crate::store::META)) {
+        stamped = meta::rewrite(dir, meta::ATTEMPTED_KEY, Some(&now.to_string()))
+            .map_err(|why| io::Error::new(why.cause().kind(), why.cause().to_string()));
+    }
+    if let Err(why) = stamped {
         unstamped(&shape.name, &why, err)?;
         rollback_dir(shape, dir, err)?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
     Ok(ControlFlow::Continue(()))
+}
+
+/// A crash writes no cut row. Before a resume starts a tool again, name each seat whose
+/// conversation ends inside a turn of its last run, unless `ae stop` ended that run: a stop
+/// names its own cuts. Without proof no word.
+fn journal_restart_cuts((dir, name): (&Path, &str), home: Option<&Path>, err: &mut impl Write) {
+    let bytes = meta::read_bytes(dir).unwrap_or_default();
+    let meta = Meta::parse(&String::from_utf8_lossy(&bytes));
+    let read = crate::session::SessionRead::open(dir).ok();
+    let (Some(started), Some(read)) = (meta.started_epoch(), read) else {
+        return;
+    };
+    if crate::restore::ledger(Some(&read), started) != crate::restore::Ledger::Clear {
+        return;
+    }
+    let id = meta::session_id_in(dir);
+    let key = crate::events::SessionKey::new(name, &id);
+    let now = crate::time::Timestamp::now();
+    let mut rows = String::new();
+    for seat in meta.roster() {
+        let (slot, agent) = (seat.slot.as_str(), seat.name.as_str());
+        // What came before the seat's newest start was judged at that start.
+        let newest = (read.events.iter())
+            .rposition(|event| crate::conversation::start_row(event, key, slot, agent));
+        let mut after = read.events.iter().skip(newest.unwrap_or(0));
+        if after.any(|event| crate::conversation::cut_row(event, key, slot, agent)) {
+            continue;
+        }
+        let since = newest
+            .and_then(|at| read.events.get(at))
+            .map_or(started, |event| event.ts.epoch());
+        let tool = ToolKind::from_binary_name(seat.binary.as_deref().unwrap_or_default());
+        if crate::board::filestate::ends_mid_turn((dir, &meta, home), seat, tool, since) {
+            let about = crate::effort_journal::DiscardSeat {
+                session: name,
+                session_id: &id,
+                slot,
+                agent,
+            };
+            let action = crate::conversation::TURN_CUT;
+            let words = crate::conversation::RESTART_CUT_WORDS;
+            rows += &crate::effort_journal::line(now, &about, action, "", words);
+            rows.push('\n');
+        }
+    }
+    if !rows.is_empty()
+        && let Err(why) = crate::store::open(dir).append_event(&rows)
+    {
+        let _ = writeln!(
+            err,
+            "Warning: {name}: the cut turns were not recorded ({why})"
+        );
+    }
 }
 
 /// Make the state directory `dir`, which does not exist, so that it never
@@ -3104,9 +3166,9 @@ fn report_resumed_seats(
         }
         let row = meta.roster().iter().find(|row| row.slot == agent.slot);
         if let (Some(row), Some(read)) = (row, read.as_ref())
-            && crate::board::open_cut(&read.events, (name, at.dir), row, reach).is_some()
+            && let Some((_, words)) =
+                crate::board::open_cut(&read.events, (name, at.dir), row, reach)
         {
-            let words = crate::conversation::CUT_WORDS;
             lines.push(format!("Session '{name}': {} {words}", agent.name));
         }
         let pid = panes

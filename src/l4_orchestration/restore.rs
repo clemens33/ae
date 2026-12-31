@@ -38,6 +38,7 @@ pub struct Fact {
     pub server: ServerSelector,
     /// Already running on the server it was recorded on.
     pub live: bool,
+    /// The session's own start ([`Meta::own_start_epoch`]), which no spawn or relaunch moves.
     pub launched: Evidence,
     pub ledger: Ledger,
     pub beat: Evidence,
@@ -81,11 +82,12 @@ impl Guard {
         let Ok(bytes) = crate::meta::read_bytes(dir) else {
             return Some("saved record unreadable");
         };
-        let server = Meta::parse(&String::from_utf8_lossy(&bytes)).server_selector();
-        if server != ServerSelector::Positive(self.server.clone()) {
+        let meta = Meta::parse(&String::from_utf8_lossy(&bytes));
+        if meta.server_selector() != ServerSelector::Positive(self.server.clone()) {
             return Some("recorded server changed since the scan");
         }
-        if crate::store::open(dir).launch_attempt() != Evidence::At(self.launched) {
+        let stamp = crate::store::open(dir).launch_attempt();
+        if own_start(Some(&meta), stamp) != Evidence::At(self.launched) {
             return Some("launched again since the scan");
         }
         match ledger(SessionRead::open(dir).ok().as_ref(), self.launched) {
@@ -157,7 +159,7 @@ pub fn ledger(read: Option<&SessionRead>, launched: i64) -> Ledger {
 /// One verdict per fact, in order.
 ///
 /// CANDIDATES are sessions not live, launched, with a readable ledger showing no
-/// stop since, and a beat at or after that launch (an older one is a previous
+/// stop since, and a beat at or after their own start (an older one is a previous
 /// run's). A candidate restores within [`WINDOW_SECS`] of the newest candidate
 /// beat on its recorded server; live sessions are no candidates, so one the
 /// human already resumed cannot push the window past the crash's sessions.
@@ -209,9 +211,21 @@ pub fn judge(facts: &[Fact], mut prove: impl FnMut(usize) -> Proof) -> Vec<Decis
         .collect()
 }
 
+/// The session's own start in its record, else the launch stamp: the watchdog of that start
+/// must have beaten, and a stop since then holds.
+fn own_start(meta: Option<&Meta>, stamp: Evidence) -> Evidence {
+    match (meta, stamp) {
+        (Some(meta), Evidence::At(stamp)) => Evidence::At(meta.own_start_epoch(stamp)),
+        (_, stamp) => stamp,
+    }
+}
+
 /// The facts of one saved session, read from what ae already keeps.
 fn fact_of(record: &DurableRecord, live: bool) -> Fact {
-    let launched = crate::store::open(&record.path).launch_attempt();
+    let launched = own_start(
+        record.snapshot.meta.as_ref(),
+        crate::store::open(&record.path).launch_attempt(),
+    );
     let epoch = match launched {
         Evidence::At(at) => at,
         _ => 0,

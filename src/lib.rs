@@ -1625,7 +1625,7 @@ fn enrich_table_and_brief(
                 agent.name == *seat
                     && agent
                         .pane_question()
-                        .is_some_and(|words| words != conversation::CUT_WORDS)
+                        .is_some_and(|words| !conversation::is_cut_words(words))
             }) {
                 fact.answer_first();
             }
@@ -6962,6 +6962,17 @@ fn with_world<E: Write, X: Into<Error>>(
     }
 }
 
+/// The sessions that plain `ae` would restore, and whether it restores at all.
+fn crashed_sessions(root: &std::path::Path) -> (Vec<String>, bool) {
+    let global = doors::config_file(shape::current(), root);
+    let restores = config::global_restore(Some(&global)) != config::Restore::Off;
+    let names = restore::restorable(&inventory::Roots::under(root))
+        .into_iter()
+        .filter(|verdict| verdict.guard.is_some())
+        .map(|verdict| verdict.name);
+    (names.collect(), restores)
+}
+
 /// `list`: the inventory warning (not for `--json`), then the pending-rename
 /// warnings, then the table. Every warning goes to STDERR and the table still
 /// prints.
@@ -6984,7 +6995,10 @@ fn run_list(
     if let Some(root) = state_root() {
         write_pending_renames(&root, err)?;
     }
-    let (body, hint) = listing::render_list(list_args, world);
+    let (mut body, hint) = listing::render_list(list_args, world);
+    if let Some(root) = state_root() {
+        body = listing::name_crashed(body, || crashed_sessions(&root));
+    }
     write!(out, "{body}{hint}")?;
     // A blocked scope is the fleet's, not a session's: it shows whether or not
     // a seat sits on it, under every human listing.

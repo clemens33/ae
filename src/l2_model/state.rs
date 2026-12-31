@@ -586,8 +586,15 @@ pub fn read(dir: &Path, viewer: &Viewer) -> Vec<u8> {
         "human"
     };
     let container = store::open(dir).complete_records();
-    let mut out = read_line(actor, latest(&container, actor).as_ref());
-    if let Some(until) = quiet_until_of(&container, actor)
+    let mut found = latest(&container, actor);
+    // A `working` of an earlier run of the seat is history, and so is its bound.
+    let earlier = viewer.is_known() && of_an_earlier_run(dir, &container, actor);
+    if earlier && let Some(found) = found.as_mut().filter(|found| found.value == b"working") {
+        found.value = b"said working before this start".to_vec();
+    }
+    let mut out = read_line(actor, found.as_ref());
+    if !earlier
+        && let Some(until) = quiet_until_of(&container, actor)
         && out.ends_with(b")\n")
     {
         out.truncate(out.len() - 2);
@@ -599,7 +606,35 @@ pub fn read(dir: &Path, viewer: &Viewer) -> Vec<u8> {
 /// The deadline of `working --until` that the seat `actor` of the session at
 /// `dir` declared last, which may have passed.
 pub(crate) fn quiet_until(dir: &Path, actor: &str) -> Option<Timestamp> {
-    quiet_until_of(&store::open(dir).complete_records(), actor)
+    let container = store::open(dir).complete_records();
+    quiet_until_of(&container, actor).filter(|_| !of_an_earlier_run(dir, &container, actor))
+}
+
+/// Whether the newest declaration of `actor` is of an earlier run of its seat: a start row of
+/// the seat follows it, or it is older than the last start of the session.
+fn of_an_earlier_run(dir: &Path, container: &[u8], actor: &str) -> bool {
+    let stream = event_text::reversed(container);
+    for line in event_text::read_lines(&stream) {
+        let Some(line) = event_text::event_line(line) else {
+            continue;
+        };
+        let by = event_text::extract(line, "actor");
+        let action = event_text::extract(line, "action");
+        if by.as_slice() == actor.as_bytes() && matches!(action.as_slice(), b"state" | b"done") {
+            let started = crate::meta::read_bytes(dir).ok().and_then(|bytes| {
+                crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).started_epoch()
+            });
+            return crate::events::Event::parse_line(&String::from_utf8_lossy(line))
+                .is_ok_and(|event| started.is_some_and(|start| event.ts.epoch() < start));
+        }
+        if by.as_slice() == crate::watchdog::WATCHDOG_ACTOR.as_bytes()
+            && crate::conversation::is_start_action(&action)
+            && event_text::extract(line, "target").as_slice() == actor.as_bytes()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// The accepted `quiet_until` deadline of `actor`'s newest declaration, when

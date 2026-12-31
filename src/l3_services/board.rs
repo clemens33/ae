@@ -2004,14 +2004,15 @@ pub(crate) fn observe_seat_turns(
     (collect(rows), coverage)
 }
 
-/// When a stop cut the seat's turn and nothing has followed: no declaration of its own and
-/// no turn in its transcript before `until` (micros). A transcript ae cannot read shows none.
+/// When a stop or a restart cut the seat's turn, with the words of the cut, and nothing has
+/// followed: no declaration of its own and no turn in its transcript before `until` (micros). A
+/// transcript ae cannot read shows none.
 pub(crate) fn open_cut(
     events: &[crate::events::Event],
     (session, dir): (&str, &Path),
     row: &crate::meta::RosterEntry,
     (home, until): (Option<&Path>, i64),
-) -> Option<crate::time::Timestamp> {
+) -> Option<(crate::time::Timestamp, &'static str)> {
     let (slot, agent) = (row.slot.as_str(), row.name.as_str());
     let id = crate::meta::session_id_in(dir);
     let key = crate::events::SessionKey::new(session, &id);
@@ -2024,8 +2025,8 @@ pub(crate) fn open_cut(
             event.declared_state().is_none()
                 || !crate::watchdog::event_is_actor_in(event, key, slot, agent)
         })
-        .find(|event| event.ts <= now && crate::conversation::cut_row(event, key, slot, agent))?
-        .ts;
+        .find(|event| event.ts <= now && crate::conversation::cut_row(event, key, slot, agent))?;
+    let (cut, words) = (cut.ts, crate::conversation::cut_words(cut));
     let input = crate::usage::SessionInput {
         name: session.to_owned(),
         path: dir.to_path_buf(),
@@ -2033,7 +2034,7 @@ pub(crate) fn open_cut(
     // A turn's last row can carry the second of the cut.
     let after = cut.epoch().saturating_add(1).saturating_mul(1_000_000);
     let (turns, _) = observe_seat_turns(&input, row, home);
-    (!turns.iter().any(|turn| (after..until).contains(&turn.ts))).then_some(cut)
+    (!turns.iter().any(|turn| (after..until).contains(&turn.ts))).then_some((cut, words))
 }
 
 /// Read one roster seat: its current conversation, then — nearest first, at

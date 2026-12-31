@@ -461,11 +461,53 @@ pub fn said(record: &Record, who: &str) -> Option<String> {
     ))
 }
 
-/// The journal row of a turn that a stop cut, written as the watchdog about the seat.
+/// The journal row of a turn that a stop or a restart cut, written as the watchdog about the seat.
 pub const TURN_CUT: &str = "turn-cut";
 
 pub const CUT_WORDS: &str =
     "was cut in a turn by the last stop; check what its command already did, then ask it to go on";
+
+/// The words of a cut that no `ae stop` saw: a restart or a crash ended the run.
+pub const RESTART_CUT_WORDS: &str = "was cut in a turn by a restart or crash; check what its command already did, then ask it to go on";
+
+/// The words of a cut row: one of the two sentences of ae, never the row's own text.
+pub(crate) fn cut_words(event: &Event) -> &'static str {
+    if event.summary.as_deref() == Some(RESTART_CUT_WORDS) {
+        RESTART_CUT_WORDS
+    } else {
+        CUT_WORDS
+    }
+}
+
+/// Whether `words` say that a turn was cut.
+pub(crate) fn is_cut_words(words: &str) -> bool {
+    words == CUT_WORDS || words == RESTART_CUT_WORDS
+}
+
+/// Whether `action` is the action of a start row.
+pub(crate) fn is_start_action(action: &[u8]) -> bool {
+    ACTIONS.iter().any(|(_, known)| known.as_bytes() == action)
+}
+
+/// Whether `event` is a start row of this seat, which `_run` journals before it execs the tool:
+/// what the seat did before it belongs to an earlier run.
+pub(crate) fn start_row(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
+    is_start_action(event.action.as_bytes())
+        && event.actor == crate::watchdog::WATCHDOG_ACTOR
+        && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
+}
+
+/// Whether the seat `(slot, agent)` started again after `record`, a row of `events` itself.
+pub(crate) fn started_since(
+    events: &[Event],
+    record: &Event,
+    session: SessionKey<'_>,
+    (slot, agent): (&str, &str),
+) -> bool {
+    (events.iter().rev())
+        .take_while(|later| !std::ptr::eq(*later, record))
+        .any(|later| start_row(later, session, slot, agent))
+}
 
 /// Whether `event` is ae's own cut row for this seat; the session id decides, so a rename keeps it.
 pub(crate) fn cut_row(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {

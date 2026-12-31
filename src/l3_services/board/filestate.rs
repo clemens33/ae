@@ -1,4 +1,5 @@
-//! Watchdog measurements only. No verdict leaves this module.
+//! Watchdog measurements, whose verdicts never leave this module, and the one reading a resume
+//! takes: whether a seat's conversation ends inside a turn.
 use super::{ToolKind, Value as V, codex};
 use crate::meta::{Meta, RosterEntry as Seat, Rows::Valid};
 use crate::time::Timestamp;
@@ -304,6 +305,33 @@ impl Seen {
         }
         Some(())
     }
+}
+
+/// Whether the conversation that `entry` records ends inside a turn that began at or after
+/// `since`, by the watchdog's own reading, without the process that a crash took.
+pub(crate) fn ends_mid_turn(
+    (dir, meta, home): (&Path, &Meta, Option<&Path>),
+    entry: &Seat,
+    tool: ToolKind,
+    since: i64,
+) -> bool {
+    let super::BoardSpec::Stream(stream) = tool.adapter().board else {
+        return false;
+    };
+    let Ok((path, _)) = super::locate_seat(stream, tool, entry, home) else {
+        return false;
+    };
+    let mut seen = Seen {
+        path,
+        since,
+        ..Seen::default()
+    };
+    // A long Codex rollout takes two readings: its head names the launch, its tail the turn.
+    let mut word = seen.read(dir, meta, entry, tool);
+    if word == Some("prefix") {
+        word = seen.read(dir, meta, entry, tool);
+    }
+    word == Some("running")
 }
 
 fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {

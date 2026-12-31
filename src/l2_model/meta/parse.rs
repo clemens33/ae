@@ -6,21 +6,21 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    Anomaly, CHAT_STYLE_PREFIX, CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX, CONFIG_HOME_PREFIX,
-    CONTEXT_PREFIX, CORE_KEY, CREATED_KEY, ContextStamp, ContinuationFate, ContinuationPhase,
-    EFFORT_SEAT_ROWS, EFFORT_SESSION_ROWS, HARNESS_SESSION_PREFIX, HARNESS_SESSION_PRIOR_PREFIX,
-    LAUNCH_ID_PREFIX, LAUNCH_SETTLED_KEY, LAUNCH_TIME_PREFIX, LAUNCHED_EFFORT_PREFIX,
-    LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Launched, Meta, MetaAgentRole, Metadata,
-    OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_FAMILY, OBSERVED_MODEL_PIN_PREFIX,
-    OBSERVED_MODEL_PREFIX, ObservedPair, PRIOR_MAX, PRIOR_TAG, PRIOR_TOOL_MAX, PROFILE_PREFIX,
-    PendingRow, Prior, RESEAT_CONTINUATION, RESEAT_ORIGIN, ROSTER_BIN_PREFIX, ROSTER_PREFIX,
-    RecordedClient, RecordedConfigHome, RecordedConfigHomeBase, RecordedWorkDir,
-    ReseatContinuation, RosterEntry, Rows, SCHEMA_KEY, SEAT_CONFIG_FILE, SEAT_PREFIX,
-    SEAT_WORK_DIR_CONTROL, SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY, SEAT_WORK_DIR_NO_VALUE,
-    SEAT_WORK_DIR_NON_UTF8, SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE, SERVER_KEY,
-    SERVER_KIND_KEY, STARTED_KEY, STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY, STEER_OFF_PREFIX,
-    STEER_OFF_START_PREFIX, STEER_START_PREFIX, SeatProvenance, SeatTarget, Selector,
-    ServerSelector, SlotClaim, TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX,
+    ATTEMPTED_KEY, Anomaly, CHAT_STYLE_PREFIX, CLIENT_PREFIX, CONFIG_HOME_BASE_PREFIX,
+    CONFIG_HOME_PREFIX, CONTEXT_PREFIX, CORE_KEY, CREATED_KEY, ContextStamp, ContinuationFate,
+    ContinuationPhase, EFFORT_SEAT_ROWS, EFFORT_SESSION_ROWS, HARNESS_SESSION_PREFIX,
+    HARNESS_SESSION_PRIOR_PREFIX, LAUNCH_ID_PREFIX, LAUNCH_SETTLED_KEY, LAUNCH_TIME_PREFIX,
+    LAUNCHED_EFFORT_PREFIX, LAUNCHED_MODEL_PREFIX, LAUNCHED_PREFIX, Launched, Meta, MetaAgentRole,
+    Metadata, OBSERVED_EFFORT_PIN_PREFIX, OBSERVED_EFFORT_PREFIX, OBSERVED_FAMILY,
+    OBSERVED_MODEL_PIN_PREFIX, OBSERVED_MODEL_PREFIX, ObservedPair, PRIOR_MAX, PRIOR_TAG,
+    PRIOR_TOOL_MAX, PROFILE_PREFIX, PendingRow, Prior, RESEAT_CONTINUATION, RESEAT_ORIGIN,
+    ROSTER_BIN_PREFIX, ROSTER_PREFIX, RecordedClient, RecordedConfigHome, RecordedConfigHomeBase,
+    RecordedWorkDir, ReseatContinuation, RosterEntry, Rows, SCHEMA_KEY, SEAT_CONFIG_FILE,
+    SEAT_PREFIX, SEAT_WORK_DIR_CONTROL, SEAT_WORK_DIR_DUPLICATED, SEAT_WORK_DIR_EMPTY,
+    SEAT_WORK_DIR_NO_VALUE, SEAT_WORK_DIR_NON_UTF8, SEAT_WORK_DIR_PREFIX, SEAT_WORK_DIR_RELATIVE,
+    SERVER_KEY, SERVER_KIND_KEY, STARTED_KEY, STEER_CHECK, STEER_CHECK_PREFIX, STEER_FAMILY,
+    STEER_OFF_PREFIX, STEER_OFF_START_PREFIX, STEER_START_PREFIX, SeatProvenance, SeatTarget,
+    Selector, ServerSelector, SlotClaim, TIER_PREFIX, Tier, VERSION_PREFIX, VERSION_START_PREFIX,
     VOICE_PREFIX,
 };
 
@@ -413,6 +413,7 @@ impl Meta {
             CORE_KEY => self.ae_core = None,
             CREATED_KEY => self.created = None,
             STARTED_KEY => self.started = None,
+            ATTEMPTED_KEY => self.attempted = None,
             LAUNCH_SETTLED_KEY => self.launch_settled = None,
             crate::migrate::KEY => self.declared_version = None,
             SCHEMA_KEY => self.schema = None,
@@ -498,6 +499,7 @@ impl Meta {
             CORE_KEY => self.ae_core = Some(value.to_owned()),
             CREATED_KEY => self.created = Some(value.to_owned()),
             STARTED_KEY => self.started = Some(value.to_owned()),
+            ATTEMPTED_KEY => self.attempted = Some(value.to_owned()),
             LAUNCH_SETTLED_KEY => self.launch_settled = Some(value.to_owned()),
             crate::migrate::KEY => self.declared_version = Some(value.to_owned()),
             // The selector family is the one exception: these two are read and
@@ -1120,6 +1122,17 @@ impl Meta {
     #[must_use]
     pub fn started_epoch(&self) -> Option<i64> {
         positive_epoch(self.started.as_deref())
+    }
+
+    /// The session's own start: the newest of its record's `started` and a resume's `attempted`.
+    /// `launched` is the launch stamp, which a spawn or a relaunch moves too: it counts only when
+    /// it is older than the record, the claim that the record followed.
+    #[must_use]
+    pub fn own_start_epoch(&self, launched: i64) -> i64 {
+        let started = self
+            .started_epoch()
+            .map_or(launched, |started| started.min(launched));
+        positive_epoch(self.attempted.as_deref()).map_or(started, |at| started.max(at))
     }
 
     /// When this resume's launch turns ended, whatever each outcome was.

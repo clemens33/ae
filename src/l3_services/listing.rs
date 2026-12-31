@@ -295,6 +295,35 @@ pub(crate) fn render_list(args: &ListArgs, world: &World) -> (String, &'static s
     }
 }
 
+/// The line of a plain running listing that has nothing to show.
+const NOTHING_RUNNING: &str = "No running ae sessions. (try: ae list --all)\n";
+
+/// `body` with that line replaced, when `crashed` names sessions whose server died under them:
+/// their names, and how they come back (plain `ae`, unless restore is off).
+pub(crate) fn name_crashed(body: String, crashed: impl FnOnce() -> (Vec<String>, bool)) -> String {
+    let Some(rest) = body.strip_prefix(NOTHING_RUNNING) else {
+        return body;
+    };
+    let (names, restores) = crashed();
+    if names.is_empty() {
+        return body;
+    }
+    let shown = names.iter().take(5).map(String::as_str).collect::<Vec<_>>();
+    let more = match names.len().saturating_sub(shown.len()) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    let way = match (restores, names.len()) {
+        (false, _) => "Restore is off; `ae <name>` resumes one.",
+        (true, 1) => "Plain `ae` restores it.",
+        (true, _) => "Plain `ae` restores them.",
+    };
+    format!(
+        "No running ae sessions. Crashed: {}{more}. {way} (stopped ones: ae list --all)\n{rest}",
+        shown.join(", ")
+    )
+}
+
 /// Frozen's three observed messages for an empty human selection.
 const fn frozen_empty_listing(args: &ListArgs) -> &'static str {
     if args.selection.needs_attention {
@@ -302,7 +331,7 @@ const fn frozen_empty_listing(args: &ListArgs) -> &'static str {
     } else if args.selection.active_within_secs.is_some() {
         "No recently active sessions.\n"
     } else if matches!(args.selection.scope, Scope::Running) {
-        "No running ae sessions. (try: ae list --all)\n"
+        NOTHING_RUNNING
     } else if matches!(args.selection.scope, Scope::All) {
         "No ae sessions.\n"
     } else {
@@ -561,6 +590,17 @@ fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry,
     out.push('\n');
 }
 
+/// Whether the seat's `working` is the last word before a stop: its session runs nothing now.
+fn said_before_stop(session: &SessionEntry, agent: &AgentEntry) -> bool {
+    session.status == Status::Stopped
+        && session.agent_state_is_exact()
+        && agent.state.as_deref() == Some("working")
+        && matches!(
+            agent.declaration,
+            Some(crate::digest::Declaration::Made { .. })
+        )
+}
+
 /// The verdict cell. A suspected login, then a standing usage limit or
 /// unreachable failure REPLACES the declared state here — the pane fact is what needs the human, and the
 /// JSON digest keeps the declaration under `state`.
@@ -577,6 +617,8 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
         );
     } else if agent.unreachable {
         out.push_str(crate::theme::seat_word("unreachable"));
+    } else if said_before_stop(session, agent) {
+        out.push_str(crate::theme::seat_word("idle"));
     } else if let Some(word) = frame_over_declaration(agent, exact) {
         out.push_str(crate::theme::seat_word(word));
     } else if exact
@@ -731,7 +773,7 @@ fn push_seat_reason(out: &mut String, session: &SessionEntry, agent: &AgentEntry
             .and_then(crate::digest::Declaration::task)
             .is_some()
     {
-        push_declaration(out, agent, session.agent_state_is_exact(), now);
+        push_declaration(out, session, agent, now);
     }
     if let Some(words) = question {
         out.push_str(" · ");
@@ -745,10 +787,11 @@ fn push_seat_reason(out: &mut String, session: &SessionEntry, agent: &AgentEntry
 /// the cell, so a declaration made on that row is labelled `declared:` — its
 /// words never read as the login's or the limit's own. A source the state cell cannot trust says
 /// `reason unavailable`, never an absence.
-fn push_declaration(out: &mut String, agent: &AgentEntry, exact: bool, now: Timestamp) {
+fn push_declaration(out: &mut String, session: &SessionEntry, agent: &AgentEntry, now: Timestamp) {
     let Some(declaration) = agent.declaration.as_ref() else {
         return;
     };
+    let exact = session.agent_state_is_exact();
     let (reason, age) = if exact {
         declaration.words(now)
     } else {
@@ -756,7 +799,12 @@ fn push_declaration(out: &mut String, agent: &AgentEntry, exact: bool, now: Time
     };
     out.push_str(" · ");
     let made = matches!(declaration, crate::digest::Declaration::Made { .. });
-    if exact && made && (agent.login || agent.reason == Some(crate::attention::Reason::Limit)) {
+    if said_before_stop(session, agent) {
+        out.push_str("said working before the stop: ");
+    } else if exact
+        && made
+        && (agent.login || agent.reason == Some(crate::attention::Reason::Limit))
+    {
         out.push_str("declared: ");
     } else if let Some(state) = &agent.state
         && made
