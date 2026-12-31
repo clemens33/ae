@@ -118,7 +118,12 @@ impl Bench {
     #[track_caller]
     fn launches(&self, line: &str, session: &str, want: &str, starts: &[&str]) -> Out {
         let _ = fs::remove_file(self.root.join("started"));
-        let out = self.run(line);
+        self.seated(line, session, want, starts, self.run(line))
+    }
+
+    /// The same for a start that already gave `out`.
+    #[track_caller]
+    fn seated(&self, line: &str, session: &str, want: &str, starts: &[&str], out: Out) -> Out {
         assert_eq!(out.0, Some(0), "{line}: {out:?}");
         let slots = ["main", "worker.0", "worker.1"];
         let bound = |slot: &&str| self.fact(session, &format!("config_home.{slot}")).is_some();
@@ -560,7 +565,7 @@ fn an_exact_or_pinned_seat_is_used_or_named_and_never_replaced() {
 }
 
 // L5, D49. Kills: an approved client that is recorded but not used, a bare pin that turns into a
-// client, a client pin without its approval, a client that contradicts the fixed account.
+// client, a client pin without its approval, one against the fixed account, an attach that judges.
 #[test]
 fn an_approved_client_runs_on_its_own_account_and_a_bare_pin_stays_bare() {
     let config = |account: &str, home: &str| {
@@ -600,6 +605,12 @@ fn an_approved_client_runs_on_its_own_account_and_a_bare_pin_stays_bare() {
     bench.config(&config("CLAUDE_CONFIG_DIR=@R/acct/blue ", ""));
     bench.sets_up("fixed --local --setup small", "lead=low", &["claude low"]);
     bench.refuses(&format!("{small} p@work"), "p@work|account");
+    bench.config(&own.replace("\nwork = ", "\ngone = "));
+    let now = || bench.meta("pin") + &bench.world.tmux("list-panes -a -F #{pane_pid}", &[]).1;
+    let before = now();
+    let out = bench.run("pin --no-attach");
+    let told = out.1.starts_with("Session 'pin' is running. Attach with: ");
+    assert!(out.0 == Some(0) && told && now() == before, "{out:?}");
 }
 
 // L8. Kills: an explicit place that loses to the word of the setup, a config that beats the word,
@@ -630,6 +641,40 @@ fn an_explicit_place_wins_over_the_worktree_word() {
     bench.refuses(line, "--local, --copy");
     let line = "typed --dir @R/p --worktree --setup explore";
     bench.sets_up(line, "lead=a", &["claude a"]);
+    assert_eq!(bench.fact("typed", "mode").as_deref(), Some("full"));
+}
+
+// L8. Kills: a full copy where the folder stops being a repository once a setup chose a worktree.
+// The fake answers one question about one folder, yes once and then no. A typed place falls back.
+#[test]
+fn a_folder_that_loses_git_after_the_choice_is_not_copied() {
+    let bench = lab("slgit", &team("a claude build", ""));
+    let fake = "#!/bin/sh\ncase \"$*\" in '-C '*'/q rev-parse --is-inside-work-tree')\n\
+                [ ! -e @R/asked ] && echo yes >@R/asked && exit 0; echo no >>@R/asked; exit 128;;\n\
+                esac\nPATH=${PATH#*:}; exec git \"$@\"\n";
+    bench.file("git/git", fake);
+    let git = bench.root.join("git/git");
+    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).expect("executable");
+    crate::warm::script(&git);
+    let path = bench.full("@R/git:") + &crate::cli::shadowed_path();
+    let sock = bench.full("@R/sock");
+    let start = |line: &str| {
+        let vars = [("PATH", path.as_str()), ("AE_TMUX_SERVER", sock.as_str())];
+        let line = bench.full(line);
+        let words: Vec<&str> = line.split(' ').collect();
+        bench.world.run(None, &words, &vars)
+    };
+    let asked = || fs::read_to_string(bench.root.join("asked")).unwrap_or_default();
+    let out = start("gone --dir @R/q --no-attach --setup explore");
+    assert!(asked().starts_with("yes\n"), "no choice: {out:?}");
+    let made = ["sessions/gone", "worktrees/gone"].map(|path| bench.root.join(path).exists());
+    let none = made == [false; 2] && !bench.runs("gone") && bench.log().is_empty();
+    assert!(out.0 != Some(0) && none, "{out:?}");
+    let again = "rm @R/asked && @R/git/git -C @R/q rev-parse --is-inside-work-tree";
+    assert!(bench.world.tmux("run-shell", &[&bench.full(again)]).0);
+    let line = "typed --dir @R/q --worktree --no-attach --setup explore";
+    bench.seated(line, "typed", "lead=a", &["claude a"], start(line));
+    assert!(asked().starts_with("yes\nno\n"), "{}", asked());
     assert_eq!(bench.fact("typed", "mode").as_deref(), Some("full"));
 }
 
@@ -760,6 +805,59 @@ fn moves(tag: &str, line: &str, seat: [&str; 2], moved: &str) {
         bench.root.join("moved").exists(),
         "{line}: no change landed"
     );
+}
+
+// L15. Kills: a proof that reads the account variable of the caller or of the pane and refuses the
+// default account, which follows HOME alone, or a seat that runs on the inherited one.
+#[test]
+fn an_inherited_account_variable_neither_stops_nor_moves_a_seat() {
+    let rows = team("a claude top; x codex top", "[roles]\njudge = a, x\n");
+    let rows = rows.replace(" config_home=@R/acct/a", "");
+    let bench = lab("slenv", &rows.replace(" config_home=@R/acct/x", ""));
+    let paths = ["@R/home", "@R/acct/b", "@R/sock"].map(|path| bench.full(path));
+    let [home, other, sock] = paths.each_ref().map(String::as_str);
+    let mut vars = vec![("HOME", home)];
+    vars.extend(["CLAUDE_CONFIG_DIR", "CODEX_HOME"].map(|key| (key, other)));
+    for (key, value) in &vars {
+        assert!(bench.world.tmux("set-environment -g", &[key, value]).0);
+    }
+    vars.extend([("AE_TMUX_SERVER", sock), ("AE_NO_AUTOSTART", "1")]);
+    let line = bench.full("new --dir @R/q --local --no-attach --setup large");
+    let words: Vec<&str> = line.split(' ').collect();
+    let out = bench.world.run(None, &words, &vars);
+    let both = ["claude -", "codex -"];
+    bench.seated(&line, "new", "lead=a colead=x", &both, out);
+    let root = fs::canonicalize(&bench.root).expect("fixture root");
+    for (slot, store) in [("main", "claude"), ("worker.0", "codex")] {
+        let store = format!("implicit:{}/home/.{store}", root.display());
+        let row = format!("config_home.{slot}");
+        assert_eq!(bench.fact("new", &row), Some(store));
+    }
+}
+
+// L16. Kills: an approved client that stays in the choice where the project changes its command or
+// account, a cause that hides the project, the same limit on an ordinary spawn.
+#[test]
+fn a_project_that_changes_an_approved_pair_takes_it_out_of_the_choice() {
+    let list = "a claude build; w claude tier=chore roles=chore; t claude top";
+    let mut bench = lab("slmate", &team(list, "[client_pairs]\na = w\n"));
+    bench.block("a", "claude");
+    for change in [
+        "[profiles]\na = a --model claude-opus-5-5 --effort max\n",
+        "[clients]\nw = @R/bin/claude config_home=@R/acct/other\n",
+    ] {
+        bench.file("p/.ae/config", change);
+        bench.shows("--dir @R/p", "small: lead=t");
+        let (name, place) = (&change[1..8], "--dir @R/p --local --setup small");
+        bench.sets_up(&format!("{name} {place}"), "lead=t", &["claude t"]);
+        bench.refuses(&format!("new {place} --no-attach --lead a@w"), "project");
+        bench.pane = bench.log()[0].split(' ').next().map(str::to_owned);
+        let line = format!("_spawn @R/sessions/{name} w --role build --size S --dry-run probe");
+        let out = bench.run(&line);
+        assert_eq!(out.0, Some(0), "{line}: {out:?}");
+        assert!(out.1.contains(" a@w tier=build "), "{line}: {out:?}");
+        bench.pane = None;
+    }
 }
 
 // L16. Kills: a project that swaps the command or the account behind the chosen name, a choice
