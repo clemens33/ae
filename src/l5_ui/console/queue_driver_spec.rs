@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use super::input::Input;
 use super::queue::{
     Answer, Back, Bind, Carrying, Dest, Done, Hand, Io, Leave, Line, Owner, Provenance, Queue,
     Start, Step, gathered,
@@ -980,6 +981,36 @@ fn a_line_given_back_before_its_record_failed_is_not_written_again() {
             .is_err(),
         "a line given back is not written again"
     );
+}
+
+/// A line given back before its save answered is in no record: the composer
+/// gets words that are not on disk, so a stop must still say they are lost.
+#[test]
+fn only_lines_that_kept_their_record_come_back_as_on_disk() {
+    for saved in [true, false] {
+        let rig = Rig::new();
+        let (_, write) = rig.handoff(Rig::line_in("home", "failing"));
+        write.saved();
+        let attempt = rig.attempted("failing");
+        attempt.begin().unwrap();
+        let (behind, write) = rig.handoff(Rig::line_in("home", "behind"));
+        let running = if saved {
+            write.saved();
+            rig.queued_id(behind);
+            None
+        } else {
+            Some(write)
+        };
+        attempt.settle(Settled::Failed("refused before input".to_owned()));
+        let back = rig.settled().into_iter().filter_map(|done| done.back);
+        let (raw, carried) = gathered(back).unwrap();
+        if let Some(write) = running {
+            write.fail();
+        }
+        let mut input = Input::new(vec!["lead".to_owned()]);
+        input.give_back(&raw, carried);
+        assert_eq!(input.draft_on_disk(), saved);
+    }
 }
 
 /// "A message given back before its save answered counts as well" (the
