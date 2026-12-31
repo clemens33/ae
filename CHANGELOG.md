@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.153] - 2026-12-31
+Release proof: hp whole receipt of 3c460988aaa3fe8aa8aa4f8cac7f1578ff3ba67e
+- Pin when the helper link sweep stops and that an unclaimed move takes no link
+- Pin interrupted turns, recovery advice and first conversations across stops
+- Keep the frame path inside the private tmux respawn command
+- Name the turns a stop cuts and say so until the agent goes on
+- Pin stop latency, cut provenance and the limits of a missing store
+- Keep a stop's cut rows to one write and believe only ae's own
+- Exercise watchdog recovery, closed panes and actionable refresh advice after a resume
+- Give the relaunch shell the private session environment
+- Express the expected attention exit code with i32::from
+- End a death only when the tool is seen again, and name ways back ae accepts
+- Require a real repair, an interrupt-free footer and one ownership census per read
+- Announce a return only after a real death, and prove closed panes once per read
+- Follow one worker from a failed launch through repair, a cut and a typed return
+- Allow the two existing stop journal waits in the cut-turn regression
+- Keep the lost-conversation text for an unused seat and change only the report
+- Write the absent seats of the census test without a second string
+- Count only the mode row as an offer to interrupt a turn
+
 ## [v2026.12.152] - 2026-12-31
 Release proof: hp whole receipt of cffe70c42471905893738576175ae15461113d47
 - Pin the read-only setups report before it exists
