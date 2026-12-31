@@ -930,7 +930,8 @@ episode ends the transient streak.
 **Who hears about a usage limit.** For a proven reset time the watchdog records `limit-reset`
 for the seat, and `limit_reset_of` reads it for every process. The time comes from the seat's
 quota reading, else from the clock on the limit row when it lies within the window plus ten
-minutes, or within seven days and ten minutes when the row names no window.
+minutes, or within seven days and ten minutes when the row names no window. A Codex clock without
+a date is a time of the day of the first sight, and names no time once that moment is past.
 The owner gets one chat line per account pool, window and reset time of a session, on the route of
 the login line. It names the seats, the client, the window and the time, and says which client
 continues by itself, whom ae wakes and for whom the owner must act. ae promises a wake only when

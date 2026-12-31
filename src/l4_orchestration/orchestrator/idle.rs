@@ -1276,8 +1276,10 @@ fn drawn_draft(styled: &str, plain: &str, tool: ToolKind) -> bool {
 }
 
 /// Read the reset of a standing limit in the server zone (`offset` seconds
-/// east of UTC). A clock alone means its first occurrence after `since`,
-/// the latest of seat start, last life and oldest unanswered request.
+/// east of UTC). A Claude clock alone means its first occurrence after `since`,
+/// a Codex one that clock on the local day of `since`, or nothing once past.
+/// The leg's `since` is the latest of seat start, last life and oldest
+/// unanswered request; the watchdog's is its first sight of the notice.
 #[must_use]
 pub fn limit_reset(
     screen: &str,
@@ -1335,9 +1337,15 @@ pub fn limit_reset(
             (date.epoch(), claude_clock(parts.next()?)?)
         }
     } else {
-        let seconds = claude_clock(first)?;
         let elapsed = local.rem_euclid(86_400);
-        let tomorrow = if seconds <= elapsed { 86_400 } else { 0 };
+        // Codex writes `9:30 PM.` only for the same local day, so a past clock is an old notice.
+        let (seconds, tomorrow) = if grammar == RefreshReads::StatusLine {
+            let half = parts.next()?.trim_end_matches('.').to_ascii_lowercase();
+            (clock_seconds(first, &half).filter(|&at| at > elapsed)?, 0)
+        } else {
+            let seconds = claude_clock(first)?;
+            (seconds, if seconds <= elapsed { 86_400 } else { 0 })
+        };
         (local.checked_sub(elapsed)?.checked_add(tomorrow)?, seconds)
     };
     Some(Timestamp::from_epoch(
