@@ -1952,7 +1952,8 @@ impl Cycle<'_> {
                 *slot == entry.slot && !matches!(seat.verdict, Verdict::Dead | Verdict::HumanPrompt)
             });
             let seat = crate::session_notice::Seat::read(&meta, &bytes, &entry.slot, self.session);
-            if live && crate::session_notice::due(events, &seat, now, bound).is_some() {
+            let dir = Some(self.meta_dir);
+            if live && crate::session_notice::due_in(dir, events, &seat, now, bound).is_some() {
                 let action = crate::session_notice::TRIGGER_ACTION;
                 let interval = interval.to_string();
                 let seat = Some(entry.slot.as_str());

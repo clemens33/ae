@@ -289,7 +289,7 @@ of the request. An incomplete search defers cleanup to the next cycle.
 | `watchdog-start` | `ae watchdog start` or repair on reattach | Audit: `started`, `already running (pid …)` or `refused: …`. The actor is the agent name in its own session, `session:agent` across sessions or `human` for a caller without an agent stamp. ae uses `ae:upgrade` and `ae:rename` for restarts and `ae:reattach` for an automatic repair that attempts a start. No `target`; neutral to `alert_meaning`. Activity hides actors with the `ae:` prefix for these two actions. |
 | `watchdog-stop` | `ae watchdog stop` | Audit: `stopped`, `not running` or `refused: …`. A refusal can follow a successful pane removal if the stop still needs a retry. Same caller and restart actors as `watchdog-start`. No `target`. Neutral to `alert_meaning`. Activity hides ae-driven stops. |
 | `goal` | `goal` helper | The goal was set or cleared (`goal cleared`); an unchanged goal writes none. Carries `actor_slot`/`actor_session`/`actor_session_id` when the setter's pane was proven. Setters are serialized from the unchanged check through this record, so the newest names the published goal. Arms a goal notice. |
-| `rename` | `ae rename` (actor `ae:rename`) | A live rename, `<old> -> <new>`, written in the renamed journal after `workspace.md` is published. A stopped rename writes none. Arms a rename notice. |
+| `rename` | `ae rename` (actor `ae:rename`) | `<old> -> <new>`, in the renamed journal. A live rename writes one, after `workspace.md` is published. A stopped rename of a watched session writes one for each seat that still holds the text of the old name, with `target_slot`. Arms a rename notice. |
 | `session-notice-attempt` | watchdog (notice leg) | One notice attempt to `target`/`target_slot`, summary `<rename\|goal> <launch_id>`, `ref` `sn-<stamp>-<hex>`. Journaled BEFORE the text is read from meta. |
 | `session-notice` | watchdog (notice leg) | That attempt landed (`[unconfirmed]` prefix when the submit was not proven). Same `ref`. |
 | `session-notice-failed` | watchdog (notice leg) | That attempt failed, `<kind> <reason>`: `storage`, `busy`, `paste`, `refused`, or `meta-unread` (the goal could not be read, nothing pasted). Same `ref`. |
@@ -347,7 +347,9 @@ boundary. A conversation record is never a boundary itself, because `_run` captu
 before it journals the record. With no boundary and one kept start journaled for the slot,
 every source counts, because the `launch_time.<slot>` the resume stamped dates nothing. With
 neither, a source counts only when STRICTLY newer than `launch_time.<slot>`. An attempt counts
-only for the seat's current `launch_id`. A rename is owed after the newest told rename
+only for the seat's current `launch_id`. A stopped rename's record reaches only the seat it
+names, and only while the short line proves that seat's text under the old name: any other
+seat holds the new text or gets the whole one. A rename is owed after the newest told rename
 attempt; a goal (main and the lead-pair colead only, never to the seat that set it) after the
 newest told attempt of either kind, because the rename text carries the goal. An attempt with
 no ending is in flight for two daemon intervals, then retried (at-least-once). The daemon

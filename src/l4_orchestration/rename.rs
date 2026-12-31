@@ -1491,7 +1491,7 @@ fn republish(
     // destination must fail the rename, not print success over it. It
     // precedes the `rename` record, so a seat told reads the new manifest.
     let manifest = publish_manifest(&new_dir, new);
-    let journaled = manifest.is_ok() && journal_rename(&new_dir, old, new, err)?;
+    let journaled = manifest.is_ok() && journal_rename(&new_dir, "", old, new, err)?;
     let watchdog_expected = crate::session_launch::watchdog_enabled_for_session(&new_dir);
     let monitors =
         crate::session_launch::rebind_monitor_panes(root, server, new, &new_dir, &starts)
@@ -1682,16 +1682,30 @@ fn monitor_refusal(new: &str, why: &str, watchdog_expected: bool) -> Refusal {
     })
 }
 
-/// Append the `rename` source record a session notice is armed by. A failure
-/// is said, and the rename stands.
-fn journal_rename(dir: &Path, old: &str, new: &str, err: &mut impl Write) -> std::io::Result<bool> {
-    let line = crate::state::event_line(
+/// Append the `rename` source record a session notice is armed by: for every
+/// seat, or with `slot` for that one seat of a stopped rename. A failure is
+/// said, and the rename stands.
+fn journal_rename(
+    dir: &Path,
+    slot: &str,
+    old: &str,
+    new: &str,
+    err: &mut impl Write,
+) -> std::io::Result<bool> {
+    let summary = format!("{old} -> {new}");
+    let line = crate::tracked::event_line(&crate::tracked::EventFields::new(
         crate::time::Timestamp::now(),
         crate::session_notice::RENAME_ACTOR,
         crate::session_notice::RENAME_ACTION,
         "",
-        &format!("{old} -> {new}"),
-    );
+        "",
+        "",
+        "",
+        slot,
+        "",
+        &summary,
+        "",
+    ));
     match crate::store::open(dir).append_event(&line) {
         Ok(()) => Ok(true),
         Err(why) => {
@@ -3846,8 +3860,13 @@ fn complete_transaction_until_held(
         // Codex ignores it there, so `keep_renamed_stopped` leaves that seat owed.
         let dir = crate::lifecycle::sessions_dir(root).join(&intent.new);
         let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
+        let watched = crate::session_launch::watchdog_enabled_for_session(&dir);
         for seat in crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).roster() {
             crate::run::keep_renamed_stopped(&dir, &seat.slot, &intent.old);
+            // A seat left with the text of the old name: its watchdog tells it in one line.
+            if watched && crate::run::renamed_only(&dir, &seat.slot, &intent.old).is_some() {
+                let _ = journal_rename(&dir, &seat.slot, &intent.old, &intent.new, err);
+            }
         }
         publish_result(root, intent).map_err(|why| {
             format!(

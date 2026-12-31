@@ -175,10 +175,37 @@ fn old_name(event: &Event) -> Option<String> {
     crate::session_launch::name::is_session_name(old).then(|| old.to_owned())
 }
 
+/// Whether the rename record `event` reaches `seat`: a live one names no slot.
+/// A stopped one names its seat, and with `dir` counts only while that seat
+/// holds the text of the old name: any other seat gets the whole text, or holds
+/// the new one already.
+fn reaches(event: &Event, seat: &Seat, dir: Option<&Path>) -> bool {
+    let proven = |old: String| {
+        dir.is_none_or(|dir| {
+            let proof = || crate::run::renamed_only(dir, &seat.slot, &old);
+            fits(dir) && proof().is_some_and(|[_, held, render]| held != render)
+        })
+    };
+    event.target_slot == RoutingMember::Absent
+        || event.target_slot == RoutingMember::Value(seat.slot.clone())
+            && old_name(event).is_some_and(proven)
+}
+
 /// What the journal owes `seat` at `now`, or `None`. `bound` is how long an
 /// attempt with no ending stays in flight (two daemon intervals).
 #[must_use]
 pub fn due(events: &[Event], seat: &Seat, now: i64, bound: i64) -> Option<Due> {
+    due_in(None, events, seat, now, bound)
+}
+
+/// [`due`], and with `dir` the proof a stopped rename's record needs.
+pub(crate) fn due_in(
+    dir: Option<&Path>,
+    events: &[Event],
+    seat: &Seat,
+    now: i64,
+    bound: i64,
+) -> Option<Due> {
     let boundary = (0..events.len()).rposition(|at| launched(events, at, seat));
     let after = |at: usize, line: Option<usize>| line.is_none_or(|line| at > line);
     // A resume stamps `launch_time` too, but it keeps the conversation and the
@@ -240,6 +267,7 @@ pub fn due(events: &[Event], seat: &Seat, now: i64, bound: i64) -> Option<Due> {
                     && (action != RENAME_ACTION || event.actor == RENAME_ACTOR)
                     && after(*at, floor)
                     && fresh(*at)
+                    && (action != RENAME_ACTION || reaches(event, seat, dir))
             })
             .collect()
     };
@@ -385,7 +413,7 @@ fn judge(dir: &Path, slot: &str, session: &str, bound: i64) -> (Seat, Option<Due
     let meta = crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes));
     let seat = Seat::read(&meta, &bytes, slot, session);
     let events = crate::watchdog_daemon::read_events(dir);
-    let owed = due(&events, &seat, Timestamp::now().epoch(), bound);
+    let owed = due_in(Some(dir), &events, &seat, Timestamp::now().epoch(), bound);
     (seat, owed)
 }
 
