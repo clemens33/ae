@@ -432,8 +432,8 @@ fn a_resume_keeps_the_recorded_seat_whatever_the_config_says_now() {
             bench.file("sessions/kept/.launch-attempt", &format!("{start}\n"));
             let beat = bench.root.join("sessions/kept/.watchdog-beat");
             let beat = fs::File::create(beat).expect("watchdog beat");
-            let last = SystemTime::now() - Duration::from_mins(1);
-            beat.set_modified(last).expect("beat time");
+            let heartbeat_at = SystemTime::now() - Duration::from_mins(1);
+            beat.set_modified(heartbeat_at).expect("beat time");
         }
         bench.launches(line, "kept", "lead=a", &["claude a"]);
         assert_eq!(bench.seats("kept"), seats, "{line}");
@@ -701,8 +701,8 @@ fn an_account_that_moves_after_the_choice_stops_only_the_setup() {
             let shown = own.map(|pane| bench.world.tmux("capture-pane -p -J -t", &[pane[2]]).1);
             let said = out.2.clone() + "\n" + &shown.unwrap_or_default();
             // The server answers, still holds the keeper and has no such session: a real teardown.
-            let (up, names) = bench.world.tmux("list-sessions -F #{session_name}", &[]);
-            let has = |name: &str| names.lines().any(|line| line == name);
+            let (up, sessions) = bench.world.tmux("list-sessions -F #{session_name}", &[]);
+            let has = |name: &str| sessions.lines().any(|line| line == name);
             let down = up && has("keeper") && !has("new");
             let idle = own.map_or(down, |pane| crate::support::is_shell(pane[1]));
             // Its own words: the account by its path, or the seat with its account as the cause.
