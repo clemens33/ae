@@ -63,8 +63,8 @@ impl Told<'_> {
         format!("{}{}/{}", self.prefix, self.window, self.at)
     }
 
-    /// Whether a `receipt` in `rows` covers this reset. One booked without a time covers its own
-    /// latch, and after that the first reset the pool learned before one of its seats cleared.
+    /// Whether a `receipt` in `rows` covers this reset. One booked without a time stands for the
+    /// first reset of its window the pool learned before a seat cleared, else for its own latch.
     fn covered(&self, rows: &[Event], receipt: impl Fn(&Event) -> bool, now: i64) -> bool {
         rows.iter().enumerate().any(|(index, row)| {
             let key = row.reference.as_deref().filter(|_| receipt(row));
@@ -82,18 +82,18 @@ impl Told<'_> {
             let cleared = later.iter().position(|row| {
                 row.summary.as_deref() == Some(LIMIT_CLEARED) && (self.member)(row)
             });
-            if at == 0 && cleared.is_none() && self.since <= row.ts.epoch() + 60 {
-                return true;
-            }
             let until = &later[..cleared.unwrap_or(later.len())];
             let mine = |row: &&Event| row.action == LIMIT_RESET_ACTION && (self.member)(row);
-            let learned = until
+            let resets = until
                 .iter()
-                .find(mine)
-                .and_then(|row| row.reference.as_deref());
-            let learned = learned.and_then(SeatReset::parse).map(|reset| reset.at);
-            match (at > 0).then_some(at).or(learned) {
+                .filter(mine)
+                .filter_map(|row| row.reference.as_deref());
+            let learned = resets
+                .filter_map(SeatReset::parse)
+                .find(|reset| window == 0 || reset.span.is_none_or(|span| span as u32 == window));
+            match (at > 0).then_some(at).or(learned.map(|reset| reset.at)) {
                 Some(old) if self.at > 0 => old.abs_diff(self.at) <= SAME_RESET_SECS,
+                _ if at == 0 && cleared.is_none() && self.since <= row.ts.epoch() + 60 => true,
                 Some(old) => self.since < old,
                 None => now - row.ts.epoch() < i64::from(self.window.max(300)) * 60 + 600,
             }
