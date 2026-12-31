@@ -1254,7 +1254,7 @@ impl Reader {
             answers.push(self.look(&name));
         }
         let now = Timestamp::now();
-        let read = self.world_read();
+        let read = self.read_world();
         let crate::fleet_read::WorldRead {
             snapshot,
             world,
@@ -1351,7 +1351,7 @@ impl Reader {
     /// `ae list`'s world, each idle seat of a running session marked with the
     /// ask it owes. A journal is read for that again only when its bytes, the
     /// session's id or its start changed.
-    fn world_read(&mut self) -> crate::fleet_read::WorldRead {
+    fn read_world(&mut self) -> crate::fleet_read::WorldRead {
         let journals = &mut self.journals;
         let mut read = crate::fleet_read::world_read(&self.root, &mut |dir| journals.snapshot(dir));
         let idle = |entry: &&mut SessionEntry| {
