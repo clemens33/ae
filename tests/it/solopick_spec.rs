@@ -229,7 +229,8 @@ fn an_accepted_tap_outlives_a_busy_colead_and_a_changed_board() {
 
 /// Ruling R9: a change of mind wins. Once the owner taps the same decision again, the earlier tap
 /// refuses and names the newer one, where it was approved before and where it was never tried. The
-/// newest tap counts, and a tap on another decision takes nothing from it.
+/// newest tap counts, and a tap on another decision takes nothing from it. A newer tap whose stored
+/// words are lost may be a change of mind, so the earlier one refuses then as well.
 #[test]
 fn a_newer_tap_on_the_same_decision_ends_the_earlier_one() {
     let rig = Rig::new("spick-mind");
@@ -245,6 +246,15 @@ fn a_newer_tap_on_the_same_decision_ends_the_earlier_one() {
     assert!(words(&busy).contains("running turn"), "{}", words(&busy));
     show(&rig, &near, REST, MODE);
     let second = tap(&rig, "D7 2", 1102);
+    let rows = events(&rig.dir(DISPATCHER));
+    let asked = rows.iter().rfind(|row| row.action == "ask");
+    let stored = asked
+        .and_then(|row| row.body_file.clone())
+        .expect("its words");
+    let away = rig.scratch.join("away");
+    fs::rename(&stored, &away).expect("lose the words");
+    kept(&rig, &near, &solo(&rig, &near, Some(&seat), &first));
+    fs::rename(&away, &stored).expect("find the words");
     for named in [&near, &far] {
         let out = solo(&rig, named, Some(&seat), &first);
         kept(&rig, named, &out);
