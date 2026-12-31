@@ -4,7 +4,7 @@
 //! values of `allow_attach` (public launch grammar, then the orchestrator
 //! seat grammar). A refactor of the parse must keep every row. Results render
 //! compactly: `ok` plus each non-default `Plan` field (the destructure below is
-//! exhaustive, so a new field fails to compile), `err "<line>"` for a refusal,
+//! open: `setup` has its own acceptance), `err "<line>"` for a refusal,
 //! and `unknown "<word>"` for the one context-free unknown-flag line, pinned in
 //! full by `the_unknown_flag_line_is_context_free`.
 //!
@@ -20,7 +20,7 @@ use super::{Plan, parse_plan, parse_plan_with_attach};
 type Case = (&'static [&'static str], &'static str, &'static str);
 
 const UNKNOWN_HEAD: &str = "Error: unknown flag '";
-const UNKNOWN_TAIL: &str = "'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>.";
+const UNKNOWN_TAIL: &str = "'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --setup <name>, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>.";
 
 fn render(result: Result<Plan, String>) -> String {
     let plan = match result {
@@ -48,6 +48,7 @@ fn render(result: Result<Plan, String>) -> String {
         resume,
         expect_uuid,
         yes,
+        ..
     } = plan;
     let mut out = vec!["ok".to_owned()];
     out.extend(mode.map(|value| format!("mode={value:?}")));
@@ -630,7 +631,7 @@ fn order() {
 
 #[test]
 fn the_unknown_flag_line_is_context_free() {
-    let line = "Error: unknown flag '--x=y'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>.";
+    let line = "Error: unknown flag '--x=y'. Use --worktree, --copy, --local, --dir <path>, --no-attach, --tmux, --resume, --solo, --setup <name>, --from <archive-uuid>, --seat <agent>=<profile>, --lead <profile>, or --colead <profile>.";
     for allow_attach in [false, true] {
         assert_eq!(
             parse_plan_with_attach(&words(&["--x=y"]), allow_attach),

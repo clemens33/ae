@@ -843,25 +843,30 @@ fn a_reboot_of_a_session_named_setups_refuses_before_any_loss() {
     assert_eq!(archive.map_or(0, Iterator::count), 0, "an archive");
 }
 
-// T11, green before and after. Kills: a start with a setup before that start exists.
+// T11. Kills: a setup that resumes, joins or ends an existing session, a trace of an unknown one.
 #[test]
-fn a_launch_with_a_setup_stays_an_unknown_option() {
-    let bench = Bench::new("sulaunch", IDLE);
-    let refuse = |name: &str| {
-        for option in ["--setup small", "--setup=small"] {
-            let out = bench.run(&format!("{name} --no-attach {option}"));
-            assert_eq!(out.0, Some(2), "{name} {option}: {out:?}");
-            assert!(out.2.contains("unknown flag '--setup"), "{out:?}");
+fn a_setup_refuses_beside_an_existing_session_and_an_unknown_name() {
+    let rows = accounts("a claude build");
+    let rows = rows.replacen("[profiles]\n", "[profiles]\nidle = @R/bin/idle\n", 1);
+    let (_, rest) = IDLE.split_once("[roster]").expect("a roster");
+    let bench = Bench::new("sulaunch", &format!("{rows}[roster]{rest}"));
+    let refuse = |name: &str, setup: &str, word: &str| {
+        for option in ["--setup ", "--setup="] {
+            let line = format!("{name} --no-attach {option}{setup}");
+            let out = bench.run(&line);
+            assert!(out.0.is_some_and(|code| code != 0), "{line}: {out:?}");
+            let own = out.2.contains(word) && !out.2.contains("unknown flag");
+            assert!(own, "{line} names {word}: {out:?}");
         }
     };
     let before = bench.state();
-    refuse("fresh");
-    bench.unchanged(&before, "the refusal of a new name");
+    refuse("fresh", "nosuch", "nosuch");
+    bench.untouched(&before, "fresh");
     assert!(!bench.world.sock.exists() && !bench.root.join("started").exists());
     bench.keep();
     bench.start("live");
     let before = bench.state();
-    refuse("live");
+    refuse("live", "small", "live");
     assert!(bench.runs("live"), "a refusal stopped the session");
     bench.unchanged(&before, "the refusal beside a live session");
     bench.stop("live");
@@ -870,7 +875,7 @@ fn a_launch_with_a_setup_stays_an_unknown_option() {
     changes.retain(|path| *path != bench.root.join(".bash_history"));
     assert!(changes.is_empty(), "the stop itself changed {changes:?}");
     let before = bench.state();
-    refuse("live");
+    refuse("live", "small", "live");
     assert!(!bench.runs("live"), "a refusal started the session");
     bench.unchanged(&before, "the refusal beside a stopped session");
 }
@@ -906,3 +911,6 @@ fn neither_report_shows_a_command_an_account_path_or_a_raw_byte() {
         }
     }
 }
+
+#[path = "setup_launch_spec.rs"]
+mod setup_launch_spec;
