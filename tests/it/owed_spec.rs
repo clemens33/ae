@@ -1062,7 +1062,7 @@ mod quota {
 
     impl World {
         /// `seat` runs on an account, and ae reads its quota in each cycle.
-        fn runs_on_an_account(&self, seat: &str) {
+        pub(super) fn runs_on_an_account(&self, seat: &str) {
             let home = self.rig.scratch.canonicalize();
             let home = home.expect("SETUP: the home of the account");
             let home = home.display().to_string();
@@ -1076,7 +1076,7 @@ mod quota {
         }
 
         /// At `at` the client read that `used` percent are used and that the window resets at `reset`.
-        fn reads(&self, used: u8, at: i64, reset: i64) {
+        pub(super) fn reads(&self, used: u8, at: i64, reset: i64) {
             let (millis, reset) = (at * 1_000, Timestamp::from_epoch(reset));
             let limit = format!(
                 r#"{{"kind":"session","group":"session","percent":{used},"resets_at":"{reset}","scope":null}}"#
@@ -1464,6 +1464,335 @@ mod quota {
         for seat in [LEAD, COLEAD, KID] {
             world.got(seat, ASK, 0);
         }
+    }
+}
+
+mod limittold160 {
+    use super::*;
+
+    const ROW: &str = "  ⎿  You've hit your session limit · resets ";
+    const SECRET: &str = "DO_NOT_FORWARD";
+
+    fn show(world: &World, seat: &str, body: &str, sign: &str) {
+        world.client_shows(seat, "fresh", body, sign);
+    }
+
+    fn limited(world: &World, seat: &str) {
+        show(world, seat, &format!("{ROW}unknown {SECRET}"), SECRET);
+    }
+
+    fn count(world: &World, action: &str) -> usize {
+        let rows = world.events();
+        rows.iter().filter(|row| row.action == action).count()
+    }
+
+    #[test]
+    fn only_a_newer_turn_clears_the_mark_and_a_new_refusal_sets_it_again() {
+        let codex = "■ You’ve hit your usage limit.";
+        for (tag, row, echo, answer) in [
+            ("ltcl", ROW, "❯ try again", "⏺ READY"),
+            ("ltcx", codex, "› try again", "• READY"),
+        ] {
+            let world = World::new(tag);
+            if tag == "ltcx" {
+                world.records("agent_bin.spawned.0", "codex");
+                show(&world, KID, &format!("{row}\n\n{answer}"), "READY");
+            } else {
+                limited(&world, KID);
+            }
+            let mut watch = Watch::start(&world, tag);
+            watch.cycles(2);
+            assert_eq!(count(&world, "limit"), 1, "{}", world.journal());
+            let expected = if tag == "ltcx" {
+                "You've hit"
+            } else {
+                "limit - resets"
+            };
+            assert!(world.rows(expected) > 0, "{}", world.journal());
+            let (tail, extra) = if tag == "ltcx" {
+                ("\n› Explain this codebase", "")
+            } else {
+                (
+                    "",
+                    "\n⏺ Usage limit reached\n❯ /status\n  ⎿  Status dialog dismissed",
+                )
+            };
+            let echo = format!("{row}unknown\n\n{echo}{extra}");
+            show(&world, KID, &format!("{echo}{tail}"), "try again");
+            watch.cycles(2);
+            assert_eq!(count(&world, "alert-cleared"), 0, "{}", world.journal());
+            let answered = format!("{echo}\n{answer}{tail}");
+            show(&world, KID, &answered, "READY");
+            watch.cycles(2);
+            assert_eq!(count(&world, "alert-cleared"), 1, "{}", world.journal());
+            show(&world, KID, &format!("{answered}\n{row}refused"), "refused");
+            watch.cycles(2);
+            assert_eq!(count(&world, "limit"), 2, "{}", world.journal());
+        }
+    }
+
+    fn lines(world: &World) -> Vec<String> {
+        world
+            .events()
+            .into_iter()
+            .filter(|row| row.actor == "watchdog" && row.action == "chat")
+            .filter_map(|row| row.summary)
+            .filter(|line| line.contains("usage limit"))
+            .collect()
+    }
+
+    fn owner(world: &World) -> String {
+        let [line]: [String; 1] = lines(world).try_into().expect("exactly one owner line");
+        line
+    }
+
+    fn clock(world: &World, at: i64) -> String {
+        let zone = world
+            .rig
+            .tmux(&["display-message", "-p", "-t", &world.lead, "%z"]);
+        let offset = ae::watchdog::schedwake::zone_offset(Some(&zone)).expect("fixture zone");
+        let minute = (at + offset).rem_euclid(86_400) / 60;
+        format!("{:02}:{:02}", minute / 60, minute % 60)
+    }
+
+    fn screen_time(world: &World, at: i64) -> String {
+        let local = clock(world, at);
+        let hour: u8 = local[..2].parse().expect("fixture hour");
+        let suffix = if hour < 12 { "am" } else { "pm" };
+        format!("{}{}{suffix}", (hour + 11) % 12 + 1, &local[2..])
+    }
+
+    #[test]
+    fn one_owner_line_per_pool_survives_restart_and_a_late_reading() {
+        let world = World::new("ltpool");
+        for seat in [KID, COLEAD, LEAD] {
+            world.runs_on_an_account(seat);
+            if seat != LEAD {
+                limited(&world, seat);
+            }
+        }
+        let mut watch = Watch::start(&world, "lt-pool");
+        watch.cycles(3);
+        assert_eq!(count(&world, "limit"), 2, "{}", world.journal());
+        let line = owner(&world);
+        let names = "colead, kid";
+        let action = "send a message after the reset, or ae reseat.";
+        assert_eq!(
+            line,
+            format!(
+                "@{SESSION}: {names} stand at the Claude 5 h usage limit, reset time unknown. You must act for {names}: {action}"
+            )
+        );
+        assert_eq!(count(&world, "limit-reset"), 0);
+        let reset = now() + 7_200;
+        world.types(LEAD);
+        world.reads(100, now() - 10, reset);
+        watch.cycles(3);
+        limited(&world, LEAD);
+        watch.cycles(2);
+        watch.stop();
+        let mut again = Watch::start(&world, "lt-pool-again");
+        again.cycles(2);
+        assert_eq!(owner(&world), line);
+        assert_eq!(count(&world, "limit-reset"), 3, "{}", world.journal());
+        assert_eq!(world.rows(&format!("{reset}:300")), 3);
+    }
+
+    #[test]
+    fn a_quota_clock_beats_screen_text_and_only_a_real_wake_is_promised() {
+        let world = World::new("ltclock");
+        world.runs_on_an_account(KID);
+        world.types(KID);
+        let reset = now() + 7_200;
+        world.reads(100, now() - 30, reset);
+        let other = screen_time(&world, reset + 3_600);
+        show(&world, KID, &format!("{ROW}{other} {SECRET}"), SECRET);
+        let mut watch = Watch::start(&world, "lt-clock");
+        watch.cycles(3);
+        let line = owner(&world);
+        assert!(
+            line.contains(&clock(&world, reset)) && line.contains("wakes kid"),
+            "{line}"
+        );
+        assert!(!line.contains(SECRET), "{line}");
+        assert!(!line.contains("must act"), "{line}");
+        assert_eq!(count(&world, "limit-reset"), 1);
+    }
+
+    #[test]
+    fn one_pool_can_hold_a_client_that_continues_and_a_peer_that_needs_ae() {
+        let world = World::new("ltmixed");
+        world.runs_on_an_account(KID);
+        world.runs_on_an_account(COLEAD);
+        world.reads(100, now() - 10, now() + 7_200);
+        world.types(KID);
+        limited(&world, KID);
+        let armed = include_str!(
+            "../fixtures/claude-limit-menu/claude-limit-after-answer-2026-12-21-100col.txt"
+        );
+        world.client_shows(COLEAD, "screen", armed, "Continuing automatically");
+        let mut watch = Watch::start(&world, "lt-mixed");
+        watch.cycles(3);
+        let line = owner(&world);
+        assert!(
+            line.contains("colead: the client continues by itself."),
+            "{line}"
+        );
+        assert!(line.contains("ae wakes kid after the reset."), "{line}");
+        assert!(!line.contains("must act"), "{line}");
+    }
+
+    #[test]
+    fn only_a_near_screen_clock_counts_and_it_cannot_arm_a_wake() {
+        for (tag, seconds, known) in [("ltnear", 7_200, true), ("ltfar", 19_800, false)] {
+            let world = World::new(tag);
+            let reset = now() + seconds;
+            let at = clock(&world, reset);
+            let row = format!("{ROW}{}", screen_time(&world, reset));
+            show(&world, KID, &row, "resets");
+            let mut watch = Watch::start(&world, tag);
+            watch.cycles(2);
+            let line = owner(&world);
+            assert!(line.contains("must act"), "{line}");
+            assert!(line.contains(if known { &at } else { "unknown" }), "{line}");
+            assert!(!line.contains("wakes"), "{line}");
+            assert_eq!(count(&world, "limit-reset"), usize::from(known));
+            if known {
+                let key = format!("{}:300", reset / 60 * 60);
+                assert_eq!(world.rows(&key), 1, "{}", world.journal());
+                show(&world, KID, "⏺ FREE", "FREE");
+                watch.cycles(2);
+                let later = reset + 3_600;
+                let next = format!("{ROW}{}", screen_time(&world, later));
+                show(&world, KID, &next, "resets");
+                watch.cycles(2);
+                assert_eq!(lines(&world).len(), 2, "{}", world.journal());
+                assert_eq!(count(&world, "limit-reset"), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn separate_pools_get_separate_lines_and_no_wake_for_a_week() {
+        let world = World::new("ltweek");
+        world.runs_on_an_account(KID);
+        world.reads(100, now() - 10, now() + 172_800);
+        let path = world.rig.scratch.join(".claude.json");
+        world.types(KID);
+        let body = fs::read_to_string(&path).expect("cache");
+        fs::write(path, body.replace("session", "weekly_all")).expect("weekly");
+        show(&world, KID, &ROW.replace("session", "weekly"), "weekly");
+        limited(&world, COLEAD);
+        let mut watch = Watch::start(&world, "lt-week");
+        watch.cycles(3);
+        let lines = lines(&world);
+        assert_eq!(lines.len(), 2, "{}", world.journal());
+        let week = lines
+            .iter()
+            .find(|line| line.contains("weekly"))
+            .expect("weekly");
+        assert!(week.contains(KID) && week.contains("must act"), "{week}");
+        assert!(!week.contains("wakes"));
+        assert_eq!(world.rows(":10080"), 1);
+    }
+
+    fn open(world: &World, actor: &str, action: &str, id: &str) {
+        let (slot, _) = place(actor);
+        let (target, _) = place(KID);
+        let ts = Timestamp::now();
+        world.rig.append(SESSION, &format!(
+            r#"{{"ts":"{ts}","actor":"{actor}","actor_slot":"{slot}","actor_session":"{SESSION}","actor_session_id":"{A}","action":"{action}","target":"{KID}","target_slot":"{target}","target_session":"{SESSION}","target_session_id":"{A}","ref":"{id}","summary":"private task"}}"#
+        ));
+    }
+
+    #[test]
+    fn the_waiter_gets_one_turn_for_two_requests_even_across_a_restart() {
+        let world = World::new("ltasks");
+        let ask = "ae-20261230T100000Z-01020304";
+        let review = "review-20261230T101000Z-01020305";
+        let closed = "ae-20261230T100000Z-01020307";
+        open(&world, LEAD, "ask", closed);
+        world.rig.append(SESSION, &format!(
+            r#"{{"ts":"{}","actor":"kid","actor_slot":"spawned.0","actor_session":"{SESSION}","action":"reply","target":"lead","target_slot":"main","target_session":"{SESSION}","ref":"{closed}"}}"#, Timestamp::now()));
+        open(&world, LEAD, "ask", ask);
+        open(&world, LEAD, "review", review);
+        limited(&world, KID);
+        let mut watch = Watch::start(&world, "lt-asks");
+        watch.cycles(3);
+        watch.stop();
+        let mut again = Watch::start(&world, "lt-asks-b");
+        again.cycles(2);
+        let texts = world.pasted(LEAD, "ae reseat");
+        assert_eq!(texts.len(), 1, "{}", world.journal());
+        let action = format!("ae reseat {SESSION} {KID} --using <profile>");
+        let words = format!(
+            "{KID} stopped at its Claude 5 h usage limit, reset time unknown. Waiting on it: {ask}, {review}. {action} can move it."
+        );
+        assert!(texts[0].contains(&words), "{texts:?}");
+        for hidden in [closed, SECRET, "private task"] {
+            assert!(!texts[0].contains(hidden), "{texts:?}");
+        }
+        assert_eq!(count(&world, "limit-waiting"), 1);
+        world.got(COLEAD, "ae reseat", 0);
+    }
+
+    #[test]
+    fn the_limited_waiter_hears_only_after_its_own_turn_recovers() {
+        let world = World::new("ltlater");
+        let id = "ae-20261230T100000Z-01020306";
+        open(&world, COLEAD, "assign", id);
+        limited(&world, COLEAD);
+        limited(&world, KID);
+        let mut watch = Watch::start(&world, "lt-later");
+        watch.cycles(3);
+        world.got(COLEAD, "ae reseat", 0);
+        show(
+            &world,
+            COLEAD,
+            "✻ Crunched for 1s · done 4:01 PM",
+            "Crunched",
+        );
+        watch.cycles(4);
+        world.got(COLEAD, id, 1);
+    }
+
+    #[test]
+    fn the_latched_lead_gets_neither_quota_turn_but_the_peer_still_hears() {
+        let world = World::new("ltquota");
+        world.runs_on_an_account(LEAD);
+        let at = now() - 300;
+        let reset = now() + 7_200;
+        world.reads(70, at, reset);
+        let mut watch = Watch::start(&world, "lt-quota");
+        limited(&world, LEAD);
+        watch.cycles(2);
+        assert_eq!(count(&world, "limit"), 1);
+        world.reads(100, at + 60, reset);
+        watch.cycles(3);
+        watch.stop();
+        let mut again = Watch::start(&world, "lt-quota-b");
+        again.cycles(2);
+        world.got(COLEAD, ADVICE, 1);
+        world.got(LEAD, ADVICE, 0);
+        world.got(LEAD, ASK, 0);
+    }
+
+    #[test]
+    fn the_checkpoint_at_a_hundred_does_not_predict_exhaustion() {
+        let world = World::new("ltfull");
+        world.runs_on_an_account(LEAD);
+        let at = now() - 300;
+        let reset = now() + 7_200;
+        world.reads(70, at, reset);
+        let mut watch = Watch::start(&world, "lt-full");
+        world.reads(100, at + 60, reset);
+        watch.cycles(3);
+        world.got(LEAD, ASK, 1);
+        let turns = world.pasted(LEAD, ASK);
+        assert!(
+            !turns[0].contains("before this pool can run out"),
+            "{turns:?}"
+        );
     }
 }
 
@@ -1956,7 +2285,7 @@ mod unreachable {
         }
 
         /// The client of `seat` draws again with `text` in its file `kind`. Then its screen holds `sign`.
-        fn client_shows(&self, seat: &str, kind: &str, text: &str, sign: &str) {
+        pub(super) fn client_shows(&self, seat: &str, kind: &str, text: &str, sign: &str) {
             let file = self.rig.receipt(A, seat).with_extension(kind);
             fs::write(file, text).expect("SETUP: what the client shows");
             self.draws(seat, sign);
