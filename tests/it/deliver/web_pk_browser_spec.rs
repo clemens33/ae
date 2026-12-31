@@ -283,8 +283,8 @@ const STALE_RUN: &str = "const [start, seenStart] = JSON.parse(want); const log 
      saw.modes.join(',') === 'drop,stale401,drop,drop' && faults[1].kept === 'bogus' && \
      faults[2].kept === 'real' && faults[3].kept === 'real' && after.length > 0 && \
      window.__pk.bogusSeen === 0 && banners.length > 0 && banners[0].at > fourth.at && \
-     banners[0].text === 'ae web is not reachable' && !banners.some((s) => s.text === 'open the \
-     newest link from ae web'); return {ok, saw};";
+     banners[0].text === 'ae web is not reachable' && !banners.some((s) => s.text.includes('open the \
+     newest link from ae web')); return {ok, saw};";
 /// The centre of the element `want` selects, in CSS pixels.
 const POINT: &str = "const node = document.querySelector(want); const r = node ? \
      node.getBoundingClientRect() : null; return {ok: !!r && r.width > 0 && r.height > 0, x: r ? \

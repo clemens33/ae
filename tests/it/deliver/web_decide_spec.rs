@@ -462,6 +462,34 @@ fn weblines162_a_new_listener_remembers_the_pick_and_refuses_a_second_choice() {
 }
 
 #[test]
+fn weblines162_a_pick_answered_while_waiting_never_reaches_input() {
+    let rig = role_rig("wlatepick");
+    board(&rig, MENU);
+    let time = TestClock::new();
+    let (hooks, pause) = Pause::at(Cut::BeforeInput);
+    let web = Web::with_hook(&rig, &time, hooks);
+    let route = web.route(&rig);
+    let binding = bind(&web);
+    // An ordinary owner ask has no card metadata, but its bare choice counts in the journal.
+    let first = web.draft(&route, "D67 2");
+    assert_eq!(web.submit(&first).status, 202);
+    let id = pause.reached();
+    let next = web.draft(&route, "D67 1");
+    let second = payload(&next, ITEM, &binding);
+    submit(&web, &second).expect(202, "state", "queued");
+    pause.finish(Flow::Go);
+    assert_eq!(confirmed(&web.wait_outcome(&first), &rig), id);
+    let refused = settled(&web, &second);
+    assert!(
+        refused.status == 409 || refused.value.get_str("outcome") == Some("refused"),
+        "{}",
+        refused.value.render()
+    );
+    assert_eq!(openings(&rig), [id]);
+    assert_eq!(rig.enter_count(), 1);
+}
+
+#[test]
 fn weblines162_two_tabs_racing_the_same_decision_cannot_both_send() {
     let rig = role_rig("wracepick");
     board(&rig, MENU);

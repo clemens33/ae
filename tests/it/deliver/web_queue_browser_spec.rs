@@ -28,7 +28,20 @@ window.fetch = async (input, options) => {
       await send(input, options);
       return new Promise((_, no) => options.signal.addEventListener('abort', () => no(options.signal.reason)));
     }
-    w.elapsed ??= performance.now() - w.start;
+    if (w.bodies.length === 2) w.elapsed = performance.now() - w.start;
+    if (w.bodies.length === 3) {
+      w.headers = performance.now();
+      // The reply line arrived, but the body never does. Check the same id again.
+      return new Response(new ReadableStream({
+        start(stream) {
+          options.signal.addEventListener('abort', () => stream.error(options.signal.reason));
+        }
+      }), {status: 200});
+    }
+    if (w.bodies.length === 4) {
+      w.bodyWait = performance.now() - w.headers;
+      w.early = document.body.innerText.includes('no receipt yet');
+    }
   }
   return send(input, options);
 };
@@ -117,7 +130,8 @@ fn send_while_busy(tab: &mut Tab) -> Checked {
         "const saw = {text: box()?.value, queued: document.body.innerText.includes('queued (0 ahead, waiting: busy)')}; \
          const w = window.__queueWitness;
          return {ok: saw.text === want && saw.queued && w.nonces === 1 &&
-         w.bodies.length >= 2 && new Set(w.bodies).size === 1 && w.elapsed <= 10000, saw};",
+         w.bodies.length >= 4 && !w.early && new Set(w.bodies).size === 1 &&
+         w.elapsed <= 10000 && w.bodyWait <= 10000, saw};",
         TEXT,
         PAGE_WAIT,
     )?;

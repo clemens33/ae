@@ -295,6 +295,134 @@ fn weblines162_a_link_in_place_of_waiting_text_is_named_and_never_followed() {
     assert!(file.is_symlink() && elsewhere.is_file());
 }
 
+fn seed_line(rig: &Rig, name: &str, draft: &Draft) {
+    let dir = rig.scratch.join("web/lines");
+    fs::create_dir_all(&dir).expect("line directory");
+    let row = format!("{}\n{}", super::EPOCH, draft.json().render());
+    fs::write(dir.join(name), row).expect("restore kept bytes");
+}
+
+#[test]
+fn weblines162_a_renamed_line_cannot_claim_that_nothing_was_sent() {
+    let rig = framed_role_rig("wqwrongid", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let route = web.route(&rig);
+    let sent = web.draft(&route, "a real delivery");
+    confirmed(&web.send(&sent), &rig);
+    let wrong = web.draft(&route, "unused name").claim_name();
+    seed_line(&rig, &wrong, &sent);
+    let view = lines(&web);
+    assert!(
+        view.contains(&wrong) && view.contains("this kept line cannot be read"),
+        "{view}"
+    );
+    assert!(!view.contains("never sent"), "{view}");
+}
+
+#[test]
+fn weblines162_a_receipt_for_other_words_or_route_cannot_erase_the_line() {
+    let rig = framed_role_rig("wqwrongbody", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let sent = web.draft(&web.route(&rig), "the delivered words");
+    confirmed(&web.send(&sent), &rig);
+    let mut other = sent.clone();
+    other.body.push_str(" changed");
+    let mut moved = sent.clone();
+    moved.route = "b".repeat(64);
+    assert_ne!(moved.route, sent.route);
+    let name = sent.claim_name();
+    for draft in [other, moved] {
+        seed_line(&rig, &name, &draft);
+        let view = lines(&web);
+        assert!(
+            view.contains(&name) && !view.contains("never sent"),
+            "{view}"
+        );
+        assert!(rig.scratch.join("web/lines").join(&name).is_file());
+    }
+}
+
+#[test]
+fn weblines162_pruning_never_strands_a_line_beyond_the_first_page_without_its_claim() {
+    use ae::web::{claim, nonce};
+    let rig = framed_role_rig("wqprune", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let mut draft = web.draft(&web.route(&rig), "claim beyond the page");
+    confirmed(&web.send(&draft), &rig);
+    let Lookup::Known(mut receipt) = lookup(&rig, &draft) else {
+        panic!("missing control receipt")
+    };
+    drop(web);
+    receipt.outcome = None;
+    let pending = claim::encode(&receipt);
+    let claims = claim::Claims::open(&rig.scratch);
+    let mut names = Vec::new();
+    for index in 0..513_u128 {
+        draft.nonce = nonce::mint(&[7; 32], receipt.created, index.to_be_bytes());
+        let name = draft.claim_name();
+        seed_line(&rig, &name, &draft);
+        fs::write(rig.scratch.join("web/claims").join(&name), &pending).expect("pending claim");
+        names.push(name);
+    }
+    assert!(claims.lines(receipt.created).len() <= 512);
+    claims.prune(receipt.created + 604_801);
+    for name in names {
+        if rig.scratch.join("web/lines").join(&name).is_file() {
+            assert!(matches!(claims.lookup(&name), Lookup::Known(_)), "{name}");
+        }
+    }
+}
+
+#[test]
+fn weblines162_clear_never_crosses_a_linked_parent() {
+    let rig = framed_role_rig("wqparent", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "foreign line");
+    let root = rig.scratch.join("web");
+    fs::create_dir_all(root.join("lines")).expect("prepare line store");
+    let file = root.join("lines").join(draft.claim_name());
+    fs::write(&file, "keep outside the listener").expect("seed foreign file");
+    let outside = rig.scratch.join("elsewhere");
+    fs::rename(&root, &outside).expect("move the parent");
+    std::os::unix::fs::symlink(&outside, &root).expect("link the parent");
+    let reply = clear(&web, &draft);
+    assert!(outside.join("lines").join(draft.claim_name()).is_file());
+    assert!(reply.status >= 400, "{}", reply.value.render());
+}
+
+#[test]
+fn weblines162_clear_reports_an_unlink_failure() {
+    let rig = framed_role_rig("wqnoclear", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "still on disk");
+    let path = rig.scratch.join("web/lines").join(draft.claim_name());
+    fs::create_dir_all(&path).expect("a directory cannot be unlinked as a file");
+    assert!(lines(&web).contains(&draft.claim_name()));
+    let reply = clear(&web, &draft);
+    assert!(
+        reply.status >= 400 && path.is_dir(),
+        "{}",
+        reply.value.render()
+    );
+}
+
+#[test]
+fn weblines162_an_old_timestamp_does_not_make_a_broken_line_disposable() {
+    let rig = framed_role_rig("wqbadtime", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "cut short");
+    let root = rig.scratch.join("web/lines");
+    fs::create_dir_all(&root).expect("prepare line store");
+    let file = root.join(draft.claim_name());
+    fs::write(&file, b"1\n{").expect("truncated line");
+    let view = lines(&web);
+    assert!(
+        view.contains(&draft.claim_name()) && file.is_file(),
+        "{view}"
+    );
+    assert!(view.contains("this kept line cannot be read"), "{view}");
+}
+
 #[test]
 fn weblines162_an_unwritable_line_store_refuses_before_input() {
     let rig = framed_role_rig("wqnohold", IDLE);

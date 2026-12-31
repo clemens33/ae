@@ -105,6 +105,7 @@ fn topic_text_is_masked_in_state_and_in_the_topic_response() {
         item,
         text: question.clone(),
         tags: vec!["p1-unreadable".into()],
+        answered: None,
     });
     read.desk.waits.insert(
         "p1-unreadable".into(),
