@@ -267,6 +267,43 @@ const fn row(hook: Option<State>, file: Option<Turn>) -> usize {
     }
 }
 
+/// What a record says at `now`: nothing once the client is gone, and a question only from an age
+/// on, sooner while the screen shows it.
+fn state_of(record: &Record, screen: Screen, now: u64) -> Option<State> {
+    match record.phase {
+        Phase::Running | Phase::Compacting => Some(State::Running),
+        Phase::Ended | Phase::Interrupted | Phase::Refused => Some(State::Ended),
+        Phase::Failed => Some(State::Failed),
+        Phase::Asks => (screen == Screen::Asks || now.saturating_sub(record.at) >= ASK_AFTER_MS)
+            .then_some(State::Asks),
+        Phase::Gone => None,
+    }
+}
+
+/// The row of the session file that counts: while the client of a record is there, a row of an
+/// older turn says nothing of the turn that the record names.
+fn of_turn<'a>(file: Option<&'a FileFact>, hook: Option<&Record>) -> Option<&'a FileFact> {
+    let held = hook.filter(|record| record.phase != Phase::Gone);
+    file.filter(|row| held.is_none_or(|r| row.prompt == r.prompt || row.row_at > r.at))
+}
+
+/// The highest source that [`decide`] heard: its verdict counts for that source.
+#[must_use]
+pub fn heard(
+    hook: Option<&Record>,
+    file: Option<&FileFact>,
+    screen: Screen,
+    now: u64,
+) -> Option<Source> {
+    if hook.is_some_and(|record| state_of(record, screen, now).is_some()) {
+        Some(Source::Hook)
+    } else if of_turn(file, hook).is_some() {
+        Some(Source::File)
+    } else {
+        (screen != Screen::Unknown).then_some(Source::Screen)
+    }
+}
+
 /// Decide the state of the seat that `launch` runs. `hook` is a record that the reader bound to
 /// the seat.
 #[must_use]
@@ -278,17 +315,9 @@ pub fn decide(
     now: u64,
     memory: &mut Memory,
 ) -> Verdict {
-    // A question is one from an age on, sooner only while the screen shows it.
-    let said = hook.and_then(|record| match record.phase {
-        Phase::Running | Phase::Compacting => Some(State::Running),
-        Phase::Ended | Phase::Interrupted | Phase::Refused => Some(State::Ended),
-        Phase::Failed => Some(State::Failed),
-        Phase::Asks => (screen == Screen::Asks || now.saturating_sub(record.at) >= ASK_AFTER_MS)
-            .then_some(State::Asks),
-        Phase::Gone => None,
-    });
-    // A row of an older turn says nothing of the recorded one; a newer turn drops the record.
-    let file = file.filter(|row| hook.is_none_or(|r| row.prompt == r.prompt || row.row_at > r.at));
+    let said = hook.and_then(|record| state_of(record, screen, now));
+    // A newer turn of the file drops the record.
+    let file = of_turn(file, hook);
     let superseded = said.is_some()
         && hook
             .zip(file)

@@ -2421,21 +2421,19 @@ fn record_version(
         && meta
             .as_deref()
             .is_some_and(|bytes| !matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
-    // One read of the global config answers both switches.
+    // One read and one scan of the global config answer both switches.
+    let carrier = plan.tool == ToolKind::carrier();
     let switches = global
         .as_deref()
-        .filter(|_| plan.tool == ToolKind::carrier())
-        .and_then(|path| Some((path, crate::config::read_selected(path).ok()?)));
-    let carries = |feature| {
-        switches
-            .as_ref()
-            .is_some_and(|(path, text)| crate::features::on_in(path, text, feature))
-    };
-    let direct = carries(crate::features::Feature::Direct)
+        .filter(|_| carrier)
+        .and_then(|path| crate::features::load(path).ok())
+        .unwrap_or_default();
+    let direct = carrier
+        && switches.value(crate::features::Feature::Direct).0
         && meta
             .as_deref()
             .is_some_and(|bytes| matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
-    let hooked = carries(crate::features::Feature::Hookstate);
+    let hooked = carrier && switches.value(crate::features::Feature::Hookstate).0;
     let seen = (probe.asks() || steers || direct || hooked).then(|| {
         if restricted {
             crate::toolversion::Seen::Unknown(crate::toolversion::Why::Failed)

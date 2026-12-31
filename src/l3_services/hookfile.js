@@ -13,7 +13,7 @@ function save($) {
   if (!session || !phase) return chain
   const record = { v: 1, n: ++count, pid: 0, session, prompt, phase, class: kind, at: Date.now() }
   chain = chain.then(async () => {
-    if (!pid) {
+    if (!dir || !pid) {
       dir = await $.env.get('AE_HOOKSTATE_DIR')
       pid = Number((await $.process.hookEnv()).CLAUDE_PID)
     }
@@ -39,10 +39,18 @@ function over($, next, word = '') {
   save($)
 }
 
+// What an event ends is the top layer or lies under a question that stands over it.
 function under($, was) {
-  if (phase !== was || !back) return
-  ;[phase, kind, back] = back
-  save($)
+  if (phase !== was) back = without(back, was)
+  else if (back) {
+    ;[phase, kind, back] = back
+    save($)
+  }
+}
+
+const without = (layers, was) => {
+  if (!layers) return layers
+  return layers[0] === was ? layers[2] : [layers[0], layers[1], without(layers[2], was)]
 }
 
 // An event of a subagent is not the seat's state.

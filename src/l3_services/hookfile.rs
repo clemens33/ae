@@ -4,7 +4,7 @@
 
 use crate::board::filestate;
 use crate::digest::AgentEntry;
-use crate::hookstate::{Memory, Phase, RECORD_CAP, Record, Screen, decide};
+use crate::hookstate::{Memory, RECORD_CAP, Record, Screen, decide, heard};
 use crate::json::Value as V;
 use crate::meta::{Meta, RecordedConfigHome, RosterEntry};
 use crate::store::SourceRead;
@@ -118,7 +118,8 @@ fn bound(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Record> {
 }
 
 /// Decide the state of each Claude seat of a cycle and publish it with the counts of each source.
-/// A verdict counts for the highest source that said something.
+/// A verdict counts for the highest source that said something. Only a seat of this cycle keeps its
+/// memory, so a second verdict needs two cycles in a row.
 pub(crate) fn publish(
     dir: &Path,
     raw: &[u8],
@@ -132,6 +133,7 @@ pub(crate) fn publish(
     let before = stored(dir);
     let mut counts = SOURCES.map(|source| tally(before.as_ref(), source));
     let mut seats = Vec::new();
+    let mut prior = std::mem::take(memories);
     for (slot, start, screen) in shown {
         let Some(entry) = meta.roster().iter().find(|entry| entry.slot == *slot) else {
             continue;
@@ -139,17 +141,15 @@ pub(crate) fn publish(
         let record = start.as_deref().and_then(|start| bound(dir, entry, start));
         let file = filestate::fact(files, slot);
         let launch = meta.launch_id(slot).unwrap_or_default();
-        let memory = memories.entry(slot.clone()).or_default();
-        let verdict = decide(launch, record.as_ref(), file.as_ref(), *screen, now, memory);
-        let said = [
-            record.as_ref().is_some_and(|row| row.phase != Phase::Gone),
-            file.is_some(),
-            *screen != Screen::Unknown,
-        ];
+        let mut memory = prior.remove(slot).unwrap_or_default();
+        let (hook, file) = (record.as_ref(), file.as_ref());
+        let verdict = decide(launch, hook, file, *screen, now, &mut memory);
+        memories.insert(slot.clone(), memory);
         if verdict.counted
-            && let Some(source) = said.iter().position(|&said| said)
+            && let Some(source) = heard(hook, file, *screen, now)
+            && let Some(at) = SOURCES.iter().position(|&known| known == source.as_str())
         {
-            let held = &mut counts[source][usize::from(verdict.conflict)];
+            let held = &mut counts[at][usize::from(verdict.conflict)];
             *held = held.saturating_add(1);
         }
         let mut seat = vec![
@@ -246,7 +246,8 @@ pub(crate) fn lines(dir: &Path) -> Vec<String> {
     lines
 }
 
-/// Give each listed seat the source of its published state.
+/// Give each listed seat the source of its published state. The watchdog takes the file away while
+/// the switch is off, so this asks for no switch.
 pub(crate) fn name_sources(dir: &Path, agents: &mut [AgentEntry]) {
     let Some(document) = published(dir) else {
         return;

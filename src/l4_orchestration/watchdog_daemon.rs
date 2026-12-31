@@ -2363,7 +2363,7 @@ impl Journal<'_> {
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
     files: crate::board::filestate::Carry,
-    /// What the hook state decision keeps of each seat, while its switch is on.
+    /// What the hook state decision keeps of each seat; none once the switch was seen off.
     hooks: Option<crate::hookfile::Memories>,
     slim: Vec<slim::Start>,
     api_clock: Option<i64>,
@@ -2525,7 +2525,8 @@ impl Carry {
     fn new() -> Self {
         Self {
             files: crate::board::filestate::Carry::new(),
-            hooks: None,
+            // The first cycle with the switch off takes away a file of an earlier watchdog.
+            hooks: Some(crate::hookfile::Memories::new()),
             idle: crate::orchestrator::idle::Monitor::default(),
             slim: Vec::new(),
             api_clock: None,
@@ -3340,15 +3341,15 @@ impl Cycle<'_> {
         let start_frames = std::mem::take(&mut carry.start_frames);
         let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
-        // One read of the global config answers both switches.
-        let config = carry.sched.config.as_deref();
-        let text = config.and_then(|path| crate::config::read_selected(path).ok());
-        let on = |feature| {
-            let snapshot = config.zip(text.as_deref());
-            snapshot.is_some_and(|(path, text)| crate::features::on_in(path, text, feature))
-        };
-        let measure = on(crate::features::Feature::Filestate);
-        let hooked = on(crate::features::Feature::Hookstate);
+        // One read and one scan of the global config answer both switches.
+        let switches = carry
+            .sched
+            .config
+            .as_deref()
+            .and_then(|path| crate::features::load(path).ok())
+            .unwrap_or_default();
+        let measure = switches.value(crate::features::Feature::Filestate).0;
+        let hooked = switches.value(crate::features::Feature::Hookstate).0;
         let (mut frames, mut shown) = (Vec::new(), Vec::new());
 
         for pane in &observed {
