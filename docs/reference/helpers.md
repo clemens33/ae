@@ -248,8 +248,17 @@ If you use `/clear` or `/resume` during the last answer, Claude Code can move a 
 ae then reports `uncertain` because it checks the original conversation. Linux and a real account on 2.1.333 remain unmeasured.
 
 **Codex queue.** With `ae features direct on`, agent `send`, `ask`, `review` and `reply` can reach a busy Codex window without touching its draft.
-ae checks the live process, launch marker and conversation. It lists the queue before it adds the framed message.
-If the proof or the protocol check fails before submission, the ordinary pane rules apply.
+ae checks the live process, launch marker and conversation.
+If one screen shows both a running turn and an empty input box, ae checks the same live process again.
+If the check passes, ae uses the ordinary pane safeguards to type the message.
+If the second check fails, ae refuses with exit 1. It pastes and queues nothing.
+A typed message can overtake an earlier queued message. Typing cannot prove that the model read the message.
+Recent human input can make ae wait before pasting. If the wait expires, `send` exits 1 with `ABANDONED` and `Re-send.`
+In that case ae pasted and queued nothing. Once ae chooses to type, it never retries through the queue.
+
+If Codex is idle, the box holds a draft or the screen is unclear, ae tries the queue.
+It lists the queue before it adds the framed message.
+If the initial proof or the queue protocol check fails before submission, the ordinary pane rules apply.
 
 After an add attempt ae never types the same message. A matching client id in the conversation proves `sent`.
 If Codex acknowledges the add and ae sees no receipt within 15 seconds, the result is `queued`.
