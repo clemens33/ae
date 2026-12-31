@@ -192,10 +192,18 @@ fn mark_owned(rig: &Rig, session: &str) {
     );
 }
 
-fn prepare_meta(rig: &Rig, root: &Path, slot: &str, tool: &str, profile: &str) {
+fn prepare_meta(rig: &Rig, root: &Path, slot: &str, tool: &str, profile: &str, cwd: &Path) {
     mark_owned(rig, &rig.session);
     let meta = rig.dir.join("meta");
     let work = root.join("work");
+    if cwd != work {
+        fs::create_dir(cwd).expect("the seat checkout");
+        set_row(
+            &meta,
+            &format!("work_dir.{slot}"),
+            &cwd.display().to_string(),
+        );
+    }
     let config = root.join("config");
     fs::write(
         rig.dir.join(ae::store::LAUNCH_ATTEMPT),
@@ -265,6 +273,10 @@ struct RefreshRig {
 
 impl RefreshRig {
     fn new(tag: &str, tool: &str, slot: &str) -> Self {
+        Self::in_project(tag, tool, slot, "work")
+    }
+
+    fn in_project(tag: &str, tool: &str, slot: &str, project: &str) -> Self {
         let rig = Rig::new(tag);
         let root = fs::canonicalize(&rig.scratch).expect("canonical scratch");
         let (agent, profile) = (
@@ -293,8 +305,8 @@ impl RefreshRig {
             &format!("fake-codex = \"CODEX_HOME={} ", account.display()),
         );
         fs::write(&config, format!("{contents}watchdog = false\nchat = off\nquota = off\nauto_upgrade = off\nauto_trust = off\nversion_probe = off\n[prompt]\ninstructions = \"{A}\"\n")).expect("fixture config");
-        let work = root.join("work");
-        prepare_meta(&rig, &root, slot, tool, profile);
+        let work = root.join(project);
+        prepare_meta(&rig, &root, slot, tool, profile, &work);
         if tool == "claude" {
             fs::create_dir_all(account.join("sessions")).expect("private Claude witnesses");
         }
@@ -461,7 +473,11 @@ impl RefreshRig {
     fn start_refresh(&self, caller: Option<&str>, tail: &[&str]) -> OwnedChild {
         let mut argv = vec!["refresh", self.rig.session.as_str()];
         argv.extend(tail);
-        let mut command = self.command(caller, &argv);
+        self.start_command(caller, &argv)
+    }
+
+    fn start_command(&self, caller: Option<&str>, argv: &[&str]) -> OwnedChild {
+        let mut command = self.command(caller, argv);
         let shim = self.rig.scratch.join("between-looks");
         if shim.join("tmux").is_file() {
             command.env(
@@ -672,9 +688,8 @@ fn refresh_missing_conversation_pending_or_start_marker_refuses_before_stopping(
 ///
 /// RED on `0806fd8d1`: every line names `ae refresh`, which ae then refuses.
 ///
-/// Kills: a command in the advice that ae does not accept, a relaunch that a strict record or a directory
-/// of its own forbids, a promise to keep a conversation that a restart loses, and a refresh that is never
-/// named again.
+/// Kills: a command in the advice that ae does not accept, a relaunch that a strict record forbids,
+/// a promise to keep a conversation that a restart loses, and advice that never returns after repair.
 #[test]
 fn the_advice_names_a_refresh_only_where_ae_accepts_it() {
     let fixture = RefreshRig::new("rfadvice", "claude", "main");
@@ -704,7 +719,7 @@ fn the_advice_names_a_refresh_only_where_ae_accepts_it() {
     refused("start-marker");
     fs::write(&marker, saved).expect("restore start marker");
 
-    // The seat works where it did, and the session has another directory now.
+    // The transcript still belongs to this seat when the session moves elsewhere.
     let meta = dir.join("meta");
     let facts = read(&meta);
     let work = fixture.rig.meta_row("work_dir");
@@ -713,7 +728,11 @@ fn the_advice_names_a_refresh_only_where_ae_accepts_it() {
     let other = fs::canonicalize(other).expect("another directory");
     set_row(&meta, "work_dir", &other.display().to_string());
     set_row(&meta, "work_dir.main", &work);
-    refused("work-dir");
+    assert_eq!(
+        fixture.way_back(),
+        refresh,
+        "the transcript is in the seat project"
+    );
     fs::write(&meta, &facts).expect("the directory of the session");
 
     // A seat of an older ae has no proof. ae never learned its conversation, or not where that is kept.
@@ -739,7 +758,6 @@ fn the_advice_names_a_refresh_only_where_ae_accepts_it() {
         ),
         ("store", fresh("no file holds it")),
         ("start-marker", fresh("its start marker is gone")),
-        ("work-dir", fresh("it works in a directory of its own")),
         ("no-conversation", fresh("ae has not recorded its id")),
         (
             "store",
@@ -1181,7 +1199,10 @@ fn refresh_checkpoint(
     caller: Option<&str>,
     tail: &[&str],
 ) -> (OwnedChild, u32, Value) {
-    let mut child = fixture.start_refresh(caller, tail);
+    wait_checkpoint(fixture, fixture.start_refresh(caller, tail))
+}
+
+fn wait_checkpoint(fixture: &RefreshRig, mut child: OwnedChild) -> (OwnedChild, u32, Value) {
     let ask = fixture.wait_event(&mut child, |row| row.get_str("action") == Some("ask"));
     let pid = fixture
         .rig
@@ -1363,6 +1384,8 @@ fn refresh_human_stale_claude_resumes_compacts_and_proves_current() {
     let proof = fixture.rig.dir.join("policy.main");
     set_row(&proof, "exposed", &format!("{}:kept", "b".repeat(64)));
     let (mut child, pid, ask) = refresh_checkpoint(&fixture, None, &[]);
+    let work = fs::canonicalize(fixture.rig.scratch.join("work")).expect("session folder");
+    folder_refresh_spec::check_cwd(&fixture, pid, &work);
     let busy = IDLE
         .replace(
             "✻ Crunched for 16s · done 4:01 PM",
@@ -1632,6 +1655,8 @@ fn an_unreadable_first_look_may_recover_at_the_locked_stop() {
     live_witness("rfrecovers", Witness::Unknown, Witness::Same);
 }
 
+#[path = "folder_refresh_spec.rs"]
+mod folder_refresh_spec;
 #[path = "left_refresh_spec.rs"]
 mod left_refresh_spec;
 #[path = "seatwait_refresh_spec.rs"]

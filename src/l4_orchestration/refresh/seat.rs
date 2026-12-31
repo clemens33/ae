@@ -636,25 +636,34 @@ mod tests {
     }
 
     #[test]
-    fn a_seat_with_a_directory_of_its_own_is_refused() {
+    fn refresh_proves_the_recorded_seat_directory_or_inherits_the_session_directory() {
         let rig = Rig::new("dirs");
         let (work, own) = (rig.0.dir.join("work"), rig.0.dir.join("own"));
         for dir in [&work, &own] {
             std::fs::create_dir(dir).expect("a directory");
         }
+        let work = std::fs::canonicalize(work).expect("session path");
+        let own = std::fs::canonicalize(own).expect("seat path");
         let judged = |rows: &str| {
-            let meta = format!("session=s\nwork_dir={}\n{rows}", work.display());
-            why(rig.0.work_dir(meta.as_bytes()))
+            let meta = format!(
+                "session=s\nseat.main=lead\nwork_dir={}\n{rows}",
+                work.display()
+            );
+            rig.0.work_dir(meta.as_bytes())
         };
-        assert_eq!(judged(""), None);
-        assert_eq!(judged(&format!("work_dir.main={}\n", work.display())), None);
-        assert_eq!(judged(&format!("work_dir.peer={}\n", own.display())), None);
+        let explicit =
+            |dir: &std::path::Path| judged(&format!("work_dir.main={}\n", dir.display()));
+        assert_eq!(judged(""), Ok(work.clone()));
+        assert_eq!(explicit(&work), Ok(work.clone()));
         assert_eq!(
-            judged(&format!("work_dir.main={}\n", own.display())),
-            Some(Refusal::WorkDir)
+            judged(&format!("work_dir.peer={}\n", own.display())),
+            Ok(work.clone())
         );
-        assert_eq!(judged("work_dir.main\n"), Some(Refusal::WorkDir));
-        let gone = why(rig.0.work_dir(b"session=s\nwork_dir=/nonexistent/ae\n"));
+        assert_eq!(explicit(&own), Ok(own));
+        assert_eq!(why(judged("work_dir.main\n")), Some(Refusal::WorkDir));
+        let gone = why(rig
+            .0
+            .work_dir(b"session=s\nwork_dir=/nonexistent/ae\nseat.main=lead\n"));
         assert_eq!(gone, Some(Refusal::WorkDir));
     }
 
