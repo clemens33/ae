@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.155] - 2026-12-31
+Release proof: hp whole receipt of bc91aa34be1a8fc226eadf4111950c893dc61ef0
+- Specify first-use coverage, live list status, reply confirmation and fold controls
+- Show a new session as healthy from the first second
+- Specify rename delivery, safe fallback and conversation status across restart
+- Mark the burst fixture as an owned running session
+- Tell a seat one short line when a rename is all that changed its text
+- Read the new text before the old proof of a renamed seat
+- Give the unused seat test a config home and reword the list rule
+- Give the rename notice watchdog its session send helper
+- Clone into the existing rig fields in the rename tests
+- Read the test rig meta through the store reader
+- Pin usable session advice when the recorded tmux socket is missing
+- Name the way out for a session whose tmux socket is gone
+- Judge one read for the words of a missing socket
+- Exercise stopped session advice on a shared tmux server
+- Distinguish two tmux socket paths separated by a trailing space
+- Say a session is stopped on a server that others share
+- Name the words of a missing socket in the boot proof census
+- Pin the one selection that the words of a missing socket may change
+- Give the words of a missing socket their own census test
+
 ## [v2026.12.154] - 2026-12-31
 Release proof: hp whole receipt of 149822512fac753e5197b951d70138e2b3bb3855
 - Pin the causes and recovery steps for queued sends, waits and refusals
