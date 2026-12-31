@@ -2904,7 +2904,8 @@ fn read_claude(capture: &str) -> Option<FrameReading> {
         || claude_end_notice(output, pane.rows[pane.lower])
         || current.as_deref().is_some_and(claude_compacted)
         || claude_banner(output)
-        || claude_folded(output) && !claude_offer_named(&pane.rows[pane.lower + 1..])
+        || (claude_folded(output) || claude_cut_command(output))
+            && !claude_offer_named(&pane.rows[pane.lower + 1..])
         || claude_rest_notice(&pane.rows[..=pane.prompt])
         || claude_restored(&pane.rows[..=pane.prompt])
     {
@@ -3313,6 +3314,35 @@ fn claude_folded(rows: &[&str]) -> bool {
                 .or_else(|| read.strip_suffix(" files"))
         })
         .is_some_and(count)
+}
+
+/// A resumed cut command ends on one summary row or on its whole `Bash` block.
+fn claude_cut_command(rows: &[&str]) -> bool {
+    const NOTICE: &str = "This command was cut off: it was killed while Claude Code was shutting \
+        down, so any exit code comes from the kill, not from the command. It will not be rerun \
+        automatically and may be half done. Check what it completed before you continue or rerun \
+        it. If it could have brought the machine down, for example by using too much memory, do \
+        the work another way.";
+    let many = |n: &str| n.parse::<u32>().is_ok_and(|v| v > 1 && n == v.to_string());
+    let summary = |row: &str| {
+        let ran = row.strip_prefix("  Ran ").unwrap_or_default();
+        let plural = ran.strip_suffix(" shell commands · 1 failed");
+        ran == "1 shell command · 1 failed" || plural.is_some_and(many)
+    };
+    if matches!(rows, [.., gap, last] if drawn(gap).is_empty() && summary(drawn(last))) {
+        return true;
+    }
+    let Some(head) = rows.iter().rposition(|row| drawn(row).starts_with("  ⎿")) else {
+        return false;
+    };
+    let tool = rows[..head].iter().rfind(|row| !row.starts_with("     "));
+    let name = tool.and_then(|row| row.strip_prefix(['⏺', '●']));
+    let text = drawn(rows[head]).trim_start_matches([' ', '⎿', '\u{a0}']);
+    let code = text.strip_prefix("Error: Exit code ");
+    let rest = rows[head + 1..].join(" ");
+    name.is_some_and(|name| name.starts_with(" Bash("))
+        && code.is_some_and(|code| code.parse::<u8>().is_ok())
+        && rest.split_whitespace().eq(NOTICE.split_whitespace())
 }
 
 /// Whether the newest output over the empty box of `rows` is the whole block
