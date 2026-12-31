@@ -175,7 +175,7 @@ A file may name its own layer and the layers below it. A `crate::` path that nam
   `conversation`, `topic`, `watchdog`, `dialog`, `policy`, `vendorblock`, `toolversion`, `codex_config`, `successors`, `taskrec`, `seeds`.
 - **3 services** — one capability each over that state: delivery and the helper verbs, the board,
   usage and Statistics reads, Telegram and Teams, launch builders, install and upgrade. Modules: `deliver`,
-  `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `pulse`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
+  `send`, `reply`, `relay`, `brief`, `brief_retry`, `board`, `hookfile`, `deskcheck`, `deskcmd`, `desklive`, `deskstore`, `desktick`, `dictate`, `pulse`, `quota`, `advice`, `evidence`, `usage`, `watchdog_state`,
   `go_usage`, `muse_usage`, `stats`, `stats_store`, `taskstats`, `tool_stats`, `teams`, `telegram`, `render`, `listing`, `fleet`, `fleet_read`, `fleetfeed`,
   `session`, `launch`, `run`, `refresh_facts`, `forkid`, `install`, `upgrade`, `autoupgrade`, `init`, `compact`, `carry`,
   `opencode_variant`, `owner_rules`.
