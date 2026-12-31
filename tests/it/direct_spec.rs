@@ -672,8 +672,7 @@ fn a_message_reaches_a_codex_seat_without_a_key() {
     assert!(bench.request(&asked).0, "the request is open");
 }
 
-// Waitname R1. The user has typed a question in the focused side chat.
-// The direct recipient is the main conversation. Its row is still in the queue.
+// The user types in the side chat. The main thread receives the unrelated request.
 #[test]
 fn waitname_the_sender_never_sees_a_question_from_the_side_chat() {
     if skip() {
@@ -687,10 +686,11 @@ fn waitname_the_sender_never_sees_a_question_from_the_side_chat() {
     let said = bench.send("an independent request");
     said.outcome("queued");
     assert_eq!(bench.queue().len(), 1);
-    assert!(
-        said.err.is_empty() && !said.out.contains("PRIVATE"),
-        "{said:?}"
-    );
+    let pane = bench.pane(PEER);
+    let cause = "delivery is not confirmed; ae cannot tell what the pane shows.";
+    let hint = format!("ae: peer (pane {pane}): {cause} Look at pane {pane}.\n");
+    assert_eq!(said.err, hint, "{said:?}");
+    assert!(!said.out.contains("PRIVATE"), "{said:?}");
     assert!(bench.screen("-p").contains(secret));
 }
 
