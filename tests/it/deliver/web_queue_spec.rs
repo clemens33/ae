@@ -297,9 +297,83 @@ fn weblines162_a_link_in_place_of_waiting_text_is_named_and_never_followed() {
 
 fn seed_line(rig: &Rig, name: &str, draft: &Draft) {
     let dir = rig.scratch.join("web/lines");
-    fs::create_dir_all(&dir).expect("line directory");
+    fs::create_dir_all(&dir).unwrap_or_else(|why| panic!("line directory: {why}"));
     let row = format!("{}\n{}", super::EPOCH, draft.json().render());
-    fs::write(dir.join(name), row).expect("restore kept bytes");
+    fs::write(dir.join(name), row).unwrap_or_else(|why| panic!("restore kept bytes: {why}"));
+}
+
+#[test]
+fn weblines162_prune_needs_proof_that_the_line_directory_is_safe() {
+    use ae::web::claim;
+    let rig = framed_role_rig("wqprunelink", IDLE);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "keep proof through a linked directory");
+    confirmed(&web.send(&draft), &rig);
+    drop(web);
+    let Lookup::Known(receipt) = lookup(&rig, &draft) else {
+        panic!("missing sent claim")
+    };
+    let dir = rig.scratch.join("web/lines");
+    let empty = rig.scratch.join("outside");
+    fs::create_dir(&empty).expect("empty link target");
+    fs::rename(&dir, rig.scratch.join("saved-lines")).expect("move line store aside");
+    std::os::unix::fs::symlink(&empty, &dir).expect("link the line store");
+    let claims = claim::Claims::open(&rig.scratch);
+    let later = receipt.created + claim::KEEP + 1;
+    claims.prune(later);
+    assert!(matches!(lookup(&rig, &draft), Lookup::Known(_)));
+    fs::remove_file(&dir).expect("unlink the line store");
+    claims.prune(later);
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
+}
+
+#[test]
+fn weblines162_a_bad_nonce_under_its_own_name_is_unreadable_even_after_expiry() {
+    let rig = framed_role_rig("wqbadnonce", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let mut draft = web.draft(&web.route(&rig), "words behind a damaged nonce");
+    let dir = rig.scratch.join("web/lines");
+    fs::create_dir_all(&dir).expect("prepare line store");
+    for bad in [String::new(), "g".repeat(ae::web::nonce::LEN)] {
+        draft.nonce = bad;
+        let name = draft.claim_name();
+        let file = dir.join(&name);
+        fs::write(&file, format!("1\n{}", draft.json().render())).expect("seed old line");
+        let view = lines(&web);
+        assert!(file.is_file() && view.contains(&name), "{view}");
+        assert!(view.contains("this kept line cannot be read"), "{view}");
+        assert!(!view.contains(&draft.body), "{view}");
+    }
+}
+
+#[test]
+fn weblines162_the_listener_refuses_the_513th_line_until_one_is_cleared() {
+    let rig = framed_role_rig("wqlinecap", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let route = web.route(&rig);
+    let mut prior = web.draft(&route, "kept from an earlier listener");
+    for index in 0..511_u128 {
+        prior.nonce = ae::web::nonce::mint(&[7; 32], 1, index.to_be_bytes());
+        seed_line(&rig, &prior.claim_name(), &prior);
+    }
+    let last = web.draft(&route, "last visible line");
+    stage(&web, &last);
+    let extra = web.draft(&route, "stay in the composer");
+    web.submit(&extra).expect(
+        409,
+        "error",
+        "not sent: ae web could not keep this line: 512 lines are kept already, Clear some",
+    );
+    assert!(
+        !rig.scratch
+            .join("web/lines")
+            .join(extra.claim_name())
+            .exists()
+    );
+    assert!(lines(&web).contains(&last.body));
+    assert_eq!(clear(&web, &prior).status, 200);
+    stage(&web, &extra);
+    assert!(lines(&web).contains(&extra.body));
 }
 
 #[test]
