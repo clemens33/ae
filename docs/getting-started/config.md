@@ -147,7 +147,8 @@ re-pairing repeats its exact label. See
 
 ### `[client_pairs]`: which pairs an agent may spawn
 
-A launch is yours, so the `@` spelling there needs no permission. A spawn is an agent's, so
+An ordinary launch is yours, so the `@` spelling there needs no permission.
+A [setup launch](../reference/commands.md#start-with-a-setup) needs a listed pair, as does a spawn.
 `spawn --using fable5@cc-work` runs only for a pair you listed, in the GLOBAL config:
 
 ```toml
@@ -350,11 +351,16 @@ See [the profile picture](../reference/commands.md#the-profile-picture).
 
 ## Setup recipes
 
-Run `ae init`, then check one global profile against your installed client, account and model.
-Suppose you checked `sol62orch` with `gpt-6.2-sol` in the [example](#example).
-If you approve it for build work at the build tier, add this row to `[admission]`
-in `~/.ae/config`. Use the profile name in your own file.
-You choose the tier and roles. `[roles]` only orders eligible profiles.
+If you have no global config, run `ae init`. Check a profile in `~/.ae/config`
+against your installed client, account and model. Neither `ae init` nor `ae upgrade`
+adds an `[admission]` row. Check your rows after an upgrade too.
+
+If no row permits the work, add one by hand before your first setup launch.
+Use the name from your own `[profiles]`. Suppose you checked
+`sol62orch` with `gpt-6.2-sol` in the [example](#example).
+If you approve that profile for build work at the build tier, add the following row.
+Keep other rows. Omit the header if `[admission]` exists. Edit any existing row in place.
+`roles=build` grants the build role. `[roles]` only orders eligible profiles.
 
 ```toml
 [admission]
@@ -362,10 +368,24 @@ sol62orch = tier=build roles=build
 ```
 
 This lets automatic spawn and setups consider that profile for `build/S` and `build/M`
-at the default tiers. Check the policy with `ae profiles --for build`, then check
-`small` and `build` in [ae setups](../reference/commands.md#ae-setups).
-If you have profiles but lack `[admission]`, the report suggests rows for models ae can identify.
-Replace the placeholders before you use them.
+at the default tiers. If you have profiles but no `[admission]`, `ae setups`
+suggests rows for models ae can identify. Replace the placeholders before you use them.
+
+In your project folder, check the build role, then preview a new session called `sketch`.
+
+```bash
+ae profiles --for build
+ae setups --session sketch
+```
+
+If you approve the lead for the built-in `small`, [start](../reference/commands.md#start-with-a-setup).
+
+```bash
+ae sketch --setup small --local
+```
+
+This starts one lead in the current folder with the built-in `small` recipe.
+ae checks eligibility again at launch. Other eligible profiles may rank first.
 
 | Built-in | Seats and location | Purpose |
 |---|---|---|

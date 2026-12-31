@@ -14,6 +14,8 @@ ae <name> [--local|--copy|--worktree] [--dir <path>] [--no-attach] [--tmux]
                        on stdin, print the attach command. Otherwise attach in tmux.
                        --dir selects a new session's origin; --no-attach prints the
                        exact attach command and exits; --tmux keeps the tmux view
+ae <new-name> --setup <name>
+                       Start a new session with admitted profiles for a lead and optional colead
 ae <name> --resume     Resume an existing session and never create one. A stopped session
                        named like an ae command (sessions, lists) resumes only with it
 ae <name> --resume --no-attach --expect-uuid <uuid>
@@ -434,12 +436,13 @@ A launch always needs an explicit name; `ae --dir <path>` without one is a usage
 Use the stored spelling. If `PARK` resolves to `park` on this volume, ae refuses the launch
 and shows `park`. On a case-sensitive volume the two names can coexist.
 
-To reuse a renamed session’s old name, choose `--local`, `--copy`, `--worktree` or `--dir <path>`
+To reuse the old name after a rename, omit `--setup`. Give `--local`, `--copy`, `--worktree` or `--dir <path>`
 without `--resume`. By itself, `--from <archive-uuid>` still triggers the old-name check.
 For example, use `ae old --local --from <archive-uuid>` to request a new session.
 [Reserved words](#retired-words) and the [archive rules](#ae-new-name---from-archive-uuid) still apply.
 
-Use `--seat <agent>=<profile>` more than once to select profiles for this launch. The agent
+For a [setup launch](#start-with-a-setup), the recipe defines which seats you can select.
+For an ordinary launch, repeat `--seat <agent>=<profile>` to select profiles. The agent
 must be one of its configured main/workers and the profile must exist under `[profiles]`.
 `--lead <profile>` and `--colead <profile>` are shortcuts for those two agent names. ae records
 the choices in session metadata, so a later stop/resume keeps them. A stopped seat can be
@@ -449,7 +452,8 @@ kind is refused. A running session must be stopped before any seat profile chang
 Suffix a selection with `@<client>` to run that profile on another account of the SAME harness:
 `ae myproject --lead opus56x@cc-work`. Both clients must resolve to the same known tool — an
 unrecognized binary on either side refuses, and crossing harnesses needs a duplicate profile.
-`spawn --using profile@client` takes the same spelling for a spawned seat, behind one more gate
+A [setup launch](#start-with-a-setup) requires approval for that pair, as does
+`spawn --using profile@client`
 (see [Spawn on another account](helpers.md#spawn-on-another-account)). ae records
 the bare profile in `profile.<slot>` and the label in a new `client.<slot>` row; a launch
 without an override leaves that row absent. A recorded client is write-once, and the two
@@ -533,7 +537,7 @@ Code's usual question, start the profile command with
 `env -u CLAUDE_CODE_RESUME_THRESHOLD_MINUTES`. If the question appears,
 Esc keeps the full conversation. ae sends no key.
 
-A fresh config starts a lead alone. A configured roster can include standing workers. Use
+For an ordinary launch, a fresh config starts a lead alone. A roster can include workers. Use
 `--solo` on a first launch to start only the configured main seat, even when `[workspace] workers`
 names standing workers. The main-only roster is recorded, so later resumes stay solo without
 repeating the flag. `--lead <profile>` may select that lead's profile. A solo launch refuses
@@ -2312,6 +2316,61 @@ For an existing session named `setups`, put the flag first with `ae --resume set
 The bare command selects the report. Before a reboot, rename the running session
 with `ae rename setups NAME`. A reboot under the reserved name stops before archiving.
 
+## Start with a setup
+
+Use `ae <new-name> --setup <name>` to start a new session. Give the option once.
+`--setup=small` and `--setup small` select the same recipe. Run `ae init` if you have
+no [global config](../getting-started/config.md#setup-recipes). Even after an upgrade,
+you must add a global `[admission]` row by hand if none permits the work.
+
+In your project folder, run `ae profiles --for build` and `ae setups --session sketch`.
+If the built-in `small` is available and you approve the choice, run
+
+```bash
+ae sketch --setup small --local
+```
+
+The `build/S` lead works in this folder. The recipe replaces the configured roster.
+
+Choose an unused name. ae refuses a running or stopped session and a rename alias.
+You cannot combine `--setup` with `--resume`, `--from` or `use <alias>`.
+If the recipe is unknown or no eligible team fits, ae gives the reason and stops.
+The [preview](#ae-setups) uses your proposed folder and session name. It reserves no seats.
+At launch ae chooses again and prints the setup, the selected seats and the reason.
+
+**Seats.** A pair needs two different providers that ae can verify.
+ae chooses both seats before starting either. If no partner fits, ae tries the next lead.
+Use `--solo` to omit the recipe's colead. You can add a colead to a one-seat recipe
+with `--colead <profile>`. ae refuses an explicit colead with `--solo`.
+
+Use `--lead <profile>` or `--colead <profile>` to select a specific profile.
+`--seat lead=<profile>` and `--seat colead=<profile>` do the same.
+ae refuses other seats. A bare profile keeps its own client. Use `profile@client`
+to choose that exact pair from global `[client_pairs]`. ae refuses a substitute.
+
+For a role such as `build/S`, your choice must still meet its role and tier.
+A profile named in the recipe skips only those checks. Both need global admission.
+Holds, explicit-only profiles or efforts, account rules and low quota can block either.
+ae excludes a profile if the project changes it, its own client or the selected client.
+
+After any version check (`--version`), ae rechecks the command and account path
+just before starting the tool in each pane. A mismatch stops that seat without a
+substitute. Its partner may already be running. Restore the intended command and
+account before using the printed `relaunch` command. It skips this setup check.
+ae can miss a path change between the final check and the tool opening the folder.
+It cannot detect credentials that change in place.
+
+**Location.** `--dir <path>` sets the origin. Use `--local`, `--copy` or
+`--worktree` to override the recipe. Without a mode flag, a recipe with `worktree`
+requires a Git working tree even with `--dir`. Outside Git, choose `--local` or `--copy`.
+An explicit `--worktree` keeps the usual fallback to a full copy outside Git.
+A recipe without `worktree` uses the normal [mode](#modes) unless you choose one.
+
+**After launch.** Omit `--setup` to attach or resume. After a stop, run
+`ae sketch --resume`. Resume and crash recovery use the recorded seats and clients
+even if you delete the recipe or change admission. Approved profile successors
+still apply. `ae reboot` refuses a setup session before archiving anything.
+
 ## `ae profiles`
 
 ```bash
@@ -3927,7 +3986,7 @@ The seat is the owner's chief of staff: it runs the owner's ae work on the other
 Its `send`, `ask`, `review` and `interrupt` helpers reach `<session>:<agent>` directly, without
 `--cross-session`. The recipient sees `ae/orchestrator` as the sender. The seat uses `relay`
 for an owner instruction. For another session its ae admits the owner-approved colead drop and six other lifecycle forms: the start `ae <name> --no-attach`, the create
-`ae <name> --dir <path> --local|--copy|--worktree [--lead/--colead/--seat <profile>] --no-attach`,
+`ae <name> --dir <path> --local|--copy|--worktree [--setup <name>] [seat options] --no-attach`,
 the bound resume `ae <name> --resume --no-attach --expect-uuid <uuid>`, the
 [bound rename](#the-bound-rename-ae-rename-old-new---expect-uuid-uuid)
 `ae rename <old> <new> --expect-uuid <uuid>`, the
@@ -3944,6 +4003,9 @@ shared `dispatch-<ts>-<hex>` reference; a request row that cannot be written ref
 before any effect. A delivery to an event-only sink records only its own event and names no
 target uuid. The seat reads a target's uuid from
 `ae list --all --json` right before a bound command and passes it.
+Only create accepts [a setup](#start-with-a-setup). Seat options are `--lead <profile>`,
+`--colead <profile>` and `--seat <agent>=<profile>`. The orchestrator cannot create with `--solo`.
+The journal records the recipe, profiles and any client labels.
 
 The seat's ae refuses rm, every other end and rename form, spawn, retire, relaunch,
 compact, every fleet form, every launch without `--no-attach`, every other stop form, `AE_SENDER_OVERRIDE` from its pane,
@@ -5215,6 +5277,9 @@ any admitted seat was not observed idle, including one skipped before its
 dispatch, and 0 when every admitted seat was, or none was admitted.
 
 ## `ae reboot [name]`
+
+For a session created with [a setup](#start-with-a-setup), ae refuses reboot before
+archiving anything. Resume it with `ae <name> --resume` instead.
 
 The three commands above, composed into the one move they are usually used for: archive
 what this session knows, end it, and start a fresh session under the **same name** that
