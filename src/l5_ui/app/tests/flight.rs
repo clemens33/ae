@@ -362,6 +362,31 @@ fn a_replaced_session_is_never_entered_through_the_old_flights_lease() {
     );
 }
 
+/// A line the queue refuses was never taken: the lane gives the refusal, not
+/// that the message waits for the limit.
+#[test]
+fn a_refused_line_to_a_limited_seat_does_not_say_that_it_waits() {
+    let root = Root::new("flight-limit-refused");
+    let (mut app, _reader) = housed(&root);
+    served(&root);
+    let at = writing(&mut app);
+    app.world.sessions[0].agents = vec![crate::digest::AgentEntry {
+        name: "lead".to_owned(),
+        reason: Some(crate::attention::Reason::Limit),
+        ..crate::digest::AgentEntry::default()
+    }];
+    app.recovery.queue().quit_pressed(Instant::now());
+    entered(&mut app, "@lead hello", at);
+    assert!(app.deliver());
+    assert_eq!(drafted(&app), "@lead hello");
+    let said: Vec<&str> = app.notices.iter().map(|(_, n)| n.body.as_str()).collect();
+    assert!(said.contains(&"not queued: ae is quitting"), "{said:?}");
+    assert!(
+        !said.iter().any(|n| n.contains("message waits")),
+        "{said:?}"
+    );
+}
+
 /// `/close` needs the admission an ask in flight holds: refused by name, then
 /// served once the ask landed.
 #[test]
