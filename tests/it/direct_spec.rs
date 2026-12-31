@@ -223,6 +223,10 @@ impl Said {
         let output = command
             .output()
             .unwrap_or_else(|why| panic!("the command runs: {why}"));
+        Self::read(output)
+    }
+
+    fn read(output: std::process::Output) -> Self {
         Self {
             code: output.status.code(),
             out: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -666,6 +670,67 @@ fn a_message_reaches_a_codex_seat_without_a_key() {
         "{argv}"
     );
     assert!(bench.request(&asked).0, "the request is open");
+}
+
+// Waitname R1. The user has typed a question in the focused side chat.
+// The direct recipient is the main conversation. Its row is still in the queue.
+#[test]
+fn waitname_the_sender_never_sees_a_question_from_the_side_chat() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("wnside");
+    let frame = include_str!("../fixtures/gateread/codex-side-focused-0.180.0-80x24.esc");
+    let secret = "PRIVATE transfer tomorrow?";
+    let draft = frame.replace("\x1b[2mAsk a follow-up question", secret);
+    bench.show("", "", &draft, secret);
+    let said = bench.send("an independent request");
+    said.outcome("queued");
+    assert_eq!(bench.queue().len(), 1);
+    assert!(
+        said.err.is_empty() && !said.out.contains("PRIVATE"),
+        "{said:?}"
+    );
+    assert!(bench.screen("-p").contains(secret));
+}
+
+// Same pane id, different client after the add. Its screen tells us nothing
+// about the message of the former client.
+#[test]
+fn waitname_a_queued_send_quotes_nothing_from_a_replacement() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("wnswitch");
+    let mut command = bench.inside("send", &[PEER, "for the original client"], "lead");
+    let pipe = std::process::Stdio::piped;
+    let sender = command
+        .stdout(pipe())
+        .stderr(pipe())
+        .spawn()
+        .expect("a sender");
+    bench.until("the add reached the queue", || bench.queue().len() == 1);
+    let pane = bench.pane(PEER);
+    let other = [
+        "respawn-pane",
+        "-k",
+        "-t",
+        &pane,
+        "/usr/bin/perl",
+        "-e",
+        "$|=1; print qq(\\e[H\\e[2JPRIVATE replacement?\\r\\n); sleep 60",
+    ];
+    assert!(bench.rig.tmux(&other).0, "SETUP: another tool");
+    bench.until("the other tool", || {
+        bench.screen("-p").contains("PRIVATE replacement?")
+    });
+    let out = sender.wait_with_output().expect("the sender finishes");
+    let said = Said::read(out);
+    said.outcome("queued");
+    assert!(
+        said.err.is_empty() && !said.out.contains("PRIVATE"),
+        "{said:?}"
+    );
 }
 
 /// RED on f5fcfbecf: nobody asks the queue before the message is typed.

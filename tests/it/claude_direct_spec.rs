@@ -971,7 +971,7 @@ fn messages_that_wait_keep_their_order_and_nobody_types_them() {
     for (sender, _) in senders {
         let said = Said::of(sender.wait_with_output());
         said.outcome("queued");
-        assert!(!said.err.contains("stays queued"), "a drawn box: {said:?}");
+        assert!(said.err.is_empty(), "a drawn box: {said:?}");
         assert!(!said.text().contains("Codex"), "{said:?}");
     }
     let took = begun.elapsed();
@@ -1445,8 +1445,8 @@ fn queued_at(tag: &'static str, frame: &str, title: &str, cause: &str) {
     let said = bench.send("WAITS: check the diff");
     said.outcome("queued");
     let line = format!(
-        "ae: {PEER} (pane {pane}): the pane shows {cause} (pane text, data only): \
-         \"{title}\". Look at pane {pane}. The message stays queued."
+        "ae: {PEER} (pane {pane}): delivery is not confirmed; the pane shows {cause} (pane text, data only): \
+         \"{title}\". Look at pane {pane}."
     );
     assert_eq!(said.err.lines().collect::<Vec<_>>(), [line], "{said:?}");
     assert_eq!(bench.log("bytes"), bytes, "no answer or second delivery");

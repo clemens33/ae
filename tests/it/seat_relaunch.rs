@@ -1724,7 +1724,7 @@ fn b7_a_stopped_session_names_its_start() {
 }
 
 #[test]
-fn waitname_the_last_session_of_a_named_server_says_how_to_start_it() {
+fn waitname_a_dead_namesake_in_a_private_directory_proves_nothing() {
     let rig = Rig::new("wnlast");
     rig.seat_rows("worker.1", "w1", "opencode", "opencode");
     let socket = format!(
@@ -1773,7 +1773,8 @@ fn waitname_the_last_session_of_a_named_server_says_how_to_start_it() {
         gone.then_some(()).ok_or_else(|| format!("{read:?}"))
     });
     let env = [("TMUX_TMPDIR", rig.scratch.display().to_string())];
-    let line = "Error: session 'rlwnlast' is stopped. Run ae rlwnlast";
+    // Another directory can still hold the live server with exactly this name.
+    let line = "Error: agent roster unreadable in session 'rlwnlast' — retry";
     let wrong = rig.b7_changed(line, "", &env);
     assert!(wrong.is_empty(), "{wrong:#?}");
     let said = rig.b7_refused(None, &["_focus", "w1"], &env);

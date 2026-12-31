@@ -6917,6 +6917,17 @@ mod tests {
     }
 
     #[test]
+    fn waitname_a_typed_option_is_not_the_dialog_question() {
+        let frame = include_str!("../../tests/fixtures/stock-claude/question-40x23-2.1.358.txt");
+        let draft = frame.replace("❯ 1.", "  1.").replace(
+            "  4. Type something else",
+            "❯ 4. PRIVATE transfer\n       PRIVATE tomorrow?",
+        );
+        let shown = blocker_in(&draft, ToolKind::Claude).map(|cause| cause.clause());
+        assert!(!shown.is_some_and(|line| line.contains("PRIVATE")));
+    }
+
+    #[test]
     fn waitname_dialog_title_is_bounded_pane_data() {
         let frame = include_str!("../../tests/fixtures/claude-chrome-extension.txt");
         let title = format!("ab\u{7}cd{}PRIVATE", "é".repeat(170));
