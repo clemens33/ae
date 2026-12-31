@@ -88,7 +88,7 @@ impl Feature {
                 "Compare Claude and Codex session files with the screen in ae doctor"
             }
             Self::Hookstate => {
-                "Record the state of a Claude seat through a mod; nothing reads it yet"
+                "Record the state of each Claude seat through a mod, for ae list --json and ae doctor"
             }
         }
     }

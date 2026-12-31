@@ -1,5 +1,5 @@
-//! Watchdog measurements, whose verdicts never leave this module, and the one reading a resume
-//! takes: whether a seat's conversation ends inside a turn.
+//! Watchdog measurements, whose verdicts never leave this module, and two readings of a seat's
+//! file: its last turn for the hook state, and whether a resumed conversation ends inside a turn.
 use super::{ToolKind, Value as V, codex};
 use crate::meta::{Meta, RosterEntry as Seat, Rows::Valid};
 use crate::time::Timestamp;
@@ -25,7 +25,10 @@ pub(crate) struct Seen {
     path: PathBuf,
     stamp: Option<std::fs::Metadata>,
     since: i64,
+    /// The id of the last turn: Codex's turn, or the prompt of Claude's last user row.
     turn: String,
+    /// The time of the last Claude row that decided, in milliseconds.
+    row_at: u64,
     state: Word,
     cached: Word,
     pair: Option<(Word, Word)>,
@@ -286,6 +289,7 @@ impl Seen {
                 if content.starts_with("[Request interrupted") {
                     self.state = fresh().map_or("", |()| "ended");
                     self.row = "interrupt";
+                    self.mark(&row, true);
                     return Some(());
                 }
                 if super::claude::is_tool_result(&row)
@@ -307,9 +311,41 @@ impl Seen {
                 },
                 _ => return None,
             };
+            self.mark(&row, role == "user");
         }
         Some(())
     }
+
+    /// The time of a Claude row that decides, and of a user row the turn that it names.
+    fn mark(&mut self, row: &V, user: bool) {
+        if user {
+            row.get_str("promptId")
+                .unwrap_or_default()
+                .clone_into(&mut self.turn);
+        }
+        let micros = row.get_str("timestamp").and_then(Timestamp::parse_micros);
+        self.row_at = micros
+            .and_then(|at| u64::try_from(at / 1000).ok())
+            .unwrap_or_default();
+    }
+}
+
+/// The last turn of the seat's file, as the last reading found it.
+pub(crate) fn fact(carry: &Carry, slot: &str) -> Option<crate::hookstate::FileFact> {
+    use crate::hookstate::{FileFact, Turn};
+    let seen = carry.get(slot)?;
+    let turn = match seen.pair?.0 {
+        "running" => Turn::Running,
+        "ended" => Turn::Ended,
+        "failed" => Turn::Failed,
+        _ => return None,
+    };
+    Some(FileFact {
+        turn,
+        prompt: seen.turn.clone(),
+        row_at: seen.row_at,
+        grown_at: crate::hookfile::millis(seen.stamp.as_ref()?.modified().ok()?)?,
+    })
 }
 
 /// Whether the conversation that `entry` records ends inside a turn that began at or after
@@ -477,7 +513,14 @@ fn count(
 
 pub(crate) type Carry = BTreeMap<String, Seen>;
 type Frame = (String, Option<String>, ToolKind, Word);
-pub(crate) fn observe(dir: &Path, prior: &mut Carry, frames: Vec<Frame>, raw: &[u8]) -> Option<()> {
+/// Read each frame's file, and with `measure` count how it agrees with the screen.
+pub(crate) fn observe(
+    dir: &Path,
+    prior: &mut Carry,
+    frames: Vec<Frame>,
+    raw: &[u8],
+    measure: bool,
+) -> Option<()> {
     let meta = Meta::parse(std::str::from_utf8(raw).ok()?);
     let mut next = Carry::new();
     let mut book = None;
@@ -499,7 +542,7 @@ pub(crate) fn observe(dir: &Path, prior: &mut Carry, frames: Vec<Frame>, raw: &[
         if Some(pair) != seen.pair {
             seen.pair = Some(pair);
             seen.counted = false;
-        } else if !seen.counted {
+        } else if measure && !seen.counted {
             let client = tool.as_str();
             let version = match meta.tool_version(&slot) {
                 Valid(crate::toolversion::Seen::Release(v)) => v,

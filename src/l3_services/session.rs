@@ -1474,6 +1474,7 @@ fn agent_entries(
                 bounded: (declared.and_then(crate::watchdog::accepted_bound))
                     .is_some_and(|until| until > now),
                 frame_word: None,
+                state_source: None,
                 reference: reference.clone(),
                 // Schema 2 keeps publishing `alias`; for a v2 row that is the profile.
                 alias: slot.profile.clone().unwrap_or_default(),

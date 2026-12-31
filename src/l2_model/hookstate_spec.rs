@@ -108,6 +108,17 @@ fn hookstate165_every_cell_of_the_three_sources() {
         }
     }
     assert_eq!(total, 100);
+    for (phase, code) in [
+        (Phase::Compacting, "Rh"),
+        (Phase::Interrupted, "Eh"),
+        (Phase::Refused, "Eh"),
+        (Phase::Gone, "Es"),
+    ] {
+        let hook = record(phase, Class::None);
+        let mut memory = Memory::default();
+        let got = decide(START, Some(&hook), None, Idle, AT + 3000, &mut memory);
+        assert_eq!(got, verdict(code, phase == Phase::Compacting, true));
+    }
 }
 
 #[test]

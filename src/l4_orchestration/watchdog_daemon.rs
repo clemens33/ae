@@ -2363,6 +2363,8 @@ impl Journal<'_> {
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
     files: crate::board::filestate::Carry,
+    /// What the hook state decision keeps of each seat, while its switch is on.
+    hooks: Option<crate::hookfile::Memories>,
     slim: Vec<slim::Start>,
     api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
@@ -2523,6 +2525,7 @@ impl Carry {
     fn new() -> Self {
         Self {
             files: crate::board::filestate::Carry::new(),
+            hooks: None,
             idle: crate::orchestrator::idle::Monitor::default(),
             slim: Vec::new(),
             api_clock: None,
@@ -3337,12 +3340,16 @@ impl Cycle<'_> {
         let start_frames = std::mem::take(&mut carry.start_frames);
         let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
-        let measure = carry
-            .sched
-            .config
-            .as_deref()
-            .is_some_and(|p| crate::features::on(p, crate::features::Feature::Filestate));
-        let mut frames = Vec::new();
+        // One read of the global config answers both switches.
+        let config = carry.sched.config.as_deref();
+        let text = config.and_then(|path| crate::config::read_selected(path).ok());
+        let on = |feature| {
+            let snapshot = config.zip(text.as_deref());
+            snapshot.is_some_and(|(path, text)| crate::features::on_in(path, text, feature))
+        };
+        let measure = on(crate::features::Feature::Filestate);
+        let hooked = on(crate::features::Feature::Hookstate);
+        let (mut frames, mut shown) = (Vec::new(), Vec::new());
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
@@ -3582,9 +3589,11 @@ impl Cycle<'_> {
             if decayed {
                 harness.frame = HarnessState::Unknown;
             }
-            if measure
-                && (tool.names_its_conversation() || tool == crate::tool::ToolKind::steered())
-            {
+            // The hook state compares a Claude seat's record with its file and its screen.
+            let judged = hooked && tool.names_its_conversation();
+            let read_file = measure
+                && (tool.names_its_conversation() || tool == crate::tool::ToolKind::steered());
+            if judged || read_file {
                 let screen = match harness.frame {
                     state if state.is_busy() => "busy",
                     _ if !decayed
@@ -3596,6 +3605,11 @@ impl Cycle<'_> {
                     HarnessState::Idle => "idle",
                     _ => "",
                 };
+                if judged {
+                    let asks = crate::watchdog::human_prompt_class(&capture, bin).is_some();
+                    let screen = crate::hookfile::screen(asks, screen);
+                    shown.push((slot.clone(), start.clone(), screen));
+                }
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }
             let witness = frozen_witness(
@@ -4243,15 +4257,28 @@ impl Cycle<'_> {
         )
         .inspect(|()| {
             schedule_automatic_upgrade();
-            if measure {
+            if measure || hooked {
                 let _ = crate::board::filestate::observe(
                     self.meta_dir,
                     &mut carry.files,
                     frames,
                     &meta,
+                    measure,
                 );
             } else {
                 carry.files.clear();
+            }
+            if hooked {
+                let _ = crate::hookfile::publish(
+                    self.meta_dir,
+                    &meta,
+                    &shown,
+                    &carry.files,
+                    carry.hooks.get_or_insert_default(),
+                    self.knobs.interval_secs,
+                );
+            } else if carry.hooks.take().is_some() {
+                crate::hookfile::remove(self.meta_dir);
             }
             if !self.meta_agent {
                 carry.idle.tick(

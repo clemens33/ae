@@ -1373,6 +1373,14 @@ fn run_admitted(
             enrich_list_facts(&read.snapshot, &mut read.world, &read.panes);
             enrich_list_seats(&read.snapshot, &mut read.world, &read.pids);
         }
+        if matches!(request, cli::Request::List(args) if args.json)
+            && features::on(
+                &doors::config_file(shape::current(), &root),
+                features::Feature::Hookstate,
+            )
+        {
+            enrich_list_sources(&read.snapshot, &mut read.world);
+        }
         if matches!(request, cli::Request::List(args) if !args.json)
             || matches!(request, cli::Request::Brief { .. })
         {
@@ -1535,6 +1543,17 @@ fn enrich_list_seats(
                         &table,
                     )
                 });
+        }
+    }
+}
+
+/// `--json` names the source of each Claude seat's published hook state.
+fn enrich_list_sources(snapshot: &liveness::Snapshot, world: &mut listing::World) {
+    for (classified, entry) in snapshot.sessions.iter().zip(&mut world.sessions) {
+        if classified.candidate.name == entry.name
+            && let Some(record) = &classified.candidate.durable
+        {
+            hookfile::name_sources(&record.path, &mut entry.agents);
         }
     }
 }

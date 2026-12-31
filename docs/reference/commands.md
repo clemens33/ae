@@ -2204,7 +2204,11 @@ Each command reads the global config again.
   spawn workers when to use the pool.
 - `hookstate` adds a second Claude Code mod to each Claude seat that starts after the switch is on, from
   Claude Code 2.1.335. The mod writes the state of the seat to `<session>/hookstate/`: the phase, the
-  class of a failure and ids, never text. In this release nothing reads that record.
+  class of a failure and ids, never text. The watchdog decides each Claude seat's state from that
+  record, the seat's session file and its screen, and publishes it in `<session>/hookstate.json`.
+  `ae list --json` names the source of each state in `state_source` (`hook`, `file` or `screen`).
+  `ae doctor` counts per source the states where the other sources agreed or disagreed, and names each
+  running seat whose mod wrote no record. The watchdog still acts on the screen alone.
   A composed seat that clears variables gets no mod.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.

@@ -109,6 +109,9 @@ pub struct AgentEntry {
     pub alive: Option<bool>,
     /// The watchdog's positive current harness-frame observation.
     pub observed: crate::harness_state::HarnessState,
+    /// Which of `hook`, `file` or `screen` gave the published hook state, while its switch is on.
+    /// `--json` only.
+    pub state_source: Option<String>,
     /// The agent's declared work state.
     pub state: Option<String>,
     /// Currency of the raw declaration, when one exists. Human table only.
@@ -513,6 +516,9 @@ impl AgentEntry {
             self.alive.map_or(Value::Null, Value::Bool),
         ));
         fields.push(("observed".to_owned(), Value::str(self.observed.as_str())));
+        if let Some(source) = &self.state_source {
+            fields.push(("state_source".to_owned(), Value::str(source)));
+        }
         if events_complete {
             push_str_or_null(&mut fields, "state", self.state.as_deref());
         }

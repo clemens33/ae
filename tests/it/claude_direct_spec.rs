@@ -29,7 +29,7 @@ use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use ae::json::{Value, parse};
 
@@ -1774,6 +1774,63 @@ fn hookstate165_only_a_supported_release_gets_the_second_module() {
     assert_eq!(folders.len(), 2, "{both:?}");
     assert!(folders.contains(&plugin));
     assert_eq!(bench.log("state-dirs").lines().count(), 2);
+}
+
+#[test]
+fn hookstate165_one_cycle_publishes_the_source_and_off_removes_it() -> std::io::Result<()> {
+    if skip() {
+        return Ok(());
+    }
+    let bench = Bench::new("hsread");
+    bench.switch("direct = on", "direct = on\nhookstate = on");
+    bench.relaunch();
+    let ready = bench.door(SLOT).join("ready");
+    bench.until("the client pid", || ready.exists());
+    let proof = parse(fs::read_to_string(ready)?.trim()).unwrap_or_else(|why| panic!("{why:?}"));
+    let Some(Value::Num(pid)) = proof.get("pid") else {
+        panic!("{proof:?}")
+    };
+    let session = proof.get_str("session").unwrap_or_default();
+    let dir = PathBuf::from(bench.log("state-dirs").trim());
+    assert!(dir.is_dir());
+    let now = UNIX_EPOCH.elapsed().unwrap_or_default().as_millis();
+    let row = format!(
+        r#"{{"v":1,"n":1,"pid":{pid},"session":"{session}","prompt":"","phase":"ended","class":"","at":{now}}}"#
+    );
+    fs::write(dir.join("state"), row)?;
+    let snapshot = bench.rig.dir(bench.session).join("hookstate.json");
+    let source = || {
+        let text = Said::of(bench.outside(ae(), &["list", "--json"]).output()).out;
+        let doc = parse(text.trim()).unwrap_or_else(|why| panic!("{why:?}: {text}"));
+        let named = |key: &str, parent: &Value, name: &str| {
+            let Some(Value::Arr(rows)) = parent.get(key) else {
+                panic!("{text}")
+            };
+            rows.iter()
+                .find(|r| r.get_str("name") == Some(name))
+                .cloned()
+                .unwrap_or_else(|| panic!("missing {name}: {text}"))
+        };
+        let own = named("sessions", &doc, bench.session);
+        named("agents", &own, PEER).get("state_source").cloned()
+    };
+    let mut watch = Watch::start(&bench);
+    let file = fs::read_to_string(&snapshot)?;
+    let data = parse(file.trim()).unwrap_or_else(|why| panic!("{why:?}: {file}"));
+    let seat = data.get("seats").and_then(|seats| seats.get(SLOT));
+    assert_eq!(seat.and_then(|s| s.get_str("state")), Some("ended"));
+    assert_eq!(seat.and_then(|s| s.get_str("source")), Some("hook"));
+    assert_eq!(source(), Some(Value::str("hook")));
+    let doctor = Said::of(bench.outside(ae(), &["doctor"]).output()).text();
+    assert!(
+        doctor.contains("hook state hook: agree 1, disagree 0"),
+        "{doctor}"
+    );
+    bench.switch("hookstate = on", "hookstate = off");
+    watch.cycles(1);
+    assert!(!snapshot.exists());
+    assert_eq!(source(), None);
+    Ok(())
 }
 
 #[test]

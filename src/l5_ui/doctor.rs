@@ -1680,6 +1680,14 @@ pub fn run(
             }
         }
     }
+    if switches.value(crate::features::Feature::Hookstate).0 {
+        let dirs = crate::lifecycle::sessions_dir(root);
+        for session in &facts.sessions {
+            for line in crate::hookfile::lines(&dirs.join(&session.name)) {
+                document.push(Level::Ok, &session.name, &line);
+            }
+        }
+    }
     for warning in switches.warnings(local.as_deref()) {
         document.push(Level::Warn, "features", &warning);
     }
