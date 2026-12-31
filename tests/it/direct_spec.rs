@@ -230,10 +230,10 @@ impl Said {
         let output = command
             .output()
             .unwrap_or_else(|why| panic!("the command runs: {why}"));
-        Self::read(output)
+        Self::read(&output)
     }
 
-    fn read(output: std::process::Output) -> Self {
+    fn read(output: &std::process::Output) -> Self {
         Self {
             code: output.status.code(),
             out: String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -755,7 +755,7 @@ fn waitname_a_queued_send_quotes_nothing_from_a_replacement() {
         bench.screen("-p").contains("PRIVATE replacement?")
     });
     let out = sender.wait_with_output().expect("the sender finishes");
-    let said = Said::read(out);
+    let said = Said::read(&out);
     said.outcome("queued");
     assert!(
         said.err.is_empty() && !said.out.contains("PRIVATE"),
