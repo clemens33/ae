@@ -936,10 +936,19 @@ The owner gets one chat line per account pool, window and reset time of a sessio
 the login line. It names the seats, the client, the window and the time, and says which client
 continues by itself, whom ae wakes and for whom the owner must act. ae promises a wake only when
 the quota reading names the time and auto reseat will not move the seat. A line sent without a
-time is not repeated for that limit, and a later window gets its own line. A seat with an open
-request to a limited seat gets one `limit-waiting` turn per pool and window, with the request
-ids. A seat that is limited itself gets it after its own reset, if the other seat still
-stands, and it gets no quota advisory and no checkpoint ask. An account block gets no line
+time is not repeated for that limit, and a later window gets its own line.
+
+The owner hears one voice. The limit line leaves a seat out once the automatic move wrote its own
+line about that episode, or once an unconfirmed probe of the orchestrator was told. While the move
+judges a seat, the limit line waits for that line at most two minutes after the first sight. A hold
+that the move only journals is no line. A later line of the move still goes out. The limit line
+also waits while the orchestrator's probe is due or running, until two minutes after the due time
+or the try.
+
+A seat with an open request to a limited seat gets one `limit-waiting` turn per pool and window,
+with the request ids. A seat that is limited itself gets it after its own reset, if the other seat
+still stands, and it gets no quota advisory and no checkpoint ask. The turn waits as the line does,
+and no turn goes out about a seat that the move has moved meanwhile. An account block gets no line
 here: it has its own.
 
 **An old limit row on the orchestrator.** When a limit holds the overview, only the

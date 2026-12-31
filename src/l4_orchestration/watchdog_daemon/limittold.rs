@@ -2,15 +2,19 @@
 
 use super::owed::settles;
 use super::{ACTOR, Acting, Cycle, Event, PaneState, QuotaCarry, Timestamp, Write, told_of};
-use crate::autoreseat::{Ineligible, Seat, eligible, episode, reset_wait};
+use crate::autoreseat::{Ineligible, Outcome, Seat, eligible, episode, reset_wait};
 use crate::events::{Identity, SessionKey};
 use crate::meta::RosterEntry;
 use crate::watchdog::event_is_addressed_to_in as addressed;
 use crate::watchdog::limit_reset::{LIMIT_CLEARED, LIMIT_WAITING_ACTION};
-use crate::watchdog::{LIMIT_RESET_ACTION, LimitSpan, SeatReset, limit_reset_of, reset_words};
+use crate::watchdog::{
+    LIMIT_PROBE_ACTION, LIMIT_RESET_ACTION, LimitSpan, SeatReset, limit_reset_of, reset_words,
+};
 
 /// Two readings of one window's reset lie closer than this.
 const SAME_RESET_SECS: u64 = 600;
+/// How long the line waits for the move's verdict, and after the probe's due time or try.
+const HOLD_SECS: i64 = 120;
 
 /// What follows a reset, as the words around the names of the seats it holds for.
 type Step = (&'static str, &'static str);
@@ -32,6 +36,11 @@ pub(super) struct Limited {
     at: Option<i64>,
     since: i64,
     next: Step,
+    /// The automatic move judges this seat.
+    moves: bool,
+    /// The orchestrator's live tool start, and until when its probe holds the line.
+    start: Option<String>,
+    probe_until: i64,
 }
 
 impl Limited {
@@ -179,11 +188,18 @@ impl Cycle<'_> {
             orchestrator: self.meta_agent,
         };
         // ae promises a wake only where the quota reading names the time and nothing moves it.
-        let wakes = quoted.is_some_and(|(reset, _)| {
-            let moves = !matches!(eligible(&self.auto, &asked), Err(why) if why != Ineligible::Unmapped)
-                && reset_wait(Some(reset), now).is_none();
-            reset.short && self.knobs.undelivered_max > 0 && !moves
-        });
+        let moves = !matches!(eligible(&self.auto, &asked), Err(why) if why != Ineligible::Unmapped)
+            && reset_wait(quoted.map(|(reset, _)| reset), now).is_none();
+        let wakes = quoted
+            .is_some_and(|(reset, _)| reset.short && self.knobs.undelivered_max > 0 && !moves);
+        // The orchestrator's probe is due on a new start with no turn yet, then asks.
+        let start = on.seen.start.clone();
+        let start = start.filter(|_| on.seen.sweep.is_some() && self.knobs.sweep.enabled());
+        let tried = on.seen.limit_probed.max(state.probe_sent).unwrap_or(0);
+        let fresh = |at| state.probe_last_busy.is_none_or(|busy| busy < at);
+        let began = on.seen.limit_started.filter(|_| start.is_some());
+        let probed = began.filter(|&at| tried >= at || fresh(at));
+        let probe_until = probed.map_or(0, |at| tried.max(at + HOLD_SECS) + HOLD_SECS);
         let next = if state.limit_armed.is_some() || on.seen.auto_continue {
             CONTINUES
         } else if wakes {
@@ -200,6 +216,9 @@ impl Cycle<'_> {
             at,
             since,
             next,
+            moves,
+            start,
+            probe_until,
         }))
     }
 
@@ -244,14 +263,23 @@ impl Cycle<'_> {
                 since: seats.iter().map(|seat| seat.since).min().unwrap_or(now),
                 member: &member,
             };
+            // A line of the move or of the probe speaks for its seat; the rest may be news.
+            let mut news = seats.clone();
+            news.retain(|seat| !self.spoken(seat, &events));
+            let judged = news.iter().filter(|seat| seat.moves);
+            let first_sight = judged.map(|seat| seat.since).min();
+            let verdict_due = first_sight.is_some_and(|at| now < at + HOLD_SECS);
+            if verdict_due || news.iter().any(|seat| now < seat.probe_until) {
+                continue;
+            }
             let names = |next: Option<Step>| {
-                let chosen = seats
+                let chosen = news
                     .iter()
                     .filter(|seat| next.is_none_or(|next| seat.next == next));
                 let names = chosen.map(|seat| seat.agent.as_str());
                 names.collect::<Vec<_>>().join(", ")
             };
-            let stands = if seats.len() == 1 { "stands" } else { "stand" };
+            let stands = if news.len() == 1 { "stands" } else { "stand" };
             let phrase = phrase(first, at, offset, now);
             let all = names(None);
             let mut said = vec![format!(
@@ -264,18 +292,41 @@ impl Cycle<'_> {
                     said.push(format!("{}{who}{}", step.0, step.1));
                 }
             }
-            self.journal()
-                .tell_if(&told.reference(), &said.join(" "), err, |current| {
-                    !told.covered(current, |row| told_of(row).is_some(), now)
-                })?;
+            if !news.is_empty() {
+                self.journal()
+                    .tell_if(&told.reference(), &said.join(" "), err, |current| {
+                        !told.covered(current, |row| told_of(row).is_some(), now)
+                    })?;
+            }
             // A turn's own reference, so that the owner line is never read as its receipt.
             let turn = Told {
                 prefix: format!("limit:turn:{pool}/"),
                 ..told
             };
-            self.waiting_turns(&turn, &phrase, &seats, (&events, live, key), now, err)?;
+            // No turn about a seat that the move has moved meanwhile.
+            let mut stuck = seats.clone();
+            stuck.retain(|seat| {
+                let open = episode(&events, self.session, &seat.slot, &seat.agent);
+                open.is_none_or(|open| open.terminal != Some(Outcome::Done))
+            });
+            self.waiting_turns(&turn, &phrase, &stuck, (&events, live, key), now, err)?;
         }
         Ok(())
+    }
+
+    /// Whether the move or the probe already told the owner about this seat's limit.
+    fn spoken(&self, seat: &Limited, events: &[Event]) -> bool {
+        let open = episode(events, self.session, &seat.slot, &seat.agent);
+        let key = open.map(|open| open.reference().to_owned());
+        // The move's lines carry its episode; the one that keeps the orchestrator is bare.
+        let own = key.map(|key| (format!("reseat:{}:{key}:", seat.slot), key));
+        let probe = seat.start.as_ref();
+        let probe = probe.map(|start| format!("{LIMIT_PROBE_ACTION}-unconfirmed:{start}:"));
+        events.iter().filter_map(told_of).any(|told| {
+            let moved = |(line, key): &(String, String)| told.starts_with(line) || told == key;
+            own.as_ref().is_some_and(moved)
+                || probe.as_ref().is_some_and(|line| told.starts_with(line))
+        })
     }
 
     /// One turn to each live seat that is not itself limited and has an open request to a seat
