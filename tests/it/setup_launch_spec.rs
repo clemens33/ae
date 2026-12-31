@@ -7,13 +7,22 @@ use super::*;
 
 /// Signs its start with its pane, its program and the owner of the account it really uses, draws
 /// the box of its tool and takes every text that is pasted and sent: a resumed Codex gets one.
+/// Asked for its version it runs the script `ask-TOOL`, if there is one, answers and is no start.
 const SIGNED: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
+my ($tool) = $0 =~ m{([^/]+)\z};
+if (@ARGV == 1 && $ARGV[0] eq '--version') {
+    open(my $asked, '>>', "@R/asked") or die;
+    print $asked "$tool\n";
+    close($asked);
+    system('/bin/sh', "@R/ask-$tool") if -e "@R/ask-$tool";
+    print "1.0.0\n";
+    exit 0;
+}
 system("stty raw -echo 2>/dev/null");
 binmode($_, ':raw') for (*STDIN, *STDOUT);
 $| = 1;
-my ($tool) = $0 =~ m{([^/]+)\z};
 my $codex = $tool eq 'codex';
 my $home = ($codex ? $ENV{CODEX_HOME} : $ENV{CLAUDE_CONFIG_DIR}) // '-';
 my ($who) = $home =~ m{([^/]+)\z};
@@ -44,6 +53,8 @@ const DECOY: &str = "[roster]\nlead = decoy\nscout = decoy\nhelper = decoy\n[wor
                      watchdog = false\nauto_trust = off\nauto_upgrade = off\n";
 /// The rows that say who sits where, on which account.
 const SEATS: [&str; 5] = ["seat.", "profile.", "client.", "config_home.", "layout="];
+/// The starts of the lead `a` and the colead `x`.
+const PAIR: [&str; 2] = ["claude a", "codex x"];
 const TWO_LABS: &str = "provider| labs";
 
 /// The accounts of `list` with the decoy roster and `more` sections.
@@ -445,24 +456,43 @@ fn a_resume_keeps_the_recorded_seat_whatever_the_config_says_now() {
     }
 }
 
-// L18, L19. Kills: a second worker that joins the pair, a lost peer, a lost approved successor.
-#[test]
-fn a_recorded_pair_stays_a_pair_and_only_its_successor_moves_a_seat() {
+/// A running pair of the setup `duo`, and its config with a longer worker list and no setup.
+#[track_caller]
+fn pair(tag: &str) -> (Bench, String) {
     let list = "a claude top; x codex top";
-    let bench = lab("slduo", &team(list, "[setups]\nduo = lead=a colead=x\n"));
-    let both = ["claude a", "codex x"];
-    bench.sets_up("duo --local --setup duo", "lead=a colead=x", &both);
-    let seats = bench.seats("duo");
+    let bench = lab(tag, &team(list, "[setups]\nduo = lead=a colead=x\n"));
+    bench.sets_up("duo --local --setup duo", "lead=a colead=x", &PAIR);
     let grown = team(list, "").replace("= scout\n", "= scout,helper\n");
+    (bench, grown)
+}
+
+// L18. Kills: a second worker that joins the pair, a lost peer.
+#[test]
+fn a_recorded_pair_stays_a_pair() {
+    let (bench, grown) = pair("slduo");
+    let seats = bench.seats("duo");
     bench.stop("duo");
     bench.config(&grown);
-    bench.launches("duo --no-attach", "duo", "lead=a colead=x", &both);
+    bench.launches("duo --no-attach", "duo", "lead=a colead=x", &PAIR);
     assert_eq!(bench.seats("duo"), seats);
+}
+
+// L19. Kills: a lost approved successor, one that also changes the peer or lets a worker join.
+#[test]
+fn only_its_successor_moves_a_seat_of_a_recorded_pair() {
+    let (bench, grown) = pair("slnext");
+    let peer = || {
+        let mut rows = bench.seats("duo");
+        rows.retain(|row| row.contains(".worker."));
+        rows
+    };
+    let before = peer();
     bench.stop("duo");
     let next = format!("[profiles]\na2 = a {OPUS} --verbose\n");
     let moved = grown.replacen("[profiles]\n", &next, 1);
     bench.config(&format!("{moved}[profile_successors]\na = a2\n"));
-    bench.launches("duo --no-attach", "duo", "lead=a2 colead=x", &both);
+    bench.launches("duo --no-attach", "duo", "lead=a2 colead=x", &PAIR);
+    assert_eq!(peer(), before);
 }
 
 // L20. Kills: a reboot that archives a setup session and starts the roster in its place, a guard
@@ -710,42 +740,61 @@ fn without_a_policy_or_a_config_nothing_is_made() {
     bench.refuses(line, "ae init");
 }
 
-// L15. The shell of a pane reads its profile after the choice and before the first exec; the
-// command stays the same. Kills: a seat, lead or colead, that starts on an account nobody judged.
-// The start by hand shows that the change lands.
+// L15. The command stays the same. Kills: a seat, lead or colead, that starts on an account nobody
+// judged, no check directly before the exec. The start by hand shows that the change lands.
 #[test]
 fn a_lead_whose_account_moves_after_the_choice_does_not_start() {
-    moves("slmove", "--setup small --lead a", ["main", "lead"], "a");
+    moves("slmove", "--setup small --lead a", "a", false);
 }
 
 #[test]
 fn a_colead_whose_account_moves_after_the_choice_does_not_start() {
-    moves("slpeer", "--setup large", ["worker.0", "colead"], "x");
+    moves("slpeer", "--setup large", "x", false);
+}
+
+#[test]
+fn a_lead_whose_account_moves_before_its_first_check_is_not_even_asked() {
+    moves("slsoon", "--setup small --lead a", "a", true);
 }
 
 #[test]
 fn a_seat_that_a_human_starts_follows_its_moved_account() {
-    moves("slhand", "--solo --lead a", ["main", "lead"], "a");
+    for (tag, early) in [("slhand", false), ("slhome", true)] {
+        moves(tag, "--solo --lead a", "a", early);
+    }
 }
 
-/// Start `line` while the account `moved` of the seat `seat` (slot, name) becomes the account `c`.
+/// Start `line` while the account `moved`, `x` of the colead or that of the lead, becomes `c`.
+/// The change is complete before ae goes on: ae waits for the version of the harness, after every
+/// earlier check. `early`: the login shell of the first pane ends its profile before it reads the
+/// start. The keeper `%0` has the same HOME and may still read that profile: it changes nothing.
 #[track_caller]
-fn moves(tag: &str, line: &str, seat: [&str; 2], moved: &str) {
-    let bench = lab(
-        tag,
-        &team("a claude top; x codex top", "[roles]\njudge = a, x\n"),
-    );
+fn moves(tag: &str, line: &str, moved: &str, early: bool) {
+    let (seat, tool) = if moved == "x" {
+        (["worker.0", "colead"], "codex")
+    } else {
+        (["main", "lead"], "claude")
+    };
+    let more = "version_probe = on\n[roles]\njudge = a, x\n";
+    let bench = lab(tag, &team("a claude top; x codex top", more));
+    // The first pane starts before ae sets the environment of its session.
+    let home = bench.full("@R");
+    let known = bench.world.tmux("set-environment -g AE_HOME", &[&home]);
+    assert!(known.0, "setup: the config that the pane reads");
     for name in ["a", "c", "x"] {
         bench.file(&format!("acct/{name}/who"), &format!("{name}\n"));
     }
-    // The marker tells that the whole change stands.
-    let hook = format!(
-        "(cd @R && mv move going 2>/dev/null && mv acct/{moved} acct/old && \
-         ln -s c acct/{moved} && mv going moved)\n"
+    // The marker tells that the whole change stands, and how often.
+    let change = format!(
+        "mv @R/acct/{moved} @R/acct/old && ln -s c @R/acct/{moved} && echo {tool} >>@R/moved\n"
     );
-    bench.file(".profile", &hook);
-    bench.file("home/.profile", &hook);
-    bench.file("move", "");
+    if early {
+        let hook = format!("[ \"$TMUX_PANE\" != %1 ] || {{\n{change}}}\n");
+        bench.file(".profile", &hook);
+        bench.file("home/.profile", &hook);
+    } else {
+        bench.file(&format!("ask-{tool}"), &change);
+    }
     let out = bench.run(&format!("new --local --no-attach {line}"));
     // A launch refused before its panes changes no account: nothing is left to wait for. The
     // session is read first: a teardown between the two reads leaves the marker behind.
@@ -803,10 +852,13 @@ fn moves(tag: &str, line: &str, seat: [&str; 2], moved: &str) {
         (by_hand, by_hand),
         "{line}: {log:?} {out:?}"
     );
-    assert!(
-        bench.root.join("moved").exists(),
-        "{line}: no change landed"
-    );
+    let times = |file: &str| {
+        let text = fs::read_to_string(bench.root.join(file)).unwrap_or_default();
+        text.lines().filter(|word| *word == tool).count()
+    };
+    let asked = if early { by_hand } else { 1 };
+    let seen = [times("moved"), times("asked")];
+    assert_eq!(seen, [1, asked], "{line}: changes, questions: {out:?}");
 }
 
 // L15. Kills: a proof that reads the account variable of the caller or of the pane and refuses the
