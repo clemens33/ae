@@ -780,7 +780,7 @@ labels the declaration `declared:` so the words never read as the limit's. `obse
 the task, so `finished · observed:input ready` is normal. `ae list --json` keeps the
 protocol words (`done`, `idle`, `waiting-agent`, ...) unchanged.
 While the watchdog publishes a fresh roster, a seat with no current `done`, waiting or
-blocked declaration and no live `working --until` reads the watchdog's word for its
+blocked declaration and no live time bound on `working` reads the watchdog's word for its
 screen, as `ae app` does: `no current status` for an empty input box, `working` for a
 running turn. Where that word is not the declared one, the words follow as
 `said <state>:` (`no current status · said working: review · 12m`).

@@ -2760,6 +2760,8 @@ pub(crate) mod tests {
     #[test]
     fn chatfirst155_an_unused_seat_leaves_a_standing_view_quiet() {
         let rig = Rig::new("unstarted");
+        // Claude makes its config home at start; without one the store is unreadable.
+        fs::create_dir_all(rig.0.join("claude")).expect("a config home");
         let meta = rig.0.join("s/meta");
         let pair = fs::read_to_string(&meta).expect("meta")
             + "seat.worker.0=colead\nagent_bin.worker.0=opencode\nharness_session.worker.0=pending\n";
