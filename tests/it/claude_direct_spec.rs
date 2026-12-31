@@ -1470,6 +1470,19 @@ fn a_resume_says_one_time_what_became_of_each_message() {
         let made = fs::create_dir(old.join(at).join("dir.msg"));
         assert!(made.is_ok(), "SETUP");
     }
+    // The spawn brief is the only typed turn so far. Each resume owes one reminder
+    // of the delivered and uncertain asks, even after the one-time cleanup.
+    let mut expected = bench.turns();
+    assert_eq!(expected.len(), 1, "{expected:?}");
+    let dir = bench.rig.dir(bench.session);
+    let dir = dir.display();
+    let reminder = format!(
+        "⟦ae:ctx⟧\nae: this conversation was resumed. \
+         At this start these requests to you were open: {arrived} from lead, {} from lead. \
+         Go on with them: run {dir}/requests inbox to see which are still open, and \
+         {dir}/reply --as \"{PEER}\" \"<id>\" \"<your reply>\" to answer each one.",
+        claimed.0
+    );
     for resumes in 2..=3 {
         bench.stop();
         bench.start(bench.session);
@@ -1478,6 +1491,8 @@ fn a_resume_says_one_time_what_became_of_each_message() {
         bench.ended(bench.session, &claimed.1, "uncertain");
         let all = bench.endings(bench.session, "");
         assert_eq!(all.len(), 2, "one time, and nothing else: {all:?}");
+        expected.push(reminder.clone());
+        assert_eq!(bench.turns(), expected, "one reminder per resume");
     }
     let (open, shown) = bench.request(bench.session, &waiting.0);
     assert!(!open && shown.contains("not delivered"), "{shown}");
@@ -1493,7 +1508,6 @@ fn a_resume_says_one_time_what_became_of_each_message() {
         .collect();
     assert_eq!(doors.len(), 3, "each start has its own folder: {doors:?}");
     assert_eq!(start[3], "", "the new client finds no message");
-    assert_eq!(bench.turns().len(), 1, "nothing is typed");
     assert!(fs::remove_file(bench.home.join("hold")).is_ok(), "SETUP");
     bench.through("the working way after a resume");
 }
