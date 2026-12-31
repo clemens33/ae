@@ -659,10 +659,24 @@ fn entropy() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Due, Kind, Seat, attempt, due, finish, give_up, goal_text, rename_text};
+    use super::{
+        Due, Kind, Seat, attempt, due, finish, fits, give_up, goal_text, quiet_text, rename_text,
+    };
     use crate::events::Event;
 
     const NOW: i64 = 1_791_000_000;
+
+    #[test]
+    fn the_short_line_fits_600_bytes_up_to_a_330_byte_folder() {
+        let (old, name) = ("o".repeat(128), "n".repeat(128));
+        let dir = format!("/{}", "d".repeat(329));
+        let folder = std::path::Path::new(&dir);
+        let line = quiet_text(&old, &name, folder, &"g".repeat(200));
+        // With the context marker: exactly the limit, the longest names and folder.
+        assert_eq!("⟦ae:ctx⟧\n".len() + line.len(), 600, "{line}");
+        assert!(fits(folder));
+        assert!(!fits(std::path::Path::new(&format!("{dir}d"))));
+    }
 
     /// A fold case: why, the journal, the expected kind and failures.
     type Case<'a> = (&'a str, Vec<(&'a str, i64, &'a str)>, Option<(Kind, usize)>);

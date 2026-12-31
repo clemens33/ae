@@ -1415,12 +1415,18 @@ pub(crate) fn renamed_only(dir: &Path, slot: &str, old: &str) -> Option<[String;
     let launch = std::str::from_utf8(launch).ok()?;
     let held = crate::meta::instructions_held(&meta, slot, launch)
         .filter(|_| !crate::meta::instructions_uncertain(&meta, slot, launch))?;
-    let before = texts_as(dir, slot, Some(old)).ok()?;
-    if held != instructions_fingerprint(&before.context) {
-        return None;
-    }
-    let now = instructions_fingerprint(&current_texts(dir, slot).ok()?.context);
+    let now = proven(held, old, |name| {
+        let texts = texts_as(dir, slot, name).ok()?;
+        Some(instructions_fingerprint(&texts.context))
+    })?;
     Some([launch.to_owned(), held.to_owned(), now])
+}
+
+/// The digest of the text as `read` now, when the one under `old` is `held`.
+/// The new text is read first, so a config edit between the two declines.
+fn proven(held: &str, old: &str, read: impl Fn(Option<&str>) -> Option<String>) -> Option<String> {
+    let now = read(None)?;
+    (read(Some(old))? == held).then_some(now)
 }
 
 /// Record the text under the new name as held by `slot` where [`renamed_only`]
@@ -3846,6 +3852,14 @@ mod labeled_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_edit_between_the_two_renders_declines_the_short_line() {
+        // The first render reads "A" and every later one "B".
+        let text = std::cell::Cell::new("A");
+        let read = |_: Option<&str>| Some(text.replace("B").to_owned());
+        assert_eq!(proven("A", "sold", read), None);
+    }
 
     #[test]
     #[allow(
