@@ -2207,6 +2207,8 @@ Each command reads the global config again.
   class of a failure and ids, never text. The watchdog decides each Claude seat's state from that
   record, the seat's session file and its screen, and publishes it in `<session>/hookstate.json`.
   It decides each Codex seat's state the same way from the rollout and the screen, without a mod.
+  After `/new` in a Codex seat, ae still reads the old rollout, so a failed turn of the new
+  conversation can read `ended`.
   An open command, patch or MCP approval dialog of Codex 0.180.0 counts as a question.
   `ae list --json` names the source of each state in `state_source` (`hook`, `file` or `screen`).
   `ae doctor` counts per source the states where the other sources agreed or disagreed, names each
