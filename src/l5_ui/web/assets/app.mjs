@@ -2811,7 +2811,9 @@ function Composer({ route, slug, desk, news, steer, tick, signedOut }) {
   }, [slug, frozen, pasting]);
 
   useLayoutEffect(() => {
-    if (!desk) {
+    // The All draft on screen takes no moved text while its send or an image
+    // save is open: the receipt would clear that text with its own.
+    if (!desk || (!owner.current && (frozen || pasting))) {
       return;
     }
     for (const [from, draft] of [...parked.current]) {
@@ -2836,7 +2838,7 @@ function Composer({ route, slug, desk, news, steer, tick, signedOut }) {
       }
       setMoved((list) => [...list, from]);
     }
-  }, [desk, home]);
+  }, [desk, home, frozen, pasting]);
 
   useEffect(() => {
     const unheld = !accepted.current && (text || attempt);
