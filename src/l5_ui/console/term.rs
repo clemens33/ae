@@ -1135,6 +1135,38 @@ impl Term {
         };
         let mut effects = self.take(console, reading);
         effects.extend(self.refresh_targets(console));
+        effects.extend(self.notice_waiting(console));
+        effects
+    }
+
+    /// The quiet line for the kept lines no window holds, said once per change.
+    fn notice_waiting(&mut self, console: &Console) -> Option<Effect> {
+        let behind = self.input.offering();
+        let typing = !behind && !self.input.draft().is_empty();
+        if !self.input.taking() || self.recovery.parked || typing {
+            return None;
+        }
+        let count = crate::lifecycle::waiting_lines(console.dir())?;
+        let words = super::input::waiting_words(count, behind);
+        let same = std::mem::replace(&mut self.input.quiet, words.clone()) == words;
+        words.filter(|_| !same).map(Effect::Print)
+    }
+
+    /// The oldest kept line no window holds, offered if the composer can take it.
+    fn claim_kept(&mut self, console: &Console) -> Vec<Effect> {
+        if !self.input.taking() || self.input.offering() || !self.input.draft().is_empty() {
+            return Vec::new();
+        }
+        let claimed = self
+            .recovery
+            .record(console.dir())
+            .and_then(|record| submit::next_offer(&record).map_err(|why| why.to_string()));
+        let Ok(Some(claim)) = claimed else {
+            return Vec::new();
+        };
+        self.input.offer_found();
+        let mut effects = self.input.restore_found(claim, "(prefix H)");
+        effects.extend(self.notice_waiting(console));
         effects
     }
 
@@ -1325,6 +1357,9 @@ impl Term {
             effect => effect,
         };
         let mut effects: Vec<Effect> = effects.into_iter().map(act).collect();
+        if std::mem::take(&mut self.input.kept_wanted) {
+            effects.extend(self.claim_kept(console));
+        }
         effects.extend(self.waiting(console));
         (read || !effects.is_empty()).then_some(effects)
     }
@@ -1667,14 +1702,7 @@ impl Term {
             None => {}
         }
         if self.input.offer_due(now) {
-            let claimed = self
-                .recovery
-                .record(console.dir())
-                .and_then(|record| submit::next_offer(&record).map_err(|why| why.to_string()));
-            if let Ok(Some(claim)) = claimed {
-                self.input.offer_found();
-                effects.extend(self.input.restore_found(claim, "(prefix H)"));
-            }
+            effects.extend(self.claim_kept(console));
         }
         effects
     }

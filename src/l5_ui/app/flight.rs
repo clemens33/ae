@@ -355,6 +355,7 @@ impl App {
                             {
                                 input.discarded();
                             }
+                            self.recount();
                             "kept line discarded".to_owned()
                         }
                         Err(why) => format!("refused: {why}"),
@@ -864,7 +865,7 @@ impl App {
 
     /// After a verified Send, the next recovered draft of the composer that
     /// sent it, offered when that composer is empty and offers nothing.
-    fn offer_next(&mut self, key: &(String, String)) {
+    pub(super) fn offer_next(&mut self, key: &(String, String)) {
         let writes = self.writer.as_ref().is_some_and(|w| w.key() == *key);
         let dir = self.writer.as_ref().map(|w| w.console.dir().to_path_buf());
         let Some(dir) = dir.filter(|_| writes) else {
@@ -887,7 +888,24 @@ impl App {
         {
             let shown = saved.restore(input, &record, found, "(Agents: n/p, oo opens a seat)");
             self.effects(shown);
+            self.recount();
         }
+    }
+
+    /// Count the writer's waiting lines now, after it claimed or discarded.
+    pub(super) fn recount(&mut self) {
+        if let Some(writer) = &self.writer
+            && let Some(count) = crate::lifecycle::waiting_lines(writer.console.dir())
+        {
+            let counted = (Instant::now(), count);
+            self.waiting.insert(writer.key().0, counted);
+        }
+    }
+
+    /// Keep the newest count: a claim made here outdates an older read.
+    pub(super) fn counted(&mut self, name: String, at: Instant, count: usize) {
+        let kept = self.waiting.entry(name).or_insert((at, count));
+        *kept = (*kept).max((at, count));
     }
 
     /// The end of the app: its waiting messages stop, and it waits for those

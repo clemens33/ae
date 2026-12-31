@@ -1557,7 +1557,7 @@ impl DraftRecord {
 /// # Errors
 ///
 /// The directory's listing failure.
-fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
+pub(crate) fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
     let mut names: Vec<_> = stream_entries(dir)?
         .filter_map(Result::ok)
         .filter_map(|entry| draft_name(&entry))

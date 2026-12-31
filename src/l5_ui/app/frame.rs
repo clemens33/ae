@@ -92,7 +92,7 @@ impl App {
         }
         self.model.set_columns(columns);
         if let Some(name) = self.model.selected() {
-            let size = self.draft_size(area, columns, self.column_steer(name, area));
+            let size = self.draft_size(area, columns, self.column_steer(name, area).as_deref());
             let shown = self.shown_input().map(|i| (i.bare_view(size), i.draft()));
             (self.draft_view, self.draft) = shown.unwrap_or_default();
         }
@@ -215,6 +215,7 @@ impl App {
             here: self.orch.on_entry,
         };
         let card = name.map(|name| self.card(name));
+        let steer = name.and_then(|name| self.column_steer(name, buf.area));
         let wait = draw::Wait {
             attention: self.needy_agents(),
             dead: name
@@ -240,7 +241,7 @@ impl App {
             mic: None,
             orchestrator: Some(&entry),
             topics: None,
-            steer: name.and_then(|name| self.column_steer(name, buf.area)),
+            steer: steer.as_deref(),
         };
         let mut layout = draw::draw_with_layout(&screen, wait, buf);
         layout.addressed = self.painted(dest);

@@ -428,6 +428,8 @@ struct App {
     notices: Vec<(String, Item)>,
     /// Bumped with every notice, so the merged lane knows it is stale.
     noticed: u64,
+    /// Each session's kept lines that no window holds, and when counted.
+    waiting: BTreeMap<String, (Instant, usize)>,
     draft_view: View,
     draft: String,
     layout: draw::Layout,
@@ -671,6 +673,7 @@ impl App {
             held: None,
             notices: Vec::new(),
             noticed: 0,
+            waiting: BTreeMap::new(),
             draft_view: View::default(),
             draft: String::new(),
             layout: draw::Layout::default(),
@@ -761,6 +764,7 @@ impl App {
                 | Answer::Orchestrator(_)
                 | Answer::ComposerRole { .. }
                 | Answer::Seat { .. }
+                | Answer::Waiting(..)
                 | Answer::Topics(_)
                 | Answer::Web { .. }
         );
@@ -837,6 +841,7 @@ impl App {
             Answer::Read { generation, body } => self.read_landed(generation, body),
             Answer::Records { generation, rows } => self.records_landed(generation, rows),
             Answer::Ended { name, line } => self.tell(&name, line),
+            Answer::Waiting(name, count, at) => self.counted(name, at, count),
             Answer::Pressure { name, id, pressure } => {
                 self.pressures.insert(name, (id, pressure));
             }

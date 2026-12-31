@@ -110,6 +110,7 @@ impl App {
             seats,
         });
         self.effects(restored);
+        self.recount();
         Ok(())
     }
 
@@ -807,6 +808,14 @@ impl App {
                     if reread {
                         self.reread();
                     }
+                }
+                let wanted = self
+                    .writer_input_mut()
+                    .map(|input| std::mem::take(&mut input.kept_wanted));
+                if wanted == Some(true)
+                    && let Some(key) = self.writer.as_ref().map(Binding::key)
+                {
+                    self.offer_next(&key);
                 }
                 if !self.writer_input().is_some_and(Input::confirming)
                     && let Some(entry) = &mut self.entered

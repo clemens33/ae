@@ -752,16 +752,22 @@ impl App {
         self.steer_of(ORCH, Some(pin))
     }
 
-    /// The line the main column draws for `name` in a frame of `area`: none
-    /// where the panel draws the same seat's.
+    /// The rows above the composer of `name`, the selection: the steer-off
+    /// line, unless the panel draws it, then the kept lines that wait.
     pub(super) fn column_steer(
         &self,
         name: &str,
         area: ratatui_core::layout::Rect,
-    ) -> Option<&str> {
-        let line = self.steer_of(name, None)?;
+    ) -> Option<String> {
         let panel_draws = name == ORCH && self.panel_steer(area).is_some();
-        (!panel_draws).then_some(line)
+        let steer = self.steer_of(name, None).filter(|_| !panel_draws);
+        let input = self.shown_input();
+        let behind = input.is_some_and(crate::console::input::Input::offering);
+        let typing = !behind && input.is_some_and(|input| !input.draft().is_empty());
+        let count = self.waiting.get(name).filter(|_| !typing);
+        let waiting = count.and_then(|&(_, n)| crate::console::input::waiting_words(n, behind));
+        let lines: Vec<&str> = steer.into_iter().chain(waiting.as_deref()).collect();
+        (!lines.is_empty()).then(|| lines.join("\n"))
     }
 
     /// The cells the open panel covers in the last frame, `None` while it is

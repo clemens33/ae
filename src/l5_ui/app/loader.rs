@@ -289,6 +289,8 @@ pub(super) enum Answer {
     /// Whether the orchestrator this fleet read found is one proven
     /// incarnation: sent right after each [`Answer::Fleet`].
     Orchestrator(Proof),
+    /// The kept lines of session `name` that no window holds, counted at.
+    Waiting(String, usize, Instant),
     /// The actual role holder and its bound redirect route, if running.
     ComposerRole {
         holder: Option<String>,
@@ -1671,6 +1673,10 @@ impl Reader {
                 id,
                 pressure,
             });
+            let (at, dir) = (Instant::now(), self.dirs.get(name));
+            if let Some(count) = dir.and_then(|dir| crate::lifecycle::waiting_lines(dir)) {
+                answers.push(Answer::Waiting(name.to_owned(), count, at));
+            }
         }
         // The panel's seat: its pane proven NOW, as `/open` proves it, then
         // one capture read for the mic.

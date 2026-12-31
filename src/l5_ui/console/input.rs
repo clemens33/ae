@@ -1771,6 +1771,10 @@ pub struct Input {
     leaving: bool,
     /// Until when a verified Send looks for the next recovered draft to offer.
     reoffer: Option<Instant>,
+    /// The quiet waiting line this console printed last.
+    pub(crate) quiet: Option<String>,
+    /// The next kept line was asked for: a discard, or an empty Enter.
+    pub(crate) kept_wanted: bool,
 }
 
 #[derive(Debug)]
@@ -1815,6 +1819,17 @@ const OFFER: &str =
     "kept line from an earlier window; may already have been sent · Enter restores · Esc discards";
 /// The offer of a line ae can prove was queued and never typed.
 const QUEUED_OFFER: &str = "queued, never sent · Enter restores · Esc discards";
+
+/// The quiet line for `count` kept lines no window holds, `behind` an offer.
+pub(crate) fn waiting_words(count: usize, behind: bool) -> Option<String> {
+    Some(match (count, behind) {
+        (0, _) => return None,
+        (1, false) => "1 unsent line waits · Enter shows it".to_owned(),
+        (_, false) => format!("{count} unsent lines wait · Enter shows the first"),
+        (1, true) => "1 more unsent line waits".to_owned(),
+        (_, true) => format!("{count} more unsent lines wait"),
+    })
+}
 
 impl Input {
     /// A read-only input for a lead pair, main seat first.
@@ -2237,6 +2252,7 @@ impl Input {
 
     pub(crate) fn discarded(&mut self) {
         self.offer = None;
+        self.kept_wanted = true;
     }
 
     /// One terminal read, stamped when the read returned.
@@ -2397,7 +2413,11 @@ impl Input {
             None
         };
         let effect = match entered {
-            None | Some(Entered::Empty) => return None,
+            None => return None,
+            Some(Entered::Empty) => {
+                self.kept_wanted = true;
+                return None;
+            }
             Some(Entered::Over) => Effect::Print(format!(
                 "refused: the draft is over {CAP} bytes - ^U clears it"
             )),

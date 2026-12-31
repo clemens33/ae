@@ -2936,10 +2936,29 @@ const OFFERED_LATER: [&str; 2] = [
     "kept; ae offers them at the next start",
 ];
 
+/// How many kept lines of `dir` no window holds; `None` while a claim works,
+/// whose records the lock probe would then skip.
+pub(crate) fn waiting_lines(dir: &Path) -> Option<usize> {
+    if crate::store::draft_names(dir).is_ok_and(|names| names.is_empty()) {
+        return Some(0);
+    }
+    let claims = crate::store::open(dir).draft_mutation(std::time::Duration::ZERO);
+    let claims = claims.ok()?;
+    let mut lines = crate::store::draft_lines(dir);
+    // The journal read needs no lock, and an app's save does not wait for one.
+    drop(claims);
+    lines.retain(|(_, held)| !held);
+    Some(offerable(dir, lines).len())
+}
+
 /// The lines of the person that `dir`'s records keep and would offer again (no
 /// busy steer may have typed one), each with whether a live process holds it.
 pub(crate) fn kept_lines(dir: &Path) -> Vec<(Vec<u8>, bool)> {
-    let mut lines = crate::store::draft_lines(dir);
+    offerable(dir, crate::store::draft_lines(dir))
+}
+
+/// `lines` without each one that a busy steer may have typed.
+fn offerable(dir: &Path, mut lines: Vec<(Vec<u8>, bool)>) -> Vec<(Vec<u8>, bool)> {
     // The journal is read only for a session that keeps a record.
     if lines.is_empty() {
         return lines;

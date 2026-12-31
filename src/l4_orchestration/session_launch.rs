@@ -6,7 +6,7 @@
 //! the session assets, the pane commands and their readiness-gated paste, the
 //! monitor panes, and the attach.
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal as _, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -2004,6 +2004,9 @@ fn build(
     let chat = open_views(at, env, shape, (&main_pane, starts), recover, err)?;
     let mut tried = watch_trust(at, shape, &launching, &pending, err);
     let warnings = deliver_and_settle(at, shape, pending, &mut tried, err)?;
+    if shape.resuming && io::stderr().is_terminal() {
+        let _ = write!(io::stderr(), "\r\x1b[K");
+    }
 
     // ---- post-launch capture ----
     // AFTER the deliveries, as before: the capture children poll the tools'
@@ -3003,6 +3006,7 @@ fn exec_seats<'l>(
         if agent.pane.is_empty() {
             continue;
         }
+        starting(shape, &agent.name, false);
         match start_agent(shape, at.dir, at.core, agent, at.server, setup, err)? {
             Err(why) => return Ok(Err(format!("Error: {why}"))),
             Ok(Some(turn)) => pending.push((agent, turn)),
@@ -3075,6 +3079,17 @@ fn open_views(
     Ok(chat)
 }
 
+/// Name the seat a restore or resume starts or waits on, on the real stderr (a
+/// restore collects the rest): a terminal rewrites one line, a pipe adds one.
+fn starting(shape: &Session, name: &str, waiting: bool) {
+    let (live, session) = (io::stderr().is_terminal(), &shape.name);
+    if shape.resuming && live {
+        let _ = write!(io::stderr(), "\r\x1b[Kae: starting {name} ({session})\r");
+    } else if shape.resuming && !waiting {
+        let _ = writeln!(io::stderr(), "ae: starting {name} ({session})");
+    }
+}
+
 /// A command can wait for the same seat more than once.
 /// Only the first wait to reach three seconds names the seat.
 pub(crate) struct SeatWait<'a> {
@@ -3101,7 +3116,6 @@ impl<'a> SeatWait<'a> {
     /// Restore collects diagnostics for a later report. Progress belongs
     /// directly on the terminal while the caller still owns this wait.
     pub(crate) fn during<T>(&mut self, reason: &str, wait: impl FnOnce() -> T) -> T {
-        use std::io::IsTerminal;
         use std::sync::mpsc::{self, RecvTimeoutError};
 
         if self.reported || !io::stderr().is_terminal() {
@@ -3114,7 +3128,10 @@ impl<'a> SeatWait<'a> {
                 if timer.recv_timeout(Duration::from_secs(3)) != Err(RecvTimeoutError::Timeout) {
                     return false;
                 }
-                let _ = writeln!(io::stderr(), "ae: waiting for {name} ({slot}){reason}");
+                let _ = writeln!(
+                    io::stderr(),
+                    "\r\x1b[Kae: waiting for {name} ({slot}){reason}"
+                );
                 true
             });
             let result = wait();
@@ -3579,6 +3596,7 @@ fn deliver_and_settle<'a>(
     for (agent, turn) in pending {
         // Only a single-slot caller maps the outcome onto an exit code.
         let mut answer = crate::autotrust::InWait::Again;
+        starting(shape, &agent.name, true);
         let (outcome, warning) = SeatWait::new(&agent.name, &agent.slot).turn(|| {
             ready::launch_turn(
                 (at.dir, at.server),
