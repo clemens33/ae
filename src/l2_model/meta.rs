@@ -194,8 +194,6 @@ const CORE_KEY: &str = "ae_core_version";
 /// Session lifecycle epochs, written by the launch metadata owner.
 const CREATED_KEY: &str = "created";
 const STARTED_KEY: &str = "started";
-/// A resume's own start before its record names one, dropped by that record's rebuild.
-pub(crate) const ATTEMPTED_KEY: &str = "attempted";
 /// Written once by a resuming launch, after its last launch turn ended, and
 /// dropped by the next launch's rebuild: a resume whose deliveries are over.
 pub(crate) const LAUNCH_SETTLED_KEY: &str = "launch_settled";
@@ -615,7 +613,6 @@ pub struct Meta {
     created: Option<String>,
     /// Most recent successful launch/resume time; absent on legacy sessions.
     started: Option<String>,
-    attempted: Option<String>,
     launch_settled: Option<String>,
     /// Per-seat legacy launch times, retained for the started fallback.
     launch_times: Vec<(String, String)>,

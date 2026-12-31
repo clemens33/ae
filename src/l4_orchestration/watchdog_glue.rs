@@ -796,6 +796,19 @@ pub fn touch_beat(meta_dir: &Path) -> std::io::Result<()> {
     })
 }
 
+/// Remove the beat, which spoke for an earlier launch: a resume that then fails or dies has
+/// none, so no restore takes its session.
+///
+/// # Errors
+///
+/// The beat is there and cannot be removed.
+pub(crate) fn drop_beat(meta_dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(beat_path(meta_dir)) {
+        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(why),
+        _ => Ok(()),
+    }
+}
+
 /// When the beat was last refreshed; a link or other non-file is DAMAGE.
 #[must_use]
 pub fn beat_modified(meta_dir: &Path) -> crate::tmux::Evidence {

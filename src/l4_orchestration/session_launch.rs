@@ -1855,6 +1855,15 @@ fn build(
     };
     // Before any tool writes its transcript again.
     if shape.resuming {
+        if let Err(why) = crate::watchdog_glue::drop_beat(&dir) {
+            writeln!(
+                err,
+                "Error: could not remove the watchdog beat of '{}' ({why}). Nothing was started.",
+                shape.name
+            )?;
+            rollback_dir(shape, &dir, err)?;
+            return Ok(EXIT_FAILED);
+        }
         journal_restart_cuts((&dir, &shape.name), home.as_deref(), err);
     }
     let at = Building {
@@ -2449,14 +2458,9 @@ fn restamp_found_dir(
         writeln!(err, "Error: could not create {} ({why})", dir.display())?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
     }
-    let now = crate::time::Timestamp::now().epoch();
-    let mut stamped = crate::store::open(dir).stamp_launch_attempt(now);
-    // A resume's own start until its record names one; a spawn or a relaunch never moves it.
-    if stamped.is_ok() && node_exists(&dir.join(crate::store::META)) {
-        stamped = meta::rewrite(dir, meta::ATTEMPTED_KEY, Some(&now.to_string()))
-            .map_err(|why| io::Error::new(why.cause().kind(), why.cause().to_string()));
-    }
-    if let Err(why) = stamped {
+    if let Err(why) =
+        crate::store::open(dir).stamp_launch_attempt(crate::time::Timestamp::now().epoch())
+    {
         unstamped(&shape.name, &why, err)?;
         rollback_dir(shape, dir, err)?;
         return Ok(ControlFlow::Break(EXIT_FAILED));
