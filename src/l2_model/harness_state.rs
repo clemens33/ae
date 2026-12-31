@@ -5831,6 +5831,126 @@ mod tests {
         assert_eq!(classify(capture, ToolKind::Claude), HarnessState::Idle);
     }
 
+    // Claude Code 2.1.358 after a cut and resume. Plain transcript tails only.
+    // The prompts are neutral and the wide status line is masked.
+    const CUT_RESULT: &str = concat!(
+        "⏺ Bash(sleep 90)\n  ⎿ \u{a0}Error: Exit code 137\n\n\n",
+        "     This command was cut off: it was killed while Claude Code was shutting down, ",
+        "so any exit code comes from the kill, not from the command. It will not be rerun ",
+        "automatically and may be half done.\n",
+        "     Check what it completed before you continue or rerun it. If it could have ",
+        "brought the machine down, for example by using too much memory, do the work another way."
+    );
+    const CUT_ONE: &str = "  Ran 1 shell command · 1 failed";
+    const CUT_TWO: &str = "  Ran 2 shell commands · 1 failed";
+
+    fn cutidle_frame(width: usize, output: &str) -> String {
+        let rule = "─".repeat(width);
+        let mode = "  ⏵⏵ bypass permissions on (shift+tab to cycle)";
+        if width == 200 {
+            return format!(
+                "❯ Run the wait.\n\n{output}\n\n{rule}\n❯\u{a0}\n{rule}\n  🧠 Sonnet 5.6 (low)  📁 work\n{mode}\n"
+            );
+        }
+        let (gap, footer) = if width == 40 {
+            ("\n".repeat(9), "  ⏵⏵ bypass permissions on · ← for ag…")
+        } else {
+            (
+                "\n".repeat(11),
+                "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents",
+            )
+        };
+        let effort = format!("{:>size$}", "◐ medium · /effort", size = width - 2);
+        format!("❯ Run the wait.\n\n{output}{gap}{effort}\n{rule}\n❯\u{a0} \n{rule}\n{footer}\n")
+    }
+
+    fn cutidle_state(frame: &str) -> HarnessState {
+        classify(frame, ToolKind::Claude)
+    }
+
+    #[test]
+    fn cutidle_the_complete_shutdown_result_above_an_empty_box_is_idle() {
+        let frame = cutidle_frame(200, CUT_RESULT);
+        assert!(gate(&frame));
+        assert_eq!(cutidle_state(&frame), HarnessState::Idle);
+    }
+
+    #[test]
+    fn cutidle_the_folded_failure_after_resume_is_idle() {
+        for width in [80, 40] {
+            // One and two measured. Twelve exercises the plural rule.
+            for row in [CUT_ONE, CUT_TWO, "  Ran 12 shell commands · 1 failed"] {
+                let frame = cutidle_frame(width, row);
+                assert!(gate(&frame));
+                assert_eq!(cutidle_state(&frame), HarnessState::Idle, "{frame}");
+            }
+        }
+    }
+
+    #[test]
+    fn cutidle_a_live_turn_or_an_occupied_box_overrides_the_result() {
+        for (width, result) in [(200, CUT_RESULT), (80, CUT_ONE), (40, CUT_TWO)] {
+            let frame = cutidle_frame(width, result);
+            let active = swap_once(&frame, result, &format!("{result}\n\n✻ Sprouting… "));
+            assert_eq!(cutidle_state(&active), HarnessState::Busy);
+            let footer = frame.lines().last().expect("a mode");
+            let offer = "  ⏵⏵ bypass permissions on · esc to interrupt";
+            for screen in [
+                swap_once(&frame, footer, offer),
+                swap_once(&frame, footer, "  ⏵⏵ bypass permissions on · esc to i…"),
+                swap_once(&frame, footer, &format!("  esc to interrupt\n{footer}")),
+                swap_once(&frame, "❯\u{a0}", "❯\u{a0}half a sentence"),
+                swap_once(&frame, "❯\u{a0}", "❯\u{a0}\na wrapped draft"),
+                swap_once(&frame, "❯\u{a0}", "Allow this command?\n❯ 1. Yes\n  2. No"),
+            ] {
+                assert_eq!(cutidle_state(&screen), HarnessState::Unknown, "{screen}");
+            }
+        }
+    }
+
+    #[test]
+    fn cutidle_a_quote_or_an_incomplete_tool_result_does_not_prove_rest() {
+        let frame = cutidle_frame(200, CUT_RESULT);
+        let (_, notice) = CUT_RESULT.split_once("\n\n\n").expect("the notice");
+        let exit = "  ⎿ \u{a0}Error: Exit code 137";
+        for screen in [
+            swap_once(&frame, CUT_RESULT, &format!("❯ {}", notice.trim_start())),
+            swap_once(&frame, CUT_RESULT, &format!("⏺ Bash(echo)\n  ⎿  {notice}")),
+            swap_once(&frame, exit, "  An excerpt follows:"),
+            swap_once(&frame, CUT_RESULT, notice),
+            swap_once(&frame, "was cut off", "was interrupted"),
+            swap_once(&frame, "another way.", "another…"),
+            swap_once(&frame, "another way.", "another way.\n\n⏺ More output."),
+            swap_once(&frame, CUT_RESULT, &format!("{CUT_RESULT}\n\n❯ Go on.")),
+            swap_once(&frame, CUT_RESULT, &format!("{CUT_RESULT}\n\n⏺ Bash(true)")),
+        ] {
+            assert!(gate(&screen));
+            assert_eq!(cutidle_state(&screen), HarnessState::Unknown, "{screen}");
+        }
+    }
+
+    #[test]
+    fn cutidle_a_request_alone_or_a_lookalike_summary_stays_unknown() {
+        for row in [
+            "",
+            "❯ Ran 1 shell command · 1 failed",
+            "❯ Go on.\n  Ran 1 shell command · 1 failed",
+            "  ⎿  Ran 1 shell command · 1 failed",
+            "   Ran 1 shell command · 1 failed",
+            "  Ran x shell commands · 1 failed",
+            "  Ran 0 shell commands · 1 failed",
+            "  Ran 1 shell commands · 1 failed",
+            "  Ran 2 shell command · 1 failed",
+            "  Ran 2 shell commands · 2 failed",
+            "  Ran 1 shell command · 1 failed yesterday",
+            "  Ran 1 shell command · 1 failed\n\n❯ Go on.",
+        ] {
+            let frame = cutidle_frame(80, row);
+            assert!(gate(&frame));
+            assert_eq!(cutidle_state(&frame), HarnessState::Unknown, "{frame}");
+        }
+    }
+
     const COMPACTED: &str =
         include_str!("../../tests/fixtures/harness-state/claude-compacted-2.1.280.txt");
     const ROW: &str = "⎿  Compacted (ctrl+o to see full summary)";
