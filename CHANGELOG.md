@@ -2,6 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2026.12.154] - 2026-12-31
+Release proof: hp whole receipt of 149822512fac753e5197b951d70138e2b3bb3855
+- Pin the causes and recovery steps for queued sends, waits and refusals
+- Name the real cause of a wait or a refusal at once
+- Pin privacy and proof boundaries of a delayed pane read
+- Require a pane-only hint for an unproven side chat
+- Quote a pane to a queued sender only when it is proven
+- Pin early receipts only for a held Claude message and the same busy turn
+- Keep the full receipt wait when only the microphone is busy
+- End a send early when a busy Claude already holds the message
+- Keep pane text out of queued receipts across a seat change
+- Print no pane text after a queued message
+- Pin the resumed Claude box after a command was cut off
+- Read the resumed screen of a cut-off command as rest
+- Require the client elbow and a plain exit code on the cut-off block
+- Drop a needless borrow in the held receipt check
+- Read a stopped session as stopped on the ask path
+- Borrow the finished command in the receipt reader of the tests
+
 ## [v2026.12.153] - 2026-12-31
 Release proof: hp whole receipt of 3c460988aaa3fe8aa8aa4f8cac7f1578ff3ba67e
 - Pin when the helper link sweep stops and that an unclaimed move takes no link
