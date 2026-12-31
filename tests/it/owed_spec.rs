@@ -1552,12 +1552,16 @@ mod limittold160 {
         line
     }
 
-    fn clock(world: &World, at: i64) -> String {
+    fn local_epoch(world: &World, at: i64) -> i64 {
         let zone = world
             .rig
             .tmux(&["display-message", "-p", "-t", &world.lead, "%z"]);
         let offset = ae::watchdog::schedwake::zone_offset(Some(&zone)).expect("fixture zone");
-        let minute = (at + offset).rem_euclid(86_400) / 60;
+        at + offset
+    }
+
+    fn clock(world: &World, at: i64) -> String {
+        let minute = local_epoch(world, at).rem_euclid(86_400) / 60;
         format!("{:02}:{:02}", minute / 60, minute % 60)
     }
 
@@ -1802,6 +1806,62 @@ mod limittold160 {
         );
         world.got(LEAD, id, 2);
         assert!(world.pasted(LEAD, id)[1].contains(&reset));
+    }
+
+    #[test]
+    fn a_codex_date_can_prove_the_reset_without_naming_a_window() {
+        for (tag, extra, known) in [("ltdate", 300, true), ("ltfar", 1200, false)] {
+            let world = World::new(tag);
+            world.records("agent_bin.spawned.0", "codex");
+            let id = "ae-20261230T100000Z-01020311";
+            open(&world, LEAD, "ask", id);
+            let at = (now() + 7 * 86_400 + extra) / 60 * 60;
+            let local = Timestamp::from_epoch(local_epoch(&world, at)).to_string();
+            let number: usize = local[5..7].parse().expect("month");
+            let month = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec"
+                .split_whitespace()
+                .nth(number - 1)
+                .expect("month name");
+            let day: u8 = local[8..10].parse().expect("day");
+            let suffix = match day {
+                1 | 21 | 31 => "st",
+                2 | 22 => "nd",
+                3 | 23 => "rd",
+                _ => "th",
+            };
+            let time = screen_time(&world, at).to_ascii_uppercase();
+            let (hour, half) = time.split_at(time.len() - 2);
+            let year = &local[..4];
+            let row = format!(
+                "■ You’ve hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more\ncredits or try again at {month} {day}{suffix}, {year} {hour} {half}."
+            );
+            show(&world, KID, &row, "try again at");
+            let mut watch = Watch::start(&world, tag);
+            watch.cycles(3);
+            let when = if known {
+                format!("{month} {day} {}", clock(&world, at))
+            } else {
+                "time unknown".to_owned()
+            };
+            let words = format!("Codex usage limit, reset {when}.");
+            assert!(owner(&world).contains(&words), "{}", world.journal());
+            world.got(LEAD, id, 1);
+            assert!(
+                world.pasted(LEAD, id)[0].contains(&words),
+                "{}",
+                world.journal()
+            );
+            let events = world.events();
+            let reset = events.iter().find(|row| row.action == "limit-reset");
+            let epoch = at.to_string();
+            assert_eq!(
+                reset.and_then(|row| row.reference.as_deref()),
+                known.then_some(epoch.as_str())
+            );
+            if known {
+                assert_eq!(world.rows(&format!("/0/{at}")), 2, "{}", world.journal());
+            }
+        }
     }
 
     fn open(world: &World, actor: &str, action: &str, id: &str) {
