@@ -731,3 +731,27 @@ fn phase_r4_non_ae_session_is_absent() {
         "a tmux session without AE_SESSION is not an ae listing row"
     );
 }
+#[test]
+fn ten_absent_workers_on_two_sessions_share_one_ownership_census() {
+    let fleet = Fleet::new("dcgone");
+    for name in [FAN, FANOUT] {
+        fleet.launch(name);
+        let path = fleet.home.join("sessions").join(name).join("meta");
+        let mut meta = fs::read_to_string(&path).expect("live session");
+        for i in 0..5 {
+            meta.push_str(&format!(
+                "\nseat.worker.{i}=agent{i}\nprofile.worker.{i}=idle\nagent_bin.worker.{i}=sleep\n"
+            ));
+        }
+        fs::write(path, meta).expect("five former seats per owner");
+    }
+    fleet.clear_logs();
+    let out = fleet.run(&["list", "--all"]);
+    success(&out, "closed seats");
+    let list = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(list.matches("pane closed").count(), 10, "{list}");
+    let log = fleet.tmux_log();
+    // One listing supplies runtime facts. At most one more may prove ownership for everyone.
+    assert!(list_panes_all(&log) <= 2, "{log}");
+    assert_eq!(list_panes_targeted(&log), 0, "{log}");
+}

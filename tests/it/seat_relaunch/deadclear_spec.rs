@@ -173,10 +173,12 @@ fn collapsed_rows_in_active_turns_drafts_and_command_output_prove_no_rest() {
         let spinner = format!("{row}\n✳ Thinking… (3s · esc to interrupt)");
         let running = edit_once(frame, row, &spinner);
         let offer = edit_once(frame, "to cycle)", "to cycle) · esc to interrupt");
+        let wide = edit_once(frame, "to cycle)", "to cycle) ·  esc to interrupt");
+        let below = edit_once(frame, "  ⏵⏵", "  esc to interrupt\n  ⏵⏵");
         let draft = edit_once(frame, "❯\u{a0}", &format!("❯ {row}"));
         let quoted = edit_once(frame, row, &format!("❯ {row}"));
         let printed = edit_once(frame, row, &format!("  ⎿  {row}"));
-        for screen in [running, offer, draft, quoted, printed] {
+        for screen in [running, offer, wide, below, draft, quoted, printed] {
             let state = classify(&screen, ToolKind::Claude);
             assert_ne!(state, HarnessState::Idle, "{screen}");
         }
@@ -249,4 +251,38 @@ fn a_refused_refresh_has_a_step_the_person_can_take_first() {
     f.refuse(None, &[], "working");
     let later = format!("after its declared work ends, {command}");
     assert_eq!(f.way_back(), later);
+}
+
+#[test]
+fn a_new_daemon_must_not_announce_a_return_on_the_strength_of_bad_rows() {
+    use ae::effort_journal::{DiscardSeat, line};
+    for (tag, actor, slot, clears) in [
+        ("dcactor", "human", "main", 0),
+        ("dcref", "watchdog", "", 0),
+        ("dcboth", "human", "", 0),
+        ("dcslot", "watchdog", "worker.0", 0),
+        ("dcvalid", "watchdog", "main", 1),
+    ] {
+        let f = RefreshRig::new(tag, "claude", "main");
+        let seat = DiscardSeat {
+            session: &f.rig.session,
+            session_id: super::SESSION_ID,
+            slot: "main",
+            agent: "lead",
+        };
+        let now = ae::time::Timestamp::now();
+        let notice = line(now, &seat, "alert", "", crate::deadtool::DEAD);
+        let alert = notice.replace("watchdog", actor);
+        let key = format!("{slot}:{}:{} - {}", super::LAUNCH, f.initial_pid, f.id());
+        let reference = if slot.is_empty() { "broken" } else { &key };
+        let start = line(now, &seat, "conversation-new", reference, "start");
+        let journal = ae::store::open(&f.rig.dir);
+        journal
+            .append_event(&format!("{alert}\n{start}\n"))
+            .expect("two rows");
+        let (_child, mut steps) = watch(&f, "cold");
+        counts(&f, 1, clears);
+        steps.step();
+        counts(&f, 1, clears);
+    }
 }
