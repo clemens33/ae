@@ -2421,11 +2421,15 @@ fn record_version(
         && meta
             .as_deref()
             .is_some_and(|bytes| !matches!(crate::meta::raw_composed_seat(bytes, slot), Ok(None)));
+    // One read of the global config answers both switches.
+    let switches = global
+        .as_deref()
+        .filter(|_| plan.tool == ToolKind::carrier())
+        .and_then(|path| Some((path, crate::config::read_selected(path).ok()?)));
     let carries = |feature| {
-        plan.tool == ToolKind::carrier()
-            && global
-                .as_deref()
-                .is_some_and(|path| crate::features::on(path, feature))
+        switches
+            .as_ref()
+            .is_some_and(|(path, text)| crate::features::on_in(path, text, feature))
     };
     let direct = carries(crate::features::Feature::Direct)
         && meta

@@ -4,7 +4,7 @@ const LOGIN = ['authentication_failed', 'oauth_org_not_allowed', 'account_on_hol
 
 let dir, pid
 let [session, prompt, phase, kind] = ['', '', '', '']
-let back = null // what a question or a compaction stands over
+let back = null // the layers that a question or a compaction stands over
 let count = 0
 let chain = Promise.resolve()
 
@@ -13,11 +13,11 @@ function save($) {
   if (!session || !phase) return chain
   const record = { v: 1, n: ++count, pid: 0, session, prompt, phase, class: kind, at: Date.now() }
   chain = chain.then(async () => {
-    if (!dir) {
+    if (!pid) {
       dir = await $.env.get('AE_HOOKSTATE_DIR')
       pid = Number((await $.process.hookEnv()).CLAUDE_PID)
     }
-    if (!dir) return
+    if (!dir || !pid) return
     await $.fs.write(dir + '/state.tmp', JSON.stringify({ ...record, pid }))
     await $.fs.rename(dir + '/state.tmp', dir + '/state')
   }).catch(() => {})
@@ -33,7 +33,7 @@ function set($, next, word = '') {
 
 function over($, next, word = '') {
   if (phase === next && kind === word) return
-  if (phase !== 'asks' && phase !== 'compacting') back = [phase, kind]
+  if (phase !== next) back = [phase, kind, back]
   phase = next
   kind = word
   save($)
@@ -41,15 +41,17 @@ function over($, next, word = '') {
 
 function under($, was) {
   if (phase !== was || !back) return
-  ;[phase, kind] = back
-  back = null
+  ;[phase, kind, back] = back
   save($)
 }
 
-// The ids of an event of the main thread. An event of a subagent is not the seat's state. Only
-// the event of a turn names the turn: a compaction carries the id of its command.
+// An event of a subagent is not the seat's state.
+const sub = (event) => Boolean(event.agent_id || event.agentId)
+
+// The ids of an event of the main thread. Only the event of a turn names the turn: a compaction
+// carries the id of its command.
 function mine(event, turn) {
-  if (event.agent_id || event.agentId) return false
+  if (sub(event)) return false
   session = event.session_id
   if (turn) prompt = event.prompt_id ?? prompt
   return true
@@ -75,7 +77,7 @@ export function register(on) {
     const result = await next(event)
     if (result?.block !== undefined || !mine(event, true)) return result
     // A subagent can ask while the main turn ends: the question stays on top.
-    if (phase === 'asks') back = ['ended', '']
+    if (phase === 'asks') back = ['ended', '', null]
     else set($, 'ended')
     return result
   })
@@ -113,6 +115,7 @@ export function register(on) {
 
   // It names the questions that no hook names, and it is the one sign that a question was answered.
   on('session.state', async ($, event, next) => {
+    if (sub(event)) return next(event)
     if (event.status !== 'waiting') under($, 'asks')
     else if (phase !== 'asks') over($, 'asks', event.waitingFor === 'permission prompt' ? 'permission' : 'question')
     return next(event)
