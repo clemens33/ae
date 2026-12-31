@@ -15,6 +15,7 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -739,9 +740,11 @@ fn ten_absent_workers_on_two_sessions_share_one_ownership_census() {
         let path = fleet.home.join("sessions").join(name).join("meta");
         let mut meta = fs::read_to_string(&path).expect("live session");
         for i in 0..5 {
-            meta.push_str(&format!(
+            write!(
+                meta,
                 "\nseat.worker.{i}=agent{i}\nprofile.worker.{i}=idle\nagent_bin.worker.{i}=sleep\n"
-            ));
+            )
+            .expect("a string takes every row");
         }
         fs::write(path, meta).expect("five former seats per owner");
     }
