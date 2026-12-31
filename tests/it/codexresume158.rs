@@ -419,11 +419,30 @@ fn a_spawned_codex_gets_one_short_line_for_two_stopped_renames() {
     resume_watched(&rig, new);
     logged(&rig, &format!("resume {ID}"));
     assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
-    drop(stopwork_spec::verdicts(&rig, &rig.dir(new), 2));
+    let daemon = stopwork_spec::verdicts(&rig, &rig.dir(new), 2);
+    evidence("Codex rename notice", || {
+        let rows = crate::relay_chat_spec::events(&rig.dir(new));
+        rows.iter()
+            .any(|row| row.action == "rename" && row.target_slot.value() == Some("spawned.0"))
+            .then_some(())
+            .ok_or_else(|| "no rename row for spawned.0".to_owned())
+    });
+    drop(daemon);
     let rows = crate::relay_chat_spec::events(&rig.dir(new));
-    for row in rows.iter().filter(|row| row.action == "rename") {
-        assert_eq!(row.target_slot.value(), Some("spawned.0"));
-    }
+    // The Claude fake on main reports no Claude version, so it can owe a notice too.
+    let mut seats: Vec<_> = rows
+        .iter()
+        .filter(|row| row.action == "rename")
+        .map(|row| row.target_slot.value())
+        .collect();
+    seats.sort_unstable();
+    assert!(
+        matches!(
+            seats.as_slice(),
+            [Some("spawned.0")] | [Some("main"), Some("spawned.0")]
+        ),
+        "{seats:?}"
+    );
     let body = one(&rig);
     let folder = rig.dir(new);
     let chain = format!("session renamed: {NAME} -> {new}.");
