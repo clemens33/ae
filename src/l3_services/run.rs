@@ -1071,7 +1071,7 @@ fn start_texts(
     identity: &ConfigHomeIdentity,
 ) -> Result<(crate::render::SeatTexts, String), String> {
     let selection = slim::start(seat, identity)?;
-    let texts = seat_texts(dir, slot, seat, &selection.text)?;
+    let texts = seat_texts((dir, dir), slot, seat, &selection.text)?;
     Ok((texts, selection.words))
 }
 
@@ -1381,25 +1381,73 @@ pub(crate) fn missing_slim_tools(dir: &Path, slot: &str) -> Vec<String> {
 ///
 /// As [`current_context`].
 pub(crate) fn current_texts(dir: &Path, slot: &str) -> Result<crate::render::SeatTexts, String> {
-    let seat = read_seat(dir, slot, None)?;
+    texts_as(dir, slot, None)
+}
+
+/// [`current_texts`], or with `old` what the same files gave while the session
+/// had that name: its folder ended in it, and so did a managed work folder.
+fn texts_as(dir: &Path, slot: &str, old: Option<&str>) -> Result<crate::render::SeatTexts, String> {
+    let mut seat = read_seat(dir, slot, None)?;
     let extra = if seat.slim.is_some() {
         let (_, identity) = launch_store(slot, &seat)?;
         slim::start(&seat, &identity)?.text
     } else {
         String::new()
     };
-    seat_texts(dir, slot, &seat, &extra)
+    if let Some(old) = old {
+        let new = std::mem::replace(&mut seat.session, old.to_owned());
+        let meta = crate::meta::read_bytes(dir).unwrap_or_default();
+        let local = matches!(crate::meta::first_value(&meta, "mode"), Some(b"local"));
+        let work = Path::new(&seat.work_dir);
+        if !local && work.ends_with(&new) {
+            seat.work_dir = work.with_file_name(old).display().to_string();
+        }
+    }
+    let shown = old.map_or_else(|| dir.to_owned(), |old| dir.with_file_name(old));
+    seat_texts((dir, &shown), slot, &seat, &extra)
+}
+
+/// The launch of `slot` and the digests of its text under the session name
+/// `old` and now, when only the name changed since that launch was handed it.
+pub(crate) fn renamed_only(dir: &Path, slot: &str, old: &str) -> Option<[String; 3]> {
+    let meta = crate::meta::read_bytes(dir).ok()?;
+    let launch = crate::meta::sole_value(&meta, &format!("launch_id.{slot}"))?;
+    let launch = std::str::from_utf8(launch).ok()?;
+    let held = crate::meta::instructions_held(&meta, slot, launch)
+        .filter(|_| !crate::meta::instructions_uncertain(&meta, slot, launch))?;
+    let before = texts_as(dir, slot, Some(old)).ok()?;
+    if held != instructions_fingerprint(&before.context) {
+        return None;
+    }
+    let now = instructions_fingerprint(&current_texts(dir, slot).ok()?.context);
+    Some([launch.to_owned(), held.to_owned(), now])
+}
+
+/// Record the text under the new name as held by `slot` where [`renamed_only`]
+/// proves it. After a failed write the watchdog still owes the full update.
+pub(crate) fn keep_renamed(dir: &Path, slot: &str, old: &str) {
+    if let Some([launch, was, now]) = renamed_only(dir, slot, old) {
+        let _ = crate::meta::rename_digest(dir, (slot, &launch), (&was, &now));
+    }
+}
+
+/// [`keep_renamed`] for a stopped seat, where its exact resume hands the text
+/// again. Any other seat keeps the old digest, so the watchdog still sends it.
+pub(crate) fn keep_renamed_stopped(dir: &Path, slot: &str, old: &str) {
+    if read_seat(dir, slot, None).is_ok_and(|seat| hands_context(seat.tool, true)) {
+        keep_renamed(dir, slot, old);
+    }
 }
 
 fn seat_texts(
-    dir: &Path,
+    (dir, shown): (&Path, &Path),
     slot: &str,
     seat: &Seat,
     extra: &str,
 ) -> Result<crate::render::SeatTexts, String> {
     if seat.slim.is_some() {
         return Ok(crate::render::slim_texts(
-            dir,
+            shown,
             &seat.session,
             slot,
             &seat.agent,
@@ -1408,7 +1456,7 @@ fn seat_texts(
         ));
     }
     Ok(crate::render::seat_texts(
-        dir,
+        (dir, shown),
         &seat.session,
         &seat.work_dir,
         slot,

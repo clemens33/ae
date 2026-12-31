@@ -311,6 +311,37 @@ pub fn rename_text(old: &[String], name: &str, dir: &Path, goal: &str) -> String
     )
 }
 
+/// Above 330 bytes of folder the short line can pass 600 bytes: the full way then.
+fn fits(dir: &Path) -> bool {
+    dir.as_os_str().len() <= 330
+}
+
+/// The rename notice of a seat whose text changed in the name and paths alone.
+fn quiet_text(old: &str, name: &str, dir: &Path, goal: &str) -> String {
+    let dir = dir.display();
+    let line = |how: &str, goal: &str| {
+        format!(
+            "session renamed{how} {name}. Your helpers, reply included, are now in {dir}/. Your other instructions are unchanged. goal: {goal}"
+        )
+    };
+    let goal = if goal.is_empty() { "none" } else { goal };
+    // 600 bytes less the 13 of the context marker: the old name goes first, then the goal.
+    [line(&format!(": {old} ->"), goal), line(" to", goal)]
+        .into_iter()
+        .find(|text| text.len() <= 587)
+        .unwrap_or_else(|| line(" to", "see the goal helper"))
+}
+
+/// Whether the notice of a rename that changed nothing else in the text of
+/// `slot` is still owed: its full update waits for that.
+pub(crate) fn holds_update(dir: &Path, session: &str, slot: &str) -> bool {
+    judge(dir, slot, session, 0).1.is_some_and(|owed| {
+        let short = owed.give_up.is_none() && fits(dir);
+        let old = owed.old.first().filter(|_| short);
+        old.is_some_and(|old| crate::run::renamed_only(dir, slot, old).is_some())
+    })
+}
+
 /// The goal notice.
 #[must_use]
 pub fn goal_text(goal: &str) -> String {
@@ -497,7 +528,7 @@ pub fn run(
         let goal = || crate::store::open(dir).goal();
         match attempt(dir, &resolved.slot, own_session, &reference, bound, goal) {
             Ok(Some((seat, owed, text))) => {
-                attempted = Some((seat, owed.kind, text.as_ref().err().copied()));
+                attempted = Some((seat, owed, text.as_ref().err().copied()));
                 text.ok()
             }
             Ok(None) => None,
@@ -514,12 +545,19 @@ pub fn run(
             "ae: {ATTEMPT_ACTION} for {target} not journaled: {why}"
         )?;
     }
-    let Some((seat, kind, unbuilt)) = attempted else {
+    let Some((seat, owed, unbuilt)) = attempted else {
         return Ok(EXIT_FAILED);
     };
     // Attempted and nothing composed: the text was never built, nothing pasted.
     let outcome = outcome.ok_or(unbuilt.unwrap_or("refused"));
-    finish(dir, &seat, kind, &reference, outcome, err)
+    // Only a proven landing says that the seat read the new name.
+    if let (Ok(Ok(landed)), Some(old)) = (&outcome, owed.old.first())
+        && landed.verification.unverifiable_marker().is_none()
+        && fits(dir)
+    {
+        crate::run::keep_renamed(dir, &resolved.slot, old);
+    }
+    finish(dir, &seat, owed.kind, &reference, outcome, err)
 }
 
 /// Book the ceiling once under the target lock, on the third failure's ref:
@@ -555,8 +593,12 @@ fn attempt(
     // An unreadable meta is never "no goal": the attempt fails on its ref.
     let text = goal().map_err(|_| "meta-unread").map(|goal| {
         let goal = crate::goal::printable(&String::from_utf8_lossy(&goal.unwrap_or_default()));
+        let quiet = |old: &&String| fits(dir) && crate::run::renamed_only(dir, slot, old).is_some();
         match owed.kind {
-            Kind::Rename => rename_text(&owed.old, session, dir, &goal),
+            Kind::Rename => owed.old.first().filter(quiet).map_or_else(
+                || rename_text(&owed.old, session, dir, &goal),
+                |old| quiet_text(old, session, dir, &goal),
+            ),
             Kind::Goal => goal_text(&goal),
         }
     });

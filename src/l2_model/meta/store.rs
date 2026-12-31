@@ -1244,6 +1244,28 @@ pub(crate) fn settle_pasted(
     Ok(kept)
 }
 
+/// Name the held text `was` of a launch `now`, in the proof and then in the
+/// meta rows: a failure between them leaves the full update owed.
+pub(crate) fn rename_digest(
+    dir: &Path,
+    (slot, launch_id): (&str, &str),
+    (was, now): (&str, &str),
+) -> Result<(), RewriteError> {
+    let _held = lock(dir).map_err(RewriteError::NotWritten)?;
+    let bytes = read_bytes(dir).map_err(RewriteError::NotWritten)?;
+    // A claim opened since the caller looked must survive, so nothing moves.
+    if instructions_held(&bytes, slot, launch_id) != Some(was)
+        || instructions_uncertain(&bytes, slot, launch_id)
+    {
+        return Ok(());
+    }
+    crate::policy::files::renamed(dir, slot, was, now).map_err(RewriteError::NotWritten)?;
+    edit_held(dir, (slot, launch_id), |current| {
+        let sent = instructions_sent(current.as_bytes(), slot, launch_id) == Some(was);
+        landed(current, (slot, launch_id), now, None, sent)
+    })
+}
+
 /// Drop every open claim of launch `launch_id`, for a start that ALREADY HOLDS
 /// [`lock`] and just took the seat: a claim made since it stamped its texts
 /// looked at the start before it, whose watchdog no longer owns it.

@@ -229,7 +229,10 @@ pub(super) fn attempt<W: Write>(
     };
     let wanted = crate::run::instructions_fingerprint(&rendered);
     let owed = instructions_due(journal.meta_dir, seat, &wanted, &rendered, err)?;
-    if !owed || !admits(sight, Turn::Instructions) {
+    if !owed
+        || !admits(sight, Turn::Instructions)
+        || crate::session_notice::holds_update(journal.meta_dir, journal.session, seat.slot)
+    {
         return Ok(false);
     }
     // Held until the claim is settled: a refresh of the seat holds it from

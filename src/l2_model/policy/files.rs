@@ -254,6 +254,15 @@ pub(crate) fn captured(dir: &Path, slot: &str, start: &str, id: &str) -> io::Res
     })
 }
 
+/// Name the origin `was` by `now`: a rename changed nothing else in that text.
+pub(crate) fn renamed(dir: &Path, slot: &str, was: &str, now: &str) -> io::Result<()> {
+    change(dir, slot, |proof| {
+        if proof.origin.as_deref() == Some(was) {
+            proof.origin = Some(now.to_owned());
+        }
+    })
+}
+
 /// Name `render` as possibly seen BEFORE `attempt` takes its claim.
 ///
 /// # Errors

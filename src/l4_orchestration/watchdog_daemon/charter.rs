@@ -404,7 +404,9 @@ fn attempt<W: Write>(
     if !charter_behind && !crate::meta::instructions_owed(&meta, seat.slot, &seat.launch, &wanted) {
         return Ok(Charter::Idle);
     }
-    if !admits(sight, Turn::Charter) {
+    if !admits(sight, Turn::Charter)
+        || crate::session_notice::holds_update(journal.meta_dir, journal.session, seat.slot)
+    {
         return Ok(Charter::Idle);
     }
     if charter_prompt(&orchestrator.overlay).is_none() {

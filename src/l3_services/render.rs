@@ -1132,7 +1132,8 @@ pub(crate) fn seat_context_parts(
     config_files: &[PathBuf],
     provenance: crate::meta::SeatProvenance,
 ) -> (String, Option<String>) {
-    let texts = seat_texts(dir, session, work_dir, slot, config_files, provenance);
+    let both = (dir, dir);
+    let texts = seat_texts(both, session, work_dir, slot, config_files, provenance);
     (texts.context, texts.instructions)
 }
 
@@ -1192,10 +1193,10 @@ impl SeatTexts {
     }
 }
 
-/// The [`SeatTexts`] of one seat.
+/// The [`SeatTexts`] of one seat, its paths printed under `shown`.
 #[must_use]
 pub(crate) fn seat_texts(
-    dir: &Path,
+    (dir, shown): (&Path, &Path),
     session: &str,
     work_dir: &str,
     slot: &str,
@@ -1211,7 +1212,7 @@ pub(crate) fn seat_texts(
         .then(|| row(&meta_bytes, &format!("seat.{slot}")))
         .filter(|name| !name.is_empty() && crate::config::is_agent_name(name));
 
-    let dir_display = dir.display().to_string();
+    let dir_display = shown.display().to_string();
     let mut ctx = expand(
         CONTEXT_HEAD,
         &[("session", session), ("work_dir", work_dir)],
@@ -1297,7 +1298,7 @@ pub(crate) fn seat_texts(
             let _ = write!(
                 ctx,
                 "read the \"{SPAWN_HEADING}\" section of {} before any spawn.",
-                dir.join("workspace.md").display()
+                shown.join("workspace.md").display()
             );
         } else {
             ctx.push_str(spawn);

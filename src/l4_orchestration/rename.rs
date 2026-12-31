@@ -3842,6 +3842,12 @@ fn complete_transaction_until_held(
         }
     }
     if intent.phase == PHASE_ASSETS_PUBLISHED {
+        // A resume hands each seat its text again: under the new name it is the same.
+        let dir = crate::lifecycle::sessions_dir(root).join(&intent.new);
+        let bytes = crate::meta::read_bytes(&dir).unwrap_or_default();
+        for seat in crate::meta::Meta::parse(&String::from_utf8_lossy(&bytes)).roster() {
+            crate::run::keep_renamed_stopped(&dir, &seat.slot, &intent.old);
+        }
         publish_result(root, intent).map_err(|why| {
             format!(
                 "{why}. Committed: {}. Remaining: durable result. Retry '{}' to converge forward.",
