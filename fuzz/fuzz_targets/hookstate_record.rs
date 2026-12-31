@@ -26,6 +26,7 @@ fuzz_target!(|data: &[u8]| {
         prompt: record.prompt.clone(),
         row_at: record.n,
         grown_at: record.at,
+        class: Class::None,
     });
     let screens = [
         Screen::Busy,
