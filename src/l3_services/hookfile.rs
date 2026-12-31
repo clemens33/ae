@@ -4,10 +4,13 @@
 
 use crate::board::filestate;
 use crate::digest::AgentEntry;
-use crate::hookstate::{Memory, RECORD_CAP, Record, Screen, Source, State, decide, heard};
+use crate::hookstate::{
+    ASK_AFTER_MS, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide, heard,
+};
 use crate::json::Value as V;
 use crate::meta::{Meta, RecordedConfigHome, RosterEntry};
 use crate::store::SourceRead;
+use crate::watchdog::HumanPrompt;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -115,6 +118,15 @@ fn bound(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Record> {
         store,
     };
     read(dir, &seat)
+}
+
+/// The question that the module of the seat holds open for the proven start, once it is old
+/// enough to be one.
+pub(crate) fn asking(dir: &Path, entry: &RosterEntry, start: &str) -> Option<HumanPrompt> {
+    let record = bound(dir, entry, start)?;
+    let age = millis(SystemTime::now())?.saturating_sub(record.at);
+    (record.phase == Phase::Asks && age >= ASK_AFTER_MS)
+        .then(|| HumanPrompt::held_ask(record.class))
 }
 
 /// Decide the state of each judged seat of a cycle and publish it with the counts of each source.

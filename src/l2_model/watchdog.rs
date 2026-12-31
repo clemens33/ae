@@ -533,6 +533,9 @@ impl DialogKind {
     }
 }
 
+/// The keys of a question that a seat's module holds: ae draws no key of the dialog.
+const HELD_ASK_KEYS: &str = "your choice in its pane";
+
 /// A prompt only the HUMAN may answer, and what it takes to answer it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HumanPrompt {
@@ -584,10 +587,30 @@ impl HumanPrompt {
         row
     }
 
+    /// A question that the module of a Claude seat holds open and that ae reads no dialog of:
+    /// fixed words of its kind, never text of the dialog.
+    pub(crate) fn held_ask(class: crate::hookstate::Class) -> Self {
+        let (kind, question) = match class {
+            crate::hookstate::Class::Permission => {
+                (DialogKind::Permission, "Claude asks for permission")
+            }
+            _ => (DialogKind::ModelQuestion, "Claude asks a question"),
+        };
+        Self {
+            kind,
+            warnings: Vec::new(),
+            question: question.to_owned(),
+            keys: HELD_ASK_KEYS.to_owned(),
+            trust: None,
+            dismiss: false,
+            differs: None,
+        }
+    }
+
     /// The common operator detail for a startup dialog. Existing
     /// information panels keep their own question-and-keys copy.
     pub(crate) fn startup_notice(&self) -> Option<String> {
-        if self.kind == DialogKind::InformationPanel {
+        if self.kind == DialogKind::InformationPanel || self.keys == HELD_ASK_KEYS {
             return None;
         }
         let mut detail = match &self.differs {

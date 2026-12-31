@@ -5358,6 +5358,9 @@ mod hometrust_spec;
 #[path = "trustbelow_spec.rs"]
 mod trustbelow_spec;
 
+#[path = "asknotice_spec.rs"]
+mod asknotice_spec;
+
 #[path = "wttrust_live_spec.rs"]
 mod wttrust_live_spec;
 include!("ownerreach_seat.rs");

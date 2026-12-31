@@ -536,7 +536,7 @@ fn decision_key(prompt: &crate::watchdog::HumanPrompt) -> u64 {
 }
 
 /// A read of the clear pane retracts the naming, including one from a previous daemon.
-fn clear_prompt(
+pub(super) fn clear_prompt(
     prior: &PaneState,
     next: &mut PaneState,
     effects: &mut Vec<Effect>,

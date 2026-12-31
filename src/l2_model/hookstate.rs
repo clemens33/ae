@@ -7,7 +7,7 @@ use crate::json::Value;
 /// A record larger than this is not read.
 pub const RECORD_CAP: usize = 512;
 /// A question is one from this age on: a hook of the person can answer it sooner.
-const ASK_AFTER_MS: u64 = 2_000;
+pub(crate) const ASK_AFTER_MS: u64 = 2_000;
 /// The longest hold of a record that no other source confirms.
 const HOLD_MS: u64 = 600_000;
 

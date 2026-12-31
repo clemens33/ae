@@ -2365,6 +2365,9 @@ struct Carry {
     files: crate::board::filestate::Carry,
     /// What the hook state decision keeps of each seat; none once the switch was seen off.
     hooks: Option<crate::hookfile::Memories>,
+    /// The seats whose held question the last look presented, each with whether its screen was
+    /// busy or idle.
+    asked: std::collections::BTreeMap<String, bool>,
     slim: Vec<slim::Start>,
     api_clock: Option<i64>,
     /// What this watchdog has observed of the orchestrator while awake.
@@ -2527,6 +2530,7 @@ impl Carry {
             files: crate::board::filestate::Carry::new(),
             // The first cycle with the switch off takes away a file of an earlier watchdog.
             hooks: Some(crate::hookfile::Memories::new()),
+            asked: std::collections::BTreeMap::new(),
             idle: crate::orchestrator::idle::Monitor::default(),
             slim: Vec::new(),
             api_clock: None,
@@ -3642,6 +3646,33 @@ impl Cycle<'_> {
             } else {
                 attempt
             };
+            // The question that the seat's module holds open and no reader of the screen knows.
+            // A failed process read proves no start: it keeps the one the ask was named under.
+            let unread = || carried.prompt_start.clone().filter(|_| table.is_none());
+            let asked = (hooked && tool.names_its_conversation())
+                .then(|| start.clone().or_else(unread))
+                .flatten()
+                .zip(self.roster.iter().find(|entry| entry.slot == slot))
+                .and_then(|(start, entry)| crate::hookfile::asking(self.meta_dir, entry, &start));
+            // A fresh watchdog does not name again what stands.
+            let cycles = self.knobs.human_prompt_cycles;
+            if carried.human_prompt_streak == 0
+                && alerts.named
+                && let Some(ask) = &asked
+                && let Some((at, _)) = alerts.newest
+                && events[at].summary.as_deref() == Some(&*accounting::prompt_summary(ask))
+            {
+                carried.human_prompt_streak = cycles;
+            }
+            // A named question stays over one busy or idle look, and two in a row end it.
+            let calm = harness.frame.is_busy() || harness.frame == HarnessState::Idle;
+            let was = carry.asked.remove(&slot);
+            let bridged = carried.human_prompt_streak >= cycles && was != Some(true);
+            let asked = asked.filter(|_| !calm || bridged);
+            let recorded_ask = asked.is_some();
+            if recorded_ask {
+                carry.asked.insert(slot.clone(), calm);
+            }
             let mut seen = Observation {
                 now_epoch: now,
                 hash,
@@ -3657,7 +3688,7 @@ impl Cycle<'_> {
                 limit_menu: false,
                 auto_continue: armed_reading(capture_ok, &capture, tool),
                 capture_ok,
-                human_prompt: crate::watchdog::human_prompt_class(&capture, bin),
+                human_prompt: crate::watchdog::human_prompt_class(&capture, bin).or(asked),
                 throttle_quota,
                 quiet,
                 ended_wait: resolved.ended,
@@ -3804,6 +3835,12 @@ impl Cycle<'_> {
             );
             // This cycle's run outlives any reset accounting made of the rest.
             booked.next.frozen = frozen;
+            // A dead seat is not read on: its held question ends here.
+            if was.is_some() && seen.is_dead && booked.next.human_prompt_streak >= cycles {
+                let (prior, knobs) = (booked.next.clone(), &self.knobs);
+                let (next, effects) = (&mut booked.next, &mut booked.effects);
+                accounting::clear_prompt(&prior, next, effects, &seen, knobs);
+            }
             if booked.effects.iter().any(|effect| {
                 matches!(
                     effect,
@@ -3871,11 +3908,14 @@ impl Cycle<'_> {
                 let typing = recent || clients.is_none();
                 self.box_alert(&dialog_sight, seen.is_dead, typing, launch, err)?;
             }
-            self.dialog_seat(
-                &dialog_sight,
-                (&dialog_prior, &mut carry.dialog.streaks),
-                err,
-            )?;
+            // A question that the module holds is a known dialog.
+            if !recorded_ask {
+                self.dialog_seat(
+                    &dialog_sight,
+                    (&dialog_prior, &mut carry.dialog.streaks),
+                    err,
+                )?;
+            }
             let continuing = continuation_owed && seen.sweep.is_some();
             if !settling
                 && !login
