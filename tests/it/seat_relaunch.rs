@@ -1519,7 +1519,7 @@ const B7_VERBS: [&[&str]; 4] = [
     &["_interrupt", "w1", "hello"],
     &["_relaunch", "w1"],
 ];
-/// The real tmux, but each listing that worked is empty, or torn after its last row.
+/// The real tmux, but a successful listing is empty, torn or missing the panes of one session.
 const B7_SHIM: &str = r#"#!/bin/sh
 case " $* " in
 *" list-panes "*|*" list-sessions "*) ;;
@@ -1528,6 +1528,10 @@ esac
 out=$("$B7_TMUX" "$@"); code=$?
 [ "$code" -eq 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exit "$code"; }
 printf '%s\n' "$B7_MODE" >>"$B7_LOG"
+if [ "$B7_MODE" = missing ]; then
+    printf '%s\n' "$out" | sed '/|mine|/d'
+    exit
+fi
 [ "$B7_MODE" = empty ] || printf '%s\n%%' "$out"
 "#;
 
@@ -1535,7 +1539,10 @@ impl Rig {
     /// Two sessions of one home and server, each with one uuid in its record and on tmux, as a
     /// launch leaves them. The second, `keep`, ends with the first.
     fn b7(tag: &str) -> (Self, std::mem::ManuallyDrop<Self>) {
-        let rig = Self::new(tag);
+        Self::b7_pair(Self::new(tag))
+    }
+
+    fn b7_pair(rig: Self) -> (Self, std::mem::ManuallyDrop<Self>) {
         let new = ["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "keep"];
         let (made, pane) = rig.tmux(&[&new[..], &["exec /bin/sh"]].concat());
         let keep = std::mem::ManuallyDrop::new(Self {
@@ -1721,6 +1728,118 @@ fn b7_a_stopped_session_names_its_start() {
     focus();
     judge(&rig, &B7_VERBS);
     assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+// A stopped session and a closed pane share the census. Check the live case first so
+// the same neighbours must support both conclusions, including the cost of a stop.
+fn stopwords_check(rig: &Rig, keep: &Rig, env: &[(&str, String)]) {
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    let session = &rig.session;
+    let mut wrong = Vec::new();
+    let closed = format!("pane of w1 is closed. A stop ends every tool in {session}");
+    for words in [B7_VERBS[0], B7_VERBS[1]] {
+        let said = rig.b7_refused(None, words, env);
+        if !said.contains(&closed) {
+            wrong.push(format!("{words:?}: {said}"));
+        }
+    }
+    assert!(rig.tmux(&["kill-session", "-t", session]).0, "SETUP");
+    let stopped = format!("session '{session}' is stopped. Run ae {session}");
+    let target = format!("@{session}:w1");
+    let ask = ["_ask", "--cross-session", &target, "ready?"];
+    for (from, pane, words) in [
+        (rig, None, &["_focus", "w1"][..]),
+        (keep, None, &["_peek", &target][..]),
+        (keep, None, &["_send", "--cross-session", &target, "hi"][..]),
+        (keep, Some(keep.main_pane.as_str()), &ask[..]),
+    ] {
+        let said = from.b7_refused(pane, words, env);
+        if !said.contains(&stopped) || said.contains("ae stop ") {
+            wrong.push(format!("{words:?}: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn stopwords_one_server_by_socket_and_by_name() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let tmp = super::cli::OwnedScratch::root("rl", "wnsock");
+    let private = |root: &Path| {
+        let socket = super::cli::named_tmux_socket(root, "ae");
+        let folder = socket.parent().unwrap_or(root);
+        let made = std::fs::DirBuilder::new().mode(0o700).create(folder);
+        assert!(made.is_ok(), "{made:?}");
+        socket
+    };
+    let socket = private(&tmp);
+    let (rig, keep) = Rig::b7_pair(Rig::on_server("words", Some(socket)));
+    let old = format!("socket\ntmux_server={}", rig.sock.display());
+    keep.b7_record(&keep.meta().replace(&old, "name\ntmux_server=ae"));
+    assert_eq!(keep.meta_row("tmux_server_kind"), "name");
+    let env = [("TMUX_TMPDIR", tmp.display().to_string())];
+    stopwords_check(&rig, &keep, &env);
+    // The basename still matches when the name now points elsewhere.
+    let _other = Rig::on_server("wother", Some(private(&rig.scratch)));
+    let moved = [("TMUX_TMPDIR", rig.scratch.display().to_string())];
+    stopwords_unsure(&rig, &moved);
+}
+
+fn stopwords_unsure(rig: &Rig, env: &[(&str, String)]) {
+    let said = rig.b7_refused(None, B7_VERBS[1], env);
+    let name = &rig.session;
+    let old = format!("Error: agent roster unreadable in session '{name}' — retry");
+    assert_eq!(said.trim_end(), old);
+}
+
+#[test]
+fn stopwords_service_sessions_have_no_seat_stamps() {
+    stopwords_beside("ae-telegram");
+    stopwords_beside("ae-web");
+    stopwords_beside("ae-teams");
+}
+
+#[test]
+fn stopwords_a_persons_other_session_needs_no_record() {
+    stopwords_beside("mine");
+}
+
+fn stopwords_beside(name: &str) {
+    let (rig, keep) = Rig::b7(name);
+    let new = ["new-session", "-d", "-s", name, "exec /bin/sh"];
+    assert!(rig.tmux(&new).0, "{name}");
+    if name == "ae-teams" {
+        rig.b7_stamp(name, &B7_HOME.replace("b701", "b703"));
+    }
+    stopwords_check(&rig, &keep, &[]);
+}
+
+#[test]
+fn stopwords_a_renamed_session_keeps_its_uuid_even_without_seat_stamps() {
+    let (rig, _keep) = Rig::b7("wrename");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    for key in ["@ae_slot", "@ae_agent"] {
+        let clear = ["set-option", "-pu", "-t", &rig.main_pane, key];
+        assert!(rig.tmux(&clear).0, "{key}");
+    }
+    assert!(rig.tmux(&["rename-session", "-t", &rig.session, "mine"]).0);
+    let row = "#{@ae_session_uuid}|#{@ae_slot}|#{@ae_agent}";
+    assert_eq!(rig.pane_fact(&rig.main_pane, row), format!("{B7_HOME}||"));
+    stopwords_unsure(&rig, &[]);
+}
+
+#[test]
+fn stopwords_a_service_name_cannot_excuse_an_unowned_seat() {
+    let (rig, _keep) = Rig::b7("wseat");
+    let pane = rig.new_pane("worker.1", "w1");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    assert!(rig.tmux(&["new-session", "-d", "-s", "ae-telegram"]).0);
+    let away = ["move-window", "-d", "-s", &pane, "-t", "=ae-telegram:"];
+    assert!(rig.tmux(&away).0);
+    assert!(rig.tmux(&["kill-session", "-t", &rig.session]).0);
+    let row = "#{session_name}|#{@ae_slot}|#{@ae_agent}";
+    assert_eq!(rig.pane_fact(&pane, row), "ae-telegram|worker.1|w1");
+    stopwords_unsure(&rig, &[]);
 }
 
 #[test]
@@ -1909,11 +2028,13 @@ fn b7_a_damaged_listing_names_no_command() {
     let closed = "Error: agent 'w1' not found in session 'rlb7torn'\n";
     let unread = "Error: agent roster unreadable in session 'rlb7torn' — retry\n";
     let log = rig.scratch.join("shim.log");
+    // Even beside an ordinary session, absence needs a complete listing.
+    assert!(rig.tmux(&["new-session", "-d", "-s", "mine"]).0);
     for (state, line) in [("closed", closed), ("stopped", unread)] {
         if state == "stopped" {
             assert!(rig.tmux(&["kill-session", "-t", "=rlb7torn"]).0, "SETUP");
         }
-        for mode in ["empty", "torn"] {
+        for mode in ["empty", "torn", "missing"] {
             let _ = std::fs::remove_file(&log);
             let env = [
                 ("PATH", format!("{}:{path}", bin.display())),

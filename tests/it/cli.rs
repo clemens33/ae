@@ -477,7 +477,7 @@ impl OwnedScratch {
 }
 
 /// Where tmux places `-L name` beneath this fixture's private `TMUX_TMPDIR`.
-fn named_tmux_socket(tmpdir: &std::path::Path, name: &str) -> std::path::PathBuf {
+pub(crate) fn named_tmux_socket(tmpdir: &std::path::Path, name: &str) -> std::path::PathBuf {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
