@@ -63,9 +63,9 @@ fn one_tap_drops_the_colead_of_each_session_its_option_names_once() {
     board(&rig, &seat, &[old]);
     let path = rig.dir(DISPATCHER).join("events.jsonl");
     let journal = fs::read_to_string(&path).expect("the journal");
-    let rows = journal.lines();
-    let rest: Vec<_> = rows.filter(|row| !row.contains(DESK_ROW)).collect();
-    fs::write(&path, rest.join("\n") + "\n").expect("the journal without that audit");
+    let rows = journal.split_inclusive('\n');
+    let rest: String = rows.filter(|row| !row.contains(DESK_ROW)).collect();
+    fs::write(&path, rest).expect("the journal without that audit");
     board(&rig, &seat, &[old, item]);
     let input = tap(&rig, "D50 2", 1001);
     for named in [&near, &far] {
