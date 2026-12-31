@@ -4122,7 +4122,15 @@ pub(crate) fn resume_absence(
     session: &str,
     dir: &Path,
 ) -> (tmux::StopProbe, Option<String>) {
-    let probe = transport::probe_absence(server, session);
+    judged_absence(server, transport::probe_absence(server, session), dir)
+}
+
+/// [`resume_absence`] of a read already taken, so one read answers both.
+pub(crate) fn judged_absence(
+    server: &ServerId,
+    probe: tmux::Absence,
+    dir: &Path,
+) -> (tmux::StopProbe, Option<String>) {
     let evidence = crate::inventory::last_live(dir);
     let boot = crate::doors::boot_time(crate::shape::current());
     let now = crate::time::Timestamp::now().epoch();

@@ -2204,12 +2204,11 @@ pub(crate) fn boot_proved_stopped(dir: &Path, server: &ServerId, name: &str) -> 
 
 /// Words for a refusal where the recorded socket is gone; `true`: since a restart.
 pub(crate) fn gone_words(dir: &Path, name: &str, history: &str) -> Option<(bool, String)> {
-    let ServerSelector::Positive(sel) = server_of(&meta::read_bytes(dir).ok()?) else {
-        return None;
-    };
-    let on = ServerId::Selected(sel);
-    (transport::probe_absence(&on, name) == crate::tmux::Absence::SocketMissing).then(|| {
-        match crate::session_launch::resume_absence(&on, name, dir).1 {
+    let on = ServerId::Selected(server_of(&meta::read_bytes(dir).ok()?).entitles()?.clone());
+    // One read: a socket that returns between two would read as proven stopped.
+    let seen = transport::probe_absence(&on, name);
+    (seen == crate::tmux::Absence::SocketMissing).then(|| {
+        match crate::session_launch::judged_absence(&on, seen, dir).1 {
             Some(read) => (false, read),
             None => (true, format!("no tmux server of '{name}' answers since the restart of this machine: 'ae {name}' resumes it, 'ae end {name} --assume-stopped{history}' ends it")),
         }
