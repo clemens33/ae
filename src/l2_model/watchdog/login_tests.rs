@@ -33,6 +33,39 @@ fn read(rows: &[&str]) -> Transcript {
     transcript(&frame(rows), "claude").expect("a composer in view")
 }
 
+// Rebuilt from the Codex 0.180.0 auth manager and error cell, not recorded.
+const FAILURES: [&str; 5] = [
+    "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+    "Your access token could not be refreshed. Please log out and sign in again.",
+    "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.",
+];
+
+#[test]
+fn codexlogin161_all_five_wrapped_refresh_failures_prove_a_login_cell() {
+    let rule = "─".repeat(80);
+    for text in FAILURES {
+        let wrapped = text
+            .replace(" because ", "\nbecause ")
+            .replace(". Please", ".\nPlease");
+        let row = format!("\x1b[31m■ {wrapped}\x1b[0m");
+        let screen = |body: &str| {
+            format!(
+                "{body}\n\n{rule}\n› \x1b[2mAsk Codex to do anything\x1b[0m\n{rule}\n  GPT-6.2 Sol high · ~/work\n"
+            )
+        };
+        let cell = screen(&format!("› go\n\n{row}"));
+        assert!(candidate(&plain_of(&cell), "codex"), "{text}");
+        assert!(confirmed(&cell, "codex"), "{text}");
+        let done = screen(&format!(
+            "{row}\n› try again\n• ready\n  Worked for <1s • 12:15"
+        ));
+        let turn = transcript(&plain_of(&done), "codex").expect("Codex composer");
+        assert!(turn.answered(), "{text}");
+    }
+}
+
 #[test]
 fn the_row_reads_only_at_the_measured_place() {
     assert!(candidate(&plain_of(FRAME), "claude"));
