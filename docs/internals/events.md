@@ -349,7 +349,8 @@ every source counts, because the `launch_time.<slot>` the resume stamped dates n
 neither, a source counts only when STRICTLY newer than `launch_time.<slot>`. An attempt counts
 only for the seat's current `launch_id`. A stopped rename's record reaches only the seat it
 names, and only while the short line proves that seat's text under the old name: any other
-seat holds the new text or gets the whole one. A rename is owed after the newest told rename
+seat holds the new text or gets the whole one. At a resume the full update waits for an owed
+short line only while the session's watchdog is on. A rename is owed after the newest told rename
 attempt; a goal (main and the lead-pair colead only, never to the seat that set it) after the
 newest told attempt of either kind, because the rename text carries the goal. An attempt with
 no ending is in flight for two daemon intervals, then retried (at-least-once). The daemon

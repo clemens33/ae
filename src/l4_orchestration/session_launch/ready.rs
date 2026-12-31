@@ -148,9 +148,11 @@ impl LaunchTurn {
 
 /// The update that the exact resume of `slot` is owed, claimed: its text and its claim.
 fn claim_update(dir: &Path, session: &str, slot: &str, proven: &str) -> Option<(String, Claim)> {
-    // The charter step of the orchestrator seat owns its instructions.
+    // The charter step of the orchestrator seat owns its instructions. A short
+    // notice is worth the wait only where a watchdog will send it.
     if crate::run::instructions::is_charter_seat(dir, slot)
-        || crate::session_notice::holds_update(dir, session, slot)
+        || (crate::session_launch::watchdog_enabled_for_session(dir)
+            && crate::session_notice::holds_update(dir, session, slot))
     {
         return None;
     }
