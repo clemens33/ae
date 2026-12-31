@@ -1373,7 +1373,12 @@ fn run_admitted(
             enrich_list_facts(&read.snapshot, &mut read.world, &read.panes);
             enrich_list_seats(&read.snapshot, &mut read.world, &read.pids);
         }
-        if matches!(request, cli::Request::List(args) if args.json) {
+        if matches!(request, cli::Request::List(args) if args.json)
+            && features::on(
+                &doors::config_file(shape::current(), &root),
+                features::Feature::Hookstate,
+            )
+        {
             enrich_list_sources(&read.snapshot, &mut read.world);
         }
         if matches!(request, cli::Request::List(args) if !args.json)

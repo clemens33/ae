@@ -246,8 +246,7 @@ pub(crate) fn lines(dir: &Path) -> Vec<String> {
     lines
 }
 
-/// Give each listed seat the source of its published state. The watchdog takes the file away while
-/// the switch is off, so this asks for no switch.
+/// Give each listed seat the source of its published state. The caller asks for the switch first.
 pub(crate) fn name_sources(dir: &Path, agents: &mut [AgentEntry]) {
     let Some(document) = published(dir) else {
         return;
