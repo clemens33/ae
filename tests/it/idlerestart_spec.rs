@@ -4760,4 +4760,42 @@ fn a_probe_that_stays_in_the_box_is_told_to_the_owner_once() {
     );
 }
 
+#[test]
+fn onevoice164_an_unconfirmed_probe_does_not_speak_for_the_next_limit_of_the_same_start() {
+    let (rig, mut watch, probe) = types_behind_the_probe("idle-probe-next");
+    watch.stepper.steps(2);
+    assert_eq!(told_by_the_watchdog(&rig).len(), 1);
+    drop(watch);
+    age_start(&rig, 125);
+    let cleared = old_limit()
+        .lines()
+        .map(|line| {
+            if line.contains("weekly limit") {
+                "❯ try again\n⏺ READY"
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    draws(&rig, &cleared, "READY");
+    let mut watch = own_watchdog(&rig);
+    watch.stepper.steps(3);
+    let next = old_limit().replace("weekly limit", "session limit");
+    draws(&rig, &next, "session limit");
+    watch.stepper.steps(4);
+    assert_eq!(rows(&rig, "limit").len(), 2);
+    assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1);
+    assert!(
+        probe
+            .reference
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with(&format!(":{}", tool_pid(&rig).trim()))
+    );
+    let lines = told_by_the_watchdog(&rig);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[1].contains("usage limit"), "{lines:?}");
+}
+
 mod draftturn_spec;

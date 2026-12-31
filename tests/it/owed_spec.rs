@@ -1573,6 +1573,32 @@ mod limittold160 {
     }
 
     #[test]
+    fn onevoice164_the_orchestrator_stays_but_a_worker_in_another_pool_still_needs_a_line() {
+        let world = World::new("ltsame");
+        world.records("meta_agent", "true");
+        world.records("sweep_sec", "0");
+        let ts = Timestamp::from_epoch(now() - 150);
+        for seat in [LEAD, KID] {
+            limited(&world, seat);
+            let slot = place(seat).0;
+            world.rig.append(SESSION, &format!(
+                r#"{{"ts":"{ts}","actor":"watchdog","action":"limit","target":"{seat}","target_slot":"{slot}","target_session":"{SESSION}"}}"#
+            ));
+        }
+        world.rig.append(SESSION, &format!(
+            r#"{{"ts":"{ts}","actor":"watchdog","action":"chat","ref":"{ts}","summary":"auto reseat: orchestrator stays: lead not moved: no candidate"}}"#
+        ));
+        let mut watch = Watch::start(&world, "lt-same");
+        watch.cycles(3);
+        assert_eq!(count(&world, "limit"), 2, "{}", world.journal());
+        let line = owner(&world);
+        assert!(
+            line.contains("kid stands") && !line.contains("lead stands"),
+            "{line}"
+        );
+    }
+
+    #[test]
     fn one_owner_line_per_pool_survives_restart_and_a_late_reading() {
         let world = World::new("ltpool");
         for seat in [KID, COLEAD, LEAD] {
