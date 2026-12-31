@@ -307,6 +307,8 @@ Usage:
                          (token history); --purge-history deletes them AND writes no
                          archive (removing any existing one) ([workspace]
                          purge_agent_history sets the default). (or 'ae end all')
+                         --assume-stopped ends a named session whose tmux server does not answer:
+                         only after a restart of this machine, or with no server record.
   ae upgrade             Install the latest tagged immutable release; takes no arguments.
                          AE_VERSION=<calver> pins one release; unpinned, it exits
                          already-current when the latest is not newer

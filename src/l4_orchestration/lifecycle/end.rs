@@ -399,9 +399,9 @@ impl EndExpectation {
                 (FrozenTmux::Unknown, None, true)
             }
             TmuxSight::Unknown => {
-                return Err(format!(
-                    "its tmux server did not answer; if it is stopped: ae end --assume-stopped --keep-history {name}"
-                ));
+                let read = gone_words(&dir, name, " --keep-history")
+                    .map_or_else(String::new, |(_, words)| format!(": {words}"));
+                return Err(format!("its tmux server did not answer{read}"));
             }
         };
         Ok(Self {
@@ -2202,6 +2202,20 @@ pub(crate) fn boot_proved_stopped(dir: &Path, server: &ServerId, name: &str) -> 
     crate::tmux::classify_absence(probe, evidence, boot, now) == StopProbe::Absent
 }
 
+/// Words for a refusal where the recorded socket is gone; `true`: since a restart.
+pub(crate) fn gone_words(dir: &Path, name: &str, history: &str) -> Option<(bool, String)> {
+    let ServerSelector::Positive(sel) = server_of(&meta::read_bytes(dir).ok()?) else {
+        return None;
+    };
+    let on = ServerId::Selected(sel);
+    (transport::probe_absence(&on, name) == crate::tmux::Absence::SocketMissing).then(|| {
+        match crate::session_launch::resume_absence(&on, name, dir).1 {
+            Some(read) => (false, read),
+            None => (true, format!("no tmux server of '{name}' answers since the restart of this machine: 'ae {name}' resumes it, 'ae end {name} --assume-stopped{history}' ends it")),
+        }
+    })
+}
+
 /// The refusal of a target whose lifecycle lock is held elsewhere.
 fn locked_out(name: &str) -> String {
     format!(
@@ -2289,6 +2303,9 @@ fn end_locked(
         }
     };
     let Some(proof) = proof else {
+        if let Some((_, words)) = gone_words(&dir, name, history) {
+            writeln!(err, "  {words}.")?;
+        }
         return Ok(false);
     };
 

@@ -540,7 +540,7 @@ pub fn unproven_reason(
     };
     Some(format!(
         "recorded server {server}: {why} — cannot prove the session gone. \
-         Run 'ae doctor' for the evidence."
+         Run 'ae doctor' for the evidence. A tmux server on that path must answer first"
     ))
 }
 

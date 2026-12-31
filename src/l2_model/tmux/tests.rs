@@ -2997,7 +2997,8 @@ fn every_unproven_absence_says_why_and_a_proven_one_says_nothing() {
         Some(
             "recorded server /tmp/tmux-501/default: socket missing; last live activity \
                  2026-09-11T05:51:55Z is not before boot 2026-09-11T05:50:55Z — cannot prove \
-                 the session gone. Run 'ae doctor' for the evidence."
+                 the session gone. Run 'ae doctor' for the evidence. \
+                 A tmux server on that path must answer first"
                 .to_owned()
         )
     );

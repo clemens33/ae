@@ -515,7 +515,7 @@ pub(crate) fn run_stop(
     }
     let own = caller_session.as_deref();
     let names = if aim.target == "all" {
-        all_sessions(root)
+        stop_all_names(root, err)?
     } else {
         Vec::new()
     };
@@ -562,6 +562,18 @@ fn no_aim(
             Ok(EXIT_USAGE)
         }
     }
+}
+
+/// The census of `stop all`: sessions down since a restart are named apart.
+fn stop_all_names(root: &Path, err: &mut impl Write) -> io::Result<Vec<String>> {
+    let (gone, names): (Vec<_>, Vec<_>) = all_sessions(root).into_iter().partition(|name| {
+        end::gone_words(&sessions_dir(root).join(name), name, "").is_some_and(|words| words.0)
+    });
+    if !gone.is_empty() {
+        let (count, list) = (gone.len(), gone.join(", "));
+        writeln!(err, "{count} session(s) down since the restart: {list}.")?;
+    }
+    Ok(names)
 }
 
 /// `_stop all` from outside the fleet: confirm, then stop each recorded
@@ -2847,6 +2859,9 @@ fn stop_one(
                         err,
                         "Error: cannot verify session '{name}' (its recorded tmux server is unreachable) — nothing was stopped, state preserved."
                     )?;
+                    if let Some((_, words)) = end::gone_words(&dir, name, " --keep-history") {
+                        writeln!(err, "  {words}.")?;
+                    }
                     return Ok(StopOutcome::Failed);
                 }
                 writeln!(err, "Session '{name}' is not running.")?;

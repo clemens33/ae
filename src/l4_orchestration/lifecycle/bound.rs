@@ -1091,7 +1091,9 @@ pub(crate) fn prove(dir: &Path, name: &str, uuid: &str, verb: &str) -> Proof {
         return match transport::verify_session_absent(&server, name) {
             StopProbe::Absent => Proof::Absent { server },
             StopProbe::Present | StopProbe::Unknown => Proof::Refused(format!(
-                "ae cannot read session '{name}' on its recorded tmux server"
+                "ae cannot read session '{name}' on its recorded tmux server{}",
+                super::end::gone_words(dir, name, " --keep-history")
+                    .map_or_else(String::new, |(_, words)| format!(" ({words})"))
             )),
         };
     };
