@@ -210,6 +210,8 @@ fn a_restore_that_stops_at_the_account_question_names_the_other_seats_above_it()
     assert_eq!(
         said(&fleet, &out.stderr),
         [
+            "ae: starting lead (toy)".to_owned(),
+            "ae: starting eve (toy)".to_owned(),
             reader,
             dan,
             eve,
@@ -288,12 +290,12 @@ fn a_worker_without_its_folder_is_marked_at_each_start() {
     assert_eq!([resumed, restored], [marked.clone(), marked]);
 }
 
-/// Control, green on `fdadddab9`: a resume says each line once and on stderr, with the lost start text
+/// A resume says each start and failure once and on stderr, with the lost start text
 /// of a seat that has ended. Only a restore leaves that text out.
 ///
 /// Kills: a line that moves to stdout or stands twice, and one that a start drops.
 #[test]
-fn a_resume_says_what_it_said_before() {
+fn a_resume_names_each_start_and_failure_once_on_stderr() {
     let fleet = Fleet::new("rtresume");
     let eve = configure(&fleet, "sleep 600");
     fleet.launch("toy");
@@ -306,11 +308,19 @@ fn a_resume_says_what_it_said_before() {
         pane_of(&fleet, "worker.0"),
         fleet.dir("toy").join("undelivered.launch-worker.0.txt"),
     );
+    let report = said(&fleet, &out.stderr);
+    let stdout = said(&fleet, &out.stdout);
+    assert!(
+        report.iter().all(|line| !stdout.contains(line)),
+        "{stdout:?}"
+    );
     assert_eq!(
-        said(&fleet, &out.stderr),
+        report,
         [
             reader,
             dan,
+            "ae: starting lead (toy)".to_owned(),
+            "ae: starting eve (toy)".to_owned(),
             format!(
                 "ae: LAUNCH PROMPT NOT DELIVERED to worker.0 (pane {pane}): the tool ended at its start"
             ),

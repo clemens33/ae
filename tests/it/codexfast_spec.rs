@@ -392,12 +392,20 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
             seat_tiers(&rig, session),
             [("orchestrator".to_owned(), Value::str(stored))]
         );
+        // The rollout proves the id, so the one resume turn delivers the instructions update.
+        assert!(
+            meta.contains(&format!("harness_session.main={ID}\n")),
+            "{meta}"
+        );
         let turn = crate::codexfake::turn(&rig.scratch);
-        assert!(turn.contains("/_register-sid main"), "{turn}");
+        let intro = "ae: this conversation was resumed. You are agent orchestrator (slot main)";
+        assert!(turn.contains(intro), "{turn}");
+        assert!(turn.contains("INSTRUCTIONS UPDATE (ae "), "{turn}");
+        assert!(!turn.contains("_register-sid main"), "{turn}");
         assert_eq!(
             crate::codexfake::taken(&rig.scratch),
             ["paste ready", "enter ready draft", "turn sent"],
-            "exactly one delivered registration turn"
+            "exactly one delivered instructions update"
         );
     }
 }

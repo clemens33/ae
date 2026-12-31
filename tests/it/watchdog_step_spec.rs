@@ -2132,16 +2132,22 @@ fn secondmove_draw_row_of(seat: &LimitSeat, drawn: &str) {
     );
 }
 
-/// S2: the resumed tool draws the old row again. A fresh watchdog books it, but
+/// S2: the resumed tool draws the .156 row again. A fresh watchdog books it, but
 /// it names no start, and no second move starts.
 #[test]
 fn secondmove_the_old_limit_row_drawn_again_starts_no_second_move() {
     let seat = secondmove_seat("secondmoveold", false, true);
     secondmove_draw_row(&seat);
-    secondmove_first_move(&seat, &secondmove_cell(&seat));
+    let old = "You've hit your weekly limit ? resets 1am (Europe/Berlin) \
+        Use your limit reset to reset it now: clau.de/reset";
+    assert_eq!(secondmove_cell(&seat), old);
+    secondmove_first_move(&seat, old);
     secondmove_stays_on_the_old_limit(&seat, "secondmove-old");
     let limits = seat.limits();
-    assert_eq!(limits[0].summary, limits[1].summary, "SETUP: the same text");
+    assert_eq!(
+        limits[1].summary,
+        Some(secondmove_words(&old.replace('?', "-")))
+    );
 }
 
 /// S5: the first limit was the December menu, whose vendor row sits directly above
@@ -2159,18 +2165,14 @@ fn secondmove_the_row_of_an_old_menu_drawn_alone_starts_no_second_move() {
         ),
     );
     let alone = secondmove_cell(&seat);
-    // A notice is projected to ASCII, one `?` for each other character, and the rule
-    // is wider than the notice may be, so the quote ends in `?` and the cut's `…`.
-    let rule = menu
-        .strip_prefix(alone.as_str())
-        .and_then(|rest| rest.strip_prefix(' '))
-        .and_then(|rest| rest.strip_suffix('…'))
-        .expect("SETUP: one vendor text, then the cut rule");
-    assert!(
-        !rule.is_empty() && rule.chars().all(|drawn| drawn == '?'),
-        "SETUP: the projected rule: {menu}"
-    );
-    secondmove_first_move(&seat, &menu);
+    let old = "You've hit your Fable limit ? resets Dec 28 at 3am (Europe/Vienna) \
+        Use your limit reset to reset it now: clau.de/reset";
+    assert_eq!(menu, old);
+    assert_eq!(alone, old);
+    // .156 replaced every non-ASCII character with '?' and clipped the quote
+    // at 160 columns, including one space before the rule and the final '…'.
+    let clipped = format!("{old} {}…", "?".repeat(158 - old.len()));
+    secondmove_first_move(&seat, &clipped);
     secondmove_stays_on_the_old_limit(&seat, "secondmove-rule");
 }
 
