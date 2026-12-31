@@ -23,6 +23,8 @@ pub const CAP: usize = 4096;
 /// The seconds a claim is kept after its creation: seven days, far past the
 /// one day its nonce is acceptable, so a pruned retry is expired, never fresh.
 pub const KEEP: u64 = 7 * 86_400;
+/// The most kept lines one listing reads.
+const LINES: usize = 512;
 /// The first line of every record.
 const HEADER: &str = "ae-web-claim 1";
 /// The keys a record may carry, each at most once.
@@ -213,14 +215,23 @@ pub enum Lookup {
     Unreadable,
 }
 
-/// The claim store of one state root. Both directories under the root are
-/// proven real directories before anything is read, written or listed under
-/// them, so a linked `web` or `claims` is never followed.
+/// A kept line: the draft's claim name, the listener second it was kept and
+/// the posted body, `None` when the record cannot be read.
+pub struct Line {
+    pub name: String,
+    pub at: u64,
+    pub body: Option<Vec<u8>>,
+}
+
+/// The claim store of one state root, and the lines kept beside it. `web` and
+/// the directory under it are proven real before anything there is read,
+/// written or listed, so a linked one is never followed.
 #[derive(Debug, Clone)]
 pub struct Claims {
     root: PathBuf,
     web: PathBuf,
     dir: PathBuf,
+    lines: PathBuf,
     /// Whether the entries of `web` in the root and of `claims` in `web` were
     /// made durable by this store: until then every create syncs both.
     parents: Arc<AtomicBool>,
@@ -234,6 +245,7 @@ impl Claims {
         Self {
             root: root.to_owned(),
             dir: web.join("claims"),
+            lines: web.join("lines"),
             web,
             parents: Arc::new(AtomicBool::new(false)),
         }
@@ -298,9 +310,69 @@ impl Claims {
         sync_dir(&self.dir)
     }
 
-    /// Remove every claim created more than [`KEEP`] seconds before listener
-    /// second `now`. A file that is no claim is never removed.
+    /// Keep `body`, the line of the draft `name`, as of listener second `at`,
+    /// whole and durable.
+    ///
+    /// # Errors
+    ///
+    /// A directory that is no real directory, the publish or any `fsync`.
+    pub fn keep_line(&self, name: &str, at: u64, body: &[u8]) -> io::Result<()> {
+        plain(name)?;
+        make_dir(&self.web)?;
+        store::prove_real_directory(&self.web)?;
+        make_dir(&self.lines)?;
+        let mut record = format!("{at}\n").into_bytes();
+        record.extend_from_slice(body);
+        store::publish_private_in(&self.lines, name, &record)?;
+        sync_dir(&self.lines)?;
+        sync_dir(&self.web)?;
+        sync_dir(&self.root)
+    }
+
+    /// Forget the line of `name`, if it is kept.
+    pub fn forget_line(&self, name: &str) {
+        if plain(name).is_ok()
+            && matches!(real(&self.lines), Ok(true))
+            && std::fs::remove_file(self.lines.join(name)).is_ok()
+        {
+            drop(sync_dir(&self.lines));
+        }
+    }
+
+    /// The kept lines, oldest first; a readable one kept more than [`KEEP`]
+    /// seconds before listener second `now` is forgotten instead.
+    #[must_use]
+    pub fn lines(&self, now: u64) -> Vec<Line> {
+        if !matches!(real(&self.web), Ok(true)) || !matches!(real(&self.lines), Ok(true)) {
+            return Vec::new();
+        }
+        // The record is the posted body under one line that says when.
+        let cap = u64::try_from(super::http::BODY_MAX + 32).unwrap_or(u64::MAX);
+        let read = |name: String| {
+            let record = match store::read_capped_in(&self.lines, &name, cap) {
+                Ok(SourceRead::Ready(record)) => kept(&record),
+                _ => None,
+            };
+            let (at, body) = record.map_or((0, None), |(at, body)| (at, Some(body)));
+            Line { name, at, body }
+        };
+        let mut lines = Vec::new();
+        for line in names(&self.lines).into_iter().take(LINES).map(read) {
+            if line.body.is_some() && line.at.saturating_add(KEEP) < now {
+                self.forget_line(&line.name);
+            } else {
+                lines.push(line);
+            }
+        }
+        lines.sort_by_key(|line| line.at);
+        lines
+    }
+
+    /// Remove every claim created, and every readable line kept, more than
+    /// [`KEEP`] seconds before listener second `now`. Anything unreadable stays.
+    /// The lines go first, so none outlives the claim that says it may have landed.
     pub fn prune(&self, now: u64) {
+        drop(self.lines(now));
         if !matches!(real(&self.web), Ok(true)) || store::prove_real_directory(&self.dir).is_err() {
             return;
         }
@@ -316,6 +388,13 @@ impl Claims {
             drop(sync_dir(&self.dir));
         }
     }
+}
+
+/// The second and the body of a kept line's record.
+fn kept(record: &[u8]) -> Option<(u64, Vec<u8>)> {
+    let mut parts = record.splitn(2, |byte| *byte == b'\n');
+    let at = std::str::from_utf8(parts.next()?).ok()?.parse().ok()?;
+    Some((at, parts.next()?.to_vec()))
 }
 
 /// Whether `dir` is a real directory: `Ok(false)` when nothing is there, an

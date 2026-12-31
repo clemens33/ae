@@ -494,6 +494,11 @@ fn lifetime(audits: &[Audit], id: Id) -> Result<(usize, usize), &'static str> {
     Ok((opened, changed))
 }
 
+/// The refusal of a second tap on an answered decision, for every surface.
+pub(crate) fn answered_words(id: Id, n: usize, label: &str) -> String {
+    format!("{id} is answered: {n}) {label}. Type {id} <other number> to change it.")
+}
+
 /// Only a proved choice blocks another choice from the phone.
 pub(crate) fn answer(dir: &Path, board: &Desk, item: &Item, events: &[Event]) -> Option<usize> {
     let history = audits(events);

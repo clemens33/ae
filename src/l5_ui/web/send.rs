@@ -468,17 +468,21 @@ impl Draft {
     }
 }
 
-/// What a control names: exactly a nonce of the draft id's format, and a
-/// step when `steps` lists the ones it takes.
-fn control(body: &[u8], steps: &[&'static str]) -> Option<(String, Option<&'static str>)> {
+/// What a control names: exactly its `name`, hex of `len`, and a step when
+/// `steps` lists the ones it takes.
+fn control(
+    body: &[u8],
+    (name, len): (&str, usize),
+    steps: &[&'static str],
+) -> Option<(String, Option<&'static str>)> {
     let Ok(Value::Obj(fields)) = http::parse_json_body(body) else {
         return None;
     };
-    let (mut nonce, mut step) = (None, None);
+    let (mut named, mut step) = (None, None);
     for (key, value) in fields {
         let Value::Str(text) = value else { return None };
         let slot = match key.as_str() {
-            "nonce" => &mut nonce,
+            found if found == name => &mut named,
             "step" if !steps.is_empty() => &mut step,
             _ => return None,
         };
@@ -486,13 +490,13 @@ fn control(body: &[u8], steps: &[&'static str]) -> Option<(String, Option<&'stat
             return None;
         }
     }
-    let nonce = nonce.filter(|nonce| auth::is_hex(nonce, nonce::LEN))?;
+    let named = named.filter(|named| auth::is_hex(named, len))?;
     let step = match step {
         Some(step) => Some(*steps.iter().find(|known| **known == step)?),
         None if steps.is_empty() => None,
         None => return None,
     };
-    Some((nonce, step))
+    Some((named, step))
 }
 
 /// How one attempt ended for the queue.
@@ -568,6 +572,15 @@ impl Sending {
         let Some(facts) = self.proved(&draft.route) else {
             return Response::refusal(409, CHANGED);
         };
+        // The bridge's rule: a decision the journal proves answered takes no second
+        // tap. Read outside the lock, as the journal may be long.
+        if let Some(why) = draft
+            .decide
+            .as_ref()
+            .and_then(|it| answered(&facts.dir, it))
+        {
+            return Response::refusal(409, &why);
+        }
         // The seat as it stands now, read before the lock: tmux answers
         // slowly, and a post never waits for another.
         let bound = bind(&facts);
@@ -600,6 +613,13 @@ impl Sending {
         {
             return Response::refusal(409, DECISION_CHANGED);
         }
+        if let Some(decide) = &draft.decide
+            && (gate.entries.values())
+                .any(|it| it.decide.as_ref().is_some_and(|it| it.item == decide.item))
+        {
+            let why = format!("{} has a waiting answer: withdraw it first", decide.item);
+            return Response::refusal(409, &why);
+        }
         // The seat cannot be named now: refused before it was accepted, with
         // nothing queued or kept; a retry of the same draft is checked afresh.
         let bound = match bound {
@@ -629,6 +649,17 @@ impl Sending {
             claim: None,
             doubt: false,
         };
+        self.accept(gate, entry, body)
+    }
+
+    /// Keep `body` and queue `entry`. The line is on disk before the page hears
+    /// that it was accepted, so a reload or a restart of ae web loses no words.
+    fn accept(&self, mut gate: MutexGuard<'_, Gate>, entry: Entry, body: &[u8]) -> Response {
+        let name = entry.name.clone();
+        if let Err(why) = self.claims.keep_line(&name, self.epoch.now(), body) {
+            let why = format!("not sent: ae web could not keep this line: {why}");
+            return Response::refusal(409, &words_of(&why));
+        }
         match admit(&mut gate, entry, self.epoch.instant()) {
             Ok(record) => {
                 let answer = waiting_answer(&gate, &record);
@@ -636,7 +667,10 @@ impl Sending {
                 self.wake.notify_all();
                 answer
             }
-            Err(refused) => refused,
+            Err(refused) => {
+                self.claims.forget_line(&name);
+                refused
+            }
         }
     }
 
@@ -686,7 +720,7 @@ impl Sending {
     /// `POST /api/withdraw`: take back a queued or paused draft. Its receipt
     /// is kept for every later post of its id.
     pub(crate) fn withdraw(&self, body: &[u8]) -> Response {
-        let Some((nonce, _)) = control(body, &[]) else {
+        let Some((nonce, _)) = control(body, ("nonce", nonce::LEN), &[]) else {
             return Response::refusal(400, http::reason(400));
         };
         let name = nonce::claim_name(&nonce);
@@ -699,6 +733,7 @@ impl Sending {
                 .unwrap_or_default();
             match gate.waiting.close(Some(&id)) {
                 Close::Withdrawn(_) => {
+                    self.claims.forget_line(&name);
                     // A draft an earlier attempt may have typed leaves unknown.
                     let receipt =
                         self.leave(&mut gate, &record, (Word::Refused, WITHDRAWN.to_owned()));
@@ -728,12 +763,90 @@ impl Sending {
         }
     }
 
+    /// `GET /api/lines`: every line `ae web` keeps, with what is true of it now.
+    pub(crate) fn lines(&self) -> Response {
+        let kept = self.claims.lines(self.epoch.now());
+        let gate = self.gate();
+        let rows: Vec<Value> = kept
+            .into_iter()
+            .filter_map(|line| self.row(&gate, line))
+            .collect();
+        Response::json(200, &Value::obj([("lines", Value::Arr(rows))]))
+    }
+
+    /// One kept line as the page draws it; `None` once it is proven sent.
+    fn row(&self, gate: &Gate, line: claim::Line) -> Option<Value> {
+        let draft = line.body.as_deref().and_then(Draft::parse);
+        let (state, words, retry) = match gate.names.get(&line.name) {
+            _ if draft.is_none() => (
+                "unreadable",
+                "this kept line cannot be read".to_owned(),
+                false,
+            ),
+            Some(record) => stands(gate, record)?,
+            None => ("kept", self.left_words(gate, &line.name)?, false),
+        };
+        let (nonce, text) = draft.map_or((String::new(), Value::Null), |draft| {
+            let shown = super::chat::plain(&draft.text, super::chat::BODY_MAX);
+            (draft.nonce, Value::str(shown))
+        });
+        Some(Value::obj([
+            ("line", Value::str(line.name)),
+            ("nonce", Value::str(nonce)),
+            ("text", text),
+            ("at", Value::Num(i64::try_from(line.at).unwrap_or(0))),
+            ("state", Value::str(state)),
+            ("retry", Value::Bool(retry)),
+            ("words", Value::str(words)),
+        ]))
+    }
+
+    /// What is true of a line that waits here no more, by its kept answer or its
+    /// claim: only a claim that was never written proves it was never sent.
+    fn left_words(&self, gate: &Gate, name: &str) -> Option<String> {
+        let claim = match gate.retired.get(name) {
+            Some(retired) => Some(retired.receipt.clone()),
+            None => match self.claims.lookup(name) {
+                Lookup::Absent => return Some("queued, never sent".to_owned()),
+                Lookup::Known(claim) => Some(claim),
+                Lookup::Unreadable => None,
+            },
+        };
+        match claim.and_then(|claim| claim.outcome) {
+            Some(outcome) if outcome.word == Word::Sent => {
+                self.claims.forget_line(name);
+                None
+            }
+            Some(outcome) if outcome.word != Word::Unknown => {
+                let why = match outcome.words.as_str() {
+                    "" => CHANGED,
+                    why => why.strip_prefix("not sent: ").unwrap_or(why),
+                };
+                Some(format!("not sent: {why}"))
+            }
+            _ => Some("may already have been sent".to_owned()),
+        }
+    }
+
+    /// `POST /api/clear`: forget a kept line that does not wait here.
+    pub(crate) fn clear(&self, body: &[u8]) -> Response {
+        let Some((name, _)) = control(body, ("line", 64), &[]) else {
+            return Response::refusal(400, http::reason(400));
+        };
+        if self.gate().names.contains_key(&name) {
+            return Response::refusal(409, "this line is waiting: withdraw it first");
+        }
+        self.claims.forget_line(&name);
+        Response::json(200, &Value::obj([("cleared", Value::Bool(true))]))
+    }
+
     /// `POST /api/retry`: `ask` warns before a paused draft is pasted again,
     /// `confirm` queues it at its seat's head with the same id, `keep` leaves
     /// it paused. A draft that no longer waits answers its receipt, as a
     /// withdrawal does.
     pub(crate) fn retry(&self, body: &[u8]) -> Response {
-        let Some((nonce, Some(step))) = control(body, &["ask", "confirm", "keep"]) else {
+        let steps = ["ask", "confirm", "keep"];
+        let Some((nonce, Some(step))) = control(body, ("nonce", nonce::LEN), &steps) else {
             return Response::refusal(400, http::reason(400));
         };
         let name = nonce::claim_name(&nonce);
@@ -1319,6 +1432,9 @@ impl Sending {
         } else {
             (word, words)
         };
+        if word == Word::Sent {
+            self.claims.forget_line(&entry.name);
+        }
         let outcome = Some(claim::Outcome {
             word,
             seat: entry.seat,
@@ -1472,12 +1588,42 @@ fn held(gate: &Gate, name: &str, payload: &str, route: &str) -> Option<Response>
     Some(answer(&retired.receipt))
 }
 
+/// The refusal of `decide` once the journal of the seat at `dir` proves a choice.
+fn answered(dir: &Path, decide: &Decide) -> Option<String> {
+    let board = crate::deskstore::read(dir).ok()??;
+    let item = (board.items.iter()).find(|item| item.id.to_string() == decide.item)?;
+    let events = super::topics::journal(dir).1;
+    let (n, label) = super::topics::proved(dir, &board, item, &events)?;
+    Some(crate::deskcheck::answered::answered_words(
+        item.id, n, &label,
+    ))
+}
+
 /// How the waiting draft of `record` stands: 202 with its state, its id and
 /// the words its row shows.
 fn waiting_answer(gate: &Gate, record: &str) -> Response {
-    let Some(entry) = gate.entries.get(record) else {
+    let Some((state, words, retry)) = stands(gate, record) else {
         return Response::json(202, &Value::obj([("state", Value::str("queued"))]));
     };
+    let id = gate
+        .entries
+        .get(record)
+        .map_or("", |entry| entry.id.as_str());
+    Response::json(
+        202,
+        &Value::obj([
+            ("state", Value::str(state)),
+            ("id", Value::str(id)),
+            ("words", Value::str(words)),
+            ("retry", Value::Bool(retry)),
+        ]),
+    )
+}
+
+/// The state, the words and whether Retry is offered of the waiting draft of
+/// `record`.
+fn stands(gate: &Gate, record: &str) -> Option<(&'static str, String, bool)> {
+    let entry = gate.entries.get(record)?;
     // Only a paused draft that may be sent again offers Retry: the page shows
     // the control from `retry`, never from the words.
     let retry = match gate.waiting.standing(&entry.id) {
@@ -1529,15 +1675,7 @@ fn waiting_answer(gate: &Gate, record: &str) -> Response {
                 .map_or_else(|| "queued".to_owned(), |row| row.words),
         ),
     };
-    Response::json(
-        202,
-        &Value::obj([
-            ("state", Value::str(state)),
-            ("id", Value::str(entry.id.as_str())),
-            ("words", Value::str(words)),
-            ("retry", Value::Bool(retry)),
-        ]),
-    )
+    Some((state, words, retry))
 }
 
 /// The seat the route names, bound as the helpers bind an ask to it.

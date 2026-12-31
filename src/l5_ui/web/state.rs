@@ -831,6 +831,8 @@ fn decide_message(item: &str, text: &str) -> Vec<u8> {
 /// topics it tags, the choices its text offers and the bind the page sends back
 /// with its answer.
 fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
+    use std::fmt::Write as _;
+
     out.push('[');
     for (at, each) in items.iter().enumerate() {
         if at > 0 {
@@ -845,6 +847,14 @@ fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
         slugs(out, each.tags.iter().map(String::as_str));
         out.push_str(",\"choices\":");
         choices(out, choice::parse(&each.text).as_ref());
+        out.push_str(",\"answered\":");
+        if let Some((n, label)) = &each.answered {
+            let _ = write!(out, "{{\"n\":{n},\"label\":");
+            body(out, label);
+            out.push('}');
+        } else {
+            out.push_str("null");
+        }
         out.push_str(",\"bind\":");
         string(out, &decide_bind(key, &id, &each.text));
         out.push('}');
@@ -1666,6 +1676,7 @@ mod tests {
                     },
                     text: format!("choose #a #b {number}"),
                     tags: vec!["a".to_owned(), "b".to_owned()],
+                    answered: None,
                 })
                 .collect(),
             gaps: vec!["the first gap".to_owned(), "the second gap".to_owned()],
@@ -1962,6 +1973,7 @@ mod tests {
             },
             text: text.to_owned(),
             tags: Vec::new(),
+            answered: None,
         };
         let mut out = String::new();
         decisions(

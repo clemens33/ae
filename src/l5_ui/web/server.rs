@@ -865,10 +865,15 @@ fn route(shared: &Shared, head: &Head, path: &str, body: &[u8]) -> Response {
             (Method::Post, "/api/send", Some(sending)) => sending.post(body),
             (Method::Post, "/api/withdraw", Some(sending)) => sending.withdraw(body),
             (Method::Post, "/api/retry", Some(sending)) => sending.retry(body),
+            (Method::Get, "/api/lines", Some(sending)) => sending.lines(),
+            (Method::Post, "/api/clear", Some(sending)) => sending.clear(body),
             (_, "/api/state" | "/api/session", _)
-            | (_, "/api/nonce" | "/api/send" | "/api/withdraw" | "/api/retry", Some(_)) => {
-                Response::refusal(405, http::reason(405))
-            }
+            | (
+                _,
+                "/api/nonce" | "/api/send" | "/api/withdraw" | "/api/retry" | "/api/lines"
+                | "/api/clear",
+                Some(_),
+            ) => Response::refusal(405, http::reason(405)),
             _ => Response::refusal(404, http::reason(404)),
         };
     }

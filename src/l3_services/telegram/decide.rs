@@ -177,9 +177,7 @@ fn check(
     };
     let labels = crate::choice::parse(&item.text).map_or_else(Vec::new, |c| c.options);
     if let Some(n) = crate::deskcheck::answered::answer(&target.dir, &board, item, &events) {
-        let label = &labels[n - 1];
-        let change = format!("Type {id} <other number> to change it.");
-        let why = format!("{id} is answered: {n}) {label}. {change}");
+        let why = crate::deskcheck::answered::answered_words(id, n, &labels[n - 1]);
         return Err(("answered", why));
     }
     labels

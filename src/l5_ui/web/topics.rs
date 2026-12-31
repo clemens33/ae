@@ -55,6 +55,8 @@ pub struct DecideItem {
     /// The item's text as the board stores it, never a rendered form.
     pub text: String,
     pub tags: Vec<String>,
+    /// The option the journal proves the owner chose, and its words.
+    pub answered: Option<(usize, String)>,
 }
 
 /// The archives left out, by reason.
@@ -184,8 +186,9 @@ fn gather(
     // The waits read which slugs a record files, so the records come first.
     column.newest = newest(&memos);
     if let Some(seat) = &seat {
-        decide_waits(seat, &mut column);
-        ask_waits(seat, &mut column);
+        let (records, events) = journal(&seat.dir);
+        decide_waits(seat, &events, &mut column);
+        ask_waits(seat, (&records, &events), &mut column);
     }
     column.groups = arrange(topic::cards(&memos), &column.waits);
     (column, seat)
@@ -445,8 +448,34 @@ fn join(column: &mut Column, tags: &[&str], wait: Wait, untagged: bool) {
     }
 }
 
+/// The seat's journal at `dir`: its complete records and the events they hold.
+pub(super) fn journal(dir: &Path) -> (Vec<u8>, Vec<Event>) {
+    let records = crate::store::open(dir).complete_records();
+    let events = records
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .filter_map(|line| Event::parse_line(line).ok())
+        .collect();
+    (records, events)
+}
+
+/// The option of `item` the journal proves the owner chose, and its words.
+pub(super) fn proved(
+    dir: &Path,
+    board: &crate::desk::Desk,
+    item: &crate::desk::Item,
+    events: &[Event],
+) -> Option<(usize, String)> {
+    let n = crate::deskcheck::answered::answer(dir, board, item, events)?;
+    let label = crate::choice::parse(&item.text)?
+        .options
+        .into_iter()
+        .nth(n - 1)?;
+    Some((n, label))
+}
+
 /// The DECIDE items of the seat's board.
-fn decide_waits(seat: &Seat, column: &mut Column) {
+fn decide_waits(seat: &Seat, events: &[Event], column: &mut Column) {
     let desk = match crate::deskstore::read(&seat.dir) {
         Ok(desk) => desk,
         Err(why) => {
@@ -454,7 +483,10 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
             return;
         }
     };
-    for item in desk.into_iter().flat_map(|desk| desk.items) {
+    let Some(desk) = desk else {
+        return;
+    };
+    for item in &desk.items {
         if item.id.section != crate::desk::Section::Decide {
             continue;
         }
@@ -469,22 +501,17 @@ fn decide_waits(seat: &Seat, column: &mut Column) {
             item: item.id,
             text: item.text.clone(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            answered: proved(&seat.dir, &desk, item, events),
         });
         join(column, &tags, wait, true);
     }
 }
 
 /// The owner's console asks of the seat still open and not retired.
-fn ask_waits(seat: &Seat, column: &mut Column) {
-    let container = crate::store::open(&seat.dir).complete_records();
-    let events: Vec<Event> = container
-        .split(|byte| *byte == b'\n')
-        .filter_map(|line| std::str::from_utf8(line).ok())
-        .filter_map(|line| Event::parse_line(line).ok())
-        .collect();
+fn ask_waits(seat: &Seat, (container, events): (&[u8], &[Event]), column: &mut Column) {
     let key = SessionKey::new(&seat.name, &seat.uuid);
-    let requests = crate::requests::states_in(&container, key);
-    let open: BTreeSet<&str> = crate::console::lane::open_asks(&events, &seat.name)
+    let requests = crate::requests::states_in(container, key);
+    let open: BTreeSet<&str> = crate::console::lane::open_asks(events, &seat.name)
         .into_iter()
         .collect();
     for id in open {
@@ -503,7 +530,7 @@ fn ask_waits(seat: &Seat, column: &mut Column) {
             .find(|request| request.id.as_slice() == id.as_bytes())
             .is_some_and(|request| {
                 matches!(
-                    request.lifetime_in(&container, key),
+                    request.lifetime_in(container, key),
                     crate::requests::Lifetime::Retired(_)
                 )
             });
