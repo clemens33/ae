@@ -76,11 +76,21 @@ mod heldlaunch_spec;
 #[path = "seatwait_launch_spec.rs"]
 mod seatwait_launch_spec;
 
+/// An exact resume can ask for the release before exec. The probe must leave no launch receipt.
+fn claude_probe(tool: &str) -> &'static str {
+    if tool == "claude" {
+        r#"if (@ARGV == 1 && $ARGV[0] eq '--version') { print "2.1.358 (Claude Code)\n"; exit 0; }"#
+    } else {
+        ""
+    }
+}
+
 /// A TUI-shaped fake agent: it records its argv, then sits there drawing the
 /// ornament the input sensor reads.
 const FAKE_AGENT: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
+# __PROBE__
 system("stty raw -echo 2>/dev/null");
 binmode(STDIN, ':raw');
 binmode(STDOUT, ':raw');
@@ -171,6 +181,7 @@ impl Rig {
                 FAKE_AGENT.to_owned()
             };
             let body = agent
+                .replace("# __PROBE__", claude_probe(tool))
                 .replace("__LAUNCHED__", &launched.display().to_string())
                 .replace("__SID__", if *tool == "codex" { &sid } else { "" });
             assert!(std::fs::write(&bin, body).is_ok(), "the fake {tool}");
