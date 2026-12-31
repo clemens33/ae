@@ -752,6 +752,7 @@ fn agent_rows(ctx: &Ctx<'_, '_>, entry: &SessionEntry, room: u16) -> Vec<Cells> 
             meta: ["", ""],
         };
         rows.extend(seat_rows(ctx, &seat, 0, room));
+        rows.extend(reset_row(ctx, entry, &ask.seat, room));
     }
     let overview = ctx.screen.overview;
     if let Some(count) = overview.unanswered.filter(|count| *count > 0) {
@@ -821,11 +822,8 @@ fn agent_block(
     };
     let mut rows = seat_rows(ctx, &seat, column, room);
     // A row of its own, first under the name: a narrow sidebar cuts the state to `needs you`.
-    if let Some(at) = entry.limit_resets.get(&agent.name) {
-        rows.insert(
-            1,
-            under_name(ctx, &agent.name, &format!("resets {at}"), room),
-        );
+    if let Some(reset) = reset_row(ctx, entry, &agent.name, room) {
+        rows.insert(1, reset);
     }
     rows.extend(declaration_row(ctx, entry, &agent.name, room));
     rows.extend(owed_row(ctx, entry, &agent.name, room));
@@ -1031,6 +1029,12 @@ fn owed_row(ctx: &Ctx<'_, '_>, entry: &SessionEntry, name: &str, room: u16) -> O
     // As a declaration's words: under the name, dim.
     let words = crate::board::terminal_text(&format!("open ask from {owes}"));
     Some(under_name(ctx, name, &words, room))
+}
+
+/// The row under a seat at its limit that says when the limit lifts, when ae read that.
+fn reset_row(ctx: &Ctx<'_, '_>, entry: &SessionEntry, name: &str, room: u16) -> Option<Cells> {
+    let at = entry.limit_resets.get(name)?;
+    Some(under_name(ctx, name, &format!("resets {at}"), room))
 }
 
 /// A seat's further row: `words` dim under its name, cut to the room.
