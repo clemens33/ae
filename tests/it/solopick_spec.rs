@@ -1,6 +1,6 @@
 //! Frozen acceptance of slice `solopick`: one tap on a decision, stored as `D<n> <k>`, is the
 //! owner's word for the drop of a colead when the text of the tapped option says that act in full.
-//! The outcomes come from the contract and its rulings R1 to R6, never from a run.
+//! The outcomes come from the contract and its rulings R1 to R8, never from a run.
 
 use ae::time::Timestamp;
 
@@ -184,6 +184,37 @@ fn a_board_that_is_not_older_than_the_tap_refuses() {
     board(&rig, &seat, &[ACT, other]);
     let input = tap(&rig, "D7 1", 1062);
     dropped(&rig, &near, &solo(&rig, &near, Some(&seat), &input));
+}
+
+/// Ruling R8: what the tap once approved for a session stays approved for it. The colead runs a turn
+/// at the first try and is at rest at the second, and the board changed in between: it is dropped,
+/// once. The other session that the option names was never tried in time, so there the tap is stale.
+#[test]
+fn an_accepted_tap_outlives_a_busy_colead_and_a_changed_board() {
+    let rig = Rig::new("spick-retry");
+    let seat = dispatcher(&rig);
+    let near = pair(&rig, NEAR);
+    let far = pair(&rig, FAR);
+    board(
+        &rig,
+        &seat,
+        &["D7 | Save tokens? 1) end the coleads of alpha and beta 2) keep"],
+    );
+    let input = tap(&rig, "D7 1", 1091);
+    show(&rig, &near, TURN, OFFER);
+    let busy = solo(&rig, &near, Some(&seat), &input);
+    kept(&rig, &near, &busy);
+    assert!(words(&busy).contains("running turn"), "{}", words(&busy));
+    board(&rig, &seat, &["D8 | Ship it? 1) ship 2) hold"]);
+    let late = solo(&rig, &far, Some(&seat), &input);
+    kept(&rig, &far, &late);
+    assert!(words(&late).contains("ask again"), "{}", words(&late));
+    let still = solo(&rig, &near, Some(&seat), &input);
+    kept(&rig, &near, &still);
+    assert!(words(&still).contains("running turn"), "{}", words(&still));
+    show(&rig, &near, REST, MODE);
+    dropped(&rig, &near, &solo(&rig, &near, Some(&seat), &input));
+    assert_eq!(audit(&rig, &near, &input).len(), 2);
 }
 
 /// A doubtful tap or record refuses: a forwarded tap, a tap that stands in another session, a board

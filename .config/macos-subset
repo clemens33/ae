@@ -449,6 +449,7 @@ helper tests/it/solodrop_spec.rs::dropped = solodrop_spec::an_owed_reply_holds_t
 helper tests/it/solodrop_spec.rs::kept = solodrop_spec::an_owed_reply_holds_the_drop_until_it_is_closed
 helper tests/it/solodrop_spec.rs::owed_reply = solodrop_spec::an_owed_reply_holds_the_drop_until_it_is_closed
 helper tests/it/solodrop_spec.rs::pair = solodrop_spec::an_owed_reply_holds_the_drop_until_it_is_closed
+helper tests/it/solodrop_spec.rs::show = solodrop_spec::the_words_answer_for_a_colead_that_is_not_proved_idle
 helper tests/it/solodrop_spec.rs::solo = solodrop_spec::an_owed_reply_holds_the_drop_until_it_is_closed
 helper tests/it/solodrop_spec.rs::stands = solodrop_spec::an_owed_reply_holds_the_drop_until_it_is_closed
 helper tests/it/startreseat_spec.rs::fixture = session_launch::startreseat_spec::a_fresh_logo_and_empty_box_without_resume_settlement_do_not_gain_a_quiet_waiver
