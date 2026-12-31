@@ -363,3 +363,98 @@ fn tableat_empty_input_and_legacy_table_clock_are_explicit() {
     assert_eq!(actual, super::table_at(&[&s], Timestamp::from_epoch(0)));
     assert_eq!(actual, include_str!("../fixtures/tableat/epoch.txt"));
 }
+
+fn chatfirst_row(
+    state: &str,
+    observed: HarnessState,
+    word: &str,
+    age: i64,
+    bounded: bool,
+) -> (String, String) {
+    use crate::events::{Cursor, Drain, Event};
+    use crate::session::{AgentRuntime, RecordSnapshot, SessionRead, SessionRuntime};
+
+    let now = Timestamp::from_epoch(NOW);
+    let at = Timestamp::from_epoch(NOW - 30);
+    let bound = if bounded {
+        format!(r#","quiet_until":"{}""#, Timestamp::from_epoch(NOW + 60))
+    } else {
+        String::new()
+    };
+    let mut events = Vec::new();
+    if !state.is_empty() {
+        let line = format!(
+            r#"{{"ts":"{at}","actor":"lead","action":"state","ref":"{state}","summary":"review"{bound}}}"#
+        );
+        events.extend(Event::parse_line(&line));
+        assert_eq!(events.len(), 1, "{line}");
+    }
+    let meta = crate::meta::Meta::parse(
+        "schema=2\nseat.main=lead\nprofile.main=p\nagent_bin.main=codex\n",
+    );
+    let snapshot = RecordSnapshot {
+        meta: Some(meta.clone()),
+        meta_read: crate::session::MetaRead::Parsed,
+        events: Some(SessionRead::from_drain(&Drain {
+            events,
+            cursor: Cursor::default(),
+            skipped: Vec::new(),
+            drained: true,
+        })),
+        legacy_created_epoch: None,
+    };
+    let mut runtime = SessionRuntime::new(Status::Running);
+    runtime.agents.push(AgentRuntime {
+        slot: "main".into(),
+        pane_id: Some("%3".into()),
+        alive: Some(true),
+        alert: None,
+        observed,
+    });
+    let mut entry = crate::session::entry_from(&snapshot, "api", &runtime, now, 300);
+    let pane = crate::tmux::WatchPane {
+        pane_id: "%3".into(),
+        slot: Some("main".into()),
+        agent: None,
+        current_command: String::new(),
+        observed: String::new(),
+        pane_pid: None,
+        window: None,
+    };
+    let fact = format!("v1;{};60;lead:p:{word}:%3", NOW - age);
+    crate::session::enrich_list_json(&mut entry, meta.roster(), Some(&fact), Some(&[pane]), now);
+    (super::table_at(&[&entry], now), entry.to_json().render())
+}
+
+#[test]
+fn chatfirst155_list_matches_the_frame_and_keeps_the_declaration() {
+    let (idle, json) = chatfirst_row("working", HarnessState::Idle, "idle", 1, false);
+    assert!(
+        idle.contains("no current status · said working: review"),
+        "{idle}"
+    );
+    assert!(
+        json.contains(r#""state":"working""#) && !json.contains("said working"),
+        "{json}"
+    );
+    let (busy, _) = chatfirst_row("", HarnessState::Busy, "working", 1, false);
+    assert!(
+        busy.lines()
+            .any(|row| row.contains("lead") && row.contains("working")),
+        "{busy}"
+    );
+}
+
+#[test]
+fn chatfirst155_list_preserves_quiet_bounded_and_unproved_states() {
+    let waiting = "needs you (waiting on you)";
+    for (state, frame, age, bounded, want) in [
+        ("waiting-user", HarnessState::Idle, 1, false, waiting),
+        ("working", HarnessState::Idle, 1, true, "working"),
+        ("working", HarnessState::Unknown, 1, false, "working"),
+        ("working", HarnessState::Idle, 121, false, "working"),
+    ] {
+        let (table, _) = chatfirst_row(state, frame, "idle", age, bounded);
+        assert!(table.contains(&format!("{want} · review")), "{table}");
+    }
+}

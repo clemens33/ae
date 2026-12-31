@@ -2659,3 +2659,57 @@ fn observe_ignores_a_supplied_snapshot_bound_elsewhere() {
 }
 
 include!("board_support_spec.rs");
+
+#[test]
+fn chatfirst155_only_unused_seats_with_a_readable_start_are_quiet() {
+    let root = rig("fresh-seats");
+    let store = root.join("tools");
+    std::fs::create_dir_all(store.join("projects")).expect("projects");
+    std::fs::create_dir_all(store.join("sessions/2026/09/08")).expect("day");
+    let roster = format!(
+        "session_id={CLAUDE_ID}\n{}{}seat.spawned.0=third\nagent_bin.spawned.0=codex\n",
+        claude_roster("main", "lead", CLAUDE_ID, &store),
+        codex_roster("worker.0", "colead", CODEX_ID, &store)
+    );
+    let dir = plant_session(&root, "one", &roster);
+    let one = SessionInput {
+        name: "one".into(),
+        path: dir.clone(),
+    };
+    let inputs = Inputs {
+        home: Some(&root),
+        sessions: &[one],
+        replies: board::Replies::Off,
+    };
+    let mut log = String::new();
+    for (slot, name, id) in [
+        ("main", "lead", CLAUDE_ID),
+        ("worker.0", "colead", CODEX_ID),
+        ("spawned.0", "third", "pending"),
+    ] {
+        writeln!(log, r#"{{"ts":"2026-10-02T10:00:00Z","actor":"watchdog","action":"conversation-new","target":"{name}","target_slot":"{slot}","target_session":"one","target_session_id":"{CLAUDE_ID}","ref":"{slot}:{OTHER_ID}:42 - {id}","summary":"started"}}"#).expect("start");
+    }
+    let path = dir.join("events.jsonl");
+    std::fs::write(&path, &log).expect("starts");
+    let first = board::observe(&inputs, None);
+    assert!(first.coverage.is_empty(), "{:?}", first.coverage);
+    let mut follow = board::follow::Follow::seeded(&first.seeds, &first.coverage, None);
+    assert!(board::follow_poll(&inputs, &mut follow).coverage.is_empty());
+
+    writeln!(log, r#"{{"ts":"2026-10-02T10:01:00Z","actor":"lead","action":"ask","target":"colead","ref":"q","summary":"hello"}}"#).expect("delivery");
+    std::fs::write(&path, log).expect("first turn");
+    let used = board::observe(&inputs, None);
+    assert_eq!(used.coverage.len(), 2);
+    assert_eq!(used.coverage[0].actor, "one:lead");
+    assert_eq!(used.coverage[0].reason, "transcript not found");
+    assert_eq!(used.coverage[1].reason, "rollout not found");
+    assert_eq!(
+        board::follow_poll(&inputs, &mut follow).coverage,
+        used.coverage
+    );
+
+    std::fs::remove_file(&path).expect("remove journal");
+    std::fs::create_dir(&path).expect("unreadable journal");
+    assert_eq!(board::observe(&inputs, None).coverage.len(), 3);
+    let _ = std::fs::remove_dir_all(&root);
+}

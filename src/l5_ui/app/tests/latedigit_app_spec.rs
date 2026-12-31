@@ -598,3 +598,25 @@ fn a_choice_read_before_a_warning_counts_for_the_frame_it_was_made_on() {
     }
     desk.warns_once("2", "lead", OTHER);
 }
+
+#[test]
+fn chatfirst155_two_standing_questions_require_a_confirmed_destination() {
+    for (first, last, choice) in [(DIGITS, STOP, "1"), (LETTERS, STOP, "a")] {
+        let mut desk = Desk::writing(
+            "api",
+            WIDE,
+            &[asks(0, "lead", first), asks(1, "colead", last)],
+        );
+        desk.press(choice);
+        desk.press("\r");
+        desk.holds(choice);
+        let line = desk.newest();
+        assert!(
+            line.contains(&format!("Enter sends {choice} to lead"))
+                && line.contains("Esc")
+                && line.contains(&format!("@colead {choice}")),
+            "{line}"
+        );
+        desk.sends("\r", "lead", choice);
+    }
+}

@@ -280,3 +280,16 @@ fn decision_options_are_split_before_folding_and_full_toggle_keeps_last_option()
     click(&mut app, "... 8 more lines");
     assert!(frame(&mut app).1.contains("choice-32"));
 }
+
+#[test]
+fn chatfirst155_fold_names_the_mouse_and_keyboard_actions() {
+    let (_, text) = frame(&mut app(&lines(31)));
+    let fold = text
+        .lines()
+        .find(|line| line.contains("7 more lines"))
+        .expect("fold");
+    assert!(
+        fold.contains("click") && fold.contains('[') && fold.contains("Enter"),
+        "{fold}"
+    );
+}

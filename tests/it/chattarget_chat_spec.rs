@@ -95,3 +95,39 @@ fn esc_dismisses_the_real_warning_and_the_next_enter_asks_again() {
     );
     assert_eq!(asks(&rig), 0);
 }
+
+#[test]
+fn chatfirst155_chat_holds_the_digit_until_the_destination_is_confirmed() {
+    use std::fmt::Write as _;
+
+    let single = Rig::new("cfsingle", 160, 45);
+    let rig = Rig::new("cfguard", 160, 45);
+    let at = ae::time::Timestamp::now();
+    let mut journal = rig.tool.events();
+    for (seat, question) in [("lead", "First?"), ("colead", "Second?")] {
+        writeln!(journal,
+            r#"{{"ts":"{at}","actor":"{seat}","action":"state","ref":"waiting-user","summary":"{question} 1 yes"}}"#
+        ).expect("card");
+        if seat == "lead" {
+            std::fs::write(single.tool.dir.join("events.jsonl"), &journal).expect("one card");
+            single.wait("lead", |s| s.contains(question));
+            single.paste("1");
+            single.submit("1");
+        }
+    }
+    std::fs::write(rig.tool.dir.join("events.jsonl"), journal).expect("two cards");
+    rig.wait("both cards", |s| {
+        s.contains("First?") && s.contains("Second?")
+    });
+    rig.paste("1");
+    rig.key("Enter");
+    let screen = rig.wait("choice warning", |s| {
+        s.contains("Enter sends 1 to lead") || asks(&rig) > 0
+    });
+    assert!(
+        screen.contains("@colead 1") && screen.contains("Esc") && screen.contains("to lead> 1"),
+        "{screen}"
+    );
+    assert_eq!(asks(&rig), 0);
+    rig.submit("1");
+}
