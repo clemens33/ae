@@ -448,11 +448,24 @@ fn click_row(tab: &mut Tab, check: &'static str, slug: &str) -> Checked {
     tab.click_selector(check, &selector)
 }
 
-/// The topic is selected with its chip, and the draft is kept.
+/// A newly opened topic starts empty, even when the previous topic has a draft.
+fn start_draft(tab: &mut Tab, check: &'static str, text: &str) -> Checked {
+    wait(tab, check, DRAFT_KEPT, "")?;
+    tab.click(check, "box")?;
+    tab.call("Input.insertText", Value::obj([("text", Value::str(text))]));
+    wait(tab, check, DRAFT_KEPT, text)
+}
+
+/// The topic is selected with its chip and its own draft.
 fn keeps(tab: &mut Tab, check: &'static str, slug: &str) -> Checked {
     wait(tab, check, SELECTED, slug)?;
     wait(tab, check, CHIP, slug)?;
-    wait(tab, check, DRAFT_KEPT, DRAFT)
+    wait(
+        tab,
+        check,
+        DRAFT_KEPT,
+        if slug == SLUG { DRAFT } else { slug },
+    )
 }
 
 /// K1: a card-only failure shows its note alone; the poll banner then shows
@@ -503,6 +516,8 @@ fn banner_first(tab: &mut Tab) -> Checked {
     let log = number(tab, BANNER_FIRST, "window.__pk.log.length")?;
     arm_topic(tab, BANNER_FIRST, OTHER, Some("drop"))?;
     click_row(tab, BANNER_FIRST, OTHER)?;
+    wait(tab, BANNER_FIRST, CHIP, OTHER)?;
+    start_draft(tab, BANNER_FIRST, OTHER)?;
     keeps(tab, BANNER_FIRST, OTHER)?;
     wait(tab, BANNER_FIRST, FAULTED, &triple(OTHER, log, "drop"))?;
     holds(tab, BANNER_FIRST, ONLY_BANNER, NOT_REACHABLE)?;
@@ -682,6 +697,10 @@ fn drop_chip(tab: &mut Tab, rig: &Rig, out: Option<&Path>) -> Checked {
 fn auth_row(tab: &mut Tab) -> Checked {
     arm_topic(tab, AUTH_ROW, AUTH, Some("401"))?;
     click_row(tab, AUTH_ROW, AUTH)?;
+    wait(tab, AUTH_ROW, CHIP, AUTH)?;
+    start_draft(tab, AUTH_ROW, AUTH)?;
+    let faults = number(tab, AUTH_ROW, "window.__pk.faults.topic")?;
+    at_least(tab, AUTH_ROW, "window.__pk.faults.topic", faults + 1)?;
     keeps(tab, AUTH_ROW, AUTH)?;
     wait(tab, AUTH_ROW, NOTE, &note(AUTH, "ae web answered 401"))?;
     holds(tab, AUTH_ROW, NO_POLL, "")?;
@@ -718,12 +737,7 @@ fn run(tab: &mut Tab, link: &str, rig: &Rig, out: Option<&Path>) -> Checked {
     click_row(tab, SETUP, SLUG)?;
     wait(tab, SETUP, SELECTED, SLUG)?;
     wait(tab, SETUP, CARD, SLUG)?;
-    tab.click(SETUP, "box")?;
-    tab.call(
-        "Input.insertText",
-        Value::obj([("text", Value::str(DRAFT))]),
-    );
-    wait(tab, SETUP, DRAFT_KEPT, DRAFT)?;
+    start_draft(tab, SETUP, DRAFT)?;
     wait(tab, SETUP, NO_PROBLEM, "")?;
     ok(SETUP, WINDOW);
     double(tab, rig)?;

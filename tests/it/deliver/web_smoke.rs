@@ -21,10 +21,10 @@
 //! - `theme`: the page background is the scheme's own.
 //! - `fits`: no horizontal scroll, and the draft box lies inside the viewport.
 //! - wide cells, `draft-kept` and `focus-kept`: a click into the draft box,
-//!   typed text, then a click on a topic row opens its card while the draft
-//!   keeps its text and the focus.
-//! - narrow cells, `draft-kept`: the same draft survives Overview, the topic
-//!   and the way back to Chat.
+//!   typed text, then a click on a topic row opens its card with an empty draft
+//!   and keeps the focus. All restores the text.
+//! - narrow cells, `draft-kept`: the topic opens with its own empty draft.
+//!   Returning to All restores the text in Chat.
 //! - `sent`, in the 1440x900 dark cell only: on the orchestrator row, a click
 //!   on Send shows the `Delivered` receipt with its request id in the receipt's
 //!   title, and the fake TUI received the draft once.
@@ -862,6 +862,9 @@ fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool)
     ok("fits", cell);
     web_walk_browser_spec::check_revisit(tab, cell)?;
     tab.click("typed", "box")?;
+    // Replace any All draft restored by the reload of the previous cell.
+    tab.eval("document.querySelector('.composer textarea').select()")
+        .map_err(|why| Failed::new("typed", why))?;
     tab.call(
         "Input.insertText",
         Value::obj([("text", Value::str(DRAFT))]),
@@ -871,8 +874,6 @@ fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool)
         tab.click("card-open", "row")?;
         tab.until("card-open", CARD, HOSTILE, PAGE_WAIT)?;
         tab.holds("hostile-literal", HOSTILE_CARD, HOSTILE_WHAT)?;
-        tab.holds("draft-kept", DRAFT_KEPT, DRAFT)?;
-        ok("draft-kept", cell);
         tab.holds("focus-kept", FOCUS_KEPT, "")?;
         ok("focus-kept", cell);
     } else {
@@ -883,12 +884,16 @@ fn run_cell(tab: &mut Tab, rig: &Rig, cell: Cell, url: Option<&str>, send: bool)
         tab.until("card-open", CARD, HOSTILE, PAGE_WAIT)?;
         tab.click("draft-kept", "chat")?;
         tab.until("draft-kept", VIEW, "view-chat", PAGE_WAIT)?;
-        tab.holds("draft-kept", DRAFT_KEPT, DRAFT)?;
-        ok("draft-kept", cell);
     }
+    tab.holds("draft-kept", DRAFT_KEPT, "")?;
+    if !cell.wide() {
+        tab.click_selector("draft-kept", "[data-role=view-topics]")?;
+        tab.until("draft-kept", VIEW, "view-topics", PAGE_WAIT)?;
+    }
+    show_all(tab, "draft-kept")?;
+    tab.holds("draft-kept", DRAFT_KEPT, DRAFT)?;
+    ok("draft-kept", cell);
     if send {
-        // On the orchestrator row the draft goes as typed, and the walk is there.
-        show_all(tab, "sent")?;
         sent(tab, rig)?;
         ok("sent", cell);
         web_walk_browser_spec::check_walk(tab, rig, cell)?;

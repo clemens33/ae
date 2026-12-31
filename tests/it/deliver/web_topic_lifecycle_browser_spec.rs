@@ -645,7 +645,41 @@ const note=document.querySelector('[data-role=draft-moved]')?.textContent;
 const saw={note,box:box166().value,tag:!!document.querySelector('.tag-name')};
 return {ok:note?.includes('Your draft for #'+want+' moved to All: that topic is closed or gone.') &&
   saw.box==='preserved' && !saw.tag,saw};";
-    wait(tab, CASE, moved, "now")
+    wait(tab, CASE, moved, "now")?;
+
+    // Close a parked topic while All still awaits its own receipt.
+    open(tab, LONG, "")?;
+    script(tab, CASE, "type166('parked')")?;
+    open(tab, "", "preserved")?;
+    delayed_receipt(tab, rig, LONG)
+}
+
+fn delayed_receipt(tab: &mut Tab, rig: &Rig, parked: &str) -> Checked {
+    const CASE: &str = "webneeds166-receipt";
+    script(tab, CASE, "window.delay166 = true")?;
+    tab.click_selector(CASE, ".composer .send")?;
+    wait(
+        tab,
+        CASE,
+        "return {ok:!!window.release166,saw:sent166};",
+        "",
+    )?;
+    memo(rig, parked, "state: closed | close: done");
+    let closed = r"
+const row = document.querySelector('[data-role=side-row][data-slug='+want+']');
+return {ok:!!document.querySelector('[data-role=side-all]') && !row,saw:box166().value};";
+    wait(tab, CASE, closed, parked)?;
+    tab.holds(
+        CASE,
+        "return {ok:box166().value===want,saw:box166().value};",
+        "preserved",
+    )?;
+    script(tab, CASE, "window.release166()")?;
+    let restored = r"
+const note=[...document.querySelectorAll('[data-role=draft-moved]')].some(n=>n.textContent.includes('#'+want+' moved to All'));
+const saw={sent:sent166,box:box166().value,note};
+return {ok:note && saw.sent.length===4 && saw.sent[3]==='preserved' && saw.box==='parked',saw};";
+    wait(tab, CASE, restored, parked)
 }
 
 const FLEET166: &str = r"
@@ -654,7 +688,10 @@ const FLEET166: &str = r"
 const original = window.fetch.bind(window); window.sent166 = [];
 window.fetch = async (target, options) => {
   const answer = await original(target, options);
-  if (String(target).endsWith('/api/send')) sent166.push(JSON.parse(options.body).text);
+  if (String(target).endsWith('/api/send')) {
+    sent166.push(JSON.parse(options.body).text);
+    if (window.delay166) await new Promise(resolve => {window.release166 = resolve;});
+  }
   if (!String(target).endsWith('/api/state') || answer.status !== 200) return answer;
   const state = await answer.json();
   if (state.desk?.decide?.length) {

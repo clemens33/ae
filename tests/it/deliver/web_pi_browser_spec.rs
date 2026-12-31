@@ -325,7 +325,13 @@ fn transient(tab: &mut Tab, rig: &Rig) -> Checked {
     // The malformed body is a fresh topic so no earlier note can stand in for it.
     arm_topic(tab, TRANSIENT_BAD, BAD, &["bad"; 20])?;
     click_row(tab, TRANSIENT_BAD, BAD)?;
-    kept(tab, TRANSIENT_BAD, BAD, DRAFT, "not reachable")?;
+    wait(tab, TRANSIENT_BAD, CHIP, BAD)?;
+    wait(tab, TRANSIENT_BAD, DRAFT_KEPT, "")?;
+    tab.click(TRANSIENT_BAD, "box")?;
+    tab.call("Input.insertText", Value::obj([("text", Value::str(BAD))]));
+    let faults = number(tab, TRANSIENT_BAD, "window.__pi.faults.topic")?;
+    at_least(tab, TRANSIENT_BAD, "window.__pi.faults.topic", faults + 1)?;
+    kept(tab, TRANSIENT_BAD, BAD, BAD, "not reachable")?;
     wait(tab, TRANSIENT_BAD, BAD_FAULT, BAD)?;
     ok(TRANSIENT_BAD, WINDOW);
     arm_topic(tab, TRANSIENT_BAD, BAD, &[])?;
@@ -426,15 +432,18 @@ fn two_polls(tab: &mut Tab) -> Checked {
 }
 
 fn auth_read(tab: &mut Tab) -> Checked {
+    arm_topic(tab, TOPIC_401, AUTH, &["401"; 20])?;
+    select(tab, TOPIC_401, AUTH)?;
+    wait(tab, TOPIC_401, CHIP, AUTH)?;
+    wait(tab, TOPIC_401, DRAFT_KEPT, "")?;
     tab.click(TOPIC_401, "box")?;
     tab.call(
         "Input.insertText",
         Value::obj([("text", Value::str(AUTH_DRAFT))]),
     );
     wait(tab, TOPIC_401, DRAFT_KEPT, AUTH_DRAFT)?;
-    arm_topic(tab, TOPIC_401, AUTH, &["401"; 20])?;
-    select(tab, TOPIC_401, AUTH)?;
-    wait(tab, TOPIC_401, CHIP, AUTH)?;
+    let faults = number(tab, TOPIC_401, "window.__pi.faults.topic")?;
+    at_least(tab, TOPIC_401, "window.__pi.faults.topic", faults + 1)?;
     wait(tab, TOPIC_401, DRAFT_KEPT, AUTH_DRAFT)?;
     let note = Value::Arr(vec![Value::str(AUTH), Value::str("401")]).render();
     wait(tab, TOPIC_401, NOTE, &note)?;
@@ -443,6 +452,7 @@ fn auth_read(tab: &mut Tab) -> Checked {
     arm_topic(tab, TOPIC_401, AUTH, &[])?;
     wait(tab, TOPIC_401, NO_NOTE, AUTH)?;
     wait(tab, TOPIC_401, CARD, AUTH)?;
+    wait(tab, TOPIC_401, DRAFT_KEPT, AUTH_DRAFT)?;
     ok(TOPIC_401, WINDOW);
     Ok(())
 }

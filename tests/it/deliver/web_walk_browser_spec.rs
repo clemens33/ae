@@ -64,6 +64,8 @@ pub(super) fn check_revisit(tab: &mut Tab, cell: Cell) -> Checked {
 
         let draft = "Revisit preserves this draft";
         tab.click("revisit", "box")?;
+        tab.eval("document.querySelector('.composer textarea').select()")
+            .map_err(|why| Failed::new("revisit", why))?;
         tab.call(
             "Input.insertText",
             Value::obj([("text", Value::str(draft))]),
