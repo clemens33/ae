@@ -50,6 +50,7 @@ mod resubmit_classes;
     reason = "the frozen resubmit acceptance spec keeps the bytes its author froze; a lint finding is not a reason to edit them"
 )]
 mod resubmit_spec;
+mod smallpeek_spec;
 mod uncertain_spec;
 mod web_fleet_spec;
 #[allow(

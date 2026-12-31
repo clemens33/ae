@@ -9,6 +9,9 @@ use std::path::Path;
 use super::{Bench, SESSION, Said, WORKER, commit, git_in, helper, link, make_dir, read};
 use super::{remove, repository, run, shadowed_path, skip, text, write};
 
+#[path = "smallretire_spec.rs"]
+mod smallretire_spec;
+
 /// The one line that explains `clean?`.
 const QUICK: &str = "clean?: only the quick checks ran, because another reason keeps the tree.\n";
 /// A project whose path needs shell quotes.
