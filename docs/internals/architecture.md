@@ -325,8 +325,9 @@ nothing when the box now holds text or reads unreadable, as it does for a dictat
 who starts typing after the quiet gate keeps their draft whole (`deliver::stage_into_empty`).
 For a fleet overview or limit probe the same read also refuses a running turn. A pasted first
 turn (launch, resume, reseat or relaunch) reads the composer there too: a question drawn after
-the readiness check gets no byte, and ae keeps the text. A client whose composer ae does not
-model gets the dictation read only. An interrupt or a spawn brief lands over a draft by design
+the readiness check gets no byte, and ae keeps the text. A redraw passes, because ae proves the
+box and looks once more after 500 ms. A client whose composer ae does not model gets the
+dictation read only. An interrupt or a spawn brief lands over a draft by design
 and reads only the dictation gate there. The guarded `ae compact` (`deliver::deliver_guarded`) keeps its earlier quiet check
 under both locks and the post-load dictation check, but has no post-load draft read: a draft
 that starts while its buffer loads is not seen. The pre-Enter payload proof planned for the

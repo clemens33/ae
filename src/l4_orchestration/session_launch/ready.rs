@@ -435,15 +435,25 @@ fn turn_under_lock(
     // selecting mid-send routes the human's in-flight keystrokes into the
     // target — acute under lead-pair, where two agents share window 0.
     // The composer model too: a question drawn after the re-proof gets no byte.
-    deliver::stage_into_empty(
-        server,
-        (&deliver::first_turn::buffer_name(slot), prompt.as_bytes()),
-        pane,
-        (gate, tool.input_model(), None),
-        None,
-        || (!current()).then_some(()),
-    )
-    .map_err(|why| match why {
+    let look = || {
+        deliver::stage_into_empty(
+            server,
+            (&deliver::first_turn::buffer_name(slot), prompt.as_bytes()),
+            pane,
+            (gate, tool.input_model(), None),
+            None,
+            || (!current()).then_some(()),
+        )
+    };
+    let mut staged = look();
+    // A redraw passes and a question stays: prove the box and look once more.
+    if matches!(&staged, Err(NotStaged::Failure(StageFailure::Occupied(_)))) {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if ready_under_lock(dir, (server, pane), (slot, token), (tool, gate)) {
+            staged = look();
+        }
+    }
+    staged.map_err(|why| match why {
         NotStaged::Failure(StageFailure::Occupied(held)) if current() => {
             failed(format!("{} — nothing was pasted", held.describe()))
         }
