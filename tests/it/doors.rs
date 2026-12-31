@@ -803,33 +803,6 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
         2,
         "end.rs may probe the absence only in boot_proved_stopped and in gone_words"
     );
-    // `gone_words` words a refusal. Its one effect on a selection: `stop all` (lifecycle.rs)
-    // leaves out the sessions that are down since a restart, so it stops fewer, never more.
-    // A new caller must show that it ends and removes nothing.
-    for (file, expected) in [
-        ("src/l4_orchestration/lifecycle/end.rs", 3),
-        ("src/l4_orchestration/lifecycle/bound.rs", 1),
-        ("src/l4_orchestration/lifecycle.rs", 2),
-    ] {
-        assert_eq!(
-            count_in(file, "gone_words("),
-            expected,
-            "{file}: gone_words gained (or lost) a caller"
-        );
-    }
-    assert_eq!(
-        count_in(
-            "src/l4_orchestration/lifecycle.rs",
-            "fn stop_all_names(root: &Path, err: &mut impl Write) -> io::Result<Vec<String>> {\n    let (gone, names): (Vec<_>, Vec<_>) = all_sessions(root).into_iter().partition(|name| {\n        end::gone_words("
-        ),
-        1,
-        "only stop_all_names may leave a session out by gone_words"
-    );
-    assert_eq!(
-        holders("gone_words(").len(),
-        3,
-        "gone_words gained a holder file"
-    );
     assert_eq!(
         count_in(
             "src/l4_orchestration/lifecycle/end.rs",
@@ -858,6 +831,38 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
             "{operation} ({file}) reached the boot-time proof; it must keep the strict one"
         );
     }
+}
+
+/// `gone_words` words a refusal. Its one effect on a selection: `stop all` (lifecycle.rs)
+/// leaves out the sessions that are down since a restart, so it stops fewer, never more.
+/// A new caller must show that it ends and removes nothing.
+#[test]
+fn the_words_of_a_missing_socket_keep_their_named_callers() {
+    let count = |file: &str, needle: &str| tree_text(file).matches(needle).count();
+    for (file, expected) in [
+        ("src/l4_orchestration/lifecycle/end.rs", 3),
+        ("src/l4_orchestration/lifecycle/bound.rs", 1),
+        ("src/l4_orchestration/lifecycle.rs", 2),
+    ] {
+        assert_eq!(
+            count(file, "gone_words("),
+            expected,
+            "{file}: gone_words gained (or lost) a caller"
+        );
+    }
+    assert_eq!(
+        count(
+            "src/l4_orchestration/lifecycle.rs",
+            "fn stop_all_names(root: &Path, err: &mut impl Write) -> io::Result<Vec<String>> {\n    let (gone, names): (Vec<_>, Vec<_>) = all_sessions(root).into_iter().partition(|name| {\n        end::gone_words("
+        ),
+        1,
+        "only stop_all_names may leave a session out by gone_words"
+    );
+    assert_eq!(
+        src_holders("gone_words(").len(),
+        3,
+        "gone_words gained a holder file"
+    );
 }
 
 /// reviewer4's round-6 bypasses of this guard, from their tree, byte for byte.
