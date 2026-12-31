@@ -4170,7 +4170,7 @@ impl Cycle<'_> {
             self.tell_blocks((&by_slot, &observed), &events, drawn_block, now);
             self.dialog_leads(carry.dialog.census, (&by_slot, &observed), &events);
             self.tell_refusals((&by_slot, &observed), &events, now);
-            self.tell_limits(&limited, now, err)?;
+            self.tell_limits(&limited, &live, now, err)?;
         }
         self.dialog_owner(carry.dialog.census, err)?;
         self.auto_note(&mut carry.auto_noted, err)?;

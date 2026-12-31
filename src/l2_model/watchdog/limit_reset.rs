@@ -1,5 +1,4 @@
-//! When a seat's usage limit ends: one watchdog row holds it, so every process reads one time.
-//! A row is hostile input, so only a number and a window are read from it.
+//! When a seat's usage limit ends: one watchdog row, read as hostile input, holds it for all.
 
 use super::{WATCHDOG_ACTOR, event_is_addressed_to};
 use crate::events::Event;
@@ -7,13 +6,12 @@ use crate::time::Timestamp;
 
 /// The row, addressed to the limited seat: reference `<epoch>:<window minutes>` or `<epoch>`.
 pub const LIMIT_RESET_ACTION: &str = "limit-reset";
+/// The watchdog's turn to a seat that waits on a limited one.
+pub(crate) const LIMIT_WAITING_ACTION: &str = "limit-waiting";
 /// The summary of the row that ends a usage limit.
 pub(crate) const LIMIT_CLEARED: &str = "usage limit cleared — pane no longer shows it";
-/// The last second of the year 9999.
-const LAST_CLOCK: i64 = 253_402_300_799;
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
+const LAST_CLOCK: i64 = 253_402_300_799; // the last second of the year 9999
+const MONTHS: &str = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec";
 
 /// The vendor window of a limit; the value is its length in minutes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,12 +31,9 @@ impl LimitSpan {
     }
 
     #[must_use]
-    pub const fn of_minutes(minutes: u32) -> Option<Self> {
-        match minutes {
-            300 => Some(Self::FiveHours),
-            10_080 => Some(Self::Weekly),
-            _ => None,
-        }
+    pub fn of_minutes(minutes: u32) -> Option<Self> {
+        let spans = [Self::FiveHours, Self::Weekly];
+        spans.into_iter().find(|span| *span as u32 == minutes)
     }
 }
 
@@ -51,10 +46,8 @@ pub struct SeatReset {
 
 impl SeatReset {
     pub(crate) fn reference(self) -> String {
-        match self.span {
-            Some(span) => format!("{}:{}", self.at, span as u32),
-            None => self.at.to_string(),
-        }
+        let window = self.span.map(|span| format!(":{}", span as u32));
+        format!("{}{}", self.at, window.unwrap_or_default())
     }
 
     fn parse(reference: &str) -> Option<Self> {
@@ -109,10 +102,8 @@ pub fn reset_words(at: i64, now: i64, offset: i64) -> String {
     if local(at) / 86_400 == local(now) / 86_400 {
         return clock.to_owned();
     }
-    let month = text.get(5..7).and_then(|month| month.parse::<usize>().ok());
-    let month = month.and_then(|month| MONTHS.get(month.wrapping_sub(1)));
-    let day = text
-        .get(8..10)
-        .map_or("", |day| day.trim_start_matches('0'));
-    format!("{} {day} {clock}", month.copied().unwrap_or_default())
+    let number = |from: usize| text.get(from..from + 2)?.parse::<usize>().ok();
+    let month = number(5).and_then(|month| MONTHS.split(' ').nth(month.wrapping_sub(1)));
+    let day = number(8).unwrap_or_default();
+    format!("{} {day} {clock}", month.unwrap_or_default())
 }

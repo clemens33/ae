@@ -366,7 +366,8 @@ pub(crate) fn owed_notice(action: &str) -> bool {
 
 /// Quota messages also stay due, but only on the originally booked seat.
 pub(crate) fn owed_action(action: &str) -> bool {
-    owed_notice(action) || matches!(action, "quota-advisory" | "quota-checkpoint")
+    let quota = matches!(action, "quota-advisory" | "quota-checkpoint");
+    owed_notice(action) || quota || action == "limit-waiting"
 }
 
 /// A slim notice has a three-attempt budget. Like the owed actions it
@@ -1401,8 +1402,7 @@ fn newest_row<'a>(buf: &'a str, banner: &Banner) -> Option<(Vec<&'a str>, usize,
     Some((window, at, text))
 }
 
-/// [`limit_notice`] for a journal summary, where `·` reads `-` and `’` reads `'`: the column cut
-/// would draw both as `?`. The drawn frame still decides whether there is a notice.
+/// [`limit_notice`] for a journal summary: `·` reads `-` and `’` reads `'`, not the cut's `?`.
 #[must_use]
 pub fn limit_words(buf: &str, agent_bin: &str) -> Option<String> {
     let drawn = limit_notice(buf, agent_bin)?;

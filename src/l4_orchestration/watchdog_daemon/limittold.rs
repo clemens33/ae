@@ -1,11 +1,14 @@
-//! What a usage limit tells: each limited seat's reset row and one owner line per account pool
-//! and window. Only fixed words, the window and a parsed time go out, never text of a screen.
+//! A usage limit is told: each seat's reset row, one owner line per account pool and window, and
+//! one turn to each seat that waits. Fixed words, the window and a parsed time only, no screen text.
 
 use std::collections::BTreeMap;
 
-use super::{Acting, Cycle, Event, PaneState, QuotaCarry, Timestamp, Write, told_of};
-use crate::autoreseat::{Ineligible, Seat, eligible, reset_wait};
-use crate::watchdog::limit_reset::recorded_reset;
+use super::owed::settles;
+use super::{ACTOR, Acting, Cycle, Event, PaneState, QuotaCarry, Timestamp, Write, told_of};
+use crate::autoreseat::{Ineligible, Seat, eligible, episode, reset_wait};
+use crate::events::{Identity, SessionKey};
+use crate::watchdog::event_is_addressed_to_in as addressed;
+use crate::watchdog::limit_reset::{LIMIT_WAITING_ACTION, recorded_reset};
 use crate::watchdog::{LIMIT_RESET_ACTION, LimitSpan, SeatReset, reset_words};
 
 /// Two readings of one window's reset lie closer than this.
@@ -135,15 +138,9 @@ impl Cycle<'_> {
             let found = SeatReset { at, span };
             if recorded_reset(on.events, self.session, (on.slot, on.agent)) != Some(found) {
                 let summary = format!("usage limit reset {}", Timestamp::from_epoch(at));
+                let (journal, key) = (self.journal(), found.reference());
                 let seat = (on.agent, on.slot);
-                let reference = found.reference();
-                self.journal().record_routed(
-                    LIMIT_RESET_ACTION,
-                    seat,
-                    &reference,
-                    &summary,
-                    err,
-                )?;
+                journal.record_routed(LIMIT_RESET_ACTION, seat, &key, &summary, err)?;
             }
         }
         let profile = self.seat_profile(on.slot);
@@ -180,10 +177,11 @@ impl Cycle<'_> {
         }))
     }
 
-    /// Tell the owner once for each account pool and window.
+    /// Tell the owner once for each account pool and window, then each seat that waits.
     pub(super) fn tell_limits(
         &self,
         limited: &[Limited],
+        live: &[String],
         now: i64,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
@@ -191,6 +189,7 @@ impl Cycle<'_> {
             return Ok(());
         }
         let offset = self.zone_offset();
+        let events = super::read_events(self.meta_dir);
         let mut pools: BTreeMap<(&str, u32), Vec<&Limited>> = BTreeMap::new();
         for entry in &self.roster {
             if let Some(seat) = limited.iter().find(|seat| seat.slot == entry.slot) {
@@ -215,26 +214,80 @@ impl Cycle<'_> {
                 names.collect::<Vec<_>>().join(", ")
             };
             let stands = if seats.len() == 1 { "stands" } else { "stand" };
-            let mut line = vec![format!(
-                "@{}: {} {stands} at the {}.",
-                self.session,
-                names(None),
-                phrase(first, at, offset, now)
+            let phrase = phrase(first, at, offset, now);
+            let all = names(None);
+            let mut said = vec![format!(
+                "@{}: {all} {stands} at the {phrase}.",
+                self.session
             )];
             let mut step = |next, before: &str, after: &str| {
                 let who = names(Some(next));
                 if !who.is_empty() {
-                    line.push(format!("{before}{who}{after}"));
+                    said.push(format!("{before}{who}{after}"));
                 }
             };
             step(Next::Continues, "", ": the client continues by itself.");
             step(Next::Wakes, "ae wakes ", " after the reset.");
-            let act = ": send a message after the reset, or ae reseat.";
-            step(Next::Act, "You must act for ", act);
+            let must = ": send a message after the reset, or ae reseat.";
+            step(Next::Act, "You must act for ", must);
             self.journal()
-                .tell_if(&told.reference(), &line.join(" "), err, |current| {
+                .tell_if(&told.reference(), &said.join(" "), err, |current| {
                     !told.covered(current.iter().filter(|row| told_of(row).is_some()), now)
                 })?;
+            // A turn's own reference, so that the owner line is never read as its receipt.
+            let turn = Told {
+                prefix: format!("limit:turn:{pool}/"),
+                ..told
+            };
+            self.waiting_turns(&turn, &phrase, &seats, (&events, live), now, err)?;
+        }
+        Ok(())
+    }
+
+    /// One turn to each live seat that is not itself limited and has an open request to a seat
+    /// of this pool.
+    fn waiting_turns(
+        &self,
+        told: &Told,
+        phrase: &str,
+        seats: &[&Limited],
+        (events, live): (&[Event], &[String]),
+        now: i64,
+        err: &mut impl Write,
+    ) -> crate::error::Result<()> {
+        let session = self.session;
+        let id = crate::meta::session_id_in(self.meta_dir);
+        let key = SessionKey::new(session, &id);
+        let open = crate::session::open_requests(events, key);
+        for waiter in self.roster.iter().filter(|seat| {
+            live.contains(&seat.name) && episode(events, session, &seat.slot, &seat.name).is_none()
+        }) {
+            let asked = |row: &&Event| match row.actor_identity() {
+                Identity::Display(name) => name == waiter.name,
+                asker => asker.matches(key.seat(&waiter.slot)),
+            };
+            let turn = seats.iter().filter_map(|seat| {
+                let (slot, agent) = (&seat.slot, &seat.agent);
+                let ids = open.iter().copied().filter(&asked);
+                let ids = ids.filter(|row| addressed(row, key, slot, agent));
+                let ids: Vec<_> = ids.filter_map(|row| row.reference.as_deref()).collect();
+                let ids = ids.join(", ");
+                (!ids.is_empty()).then(|| {
+                    format!(
+                        "{agent} stopped at its {phrase}. Waiting on it: {ids}. \
+                         ae reseat {session} {agent} --using <profile> can move it."
+                    )
+                })
+            });
+            let turn = turn.collect::<Vec<_>>().join(" ");
+            let rows = events.iter().filter(|row| {
+                let ours = row.actor == ACTOR && settles(row, LIMIT_WAITING_ACTION);
+                ours && addressed(row, key, &waiter.slot, &waiter.name)
+            });
+            if !turn.is_empty() && !told.covered(rows, now) {
+                let seat = (waiter.name.as_str(), waiter.slot.as_str());
+                self.pay_notice(seat, &turn, LIMIT_WAITING_ACTION, &told.reference(), err)?;
+            }
         }
         Ok(())
     }
