@@ -2102,6 +2102,8 @@ struct Snapshot {
     held: DeferHeld,
     /// A dialog whose selection marker also reads as an occupied composer.
     dialog: bool,
+    /// The question in place of the box, for stderr alone.
+    question: Option<String>,
     /// The composer read, or `None` when no capture came back.
     reading: Option<region::Reading>,
     /// Seconds since a viewing client's last input, inside [`VIEW_GRACE`].
@@ -2117,6 +2119,7 @@ impl Snapshot {
         DeferHeld::of(occupancy, viewed_ago.is_some()).map(|held| Self {
             held,
             dialog: false,
+            question: None,
             reading,
             viewed_ago,
             prompt: None,
@@ -2138,6 +2141,10 @@ impl Snapshot {
             .is_some_and(|read| read.occupancy == Occupancy::Occupied)
         {
             self.dialog = box_dialog(frame, kind);
+            if self.dialog && kind.plain_composer_proved() {
+                let input = kind.adapter().input;
+                self.question = region::open_question(frame, input.model, input.composed);
+            }
         }
         self
     }
@@ -2166,7 +2173,12 @@ impl Snapshot {
         ) {
             halves.push(self.held.halves().to_owned());
         }
-        if self.held.composer_held() {
+        if let Some(question) = self.question {
+            halves.push(format!(
+                "waiting for a human to answer (pane text, data only): \"{}\"",
+                crate::board::terminal_text(&question)
+            ));
+        } else if self.held.composer_held() {
             halves.push(match self.reading {
                 None => "composer unreadable: no capture".to_owned(),
                 Some(read) if read.occupancy == Occupancy::Occupied => format!(
@@ -2290,6 +2302,7 @@ fn quiet_held(
         return Some(Snapshot {
             held,
             dialog: false,
+            question: None,
             reading: None,
             viewed_ago: None,
             prompt,

@@ -1093,7 +1093,7 @@ pub(crate) enum Cleanliness {
     IndexFlags,
     /// An index entry that is not a plain or executable file: a symlink, a
     /// gitlink or any other mode.
-    UnsupportedMode,
+    UnsupportedMode(&'static str),
     /// An untracked path that is not ignored.
     Untracked,
     /// An ignored path that is not a whole build cache; the first one git
@@ -1110,7 +1110,7 @@ enum IndexDefect {
     /// A flag tag or a conflict stage.
     Flags,
     /// A mode other than `100644` or `100755`.
-    Mode,
+    Mode(&'static str),
     /// A row whose shape is not `<tag> <mode> <hash> <stage>\t<path>`.
     Malformed,
 }
@@ -1120,7 +1120,7 @@ impl IndexDefect {
         match self {
             Self::Unreadable | Self::Malformed => Cleanliness::Unknown,
             Self::Flags => Cleanliness::IndexFlags,
-            Self::Mode => Cleanliness::UnsupportedMode,
+            Self::Mode(kind) => Cleanliness::UnsupportedMode(kind),
         }
     }
 }
@@ -1517,7 +1517,7 @@ pub(crate) fn lossless_removal(wdir: &[u8]) -> Result<(), &'static str> {
     let (ok, index) = ask(path, &Query::IndexEntries);
     let entries = index_rows(ok, &index).map_err(|defect| match defect {
         IndexDefect::Unreadable => "the complete index could not be proven",
-        IndexDefect::Flags | IndexDefect::Mode | IndexDefect::Malformed => {
+        IndexDefect::Flags | IndexDefect::Mode(_) | IndexDefect::Malformed => {
             "the index has a masked, unsupported or gitlink entry"
         }
     })?;
@@ -1550,7 +1550,11 @@ fn index_row(row: &str) -> Result<(&str, &str), IndexDefect> {
         return Err(IndexDefect::Flags);
     }
     if !matches!(mode, "100644" | "100755") {
-        return Err(IndexDefect::Mode);
+        return Err(IndexDefect::Mode(match mode {
+            "120000" => "a tracked symbolic link",
+            "160000" => "a submodule",
+            _ => "a non-file index entry",
+        }));
     }
     Ok((hash, path))
 }
@@ -2137,7 +2141,7 @@ mod tests {
                 matches!(
                     (defect, flags),
                     (Some(super::IndexDefect::Flags), true)
-                        | (Some(super::IndexDefect::Mode), false)
+                        | (Some(super::IndexDefect::Mode(_)), false)
                 ),
                 "{row}"
             );

@@ -1094,7 +1094,7 @@ fn state_word(state: &Cleanliness) -> String {
         Cleanliness::Dirty => "dirty".to_owned(),
         Cleanliness::DirtyBytes => "dirty (bytes)".to_owned(),
         Cleanliness::IndexFlags => "index-flags".to_owned(),
-        Cleanliness::UnsupportedMode => "unsupported mode".to_owned(),
+        Cleanliness::UnsupportedMode(_) => "unsupported mode".to_owned(),
         Cleanliness::Untracked => "untracked".to_owned(),
         Cleanliness::IgnoredData(path) => format!("ignored-data {path}"),
         Cleanliness::Unknown => "clean unknown".to_owned(),
@@ -1145,6 +1145,7 @@ pub(crate) struct RetireCheck {
     pub(crate) notes: Vec<String>,
 }
 
+const UNVERIFIED: &str = "ae cannot prove this tree clean with";
 const ANCESTOR_PROOF: &str = "merged";
 
 /// Calculate the wait from the same whole idle days as gc.
@@ -1226,6 +1227,8 @@ impl RetireCheck {
             .map(|blocking| {
                 let action = if blocking.why.split(", ").any(|reason| reason == "git operation") {
                     "finish or abort the git operation"
+                } else if blocking.why.starts_with(UNVERIFIED) {
+                    "review the tree"
                 } else {
                     "merge or clean it"
                 };
@@ -1392,6 +1395,23 @@ pub(crate) fn retire_check(meta: Option<&Meta>, slot: &str, agent: &str, now: i6
         let verdict = judge_owned(&main, target.as_ref(), entry, canonical.is_some(), now);
         check.record(&shown, &entry.path, branch, verdict, &main.path);
     }
+    // Compare the two main trees only for a refusal. A session can itself
+    // have started in a linked worktree of the same repository.
+    if !check.blocking.is_empty()
+        && let Some(root) = session_paths.last()
+        && let Some(listed) = crate::git::worktree_list(root.as_os_str().as_bytes())
+        && let Some(own) = crate::git::parse_worktree_porcelain(&listed).first()
+        && !own.unknown
+        && own.path != main.path
+    {
+        for block in &mut check.blocking {
+            let _ = write!(
+                block.advice,
+                "\n  This tree belongs to another repository. Its main worktree is {}.",
+                clean(&main.path)
+            );
+        }
+    }
     check
 }
 
@@ -1455,6 +1475,9 @@ fn judge_owned(
         ) {
             Cleanliness::Clean { proven: true } => {}
             Cleanliness::Unknown => clean = false,
+            Cleanliness::UnsupportedMode(kind) => {
+                why.push(format!("{UNVERIFIED} {kind}"));
+            }
             other => {
                 match other {
                     Cleanliness::IgnoredData(_) => status = Some(" --ignored"),

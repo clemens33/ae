@@ -288,6 +288,8 @@ pub(crate) enum Op<'a> {
     },
     /// `capture-pane -p -J -S -<lines> -E - -t <pane>` — the `peek` helper.
     CapturePane { pane: &'a str, lines: u32 },
+    /// A numbered peek can reach past blank rows into the oldest history.
+    CaptureHistory { pane: &'a str },
     /// A tool taking over the terminal can enable bracketed paste, enter
     /// the alternate screen or hide the cursor. An unsupported flag is empty.
     InputFlags { pane: &'a str },
@@ -598,9 +600,13 @@ pub(crate) fn argv(server: &ServerId, op: &Op<'_>) -> TmuxArgv {
                 .map(ToOwned::to_owned),
             );
         }
-        Op::CapturePane { pane, lines } => {
+        Op::CapturePane { pane, .. } | Op::CaptureHistory { pane } => {
             args.extend(["capture-pane", "-p", "-J", "-S"].map(ToOwned::to_owned));
-            args.push(format!("-{lines}"));
+            args.push(if let Op::CapturePane { lines, .. } = op {
+                format!("-{lines}")
+            } else {
+                "-".to_owned()
+            });
             args.extend(["-E", "-", "-t", pane].map(ToOwned::to_owned));
         }
     }

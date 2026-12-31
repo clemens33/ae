@@ -63,13 +63,13 @@ pub fn peek(
             return Ok(EXIT_FAILED);
         }
     };
-    let (succeeded, stdout) = transport::run_tmux_op(&argv(
-        &server,
-        &Op::CapturePane {
-            pane: &resolved.pane,
-            lines,
-        },
-    ));
+    let pane = resolved.pane.as_str();
+    let capture = if rest.is_empty() {
+        Op::CapturePane { pane, lines }
+    } else {
+        Op::CaptureHistory { pane }
+    };
+    let (succeeded, stdout) = transport::run_tmux_op(&argv(&server, &capture));
     if !succeeded {
         writeln!(
             err,
@@ -78,7 +78,21 @@ pub fn peek(
         )?;
         return Ok(EXIT_FAILED);
     }
-    out.write_all(stdout.as_bytes())?;
+    if rest.is_empty() {
+        out.write_all(stdout.as_bytes())?;
+    } else {
+        // tmux counts physical history rows before the screen. Count joined
+        // rows from the last text instead, keeping blanks inside the window.
+        let rows: Vec<_> = stdout
+            .split_inclusive('\n')
+            .rev()
+            .skip_while(|row| row.trim().is_empty())
+            .take(lines as usize)
+            .collect();
+        for row in rows.iter().rev() {
+            out.write_all(row.as_bytes())?;
+        }
+    }
     Ok(0)
 }
 
