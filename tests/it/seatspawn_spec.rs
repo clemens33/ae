@@ -756,7 +756,11 @@ fn a_stopped_composed_worker_resumes_as_the_same_seat() {
         return;
     }
     let bench = Bench::new("ssresume");
-    crate::deadtool::claude_release(&bench.rig.bin.join("b/claude"), "2.1.358");
+    let client = bench.rig.bin.join("b/claude");
+    let script = fs::read_to_string(&client).expect("Claude stub");
+    let probe = r#"if (@ARGV == 1 && $ARGV[0] eq '--version') { print "2.1.358 (Claude Code)\n"; exit 0; }"#;
+    let body = edit_once(&script, "use strict;", &format!("use strict;\n{probe}"));
+    fs::write(client, body).expect("version probe");
     let word = "cc-work:fable-5-2:high+mcp=none+skill=none";
     bench.spawn(WORKER, word).accepted("a composed worker");
     let first = bench.start("claude", "b", 1);

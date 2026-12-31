@@ -315,11 +315,8 @@ fn claudesnap163_the_profile_owns_its_snapshot_setting_on_an_exact_resume() {
                 assert_ne!(recorded(&rig, name, "instructions.main="), before);
                 let bin = rig.bin.join("claude");
                 let shim = fs::read_to_string(&bin).expect("version shim");
-                fs::write(
-                    &bin,
-                    shim.replace(" (Claude Code)", "2.1.358 (Claude Code)"),
-                )
-                .expect("upgrade");
+                let newer = shim.replace(" (Claude Code)", "2.1.358 (Claude Code)");
+                fs::write(&bin, newer).expect("upgrade");
                 snapshot_start(&rig, name, &id, OFF);
             }
         }
