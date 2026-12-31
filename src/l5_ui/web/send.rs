@@ -470,7 +470,9 @@ impl Draft {
 
 /// Whether `body` is the whole posted draft of the line `name`.
 pub(super) fn line_of(name: &str, body: &[u8]) -> bool {
-    Draft::parse(body).is_some_and(|draft| nonce::claim_name(&draft.nonce) == name)
+    Draft::parse(body).is_some_and(|draft| {
+        auth::is_hex(&draft.nonce, nonce::LEN) && nonce::claim_name(&draft.nonce) == name
+    })
 }
 
 /// What a control names: exactly its `name`, hex of `len`, and a step when

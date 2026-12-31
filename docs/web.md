@@ -684,9 +684,12 @@ saved at a time, and **Send** waits for it.
   removed.
 - **Kept lines.** Before the listener answers that it accepted a draft, it writes the posted body
   to `<state root>/web/lines/<sha256 of the draft id>` (mode 0600, synced to disk). If it cannot,
-  it refuses the post with `not sent: ae web could not keep this line: <why>` and the text stays in
-  the box. The record goes when the line is proven sent, on **Withdraw** or **Clear**, and at the
-  latest after 7 days. `GET /api/lines` lists the records, and the page shows them above the
+  or if 512 records are kept already, it refuses the post with `not sent: ae web could not keep
+  this line: <why>` and the text stays in the box. The record goes when the line is proven sent and
+  on **Withdraw** or **Clear**. A record that can be read also goes after 7 days, and a damaged one
+  stays until **Clear**. Known limit: a record that someone edits by hand while its line waits
+  shows the edited text beside the controls of the queued one, and it goes when that one is sent.
+  `GET /api/lines` lists the records, and the page shows them above the
   composer, each with its time and one of: the waiting words (with **Withdraw**, and **Retry** for
   a paused line); `queued, never sent`, only when no claim was ever written; `may already have been
   sent`; `not sent: <why>`; or `this kept line cannot be read`. `POST /api/clear` with

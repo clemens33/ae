@@ -322,12 +322,23 @@ impl Claims {
         store::prove_real_directory(&self.web)?;
         make_dir(&self.lines)?;
         store::prove_real_directory(&self.lines)?;
+        // A listing reads no more than this: one record more would be unlisted.
+        if names(&self.lines, LINES).len() >= LINES {
+            let why = format!("{LINES} lines are kept already, Clear some");
+            return Err(io::Error::other(why));
+        }
         let mut record = format!("{at}\n").into_bytes();
         record.extend_from_slice(body);
         store::publish_private_in(&self.lines, name, &record)?;
         sync_dir(&self.lines)?;
         sync_dir(&self.web)?;
         sync_dir(&self.root)
+    }
+
+    /// Whether the folder of kept lines is there. The listing, the prune and
+    /// every removal enter it here, and a link is an error.
+    fn folder(&self) -> io::Result<bool> {
+        Ok(real(&self.web)? && real(&self.lines)?)
     }
 
     /// Forget the line of `name`, if it is kept.
@@ -338,7 +349,7 @@ impl Claims {
     /// removed: it is then still kept.
     pub fn forget_line(&self, name: &str) -> io::Result<()> {
         plain(name)?;
-        if !real(&self.web)? || !real(&self.lines)? {
+        if !self.folder()? {
             return Ok(());
         }
         match std::fs::remove_file(self.lines.join(name)) {
@@ -352,7 +363,7 @@ impl Claims {
     /// a whole record under its own name.
     #[must_use]
     pub fn lines(&self, now: u64) -> Vec<Line> {
-        if !matches!(real(&self.web), Ok(true)) || !matches!(real(&self.lines), Ok(true)) {
+        if !matches!(self.folder(), Ok(true)) {
             return Vec::new();
         }
         // The record is the posted body under one line that says when.
@@ -382,7 +393,8 @@ impl Claims {
     /// and so does the claim of a line still kept: it says what may have landed.
     pub fn prune(&self, now: u64) {
         drop(self.lines(now));
-        if !matches!(real(&self.web), Ok(true)) || store::prove_real_directory(&self.dir).is_err() {
+        // Behind a link, a record that seems absent proves nothing.
+        if self.folder().is_err() || store::prove_real_directory(&self.dir).is_err() {
             return;
         }
         let mut removed = false;
