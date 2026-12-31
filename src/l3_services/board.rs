@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 
 use crate::json::Value;
 use crate::quota::{Bounded, Budget};
+use crate::session_launch::capture::opencode_export_argv;
 use crate::tool::{
     BoardFollow, BoardLocator, BoardParser, BoardSpec, BoardStream, RepliesLeg, ToolKind,
     UsageSource,
@@ -2141,6 +2142,9 @@ fn observe_generation(
     let actor = format!("{}:{}", session.name, entry.name);
     let tool = ToolKind::from_binary_name(entry.binary.as_deref().unwrap_or(""));
     let mut cover = |reason: String| {
+        if generation == 0 && unstarted(session, entry, &reason) {
+            return;
+        }
         coverage.push(Coverage {
             actor: actor.clone(),
             reason: if generation == 0 {
@@ -2366,7 +2370,7 @@ fn read_opencode(
     let Some(id) = entry.harness_session.as_deref() else {
         return refuse("invalid or missing conversation id");
     };
-    let Some(argv) = crate::session_launch::capture::opencode_export_argv(id) else {
+    let Some(argv) = opencode_export_argv(id) else {
         return refuse("invalid or missing conversation id");
     };
     // The caller's byte ceiling: the door returns at most EXPORT_CAP + 1
@@ -2595,7 +2599,7 @@ pub fn follow_poll_selected(
 
 fn poll_seats(
     inputs: &Inputs<'_>,
-    follow: &follow::Follow,
+    follow: &mut follow::Follow,
     keep: &dyn Fn(&crate::meta::RosterEntry) -> bool,
 ) -> Vec<follow::Snapshot> {
     let mut snapshots = Vec::new();
@@ -2610,16 +2614,32 @@ fn poll_seats(
             continue;
         };
         for entry in meta.roster().iter().filter(|entry| keep(entry)) {
-            snapshots.push(follow_seat(
-                session,
-                entry,
-                inputs.home,
-                follow,
-                inputs.replies,
-            ));
+            let seat = follow_seat(session, entry, inputs.home, follow, inputs.replies);
+            if matches!(&seat.located, Err(why) if unstarted(session, entry, why)) {
+                // A read from before the start was on record may have left a line.
+                follow.quiet(&seat.actor);
+            } else {
+                snapshots.push(seat);
+            }
         }
     }
     snapshots
+}
+
+/// Whether `reason` names the missing conversation of a seat that never had a turn
+/// ([`crate::conversation::no_use`]): such a seat leaves no gap on the board.
+fn unstarted(
+    session: &crate::usage::SessionInput,
+    entry: &crate::meta::RosterEntry,
+    reason: &str,
+) -> bool {
+    let missing = [
+        "transcript not found",
+        "rollout not found",
+        "invalid or missing conversation id",
+    ];
+    let seat = (&*session.name, &*entry.slot, &*entry.name);
+    missing.contains(&reason) && crate::conversation::no_use(&session.path, seat)
 }
 
 /// The follow read-once bit: only an `--assistant` follow of a seat with a
@@ -2659,9 +2679,14 @@ fn follow_seat(
         // export has no append or offset semantics to follow — the one-shot read
         // stands, and this steady line says why no poll revisits it.
         BoardSpec::Export { steady } => {
+            // With no id to export, the first read had no conversation either.
+            let id = entry.harness_session.as_deref();
+            let exported = id.and_then(opencode_export_argv);
+            let no_id = "invalid or missing conversation id";
+            let gap = exported.is_none() && unstarted(session, entry, no_id);
             return follow::Snapshot {
                 actor,
-                located: Err(steady.to_owned()),
+                located: Err(if gap { no_id } else { steady }.to_owned()),
                 streamed: None,
                 passive,
             };

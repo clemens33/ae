@@ -2755,6 +2755,38 @@ pub(crate) mod tests {
         );
     }
 
+    /// A seat that never had a turn holds no gap, also when the view first read it
+    /// before its start was on record. An `OpenCode` seat then has no follow line.
+    #[test]
+    fn chatfirst155_an_unused_seat_leaves_a_standing_view_quiet() {
+        let rig = Rig::new("unstarted");
+        let meta = rig.0.join("s/meta");
+        let pair = fs::read_to_string(&meta).expect("meta")
+            + "seat.worker.0=colead\nagent_bin.worker.0=opencode\nharness_session.worker.0=pending\n";
+        fs::write(&meta, pair).expect("lead pair");
+        let standing = || {
+            let mut console = rig.console();
+            console.standing = true;
+            console
+        };
+        let lane = |console: &mut super::Console| console.read().expect("a read").lane.coverage;
+        let mut view = standing();
+        assert_eq!(lane(&mut view).len(), 2, "no start on record yet");
+        let [first, second] = [("main", "lead"), ("worker.0", "colead")].map(|(slot, name)| {
+            format!(
+                r#"{{"ts":"2026-09-30T06:00:00Z","actor":"watchdog","action":"conversation-new","target":"{name}","target_slot":"{slot}","target_session":"s","target_session_id":"{ID}","ref":"{slot}:{ID}:42 - pending"}}"#
+            )
+        });
+        rig.journal(&[&first, &second]);
+        let read = lane(&mut view);
+        assert!(read.is_empty(), "the follow drops what stood: {read:?}");
+        let read = lane(&mut standing());
+        assert!(read.is_empty(), "a first read shows none: {read:?}");
+        let ask = r#"{"ts":"2026-09-30T06:01:00Z","actor":"colead","action":"ask","target":"lead","ref":"q"}"#;
+        rig.journal(&[&first, &second, ask]);
+        assert_eq!(lane(&mut view).len(), 2, "used seats keep their lines");
+    }
+
     #[test]
     fn the_steer_line_is_judged_by_the_meta_the_lane_was_read_by() {
         let rig = Rig::new("steer-one-read");

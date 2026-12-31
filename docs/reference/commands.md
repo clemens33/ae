@@ -779,6 +779,11 @@ could not be read. A seat on its usage limit keeps `needs you (usage limit)` and
 labels the declaration `declared:` so the words never read as the limit's. `observed:input ready` is an empty input box and says nothing about
 the task, so `finished · observed:input ready` is normal. `ae list --json` keeps the
 protocol words (`done`, `idle`, `waiting-agent`, ...) unchanged.
+While the watchdog publishes a fresh roster, a seat with no current `done`, waiting or
+blocked declaration and no live `working --until` reads the watchdog's word for its
+screen, as `ae app` does: `no current status` for an empty input box, `working` for a
+running turn. Where that word is not the declared one, the words follow as
+`said <state>:` (`no current status · said working: review · 12m`).
 
 For each damaged `meta` or `events.jsonl`, ae prints one warning on stderr.
 ae checks every session in the selected group, even when a filter such as `--needs-attn`

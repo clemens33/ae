@@ -13,6 +13,8 @@ agents' own CLIs wrote — no hooks, no writer, no board database. Each seat is
 located through the conversation identity and config home ae recorded at
 first start. Claude Code, Codex, Grok, Muse, Antigravity and OpenCode seats read
 today; every other seat renders an explicit coverage row, never a silent subset.
+A seat whose journal holds its starts and no use of it has no transcript yet: a
+missing transcript or conversation id leaves no coverage row for it.
 OpenCode is the one seat without a transcript file: its conversation lives in
 SQLite, which ae never opens, so the board runs the CLI's own
 `opencode session export <sessionID>` through the existing process door and
@@ -201,6 +203,7 @@ complete line, and the mtime it last saw:
 OpenCode does not follow: an export is one child process per seat per tick and
 carries no append or offset semantics, so the one-shot read stands and every
 poll prints ONE steady coverage line, `opencode: read once, not followed`.
+A seat with no conversation id yet and no use on record prints none.
 
 Antigravity follows its human rows from `history.jsonl` and reads its replies
 once: the transcript leg runs on the first pass only, so whenever the store

@@ -477,13 +477,15 @@ pub(crate) fn cut_row(event: &Event, session: SessionKey<'_>, slot: &str, agent:
         && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
 }
 
+fn found_nothing(how: Start) -> bool {
+    matches!(how, Start::Lost(Cause::NoId | Cause::NotFound))
+}
+
 /// Whether the start that wrote `record` opened a conversation for a seat with no earlier use on
-/// record: every start before it opened new or found nothing, the first one new, and no act, cut
-/// turn, delivery or spawn prompt of the seat came before it.
+/// record.
 #[must_use]
 pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record: &Record) -> bool {
-    let lost = |how: Start| matches!(how, Start::Lost(Cause::NoId | Cause::NotFound));
-    if !lost(record.start) {
+    if !found_nothing(record.start) {
         return record.start == Start::New;
     }
     let Ok(events) = crate::watchdog::login::ledger(crate::store::open(dir).events_source()) else {
@@ -492,12 +494,31 @@ pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record
     let events = crate::watchdog::since_retirement(&events, slot, agent);
     let pinned = crate::meta::session_id_in(dir);
     let key = SessionKey::new(session, &pinned);
-    let to = |event: &&Event| crate::watchdog::event_is_addressed_to_in(event, key, slot, agent);
     // Only what the journal held when this start chose counts.
     let chose = |event: &Event| matches!(decode(event), Some(Ok(row)) if row == *record);
     let Some(events) = events.iter().rposition(chose).map(|at| &events[..at]) else {
         return false;
     };
+    let recorded = record.prior.as_deref().unwrap_or(PENDING);
+    unused(events, key, slot, agent).is_some_and(|id| id == recorded)
+}
+
+/// Whether the journal holds starts of this seat and no use of it: it never had a turn on record.
+/// A journal that cannot be read proves nothing.
+#[must_use]
+pub fn no_use(dir: &Path, (session, slot, agent): (&str, &str, &str)) -> bool {
+    let Ok(events) = crate::watchdog::login::ledger(crate::store::open(dir).events_source()) else {
+        return false;
+    };
+    let events = crate::watchdog::since_retirement(&events, slot, agent);
+    let pinned = crate::meta::session_id_in(dir);
+    unused(events, SessionKey::new(session, &pinned), slot, agent).is_some()
+}
+
+/// The id of the last start of a seat with no use in `events`: every start opened new or found
+/// nothing, the first one new, and no act, cut turn, delivery or spawn prompt of the seat is there.
+fn unused(events: &[Event], key: SessionKey<'_>, slot: &str, agent: &str) -> Option<String> {
+    let to = |event: &&Event| crate::watchdog::event_is_addressed_to_in(event, key, slot, agent);
     let used = events.iter().any(|event| {
         crate::watchdog::event_is_actor_in(event, key, slot, agent)
             || cut_row(event, key, slot, agent)
@@ -510,22 +531,14 @@ pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record
     let spawns = |event: &&Event| to(event) && matches!(&*event.action, "spawn" | "spawn-failed");
     let spawn = events.iter().rfind(spawns);
     let briefed = spawn.is_some_and(|row| row.action == "spawn" && row.summary.is_some());
-    let Ok(starts) = events
-        .iter()
-        .filter(to)
-        .filter_map(decode)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return false;
-    };
-    let recorded = record.prior.as_deref().unwrap_or(PENDING);
-    !used
-        && !briefed
-        && starts.first().is_some_and(|row| row.start == Start::New)
+    let starts = events.iter().filter(to).filter_map(decode);
+    let starts = starts.collect::<Result<Vec<_>, _>>().ok()?;
+    let fresh = starts.first().is_some_and(|row| row.start == Start::New)
         && starts
             .iter()
-            .all(|row| row.start == Start::New || lost(row.start))
-        && starts.last().is_some_and(|row| row.id == recorded)
+            .all(|row| row.start == Start::New || found_nothing(row.start));
+    let last = starts.last()?;
+    (!used && !briefed && fresh).then(|| last.id.clone())
 }
 
 /// What `_run` says on stderr about a loss; a launched id is the

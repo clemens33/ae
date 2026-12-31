@@ -192,6 +192,13 @@ pub struct AgentEntry {
     /// it to ([`crate::run::pair_judge::recorded_seat_successors`]). TABLE only,
     /// same rule as `own_work`. Filled by `ae list` alone.
     pub successor: Option<String>,
+    /// The seat's newest declaration is `working --until` and its bound has not
+    /// passed. TABLE only, same rule as `own_work`.
+    pub bounded: bool,
+    /// The watchdog's word for the seat's frame, `idle` or `working`, from a
+    /// fresh roster fact that proves the seat's pane. TABLE only, same rule as
+    /// `own_work`; [`crate::session::enrich_list_json`] fills it.
+    pub frame_word: Option<&'static str>,
 }
 
 /// The winning runtime or journal attention condition for one seat.

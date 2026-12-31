@@ -1470,6 +1470,9 @@ fn agent_entries(
                 harness_clash: None,
                 version: None,
                 successor: None,
+                bounded: (declared.and_then(crate::watchdog::accepted_bound))
+                    .is_some_and(|until| until > now),
+                frame_word: None,
                 reference: reference.clone(),
                 // Schema 2 keeps publishing `alias`; for a v2 row that is the profile.
                 alias: slot.profile.clone().unwrap_or_default(),
@@ -1743,6 +1746,7 @@ pub fn enrich_list_json(
         agent.background_task = false;
         agent.auto_compact = None;
         agent.context_used_percent = None;
+        agent.frame_word = None;
         let seat = roster.iter().find(|seat| seat.name == agent.name);
         agent.account = seat
             .and_then(crate::quota::recorded_identity)
@@ -1777,6 +1781,9 @@ pub fn enrich_list_json(
             agent.runtime.model = (!fact.model.is_empty()).then(|| fact.model.clone());
             agent.runtime.effort = (!fact.effort.is_empty()).then(|| fact.effort.clone());
             agent.background_task = fact.task;
+            let known = agent.observed != crate::harness_state::HarnessState::Unknown;
+            let words = ["idle", "working"];
+            agent.frame_word = words.into_iter().find(|word| known && fact.state == *word);
             if agent.alive == Some(true)
                 && let Some(counter) = counter
                 && let Some(binary) = seat.and_then(|seat| seat.binary.as_deref())

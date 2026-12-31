@@ -1013,6 +1013,12 @@ impl Printed {
         self.fold = on;
     }
 
+    /// The seats whose question this console printed and still reads as standing.
+    pub(super) fn asking(&self) -> Vec<String> {
+        let cards = self.open.values().filter_map(|was| was.card.as_ref());
+        cards.map(|(seat, _)| seat.clone()).collect()
+    }
+
     /// Keep `lane`, the one a pass just printed from, for the next `/more`.
     pub fn keep(&mut self, lane: Lane) {
         if self.fold {

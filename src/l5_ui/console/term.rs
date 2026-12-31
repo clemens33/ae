@@ -1117,6 +1117,7 @@ impl Term {
         if let Some(seats) = &console.roster {
             self.input.set_seats(seats.clone());
         }
+        self.input.set_asking(console.printed.asking());
         let reading = match self.owns(console) {
             None => Reading::Unknown,
             Some(Ok(())) => Reading::Owner,

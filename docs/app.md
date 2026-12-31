@@ -108,6 +108,9 @@ recorded config first.
   client, model and effort keep their row, and the head word stays. A seat whose input box is empty
   with no current done, waiting or blocked declaration reads `no current status`.
   When a new ask ends a declaration, `ae list` shows the same words.
+  While the watchdog runs, `ae list` also gives the app's `working` or
+  `no current status` to a seat that said `working` or whose declaration ended, and
+  keeps its words as `said working: …`.
   The JSON `state` keeps the seat’s declaration.
   An empty box tells you that the harness accepts input. The seat can still have work. A dim row
   under each seat carries its newest declaration's own reason and the age of the
@@ -1444,7 +1447,7 @@ show the link hint.
 ## Long turns
 
 A turn of more than thirty rows, as the app draws them at the chat's width, shows its first
-24 and a dim row `... N more lines`; thirty rows or fewer show whole. A fold must save at
+24 and a dim row `... N more lines · click or [ Enter`; thirty rows or fewer show whole. A fold must save at
 least one rendered row; the fold row is one row here, so that rule never moves the
 thirty-row line. The fold row is a
 click target and `Enter` on a marked turn that has one toggles it too, the mark kept;
@@ -1830,6 +1833,10 @@ An edit starts a new check. The question warning replaces the name offer. Only a
 On your phone in `ae app`, you type `1` for the lead's "1 test, 2 wait". The seat changes.
 `colead asks now: 1 ship, 2 wait. Enter sends 1 to colead, Esc keeps the text`
 Check the seat and question, if any. Edit your draft or press `Esc` to keep it.
+A plain line of one letter or digit also asks first while another seat of the
+pair has a standing card:
+`lead is asking. Enter sends 1 to colead, Esc keeps the text; @lead 1 answers lead`
+A line with `@seat` and longer text send as before.
 The app checks digits alone or one ASCII letter it saw offered in this session
 (same UUID), now or earlier, even after `@seat`. With no first view or with restored
 text, it asks you to confirm digits or any single ASCII letter, even one never offered.

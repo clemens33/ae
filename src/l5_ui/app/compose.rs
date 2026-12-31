@@ -8,7 +8,7 @@ use super::{
 
 #[cfg(doc)]
 use super::QUIT_GUARD;
-use crate::console::input::{Choice, Command, command_to};
+use crate::console::input::{Choice, Command, command_to, other_asks};
 
 pub(super) fn labels(body: &str) -> impl Iterator<Item = u8> + '_ {
     use crate::console::card::{Role, layout};
@@ -615,27 +615,38 @@ impl App {
             return None;
         };
         let answer = body.trim();
+        let seat = self.routed(&name, &raw, seat, String::new()).0;
+        let view = self.shown.get(&name);
+        let lane = view.filter(|v| v.id == id && !id.is_empty());
+        let items = || lane.into_iter().flat_map(|v| &v.lane.items);
+        let asking = items().filter_map(|i| match &i.kind {
+            Kind::Card { seat } => Some(seat.clone()),
+            _ => None,
+        });
+        let other = other_asks(&asking.collect::<Vec<_>>(), &seat, answer)
+            .filter(|_| !raw.starts_with(b"@"));
         let known = input.sight().is_some() && !id.is_empty();
         let offered = |ch| self.offered.get(&id).is_some_and(|set| set.contains(ch));
         let letter = match answer.as_bytes() {
             [b] if b.is_ascii_alphabetic() && (!known || offered(b)) => Some(*b),
-            [_, ..] if answer.bytes().all(|b| b.is_ascii_digit()) => None,
+            [_, ..] if other.is_some() || answer.bytes().all(|b| b.is_ascii_digit()) => None,
             _ => return None,
         };
-        let seat = self.routed(&name, &raw, seat, String::new()).0;
-        let view = self.shown.get(&name);
-        let lane = view.filter(|v| v.id == id && !id.is_empty());
         let current = |i: &&Item| matches!(&i.kind, Kind::Card { seat: of } if of == &seat);
-        let card = lane.and_then(|v| v.lane.items.iter().find(current));
+        let card = items().find(current);
         let safe = input.sight().zip(card).is_some_and(|((to, keys), item)| {
             (raw.starts_with(b"@") || *to == seat)
                 && keys.contains(&super::lane_key(item))
                 && letter.is_none_or(|ch| labels(&item.body).any(|b| b == ch))
         });
-        let warning = (!safe || input.confirming()).then(|| {
+        let warning = if !safe || input.confirming() {
             let asks = card.map_or_else(|| "nothing now".into(), |i| format!("now: {}", i.body));
-            format!("{seat} asks {asks}. Enter sends {answer} to {seat}, Esc keeps the text")
-        });
+            Some(format!(
+                "{seat} asks {asks}. Enter sends {answer} to {seat}, Esc keeps the text"
+            ))
+        } else {
+            other
+        };
         let facts = (raw, seat, card.map(super::lane_key));
         Some(Choice { facts, warning })
     }

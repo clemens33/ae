@@ -414,6 +414,11 @@ impl Follow {
             .collect()
     }
 
+    /// Drop what stands for a seat that now has nothing to report.
+    pub(super) fn quiet(&mut self, actor: &str) {
+        self.printed.remove(actor);
+    }
+
     fn steady(&mut self, actor: &str, reasons: Vec<String>, out: &mut Vec<Coverage>) {
         let printed = self.printed.get(actor);
         for reason in &reasons {

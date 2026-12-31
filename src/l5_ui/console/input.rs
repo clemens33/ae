@@ -1752,6 +1752,8 @@ pub struct Input {
     running: Option<Vec<String>>,
     can_redirect: bool,
     route: Option<RoleRoute>,
+    /// The pair seats whose question the chat printed as standing.
+    asking: Vec<String>,
     confirmation: Option<Confirmation>,
     redirect: Option<RoleRoute>,
     /// The recovered draft and kept records the composer's words carry.
@@ -1784,6 +1786,19 @@ struct Confirmation {
 pub(crate) struct Choice {
     pub facts: (Vec<u8>, String, Option<u64>),
     pub warning: Option<String>,
+}
+
+/// Why a one-character `answer` to `seat` asks first: another of `asking`, the
+/// seats whose question stands, may be the one the person answers.
+pub(crate) fn other_asks(asking: &[String], seat: &str, answer: &str) -> Option<String> {
+    if !matches!(answer.as_bytes(), [byte] if byte.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let other = asking.iter().find(|name| *name != seat)?;
+    Some(format!(
+        "{other} is asking. Enter sends {answer} to {seat}, Esc keeps the text; \
+         @{other} {answer} answers {other}"
+    ))
 }
 
 #[derive(Debug)]
@@ -1884,6 +1899,7 @@ impl Input {
             return None;
         }
         let (facts, challenge) = choice.map_or((None, None), |c| (Some(c.facts), c.warning));
+        let challenge = challenge.or_else(|| self.asking_warning());
         let can_redirect = challenge.is_none() && self.can_redirect;
         let warning = challenge.or_else(|| self.name_warning())?;
         self.confirmation = Some(Confirmation {
@@ -1894,6 +1910,21 @@ impl Input {
             route: self.route.clone(),
         });
         Some(Effect::Print(warning))
+    }
+
+    /// The pair seats whose question stands: [`other_asks`] reads them on Enter.
+    pub(super) fn set_asking(&mut self, asking: Vec<String>) {
+        self.asking = asking;
+    }
+
+    fn asking_warning(&self) -> Option<String> {
+        let raw = self.composer.resolved();
+        match command_to(&raw, &self.pair, self.speaker()) {
+            Command::Ask { seat, body } if !raw.starts_with(b"@") => {
+                other_asks(&self.asking, &seat, body.trim())
+            }
+            _ => None,
+        }
     }
 
     /// The human's ask text, with opaque attachment atoms left out. After

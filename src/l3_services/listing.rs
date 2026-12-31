@@ -577,6 +577,8 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
         );
     } else if agent.unreachable {
         out.push_str(crate::theme::seat_word("unreachable"));
+    } else if let Some(word) = frame_over_declaration(agent, exact) {
+        out.push_str(crate::theme::seat_word(word));
     } else if exact
         && agent.declaration_current == Some(false)
         && matches!(
@@ -599,6 +601,24 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
             (false, _) => "unknown",
         });
     }
+}
+
+/// The watchdog's word for the seat's frame where its declaration alone would
+/// give another, so `ae list` and `ae app` name one state from the same facts.
+/// A current quiet declaration, a live `working --until`, a login, a limit and
+/// an unreachable failure keep their own words.
+fn frame_over_declaration(agent: &AgentEntry, exact: bool) -> Option<&'static str> {
+    let quiet = matches!(
+        agent.state.as_deref(),
+        Some("done" | "waiting-user" | "waiting-agent" | "blocked" | "billing" | "account")
+    );
+    let limit = agent.reason == Some(crate::attention::Reason::Limit);
+    let own = agent.login || agent.unreachable || limit || agent.bounded;
+    if !exact || own || (quiet && agent.declaration_current != Some(false)) {
+        return None;
+    }
+    let said = agent.state.as_deref().filter(|_| !quiet).unwrap_or("idle");
+    agent.frame_word.filter(|word| *word != said)
 }
 
 /// The verdict cell of a seat that declared `done`: the proof episode while
@@ -735,11 +755,14 @@ fn push_declaration(out: &mut String, agent: &AgentEntry, exact: bool, now: Time
         crate::digest::Declaration::Unreadable.words(now)
     };
     out.push_str(" · ");
-    if exact
-        && (agent.login || agent.reason == Some(crate::attention::Reason::Limit))
-        && matches!(declaration, crate::digest::Declaration::Made { .. })
-    {
+    let made = matches!(declaration, crate::digest::Declaration::Made { .. });
+    if exact && made && (agent.login || agent.reason == Some(crate::attention::Reason::Limit)) {
         out.push_str("declared: ");
+    } else if let Some(state) = &agent.state
+        && made
+        && frame_over_declaration(agent, exact).is_some()
+    {
+        let _ = write!(out, "said {state}: ");
     }
     if reason.chars().count() > REASON_MAX {
         out.extend(reason.chars().take(REASON_MAX - 1));

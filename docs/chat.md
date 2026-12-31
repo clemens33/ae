@@ -400,6 +400,11 @@ included); it is the prompt (`to <speaker>> `) and where an unprefixed line goes
 A refused line, `/close` and a demotion change nothing about the speaker; a restarted chat
 speaks to the main seat (the speaker is process memory only).
 
+An unprefixed line of one letter or digit asks first while another seat of the lead
+pair has a standing decision card:
+`colead is asking. Enter sends 1 to lead, Esc keeps the text; @colead 1 answers colead`.
+The next `Enter` sends it to the speaker.
+
 The composer shows the whole draft wrapped at the pane's width: the prompt on
 the first row, the rest indented under it, each pasted line break its own row.
 Rows break at the last space that fits; a word longer than a row splits by

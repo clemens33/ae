@@ -202,7 +202,7 @@ pub(super) fn tail_through(
         let fold = foldable.then(|| {
             let words = match hidden {
                 0 => "show fewer lines".to_owned(),
-                hidden => fold::line(hidden),
+                hidden => format!("{} · click or [ Enter", fold::line(hidden)),
             };
             rows.push(plain(Line::from(vec![
                 Span::raw("  "),
@@ -1670,7 +1670,10 @@ mod tests {
         assert_eq!(rows.len(), 27);
         let turn = &shown.turns[0];
         assert_eq!((turn.first, turn.rows, turn.fold), (1, 26, Some(25)));
-        assert_eq!(rows[turn.first + 25], "  ... 7 more lines");
+        assert_eq!(
+            rows[turn.first + 25],
+            "  ... 7 more lines · click or [ Enter"
+        );
     }
 
     #[test]
@@ -1687,7 +1690,7 @@ mod tests {
         let rows = rows_of(&folded);
         assert_eq!(folded.turns[0].fold, Some(25));
         assert_eq!(rows[24], "  l24");
-        assert_eq!(rows[25], "  ... 7 more lines");
+        assert_eq!(rows[25], "  ... 7 more lines · click or [ Enter");
         assert_eq!(rows.len(), 26);
         let open = turn(32, Some(&[true]));
         let rows = rows_of(&open);
