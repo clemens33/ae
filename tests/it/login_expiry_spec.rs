@@ -136,6 +136,9 @@ impl SeatRig {
         let shim = shim_dir.join("tmux");
         fs::write(&shim, TMUX_SHIM).expect("capture fault seam");
         fs::set_permissions(shim, fs::Permissions::from_mode(0o755)).expect("executable shim");
+        if tool == "codex" {
+            assert!(rig.tmux(&["resize-window", "-t", &pane, "-x", "80"]).0);
+        }
         rig.start(&pane, SLOT, tool);
         let fixture = Self { rig, pane, tool };
         fixture.prove_frame(frame);
@@ -1612,4 +1615,121 @@ fn resume_retention_preserves_a_standing_login_past_the_trim_window() {
             usize::from(!cleanly_released)
         );
     }
+}
+
+// Rebuilt from the Codex 0.180.0 auth manager and error cell, not recorded.
+const FAILURES: [&str; 5] = [
+    "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+    "Your access token could not be refreshed. Please log out and sign in again.",
+    "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.",
+];
+const IDLE: &str = "› \x1b[2mAsk Codex to do anything\x1b[0m";
+const WORK: &str = "• Working (3s • esc to interrupt)";
+const FINISH: &str = "  Worked for <1s • 12:15";
+
+fn codex_frame(output: &str) -> String {
+    let rule = "─".repeat(80);
+    format!("{output}\n\n{rule}\n{IDLE}\n{rule}\n  GPT-6.2 Sol high · ~/work\n")
+}
+
+fn error_cell(text: &str) -> String {
+    format!("\x1b[31m■ {text}\x1b[0m")
+}
+
+#[test]
+fn codexlogin161_each_refresh_failure_is_told_once_and_a_new_turn_releases_it() {
+    for (i, text) in FAILURES.iter().enumerate() {
+        let wrapped = text.replace(" because ", "\nbecause ");
+        let row = error_cell(&wrapped.replace(". Please", ".\nPlease"));
+        let frame = codex_frame(&format!("› go\n\n{row}"));
+        let seat = SeatRig::new("lxcode", "codex", &frame);
+        let (_daemon, mut step) = seat.daemon("codex-login", true);
+        seat.counts(0, 0, 0);
+        step.step();
+        seat.counts(1, 0, 1);
+        seat.assert_suspected();
+        let notice = seat.login_messages()[0].summary.clone().expect("text");
+        assert!(notice.contains("codex login"), "{notice}");
+        assert!(notice.contains("one message"), "{notice}");
+        for wrong in ["/login", "ae refresh", "access token"] {
+            assert!(!notice.contains(wrong), "{notice}");
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        step.steps(2);
+        assert!(seat.seat_events("nudge").is_empty());
+        assert!(read(seat.rig.scratch.join("submissions")).is_empty());
+        let echo = "› try again";
+        seat.draw(&codex_frame(&format!("{echo}\n{row}\n{FINISH}")));
+        step.step();
+        seat.counts(1, 0, 1);
+        let turn = if i == 0 {
+            seat.draw(&codex_frame(&format!("{echo}\n{WORK}")));
+            step.step();
+            seat.counts(1, 0, 1);
+            echo.to_owned()
+        } else {
+            format!("{row}\n{echo}")
+        };
+        let done = codex_frame(&format!("{turn}\n• ready\n{FINISH}"));
+        seat.draw(&done.replace(IDLE, "› still typing"));
+        step.step();
+        seat.counts(1, 0, 1);
+        seat.draw(&done);
+        step.step();
+        seat.counts(1, 1, 1);
+        assert!(!seat.list(&["list"]).contains(WORD));
+    }
+}
+
+#[test]
+fn codexlogin161_text_without_a_proven_error_cell_stays_quiet() {
+    let text = FAILURES[3];
+    let row = error_cell(text);
+    let frame = codex_frame(&row);
+    let seat = SeatRig::new("lxquote", "codex", &codex_frame("• ready"));
+    let (_daemon, mut step) = seat.daemon("codex-quotes", false);
+    for other in [
+        frame.replace('─', " "),
+        codex_frame(&format!("› {text}")),
+        codex_frame(&format!(" {row}")),
+        codex_frame(&format!("■ {text}")),
+        codex_frame(&row.replace("Please", "\x1b[32mPlease")),
+        codex_frame(&error_cell(&format!("{text}!"))),
+        codex_frame(&error_cell("Your access token could not be refreshed.")),
+        codex_frame(&format!("{row}\nmore")),
+        codex_frame(&format!("{row}\n{WORK}")),
+        frame.replace("\x1b[2m", ""),
+        frame.replace(IDLE, "› typed"),
+    ] {
+        seat.draw(&other);
+        step.steps(2);
+        seat.counts(0, 0, 0);
+    }
+    seat.draw(&frame);
+    step.steps(2);
+    seat.counts(1, 0, 1);
+}
+
+#[test]
+fn codexlogin161_a_new_recorded_login_source_ends_the_mark() {
+    let seat = SeatRig::new("lxsource", "codex", &codex_frame(&error_cell(FAILURES[3])));
+    let record = |name| {
+        let home = seat.rig.scratch.join(name);
+        fs::create_dir_all(home.join("sessions")).expect("private store");
+        ae::meta::rewrite(&seat.rig.dir, "config_home.spawned.0", home.to_str()).expect("store");
+    };
+    record("first");
+    ae::meta::rewrite(&seat.rig.dir, "config_home_base.spawned.0", None).expect("explicit home");
+    ae::meta::rewrite(&seat.rig.dir, "harness_session.spawned.0", Some(UUID)).expect("id");
+    let (_daemon, mut step) = seat.daemon("codex-source", false);
+    step.step();
+    seat.counts(1, 0, 1);
+    seat.draw(&codex_frame(FINISH));
+    step.step();
+    seat.counts(1, 0, 1);
+    record("other");
+    step.step();
+    seat.counts(1, 1, 1);
 }
