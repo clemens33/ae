@@ -4514,6 +4514,24 @@ fn an_old_limit_row_after_a_restart_gets_one_turn() {
     tool_lives(&rig, 2, "a probe stops nothing");
 }
 
+#[test]
+fn onevoice164_a_sent_probe_that_leaves_the_limit_standing_costs_one_owner_line() {
+    let (rig, _) = conversation("idle-probe-due");
+    stands_at(&rig, &old_limit(), 150);
+    records_input(&rig);
+    let mut watch = own_watchdog(&rig);
+    probe_comes(&rig, &mut watch);
+    drop(watch);
+    assert!(told_by_the_watchdog(&rig).is_empty());
+    age_start(&rig, 125);
+    let mut watch = own_watchdog(&rig);
+    watch.stepper.steps(4);
+    let lines = told_by_the_watchdog(&rig);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("usage limit"), "{lines:?}");
+    assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1);
+}
+
 /// The seat moved away from this limit, so the old row of the next start opens no
 /// move. The same row below the echo of the probe is a real refusal and opens one.
 #[test]

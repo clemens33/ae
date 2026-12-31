@@ -1941,7 +1941,7 @@ fn limitstop_an_unmapped_limit_has_one_hold_and_one_notice_then_a_map_still_move
 }
 
 #[test]
-fn limitstop_operator_ineligible_unmapped_limits_stay_silent() {
+fn limitstop_operator_ineligible_unmapped_limits_get_one_limit_line() {
     for (tag, switch) in [
         ("limitstopoff", "off"),
         (
@@ -1964,9 +1964,143 @@ fn limitstop_operator_ineligible_unmapped_limits_stay_silent() {
             "operator choice stays silent: {}",
             rig.events()
         );
-        assert!(said(&rig).is_empty(), "no human notice: {}", rig.events());
+        one_limit_line(&rig);
         assert!(rig.tool_pid(&pane, "muse").is_some(), "same seat remains");
     }
+}
+
+fn one_limit_line(rig: &Rig) {
+    let lines = said(rig);
+    assert_eq!(lines.len(), 1, "{}", rig.events());
+    assert!(
+        lines[0]
+            .reference
+            .as_deref()
+            .is_some_and(|key| key.starts_with("limit:"))
+    );
+    let line = lines[0].summary.as_deref().unwrap_or_default();
+    assert!(
+        line.contains("scout") && line.contains("usage limit"),
+        "{line}"
+    );
+}
+
+const WAITING: &str = "ae-20261230T100000Z-01020304";
+
+fn awaiting_move(tag: &str, age: i64) -> Rig {
+    let rig = Rig::new(tag);
+    configure(&rig, "on\nauto_reseat_grace_secs = 600", "fake-opencode");
+    link_send(&rig);
+    rig.start(&rig.main_pane, "main", "opencode");
+    let pane = rig.seat("spawned.0", "scout", "claude");
+    rig.mark_limited(&pane);
+    let session = &rig.session;
+    let ts = Timestamp::from_epoch(Timestamp::now().epoch() - age);
+    let ask = format!(
+        r#"{{"ts":"{ts}","actor":"lead","actor_slot":"main","actor_session":"{session}","action":"ask","target":"scout","target_slot":"spawned.0","target_session":"{session}","ref":"{WAITING}","summary":"private task"}}"#
+    );
+    let wrote = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(rig.dir.join("events.jsonl"))
+        .and_then(|mut file| writeln!(file, "{ask}"));
+    assert!(wrote.is_ok());
+    journal_at(&rig, &ts.to_string(), "limit", None);
+    latched_by_a_fresh_daemon(&rig, &pane);
+    assert_eq!(booked(&rig, "limit"), 1);
+    assert_eq!(booked(&rig, ATTEMPT_ACTION), 0);
+    rig
+}
+
+#[test]
+fn onevoice164_a_pending_move_cannot_hide_a_limit_past_two_minutes() {
+    let rig = awaiting_move("voicedue", 120);
+    one_limit_line(&rig);
+    assert_eq!(
+        with_action(&records(&rig), "limit-waiting").len(),
+        1,
+        "{}",
+        rig.events()
+    );
+    assert!(
+        rig.received()
+            .contains(&format!("Waiting on it: {WAITING}")),
+        "{}",
+        rig.received()
+    );
+
+    // Advance the same episode to the configured grace deadline with the daemon stopped.
+    advance_episode(&rig, 480);
+    wait_for_move(&rig);
+    only_move_line(&rig, 1);
+    assert_eq!(with_action(&records(&rig), "limit-waiting").len(), 1);
+}
+
+fn advance_episode(rig: &Rig, elapsed: i64) {
+    let mut rows = rig.events();
+    for row in records(rig) {
+        let then = Timestamp::from_epoch(row.ts.epoch() - elapsed);
+        rows = rows.replace(&row.ts.to_string(), &then.to_string());
+    }
+    assert!(std::fs::write(rig.dir.join("events.jsonl"), rows).is_ok());
+}
+
+#[test]
+fn onevoice164_a_silent_hold_must_still_reach_the_owner() {
+    let rig = Rig::new("voiceheld");
+    configure(&rig, ON_NOW, "fake-opencode");
+    let pane = rig.seat("spawned.0", "scout", "claude");
+    rig.mark_limited(&pane);
+    rig.mark_draft(&pane);
+    latched_by_a_fresh_daemon(&rig, &pane);
+    assert!(booked(&rig, HELD_ACTION) > 0, "{}", rig.events());
+    assert!(said(&rig).is_empty(), "{}", rig.events());
+    advance_episode(&rig, 120);
+    latched_by_a_fresh_daemon(&rig, &pane);
+    one_limit_line(&rig);
+    assert_eq!(booked(&rig, DONE_ACTION), 0);
+}
+
+#[test]
+fn onevoice164_a_move_during_the_hold_spares_the_waiter_a_limit_turn() {
+    let rig = awaiting_move("voicemove", 0);
+    let quiet = || {
+        assert!(!rig.events().contains("limit-waiting"), "{}", rig.events());
+        assert!(
+            !rig.received().contains("Waiting on it:"),
+            "{}",
+            rig.received()
+        );
+    };
+    quiet();
+    assert!(said(&rig).is_empty(), "{}", rig.events());
+    configure(&rig, ON_NOW, "fake-opencode");
+    wait_for_move(&rig);
+    quiet();
+    only_move_line(&rig, 0);
+}
+
+fn wait_for_move(rig: &Rig) {
+    let cycles = Cycles::default();
+    assert!(
+        watch_until(rig, || {
+            booked(rig, DONE_ACTION) == 1 && cycles.finished(rig) >= CYCLES_AFTER_LIMIT
+        }),
+        "{}",
+        rig.events()
+    );
+}
+
+fn only_move_line(rig: &Rig, earlier: usize) {
+    let lines = said(rig);
+    assert_eq!(lines.len(), earlier + 1, "{}", rig.events());
+    assert!(
+        lines[earlier]
+            .summary
+            .as_deref()
+            .unwrap_or_default()
+            .starts_with("auto reseat: scout moved")
+    );
 }
 
 #[test]
