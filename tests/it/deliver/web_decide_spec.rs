@@ -370,8 +370,9 @@ fn s3a_changed_board_fails_the_waiting_head_before_claim_and_returns_the_next() 
     submit(&web, &body).expect(202, "state", "queued");
     assert!(matches!(lookup(&rig, &first), Lookup::Absent));
 
-    let next = web.draft(&route, "D67 2");
-    let pending = payload(&next, ITEM, &binding);
+    // The second row tests the lane cascade. A second pick for D67 is refused on entry.
+    let next = web.draft(&route, "a plain request behind the stale decision");
+    let pending = next.json();
     let queued = submit(&web, &pending);
     queued.expect(202, "state", "queued");
     let next_id = text(&queued.value, "id").to_owned();
@@ -419,6 +420,69 @@ fn s3a_nonce_verification_precedes_board_checks_and_binding_is_listener_local() 
     submit(&second, &payload(&local, ITEM, &second_bind)).expect(410, "error", EXPIRED);
     assert_eq!(rig.enter_count(), 0);
     assert!(openings(&rig).is_empty());
+}
+
+const MENU: &str = "DECIDE\nD67 | Deploy? 1) Go 2) Wait (recommend 1) #release\n";
+
+#[test]
+fn weblines162_a_new_listener_remembers_the_pick_and_refuses_a_second_choice() {
+    let rig = role_rig("wanswered");
+    board(&rig, MENU);
+    let time = TestClock::new();
+    let web = Web::live(&rig, &time, 0);
+    let route = web.route(&rig);
+    let first = payload(&web.draft(&route, "D67 2"), ITEM, &bind(&web));
+    let receipt = settled(&web, &first);
+    let id = confirmed(&receipt, &rig);
+    assert_eq!(submit(&web, &first).value, receipt.value);
+    drop(web);
+
+    let fresh = Web::live(&rig, &time, 0);
+    let state = get(&fresh, "/api/state");
+    let row = &decide(&state)[0];
+    let answer = row.get("answered").unwrap_or_else(|| panic!("{row}"));
+    assert_eq!(answer.get("n"), Some(&Value::Num(2)), "{row}");
+    assert_eq!(answer.get_str("label"), Some("Wait"), "{row}");
+    let route = fresh.route(&rig);
+    let other = fresh.draft(&route, "D67 1");
+    let refusal = settled(&fresh, &payload(&other, ITEM, &bind(&fresh)));
+    let words = "D67 is answered: 2) Wait. Type D67 <other number> to change it.";
+    refusal.expect(409, "error", words);
+    let same = fresh.draft(&route, "D67 2");
+    submit(&fresh, &payload(&same, ITEM, &bind(&fresh))).expect(409, "error", words);
+    assert!(matches!(lookup(&rig, &other), Lookup::Absent));
+    assert_eq!(openings(&rig), [id]);
+    assert_eq!(rig.enter_count(), 1);
+
+    board(&rig, &MENU.replace("Go", "Go tomorrow"));
+    time.advance(1);
+    let next = fresh.draft(&route, "D67 1");
+    confirmed(&settled(&fresh, &payload(&next, ITEM, &bind(&fresh))), &rig);
+    assert_eq!(rig.enter_count(), 2);
+}
+
+#[test]
+fn weblines162_two_tabs_racing_the_same_decision_cannot_both_send() {
+    let rig = role_rig("wracepick");
+    board(&rig, MENU);
+    let time = TestClock::new();
+    let (hooks, pause) = Pause::at(Cut::BeforeInput);
+    let web = Web::with_hook(&rig, &time, hooks);
+    let route = web.route(&rig);
+    let binding = bind(&web);
+    let first = payload(&web.draft(&route, "D67 2"), ITEM, &binding);
+    submit(&web, &first).expect(202, "state", "queued");
+    let id = pause.reached();
+    let second = web.draft(&route, "D67 1");
+    submit(&web, &payload(&second, ITEM, &binding)).expect(
+        409,
+        "error",
+        "D67 has a waiting answer: withdraw it first",
+    );
+    pause.finish(Flow::Go);
+    assert_eq!(confirmed(&settled(&web, &first), &rig), id);
+    assert!(matches!(lookup(&rig, &second), Lookup::Absent));
+    assert_eq!(openings(&rig), [id]);
 }
 
 #[test]

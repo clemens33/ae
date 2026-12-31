@@ -228,8 +228,96 @@ fn a_waiting_withdrawal_survives_duplicate_posts_and_many_later_withdrawals() {
     assert!(openings(&rig).is_empty());
 }
 
+fn lines(web: &Web) -> String {
+    let reply = web.get("/api/lines");
+    assert_eq!(reply.status, 200, "{}", reply.value);
+    reply.value.render()
+}
+
+fn clear(web: &Web, draft: &Draft) -> Reply {
+    let body = Value::obj([("line", Value::str(draft.claim_name()))]);
+    protected(web, "/api/clear", &body);
+    post(web.addr, "/api/clear", &body, &web.token)
+}
+
 #[test]
-fn waiting_draft_expires_on_restart_without_input_or_a_claim() {
+fn weblines162_an_accepted_line_is_private_and_withdraw_removes_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let rig = framed_role_rig("wqprivate", BUSY);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let draft = web.draft(&web.route(&rig), "private waiting words 🧭");
+    stage(&web, &draft);
+    queued(&web, &draft, 0, "busy");
+    let path = rig.scratch.join("web/lines").join(draft.claim_name());
+    let attrs = fs::metadata(&path).expect("line on accept");
+    assert_eq!(attrs.permissions().mode() & 0o777, 0o600);
+    let view = lines(&web);
+    let name = draft.claim_name();
+    let fields = [
+        draft.body.as_str(),
+        &draft.nonce,
+        &name,
+        "queued",
+        "waiting: busy",
+    ];
+    for field in fields {
+        assert!(view.contains(field), "{view}");
+    }
+    assert_eq!(clear(&web, &draft).status, 409);
+    let host = web.addr;
+    let get = format!("GET /api/lines HTTP/1.1\r\nHost: {host}\r\n\r\n");
+    let anonymous = send_wire(host, &get);
+    assert_eq!(anonymous.status, 401);
+    assert!(!anonymous.value.render().contains(&draft.body));
+    withdraw(&web, &draft).expect(200, "words", "withdrawn");
+    assert!(!lines(&web).contains(&draft.body));
+    assert!(!path.try_exists().expect("check withdrawn line"));
+    assert!(rig.wire().is_empty());
+}
+
+#[test]
+fn weblines162_a_link_in_place_of_waiting_text_is_named_and_never_followed() {
+    let rig = framed_role_rig("wqhostile", BUSY);
+    let web = Web::live(&rig, &TestClock::new(), 0);
+    let draft = web.draft(&web.route(&rig), "real retained body");
+    stage(&web, &draft);
+    let file = rig.scratch.join("web/lines").join(draft.claim_name());
+    let elsewhere = rig.scratch.join("private");
+    fs::rename(&file, &elsewhere).expect("move a valid record outside lines");
+    std::os::unix::fs::symlink(&elsewhere, &file).expect("link a genuine record");
+    drop(web);
+    let fresh = Web::live(&rig, &TestClock::new(), 0);
+    let view = lines(&fresh);
+    assert!(view.contains("this kept line cannot be read"), "{view}");
+    assert!(!view.contains(&draft.body), "{view}");
+    assert!(view.contains(&draft.claim_name()), "{view}");
+    assert!(file.is_symlink() && elsewhere.is_file());
+}
+
+#[test]
+fn weblines162_an_unwritable_line_store_refuses_before_input() {
+    let rig = framed_role_rig("wqnohold", IDLE);
+    let clock = TestClock::new();
+    let web = Web::live(&rig, &clock, 0);
+    let root = rig.scratch.join("web/lines");
+    fs::create_dir_all(&root).expect("prepare line store");
+    let draft = web.draft(&web.route(&rig), "canary for failed custody");
+    fs::remove_dir(&root).expect("empty line store");
+    fs::write(&root, "not a directory").expect("block the store");
+    let reply = web.submit(&draft);
+    assert_eq!(reply.status, 409, "{}", reply.value);
+    let words = text(&reply.value, "error");
+    assert!(
+        words.starts_with("not sent: ae web could not keep this line:"),
+        "{words}"
+    );
+    assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
+    assert!(rig.wire().is_empty());
+}
+
+#[test]
+fn weblines162_waiting_draft_expires_on_restart_without_input_or_a_claim() {
     let rig = framed_role_rig("wqrestart", BUSY);
     let clock = TestClock::new();
     let first = Web::live(&rig, &clock, 0);
@@ -237,17 +325,49 @@ fn waiting_draft_expires_on_restart_without_input_or_a_claim() {
     let draft = first.draft(&route, "waiting text from the closed listener");
     stage(&first, &draft);
     queued(&first, &draft, 0, "busy");
+    let old = first.draft(&route, "retained until the deadline");
+    stage(&first, &old);
+    queued(&first, &old, 1, "busy");
     assert!(matches!(lookup(&rig, &draft), Lookup::Absent));
     let port = first.addr.port();
     drop(first);
 
     frame(&rig, IDLE);
     let second = Web::live(&rig, &TestClock::new(), port);
+    let restored = lines(&second);
+    assert!(
+        restored.contains(&draft.body) && restored.contains("queued, never sent"),
+        "{restored}"
+    );
     second.submit(&draft).expect(410, "error", EXPIRED);
     let fresh = second.draft(&second.route(&rig), "fresh send after restart");
     assert_ne!(fresh.nonce, draft.nonce);
     stage(&second, &fresh);
     let id = confirmed(&outcome(&second, &fresh), &rig);
+    let kept = lines(&second);
+    assert!(
+        kept.contains(&draft.body) && !kept.contains(&fresh.body),
+        "{kept}"
+    );
+    let reply = clear(&second, &draft);
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.value.get("cleared"), Some(&Value::Bool(true)));
+    drop(second);
+    let third = Web::live(&rig, &clock, port);
+    let remaining = lines(&third);
+    assert!(
+        !remaining.contains(&draft.body) && remaining.contains(&old.body),
+        "{remaining}"
+    );
+    drop(third);
+    let file = rig.scratch.join("web/lines").join(old.claim_name());
+    clock
+        .wall
+        .fetch_add(604_801, std::sync::atomic::Ordering::SeqCst);
+    clock.advance(604_801);
+    let week = Web::live(&rig, &clock, port);
+    assert!(!lines(&week).contains(&old.body));
+    assert!(!file.try_exists().expect("check expiry"));
     assert_eq!(openings(&rig), [id]);
     assert_eq!(puts(&rig), 1);
     assert_eq!(rig.enter_count(), 1);

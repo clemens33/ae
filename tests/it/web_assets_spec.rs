@@ -291,13 +291,19 @@ fn the_side_columns_have_their_own_bounded_widths() {
 }
 
 #[test]
-fn browser_storage_has_only_the_session_pin_and_width_keys_and_removes_the_scheme_key() {
+fn weblines162_only_the_tab_can_keep_a_draft_alongside_its_session() {
     let app = compact(&source("app.mjs"));
     for (area, binding, key, methods) in [
         (
             "sessionStorage",
             "KEY",
             "ae-web-session",
+            &["getItem", "setItem", "removeItem"][..],
+        ),
+        (
+            "sessionStorage",
+            "DRAFT_KEY",
+            "ae-web-draft",
             &["getItem", "setItem", "removeItem"][..],
         ),
         (
@@ -338,11 +344,32 @@ fn browser_storage_has_only_the_session_pin_and_width_keys_and_removes_the_schem
     ] {
         assert_eq!(app.matches(call).count(), 1, "{call}");
     }
-    assert_eq!(app.matches("sessionStorage").count(), 3);
+    assert_eq!(app.matches("sessionStorage").count(), 6);
     assert_eq!(app.matches("localStorage").count(), 6);
-    assert_eq!(app.matches(".getItem(").count(), 3, "storage reads");
-    assert_eq!(app.matches(".setItem(").count(), 3, "storage writes");
-    assert_eq!(app.matches(".removeItem(").count(), 3, "storage removal");
+    assert_eq!(app.matches(".getItem(").count(), 4, "storage reads");
+    assert_eq!(app.matches(".setItem(").count(), 4, "storage writes");
+    assert_eq!(app.matches(".removeItem(").count(), 4, "storage removal");
+}
+
+#[test]
+fn weblines162_the_page_names_the_answer_and_the_reason_a_line_waits() {
+    let app = joined(&source("app.mjs"));
+    for words in [
+        "Answered: ",
+        "Sign in",
+        "ten lines have no answer",
+        "no answer from ae since ",
+        "no receipt yet",
+        "Check again",
+        "kept-line",
+    ] {
+        assert!(app.contains(words), "missing {words}");
+    }
+    let code = compact(&app);
+    assert!(code.contains(".answered"), "read the journal answer");
+    for ms in ["5000", "8000", "60000"] {
+        assert!(code.contains(ms), "missing deadline {ms}");
+    }
 }
 
 #[test]
@@ -356,7 +383,7 @@ fn application_network_calls_use_the_api_prefix_and_literal_endpoint_names() {
     assert!(app.contains("from\"./preact.mjs\"") || app.contains("from'./preact.mjs'"));
     assert!(app.contains("from\"./hooks.mjs\"") || app.contains("from'./hooks.mjs'"));
     assert!(app.contains("from\"./htm.mjs\"") || app.contains("from'./htm.mjs'"));
-    for endpoint in ["session", "state"] {
+    for endpoint in ["session", "state", "lines", "clear"] {
         assert!(
             app.contains(&format!("api(\"{endpoint}\""))
                 || app.contains(&format!("api('{endpoint}'")),
@@ -386,6 +413,8 @@ fn application_network_calls_use_the_api_prefix_and_literal_endpoint_names() {
                     | "paste/drop"
                     | "withdraw"
                     | "retry"
+                    | "lines"
+                    | "clear"
             ) && rest.starts_with([',', ')']))
                 || (path == "topic/" && rest.starts_with('+')),
             "unexpected API path: {path}"

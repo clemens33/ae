@@ -44,7 +44,7 @@ const LOADED: &str = "return { ok: window.__aeStale === undefined && document.re
 const BLANK: &str = "return { ok: location.href === 'about:blank', saw: { href: location.href } };";
 
 const BANNER: &str = "const p = document.querySelector('p.problem'); const text = p ? \
-     p.textContent : null; return { ok: text === want, saw: { text } };";
+     p.textContent : null; return { ok: text?.includes(want) && text.includes('Sign in'), saw: { text } };";
 
 const NO_BANNER: &str = "const p = document.querySelector('p.problem'); return { ok: !p, saw: \
      { text: p ? p.textContent : null } };";
@@ -207,6 +207,12 @@ fn arm(tab: &mut Tab, spec: &Arm) -> Checked {
     }
     tab.until(check, LOADED, "", PAGE_WAIT)?;
     tab.until(check, BANNER, NO_SESSION, PAGE_WAIT)?;
+    tab.holds(
+        check,
+        "const saw = document.querySelector('textarea')?.placeholder || ''; \
+         return {ok: saw.includes('Sign in') && !/no orchestrator/i.test(saw), saw};",
+        "",
+    )?;
     tab.holds(check, SECRET_GONE, KEY)?;
     tab.holds(check, SHOWING, "")?;
     let start = Instant::now();

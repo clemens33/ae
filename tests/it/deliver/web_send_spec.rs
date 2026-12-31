@@ -675,6 +675,16 @@ fn loss_at(tag: &str, point: Cut, inputs: usize, recorded: bool) {
     let loss = cli::bounded(child, CARRY_WAIT).unwrap_or_else(|| panic!("reap listener child"));
     assert_eq!(loss.status.signal(), Some(9), "{loss:?}");
     let second = Web::live(&rig, &TestClock::new(), addr.port());
+    // Read before a single retry. The claim outlived the process, but neither the
+    // claim nor the absence of an ask proves that the seat saw no input.
+    let restored = second.get("/api/lines");
+    let lines = restored.value.render();
+    assert_eq!(restored.status, 200);
+    assert!(
+        lines.contains(TEXT) && lines.contains("may already have been sent"),
+        "{lines}"
+    );
+    assert!(!lines.contains("never sent"), "{lines}");
     let retry = second.submit(&draft);
     retry.expect(200, "outcome", "unknown");
     retry.expect(200, "words", UNKNOWN);
@@ -695,7 +705,7 @@ fn loss_after_durable_claim_never_carries_on_retry() {
 }
 
 #[test]
-fn loss_after_carry_and_before_opening_never_carries_on_retry() {
+fn weblines162_loss_after_carry_and_before_opening_never_carries_on_retry() {
     loss_at("wccarry", Cut::Carried, 1, false);
 }
 

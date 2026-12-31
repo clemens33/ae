@@ -825,6 +825,7 @@ fn cap_wait(tab: &mut Tab, rig: &Rig, cell: Cell) -> Checked {
         CHECK,
         "const saw = __s3.status('desk'); const input = __s3.field('desk','answer'); \
          return {ok: saw.includes('queued (0 ahead, waiting: cap-full)') && \
+         saw.includes('ten lines have no answer') && \
          !!input && (input.matches(':disabled') || input.readOnly) && input.value === want, saw};",
         "keep this answer",
     )?;

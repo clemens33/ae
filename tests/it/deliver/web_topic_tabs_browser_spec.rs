@@ -535,6 +535,17 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
         "the selected option reaches the seat as owner words"
     );
     ok(LEGACY, CELL);
+    script(tab, CHECK, "window.__aeStale = 1")?;
+    tab.call("Page.reload", Value::Obj(Vec::new()));
+    wait(tab, CHECK, READY, "")?;
+    choose(tab, CHECK, "smoke")?;
+    wait(
+        tab,
+        "weblines162-reloaded-choice",
+        "const form = document.querySelector('[data-item=D63]'); const saw = form?.innerText; \
+         return {ok: saw?.includes('Answered: 1) Go') && !form.querySelector('button[data-choice]'), saw};",
+        "",
+    )?;
     ok(CHECK, CELL);
     Ok(())
 }
@@ -627,6 +638,8 @@ fn send_drafts(tab: &mut Tab, rig: &Rig) -> Checked {
 
 fn stale_composer_selection(tab: &mut Tab, rig: &Rig) -> Checked {
     const CHECK: &str = "t1-stale-composer-selection";
+    aboard(rig, "Go again");
+    has_first_choice(tab, CHECK, "1) Go again")?;
     let before = rig.enter_count();
     script(tab, CHECK, "__t1.posts.length = 0; __t1.hold()")?;
     tab.click(CHECK, "box")?;
