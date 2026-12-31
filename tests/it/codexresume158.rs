@@ -19,9 +19,14 @@ fn fake(rig: &Rig, question: Question) {
 }
 
 fn registered() -> Rig {
+    registered_with("[profiles]")
+}
+
+fn registered_with(profiles: &str) -> Rig {
     let rig = Rig::new(NAME, &["codex"], None);
     rig.without_chat();
     native(&rig, "codex");
+    edit(&rig, "[profiles]", profiles);
     fake(&rig, Question::Never);
     start(&rig, NAME);
     register_conversation(&rig, NAME, ".codex", "main");
@@ -252,5 +257,56 @@ fn a_spawned_codex_renamed_while_stopped_gets_the_new_instructions_once() {
     assert!(!body.contains("Answer READY once."), "{body}");
     stop(&rig, new);
     resume_worker(&rig, new);
+    assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
+}
+
+// Each footerless launch waits 30 seconds. Keep each route within the 60 second test budget.
+#[test]
+fn a_restart_restores_the_original_instructions_after_an_unconfirmed_update() {
+    rollback(false);
+}
+
+#[test]
+fn a_relaunch_restores_the_original_instructions_after_an_unconfirmed_update() {
+    rollback(true);
+}
+
+fn rollback(in_place: bool) {
+    if skip() {
+        return;
+    }
+    let original = "Count only the silver doors.";
+    let changed = "Count only the brass doors.";
+    let rig = registered_with(&format!("[prompt]\ninstructions = {original}\n[profiles]"));
+    let stamp = || recorded(&rig, NAME, "instructions.main=");
+    let before = stamp();
+    edit(&rig, original, changed);
+    let plan = Plan {
+        footerless: true,
+        ..Plan::KNOWN
+    };
+    install(&rig.scratch.join("codex"), &rig.scratch, plan);
+    start(&rig, NAME);
+    let sent = one(&rig);
+    assert!(sent.contains(changed), "{sent}");
+    assert_eq!(stamp(), before, "the tool took Enter but ae lacks proof");
+    edit(&rig, changed, original);
+    if in_place {
+        fake(&rig, Question::Never);
+        relaunch(&rig, NAME);
+    } else {
+        stop(&rig, NAME);
+        resume(&rig);
+    }
+    assert_eq!(recorded(&rig, NAME, "harness_session.main="), ID);
+    let correction = one(&rig);
+    let prefix = format!("{HEADER}\n\nINSTRUCTIONS UPDATE (ae ");
+    assert!(correction.starts_with(&prefix), "{correction}");
+    assert!(
+        correction.contains(original) && !correction.contains(changed),
+        "{correction}"
+    );
+    stop(&rig, NAME);
+    resume(&rig);
     assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
 }
