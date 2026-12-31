@@ -166,6 +166,83 @@ fn an_old_record_without_proof_still_warns_and_an_edit_is_at_risk() {
 }
 
 #[test]
+fn a_refused_send_does_not_make_an_edit_durable() {
+    let r = live("krefuse");
+    let (_, lease) = queue(&r);
+    crash(&r);
+    drop(lease);
+    run(&r, &["--no-attach"]);
+    let chat = viewer(&r);
+    r.wait(&chat, "queued offer", |s| s.contains(PROOF));
+    key(&r, &chat, "Enter");
+    r.wait(&chat, "restored", |s| {
+        s.contains("to lead> @lead check-keep-157")
+    });
+    key(&r, &chat, "extra");
+    r.wait(&chat, "edited", |s| s.contains("check-keep-157extra"));
+    let dir = r.dir("one");
+    let lock = dir.join(".console-writer.lock");
+    fs::remove_file(&lock).expect("old lease");
+    fs::create_dir(&lock).expect("refuse before the queue");
+    key(&r, &chat, "Enter");
+    r.wait(&chat, "refused edit", |s| {
+        s.contains("writer lease") && s.contains("check-keep-157extra")
+    });
+    fs::remove_dir(lock).expect("allow stop");
+    mark(&dir);
+    let out = r.run(&["stop", "one"], "refused");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("unsent text in: chat window"), "{err}");
+}
+
+/// Restart with just the read or the write of the parking option refused.
+fn parking_fault(tag: &str, verb: &str) -> Rig {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let r = live(tag);
+    let (_, lease) = queue(&r);
+    crash(&r);
+    drop(lease);
+    let shim = r.scratch.join("tmux");
+    let body = r#"#!/bin/sh
+case " $* " in
+    *" VERB "*" @ae_chat_parked "*) touch "$0.refused"; exit 1 ;;
+esac
+real=$(PATH=${PATH#*:} command -v tmux)
+exec "$real" "$@"
+"#;
+    fs::write(&shim, body.replace("VERB", verb)).expect("tmux fault");
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755)).expect("executable");
+    crate::warm::script(&shim);
+    let rc = r.scratch.join("rc");
+    let line = command(&["--no-attach"], &rc, true);
+    let bin = quote(&r.scratch.display().to_string());
+    let pane = r.pane("host", &format!("PATH={bin}:$PATH {line}"));
+    assert_eq!(wait_for_rc(&rc), "0", "{}", r.screen(&pane));
+    r.wait(&pane, "parking fault reached", |_| {
+        shim.with_extension("refused").is_file()
+    });
+    r
+}
+
+#[test]
+fn failure_to_park_does_not_start_a_hidden_claimant() {
+    let r = parking_fault("kstamp", "set-option");
+    let (ok, panes) = r.tmux(&["list-panes", "-s", "-t", "one", "-F", "#{@ae_console}"]);
+    assert!(ok && panes.trim().is_empty(), "unparked chat: {panes}");
+    assert_eq!(run(&r, &["next"]), "one  attn:unsent  rank:0  lead\n");
+}
+
+#[test]
+fn an_unreadable_parking_stamp_leaves_the_offer_for_the_app() {
+    let r = parking_fault("kread", "show-options");
+    let (ok, pane) = r.tmux(&["display-message", "-p", "-t", "one:0", "#{@ae_console}"]);
+    assert!(ok && !pane.trim().is_empty(), "the chat must run");
+    std::thread::sleep(Duration::from_secs(6));
+    assert_eq!(run(&r, &["next"]), "one  attn:unsent  rank:0  lead\n");
+}
+
+#[test]
 fn an_unremovable_mark_prevents_delivery() {
     let r = live("kmark");
     let (chat, lease) = queue(&r);
