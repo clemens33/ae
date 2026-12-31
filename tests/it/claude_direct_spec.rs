@@ -1827,6 +1827,8 @@ fn hookstate165_one_cycle_publishes_the_source_and_off_removes_it() -> std::io::
         "{doctor}"
     );
     bench.switch("hookstate = on", "hookstate = off");
+    assert_eq!(source(), None, "off takes effect before the watchdog runs");
+    assert!(snapshot.is_file(), "the prior cycle is still on disk");
     watch.cycles(1);
     assert!(!snapshot.exists());
     assert_eq!(source(), None);

@@ -253,7 +253,7 @@ fn a_retry_that_already_sees_warming_does_not_spend_an_attempt() {
 }
 
 // The subprocess forwards all actual tmux operations. Immediately after a
-// successful buffer load it publishes the warming frame on the real pane
+// successful buffer load it publishes the next frame on the real pane
 // and waits for the fake Claude to redraw it. Overview and brief retry
 // also require the kernel send lock at this point.
 // The baseline's earlier idle read cannot accidentally observe the new frame.
@@ -285,7 +285,7 @@ if ($socket && (grep { $_ eq 'load-buffer' } @ARGV)
     die "redraw failed: $?" if $?;
     open my $trace, '>', $ENV{D54_TRACE} or die "trace: $!";
     print $trace "loaded", (defined $ENV{D54_LOCK} ? " under lock" : ""),
-        ", then warming drawn before paste\n";
+        ", then frame drawn before paste\n";
     close $trace or die "trace close: $!";
     exit 0;
 }
@@ -294,6 +294,10 @@ die "forward real tmux: $!";
 "#;
 
 fn before_paste_env(scratch: &Path, socket: &Path) -> Vec<(&'static str, String)> {
+    before_paste_frame(scratch, socket, &with_footer(WARMUP))
+}
+
+fn before_paste_frame(scratch: &Path, socket: &Path, frame: &str) -> Vec<(&'static str, String)> {
     let path = std::env::var_os("PATH").expect("fixture PATH");
     let real = std::env::split_paths(&path)
         .map(|dir| dir.join("tmux"))
@@ -306,7 +310,7 @@ fn before_paste_env(scratch: &Path, socket: &Path) -> Vec<(&'static str, String)
     fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).expect("wrapper executable");
     crate::warm::script(&wrapper);
     let next = scratch.join("next-voice-frame");
-    fs::write(&next, with_footer(WARMUP)).expect("next frame");
+    fs::write(&next, frame).expect("next frame");
     vec![
         (
             "PATH",
@@ -332,10 +336,7 @@ fn a_warming_frame_after_the_overview_buffer_load_prevents_paste() {
     let (code, why) = overview(&rig, "overview marker", &env);
     let trace = fs::read_to_string(rig.scratch.join("d54-trace"))
         .expect("the admitted overview reached the staged-buffer boundary");
-    assert_eq!(
-        trace,
-        "loaded under lock, then warming drawn before paste\n"
-    );
+    assert_eq!(trace, "loaded under lock, then frame drawn before paste\n");
     rig.frame_barrier();
     assert!(rig.wire().is_empty(), "no paste or Enter: {code:?}: {why}");
 }
@@ -353,10 +354,7 @@ fn an_admitted_brief_retry_rechecks_warming_before_paste_and_recovers_once() {
     let (code, why) = retry(&rig, &env);
     let trace = fs::read_to_string(rig.scratch.join("d54-trace"))
         .expect("the admitted Launch reached the staged-buffer boundary");
-    assert_eq!(
-        trace,
-        "loaded under lock, then warming drawn before paste\n"
-    );
+    assert_eq!(trace, "loaded under lock, then frame drawn before paste\n");
     assert_ne!(code, Some(0), "late voice holds Launch: {why}");
     assert!(
         rig.wire().is_empty(),
@@ -377,7 +375,18 @@ fn an_admitted_brief_retry_rechecks_warming_before_paste_and_recovers_once() {
 
 #[test]
 fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
-    let rig = crate::seat_relaunch::Rig::new("voice-seed");
+    assert_seed_held("voice-seed", &with_footer(WARMUP));
+}
+
+#[test]
+fn hookstate165_a_claude_question_after_the_launch_buffer_load_receives_no_seed() {
+    let question = include_str!("../../../fixtures/claude-trust/claude-trust-modal-80x24.txt");
+    assert!(ae::watchdog::human_prompt_class(question, "claude").is_some());
+    assert_seed_held("late-question", question);
+}
+
+fn assert_seed_held(tag: &str, frame: &str) {
+    let rig = crate::seat_relaunch::Rig::new(tag);
     rig.seat_rows("spawned.0", "scout", "grok", "grok");
     let pane = rig.new_pane("spawned.0", "scout");
     rig.start(&pane, "spawned.0", "grok");
@@ -401,7 +410,7 @@ fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
     );
     fs::write(rig.scratch.join("claude.pl"), script).expect("Claude successor fake");
 
-    let mut env = before_paste_env(&rig.scratch, &rig.sock);
+    let mut env = before_paste_frame(&rig.scratch, &rig.sock, frame);
     env.push(("D54_BUFFER", "ae-launch-".to_owned()));
     let output = super::super::ae()
         .env("TMUX", format!("{},0,0", rig.sock.display()))
@@ -414,7 +423,7 @@ fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
     let why = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
         fs::read_to_string(rig.scratch.join("d54-trace")).expect("seed reaches the paste boundary"),
-        "loaded, then warming drawn before paste\n"
+        "loaded, then frame drawn before paste\n"
     );
     assert!(
         rig.tool_pid(&pane, "claude").is_some(),
@@ -424,6 +433,8 @@ fn a_reseat_to_claude_keeps_the_seed_when_warming_starts_after_buffer_load() {
     assert!(wire.is_empty(), "no seed paste or Enter: {wire:?}, {why}");
     assert_eq!(output.status.code(), Some(1), "{why}");
     assert!(why.contains("seed undelivered"), "{why}");
+    assert!(why.to_lowercase().contains("nothing was pasted"), "{why}");
+    assert!(!why.contains("UNCONFIRMED"), "{why}");
     assert!(rig.dir.join("seed.scout.md").is_file(), "seed is kept");
 }
 
