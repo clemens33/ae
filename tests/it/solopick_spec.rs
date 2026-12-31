@@ -1,6 +1,6 @@
 //! Frozen acceptance of slice `solopick`: one tap on a decision, stored as `D<n> <k>`, is the
 //! owner's word for the drop of a colead when the text of the tapped option says that act in full.
-//! The outcomes come from the contract and its rulings R1 to R8, never from a run.
+//! The outcomes come from the contract and its rulings R1 to R9, never from a run.
 
 use ae::time::Timestamp;
 
@@ -188,7 +188,8 @@ fn a_board_that_is_not_older_than_the_tap_refuses() {
 
 /// Ruling R8: what the tap once approved for a session stays approved for it. The colead runs a turn
 /// at the first try and is at rest at the second, and the board changed in between: it is dropped,
-/// once. The other session that the option names was never tried in time, so there the tap is stale.
+/// once. For the other session that the option names the journal took no row, so nothing was approved
+/// there: its first try refuses for that reason, and after the change the tap is stale.
 #[test]
 fn an_accepted_tap_outlives_a_busy_colead_and_a_changed_board() {
     let rig = Rig::new("spick-retry");
@@ -205,6 +206,15 @@ fn an_accepted_tap_outlives_a_busy_colead_and_a_changed_board() {
     let busy = solo(&rig, &near, Some(&seat), &input);
     kept(&rig, &near, &busy);
     assert!(words(&busy).contains("running turn"), "{}", words(&busy));
+    show(&rig, &far, TURN, OFFER);
+    let journal = ae::store::open(&rig.dir(DISPATCHER)).events_path();
+    let closed = ae::store::lock(&ae::store::lock_path(&journal), Duration::ZERO)
+        .expect("hold the orchestrator's journal");
+    let unwritten = solo(&rig, &far, Some(&seat), &input);
+    drop(closed);
+    kept(&rig, &far, &unwritten);
+    let said = words(&unwritten);
+    assert!(!said.contains("running turn"), "{said}");
     board(&rig, &seat, &["D8 | Ship it? 1) ship 2) hold"]);
     let late = solo(&rig, &far, Some(&seat), &input);
     kept(&rig, &far, &late);
@@ -215,6 +225,38 @@ fn an_accepted_tap_outlives_a_busy_colead_and_a_changed_board() {
     show(&rig, &near, REST, MODE);
     dropped(&rig, &near, &solo(&rig, &near, Some(&seat), &input));
     assert_eq!(audit(&rig, &near, &input).len(), 2);
+}
+
+/// Ruling R9: a change of mind wins. Once the owner taps the same decision again, the earlier tap
+/// refuses and names the newer one, where it was approved before and where it was never tried. The
+/// newest tap counts, and a tap on another decision takes nothing from it.
+#[test]
+fn a_newer_tap_on_the_same_decision_ends_the_earlier_one() {
+    let rig = Rig::new("spick-mind");
+    let seat = dispatcher(&rig);
+    let near = pair(&rig, NEAR);
+    let far = pair(&rig, FAR);
+    let item = "D7 | Save tokens? 1) end the coleads of alpha and beta 2) keep them";
+    board(&rig, &seat, &[item, "D8 | Ship it? 1) ship 2) hold"]);
+    let first = tap(&rig, "D7 1", 1101);
+    show(&rig, &near, TURN, OFFER);
+    let busy = solo(&rig, &near, Some(&seat), &first);
+    kept(&rig, &near, &busy);
+    assert!(words(&busy).contains("running turn"), "{}", words(&busy));
+    show(&rig, &near, REST, MODE);
+    let second = tap(&rig, "D7 2", 1102);
+    for named in [&near, &far] {
+        let out = solo(&rig, named, Some(&seat), &first);
+        kept(&rig, named, &out);
+        assert!(words(&out).contains(&second), "{}", words(&out));
+        kept(&rig, named, &solo(&rig, named, Some(&seat), &second));
+    }
+    let third = tap(&rig, "D7 1", 1103);
+    tap(&rig, "D8 1", 1104);
+    kept(&rig, &near, &solo(&rig, &near, Some(&seat), &first));
+    for named in [&near, &far] {
+        dropped(&rig, named, &solo(&rig, named, Some(&seat), &third));
+    }
 }
 
 /// A doubtful tap or record refuses: a forwarded tap, a tap that stands in another session, a board
@@ -290,15 +332,18 @@ fn a_tap_approves_no_stop_and_no_end() {
     }
 }
 
-/// One tap is enough only when the orchestrator writes the act into the option and acts in time.
+/// One tap is enough only when the orchestrator writes the act into the option, and runs the command
+/// for every session that the option names before it changes the board. The rule stands in one line.
 #[test]
 fn the_orchestrators_instructions_teach_the_option_and_the_order() {
     for text in [
         include_str!("../../contrib/aeorchestrator/orchestrator.config"),
         include_str!("../../contrib/aeorchestrator/CHARTER.md"),
     ] {
-        for taught in [EXAMPLE, "before the next board change"] {
-            assert!(text.contains(taught), "not taught: {taught}");
+        let rule = text.lines().find(|line| line.contains(FORM));
+        let rule = rule.expect("the rule of the drop");
+        for taught in [EXAMPLE, "every session", "before the next board change"] {
+            assert!(rule.contains(taught), "not taught: {taught}");
         }
     }
 }
