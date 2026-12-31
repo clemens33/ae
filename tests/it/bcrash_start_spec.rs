@@ -185,7 +185,6 @@ fn a_pending_codex_still_registers_and_names_its_open_requests() {
 }
 
 fn relaunch(rig: &Rig, session: &str) {
-    // The tool ends, and its pane shows the shell.
     let panes = rig.panes(session);
     let lead_pane = panes.iter().find(|(_, slot, _)| slot == "main");
     let (pane, ..) = lead_pane.expect("the pane of lead");
