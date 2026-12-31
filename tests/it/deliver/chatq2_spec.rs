@@ -143,6 +143,58 @@ fn delivered(writer: &Writer, want: &[&str]) {
     assert_eq!(writer.tool.enter_count(), want.len(), "{wire:?}");
 }
 
+fn limitact_writer(tag: &str, timed: bool) -> Writer {
+    use ae::time::Timestamp;
+    let writer = framed_writer(tag, BUSY);
+    meta_replace(&writer, "layout=lead-pair", "layout=vertical");
+    let peer = "seat.worker.0=colead\nagent_bin.worker.0=codex\nlaunch_id.worker.0=tok-peer\n";
+    meta_replace(&writer, peer, "");
+    let row = |action: &str, reference: &str| {
+        format!(
+            r#"{{"ts":"{}","actor":"watchdog","action":"{action}","target":"lead","target_slot":"main","target_session":"{}","ref":"{reference}"}}"#,
+            Timestamp::now(),
+            writer.home
+        )
+    };
+    let mut rows = vec![row("limit", "")];
+    if timed {
+        let zone = writer.tmux(&["display-message", "-p", "%z"]);
+        let offset = ae::watchdog::schedwake::zone_offset(Some(&zone)).unwrap();
+        let at = Timestamp::parse("2037-01-07T16:45:00Z").unwrap().epoch() - offset;
+        rows.push(row("limit-reset", &format!("{at}:10080")));
+    }
+    fs::write(writer.tool.dir.join("events.jsonl"), rows.join("\n") + "\n").unwrap();
+    writer
+}
+
+#[test]
+fn limitact160_the_app_names_the_reset_beneath_the_limited_seat() {
+    let writer = limitact_writer("actsidebar", true);
+    let pane = writer.console(false);
+    writer.wait(&pane, "reset under lead before any send", |screen| {
+        let rows: Vec<_> = screen.lines().collect();
+        rows.windows(2)
+            .any(|pair| pair[0].contains("lead") && pair[1].contains("resets Jan 7 16:45"))
+    });
+}
+
+#[test]
+fn limitact160_the_app_and_chat_accept_the_line_and_tell_the_person_it_waits() {
+    for (chat, timed) in [(false, true), (true, true), (false, false), (true, false)] {
+        let writer = limitact_writer(&format!("actwait-{chat}-{timed}"), timed);
+        let pane = start(&writer, chat);
+        let body = "watch this limit";
+        let address = if timed { "@lead " } else { "" };
+        send(&writer, &pane, &format!("{address}{body}"));
+        let when = if timed { ", resets Jan 7 16:45" } else { "" };
+        let note = format!("lead is out of quota{when}; your message waits");
+        writer.wait(&pane, &note, |screen| screen.contains(&note));
+        assert!(writer.tool.wire().is_empty());
+        frame(&writer, IDLE);
+        delivered(&writer, &[body]);
+    }
+}
+
 #[test]
 fn app_and_chat_send_three_waiting_lines_in_order_with_one_ask_each() {
     for chat in [false, true] {

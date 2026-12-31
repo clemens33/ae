@@ -2455,19 +2455,73 @@ fn limitact160_a_derived_twin_without_a_reading_is_explicitly_unknown() {
 #[test]
 fn limitact160_no_candidate_has_room_so_name_the_first_reset_instead_of_a_command() {
     let (rig, pane) = limitact_seat("actfull", Some("fake-full fake-spare"));
-    quota_reset(&rig, "home-c", &[("weekly_all", 100.0)], 0, 7_200);
-    let earliest = std::fs::read_to_string(rig.scratch.join("home-c/.claude.json")).expect("quota");
-    let at = earliest
-        .split_once(r#""resets_at":""#)
-        .expect("stamp")
-        .1
-        .split('"')
-        .next()
-        .expect("UTC");
-    limitact_advice(
-        &rig,
-        &pane,
-        &format!("no profile has room; earliest reset {at}"),
-        None,
+    let later = limitact_clock(&rig) + 3600 - Timestamp::now().epoch();
+    for home in ["home-a", "home-b"] {
+        quota_reset(&rig, home, &[("weekly_all", 100.0)], 0, later);
+    }
+    limitact_first_reset(&rig, &pane, "home-c");
+}
+
+fn limitact_clock(rig: &Rig) -> i64 {
+    let (ok, zone) = rig.tmux(&["display-message", "-p", "%z"]);
+    assert!(ok);
+    let offset = ae::watchdog::schedwake::zone_offset(Some(&zone)).expect("server zone");
+    let wall = Timestamp::parse("2037-01-07T16:45:00Z").expect("wall clock");
+    wall.epoch() - offset
+}
+
+fn limitact_first_reset(rig: &Rig, pane: &str, home: &str) {
+    let delay = limitact_clock(rig) - Timestamp::now().epoch();
+    quota_reset(rig, home, &[("weekly_all", 100.0)], 0, delay);
+    let want = "no profile has room; earliest reset Jan 7 16:45";
+    limitact_advice(rig, pane, want, None);
+}
+
+#[test]
+fn limitact160_a_single_profile_still_has_its_own_reset() {
+    let (rig, pane) = limitact_seat("actsolo", None);
+    let source = family_command(&rig, "home-a", "--model opus");
+    family_config(&rig, &[("source", source)], None, "auto_reseat = off");
+    limitact_first_reset(&rig, &pane, "home-a");
+}
+
+#[test]
+fn limitact160_list_and_next_name_only_the_reset_of_the_current_limit() {
+    let (rig, _) = limitact_seat("actclock", Some("fake-full fake-spare"));
+    quota(&rig, "home-c", &[("weekly_all", 5.0)], 0);
+    let read = |command: &str| {
+        let out = core(&rig).arg(command).output().expect("read limit");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let plain = || {
+        let list = read("list");
+        assert!(list.contains("needs you (usage limit)"), "{list}");
+        let next = read("next");
+        assert!(
+            next.contains("attn:limit") && !next.contains("resets "),
+            "{next}"
+        );
+    };
+    plain();
+    let at = limitact_clock(&rig);
+    let row = format!(
+        r#"{{"ts":"{}","actor":"watchdog","action":"limit-reset","target":"scout","target_slot":"spawned.0","target_session":"{}","ref":"{at}:300"}}"#,
+        Timestamp::now(),
+        rig.session
     );
+    let journal = format!("{}{row}\n", rig.events());
+    std::fs::write(rig.dir.join("events.jsonl"), journal).expect("reset row");
+    let list = read("list");
+    assert!(
+        list.contains("needs you (usage limit, resets Jan 7 16:45)"),
+        "{list}"
+    );
+    let next = read("next");
+    assert!(
+        next.contains("scout  resets Jan 7 16:45  ae reseat "),
+        "{next}"
+    );
+    seed(&rig, Timestamp::now(), "limit", None);
+    plain();
 }
