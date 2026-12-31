@@ -1377,12 +1377,8 @@ fn an_unmodelled_submission_lands_with_a_success_caveat_not_a_failure() {
     );
 }
 
-/// A send DEFERS while the target's input box holds unsent content, and
-/// abandons LOUDLY at the bound rather than clobbering it — naming which
-/// half held on the operator line and in the journalled diagnostic.
-#[test]
-fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
-    let rig = Rig::new("busy", "claude", 0);
+fn held_draft(tag: &str) -> Rig {
+    let rig = Rig::new(tag, "claude", 0);
     assert!(
         rig.tmux(&["send-keys", "-t", &rig.pane, "-l", "half a question"])
             .0
@@ -1397,15 +1393,56 @@ fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
         }
     });
     assert!(seen, "a draft in the box reads OCCUPIED");
+    rig
+}
+
+#[test]
+fn waitname_send_names_a_draft_once_on_the_terminal_while_the_send_still_waits() {
+    use crate::typed::{Shown, Typed};
+
+    let rig = held_draft("waitdraft");
+    let mut command = ae();
+    command
+        .env("TMUX", format!("{},0,0", rig.sock.display()))
+        .env("TMUX_PANE", &rig.pane)
+        .env_remove("AE_SENDER_OVERRIDE")
+        .env("AE_SEND_DEFER_SEC", "8")
+        .arg(ae::cli::SEND)
+        .arg(&rig.dir)
+        .args(["tui", "overwrite me"]);
+    let terminal = Typed::new(|args| rig.tmux(args), &rig.scratch, command, Shown::Errors);
+    let line = format!(
+        "ae: waiting for tui (pane {}), up to 8s: composer occupied: 13 content cells on 1 row",
+        rig.pane
+    );
+    let after = terminal.sees(&line);
+    assert!(
+        after.is_some_and(|age| age >= Duration::from_secs(2) && age < Duration::from_secs(8)),
+        "{after:?}: {}",
+        terminal.said()
+    );
+    assert_eq!(terminal.ends(), "1", "{}", terminal.said());
+    assert_eq!(terminal.waits(), [line], "{}", terminal.said());
+    assert!(!terminal.file().contains("waiting for"));
+    assert!(!terminal.said().contains("half a question"));
+    assert!(rig.submitted().is_empty());
+}
+
+/// A send DEFERS while the target's input box holds unsent content, and
+/// abandons LOUDLY at the bound rather than clobbering it — naming which
+/// half held on the operator line and in the journalled diagnostic.
+#[test]
+fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
+    let rig = held_draft("busy");
     let (code, stderr) = rig.run(
         ae::cli::SEND,
         &["tui", "overwrite me"],
-        &[("AE_SEND_DEFER_SEC", "1")],
+        &[("AE_SEND_DEFER_SEC", "4")],
     );
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 4s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),

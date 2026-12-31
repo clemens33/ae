@@ -520,12 +520,23 @@ fn a_limit_row_over_a_draft_or_a_running_turn_proves_nothing() {
             words.iter().all(|word| err.contains(word)),
             "{tail:?}: {err}"
         );
+        let said = format!("{out}{err}");
+        for hidden in ["half a sentence", "--stop-unknown"] {
+            assert!(!said.contains(hidden), "{tail:?}: {said}");
+        }
         assert!(rig.tool_pid(&pane, "claude").is_some(), "{tail:?}: running");
         assert_eq!(rig.meta_row("profile.worker.1"), "fake-claude");
         assert!(!rig.dir.join("seed.w1.md").exists(), "{tail:?}: no seed");
         assert!(!rig.events().contains("stopped"), "{tail:?}: no stop");
     };
-    refused(&[], &["cannot read", "--stop-unknown"]);
+    let step = format!(
+        "send or clear the text of 'w1' in pane {pane}, then run: ae reseat {} w1 --using fake-grok",
+        rig.session
+    );
+    refused(
+        &[],
+        &["frame not proven (unsent text in the input box)", &step],
+    );
     assert!(std::fs::remove_file(rig.scratch.join("__DRAFT__")).is_ok());
     rig.mark_busy(&pane);
     refused(&[], &["is BUSY"]);

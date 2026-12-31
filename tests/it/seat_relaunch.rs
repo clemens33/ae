@@ -1690,9 +1690,24 @@ fn b7_a_stopped_session_names_its_start() {
             }
         }
     };
+    let focus = || {
+        let said = rig.b7_refused(None, &["_focus", "w1"], &[]);
+        assert_eq!(
+            said.trim_end(),
+            "Error: session 'rlb7stop' is stopped. Run ae rlb7stop",
+            "{said}"
+        );
+    };
+    focus();
     judge(&rig, &B7_VERBS);
     let send = ["_send", "--cross-session", "@rlb7stop:w1", "hello"];
     judge(&keep, &[&["_peek", "@rlb7stop:w1"], &send]);
+    let ask = ["_ask", "--cross-session", "@rlb7stop:w1", "ready?"];
+    let said = keep.b7_refused(Some(&keep.main_pane), &ask, &[]);
+    assert!(
+        said.contains("session 'rlb7stop' is stopped. Run ae rlb7stop"),
+        "{said}"
+    );
     assert!(rig.tmux(&["kill-server"]).0, "SETUP: the server ends");
     let gone = format!("no server running on {}\n", rig.sock.display());
     let ask = ["-S", &rig.sock.display().to_string(), "list-sessions"].map(str::to_owned);
@@ -1703,8 +1718,66 @@ fn b7_a_stopped_session_names_its_start() {
     });
     let node = std::fs::symlink_metadata(&rig.sock);
     assert!(node.is_ok_and(|node| node.file_type().is_socket()), "SETUP");
+    focus();
     judge(&rig, &B7_VERBS);
     assert!(wrong.is_empty(), "the way back is missing: {wrong:#?}");
+}
+
+#[test]
+fn waitname_the_last_session_of_a_named_server_says_how_to_start_it() {
+    let rig = Rig::new("wnlast");
+    rig.seat_rows("worker.1", "w1", "opencode", "opencode");
+    let socket = format!(
+        "tmux_server_kind=socket\ntmux_server={}",
+        rig.sock.display()
+    );
+    let named = "tmux_server_kind=name\ntmux_server=ae";
+    let meta = rig.meta().replace(&socket, named);
+    rig.b7_record(&format!("{meta}session_id={B7_HOME}\n"));
+    assert_eq!(rig.meta_row("tmux_server_kind"), "name");
+    // A cold launch uses -L ae. End only the server in this rig's private directory.
+    let server = super::cli::helper_by_name("tmux")
+        .env("TMUX_TMPDIR", &rig.scratch)
+        .args([
+            "-L",
+            "ae",
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-P",
+            "-F",
+            "#{socket_path}",
+            "-s",
+            &rig.session,
+        ])
+        .output()
+        .expect("private named server");
+    assert!(server.status.success(), "{server:?}");
+    let path = String::from_utf8_lossy(&server.stdout);
+    let path = Path::new(path.trim());
+    assert_eq!(
+        path.parent()
+            .and_then(Path::parent)
+            .and_then(|p| p.canonicalize().ok()),
+        rig.scratch.canonicalize().ok(),
+        "private named socket {path:?}"
+    );
+    let path = path.to_str().expect("private socket");
+    let stop = ["-S", path, "kill-server"].map(str::to_owned);
+    assert!(run_tmux(&stop, &rig.scratch).0, "end the private server");
+    let ask = ["-S", path, "list-sessions"].map(str::to_owned);
+    super::support::evidence("the named server exited", || {
+        let read = super::phase2::capture_tmux(&ask, &rig.scratch);
+        let gone = !read.succeeded && read.stderr == format!("no server running on {path}\n");
+        gone.then_some(()).ok_or_else(|| format!("{read:?}"))
+    });
+    let env = [("TMUX_TMPDIR", rig.scratch.display().to_string())];
+    let line = "Error: session 'rlwnlast' is stopped. Run ae rlwnlast";
+    let wrong = rig.b7_changed(line, "", &env);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    let said = rig.b7_refused(None, &["_focus", "w1"], &env);
+    assert_eq!(said.trim_end(), line);
 }
 
 /// Green before and after: a missing proof changes no byte. A boot time alone proves nothing: the
@@ -1739,6 +1812,8 @@ fn b7_an_unproved_state_names_no_command() {
     // The rig ends its server here if a check panics. The helper reads the record, not this.
     rig.sock.clone_from(&away);
     let unlinked = rig.b7_changed(unread, "", &boot);
+    let focus = rig.b7_refused(None, &["_focus", "w1"], &boot);
+    assert_eq!(focus.trim_end(), unread, "a live unlinked server: {focus}");
     assert!(std::fs::rename(&away, &home).is_ok(), "SETUP: back");
     rig.sock = home;
     let old = ["has-session", "-t", "=rlb7none"];

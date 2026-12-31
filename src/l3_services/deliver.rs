@@ -6828,6 +6828,18 @@ mod tests {
         assert_eq!(blocker_in("", ToolKind::Claude), None);
     }
 
+    #[test]
+    fn waitname_dialog_title_is_bounded_pane_data() {
+        let frame = include_str!("../../tests/fixtures/claude-chrome-extension.txt");
+        let title = format!("ab\u{7}cd{}PRIVATE", "é".repeat(170));
+        let shown = frame.replace("Claude in Chrome extension detected", &title);
+        let blocker = blocker_in(&shown, ToolKind::Claude).expect("the dialog is visible");
+        let clause = blocker.clause();
+        let safe = format!("abcd{}…", "é".repeat(155));
+        assert!(clause.ends_with(&format!("\"{safe}\"")), "{clause:?}");
+        assert!(!clause.contains("PRIVATE") && !clause.chars().any(char::is_control));
+    }
+
     /// A spawn whose seat stands at Claude Code's Autocompact question says so. The
     /// bare refusal text left the owner without a hint.
     #[test]

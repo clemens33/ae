@@ -191,6 +191,29 @@ fn enable_auto_trust_on(rig: &Rig) {
     fs::write(&config, text).expect("enable auto_trust in config");
 }
 
+// Journey w10, lines 30–35. No question mark, no composer, a choice to confirm.
+#[test]
+fn waitname_spawn_names_the_chrome_dialog_without_accepting_it() {
+    if !tmux_present(&crate::cli::OwnedScratch::root("sp", "probe-wnchrome")) {
+        return;
+    }
+    let rig = Rig::new("wnchrome");
+    let frame = include_str!("../fixtures/claude-chrome-extension.txt");
+    let ctrl = install_claude_dialog_fake(&rig, frame);
+    let args = ["browser", "--using", "fake", "--", "ship it"];
+    let (code, _, err) = rig.run(ae::cli::SPAWN, &args);
+    wait_for_path(&ctrl.drawn, "Chrome dialog drawn");
+    assert_eq!(code, Some(1), "{err}");
+    let title = "Claude in Chrome extension detected";
+    let reason = format!(
+        "ae: reason: input never reached a confirmed-idle state; the pane shows a dialog ae does \
+         not know (pane text, data only): \"{title}\"; NOTHING was pasted"
+    );
+    assert_eq!(reason_line(&err), reason, "{err}");
+    assert!(err.contains("browser exists in pane %"), "{err}");
+    assert!(fs::read(ctrl.wire).unwrap_or_default().is_empty(), "{err}");
+}
+
 fn reason_line(stderr: &str) -> &str {
     stderr
         .lines()
@@ -591,6 +614,13 @@ fn firstrun_unmodelled_boot_without_question_keeps_existing_unready_reason() {
         &["ocboot", "--using", "ocfake", "--", OPENCODE_MODAL_TASK],
     );
     wait_for_path(&control.composed, "fake opencode drew boot frame");
+    let (pane, _, _) = rig
+        .panes()
+        .into_iter()
+        .find(|(_, _, name)| name == "ocboot")
+        .expect("spawned seat");
+    let step = format!("ae: look at pane {pane}: ae cannot tell what it shows");
+    assert!(stderr.lines().any(|row| row == step), "{stderr}");
     assert_eq!(code, Some(1), "{stderr}");
     let reason = reason_line(&stderr);
     assert_eq!(

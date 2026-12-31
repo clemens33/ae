@@ -138,6 +138,7 @@ sub drops {
 sub tick {
     my $say = get("$home/say");
     if (defined $say) {
+        print "\e[H\e[2J", get("$home/frame") if $say eq 'show';
         change(other()) if $say eq 'clear';
         row($sid, idle('foreign words') =~ s/\b\Q$own\E\b/other/gr) if $say eq 'foreign';
         my @held = splice(@waiting);
@@ -970,6 +971,7 @@ fn messages_that_wait_keep_their_order_and_nobody_types_them() {
     for (sender, _) in senders {
         let said = Said::of(sender.wait_with_output());
         said.outcome("queued");
+        assert!(!said.err.contains("stays queued"), "a drawn box: {said:?}");
         assert!(!said.text().contains("Codex"), "{said:?}");
     }
     let took = begun.elapsed();
@@ -1403,6 +1405,52 @@ fn the_shipped_mod_is_small_and_only_a_carrier() {
             .any(|part| part.contains(word) && (part.contains("!=") || part.contains("===")));
         assert!(compared, "compared just before the submit: {word}: {check}");
     }
+}
+
+#[test]
+fn a_queued_send_names_the_question_and_leaves_the_answer_to_the_person() {
+    queued_at(
+        "waitquestion",
+        "Do you want to proceed?\n  1. Yes\n  2. No",
+        "Do you want to proceed?",
+        "an unrecognised question",
+    );
+}
+
+#[test]
+fn waitname_a_queued_send_at_an_unknown_dialog_only_asks_for_a_look() {
+    queued_at(
+        "waitdialog",
+        include_str!("../fixtures/claude-chrome-extension.txt"),
+        "Claude in Chrome extension detected",
+        "a dialog ae does not know",
+    );
+}
+
+fn queued_at(tag: &'static str, frame: &str, title: &str, cause: &str) {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new(tag);
+    bench.through("first delivery");
+    let pane = bench.pane(bench.session, PEER);
+    let bytes = bench.log("bytes");
+    let held = bench.files("held").len();
+    bench.mark("frame", &frame.replace('\n', "\r\n"));
+    bench.say("show");
+    bench.until("the choice", || {
+        let (ok, text) = bench.rig.tmux(&["capture-pane", "-p", "-t", &pane]);
+        ok && text.contains(title) && text.contains(frame.lines().last().unwrap_or_default().trim())
+    });
+    let said = bench.send("WAITS: check the diff");
+    said.outcome("queued");
+    let line = format!(
+        "ae: {PEER} (pane {pane}): the pane shows {cause} (pane text, data only): \
+         \"{title}\". Look at pane {pane}. The message stays queued."
+    );
+    assert_eq!(said.err.lines().collect::<Vec<_>>(), [line], "{said:?}");
+    assert_eq!(bench.log("bytes"), bytes, "no answer or second delivery");
+    assert_eq!(bench.files("held").len(), held + 1);
 }
 
 #[path = "claude_direct_end_spec.rs"]
