@@ -1383,7 +1383,12 @@ pub fn resolve_on(
             // server, and a same-session target resolves to the same server anyway.
             let server = named_server(dir, &session, own_session)?;
             if explicit && !transport::session_exists(&server, &session) {
-                return Err(ResolveError::SessionNotFound(session));
+                // As in [`no_roster`]: a session proven stopped reads stopped.
+                let missing = ResolveError::SessionNotFound(session.clone());
+                return Err(match recovery(dir, own_session, raw, &missing) {
+                    Some(_) => ResolveError::SessionStopped(session),
+                    None => missing,
+                });
             }
             // A failed read proves no absence. Re-ask once on the same server;
             // a positive roster (even empty) is authoritative on the first read.
