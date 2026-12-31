@@ -1718,7 +1718,7 @@ struct CodexFrame {
 }
 
 /// A row with more than blanks and dots from the idle starfield.
-fn codex_ink(row: &str) -> bool {
+pub(crate) fn codex_ink(row: &str) -> bool {
     !crate::deliver::region::is_furniture(row)
 }
 
@@ -2180,6 +2180,14 @@ fn codex_ruled(capture: &str) -> Option<CodexRuled> {
     })
 }
 
+/// Every row of codex's main thread and its prompt's index, when [`codex_ruled`] reads one box.
+pub(crate) fn codex_box(capture: &str) -> Option<(Vec<String>, usize)> {
+    codex_ruled(capture).filter(|ruled| ruled.contiguous)?;
+    let rows = codex_rows(&main_thread(capture));
+    let prompt = codex_prompt(&rows)?;
+    Some((rows, prompt))
+}
+
 /// The status row over codex's box: the nearest row `over` it that is no
 /// indented `└` detail row.
 fn status_over(over: &[String]) -> Option<&str> {
@@ -2191,7 +2199,7 @@ fn status_over(over: &[String]) -> Option<&str> {
 /// Codex's Working row as 0.177.4 draws it over a running turn: the row
 /// [`codex_working`] accepts, or that row going on with ` · ` and what codex
 /// adds there (`1 background terminal running · /ps to view…`, measured).
-fn codex_running(row: &str) -> bool {
+pub(crate) fn codex_running(row: &str) -> bool {
     codex_working(row)
         || (row.starts_with("• Working (")
             && row
@@ -2202,7 +2210,7 @@ fn codex_running(row: &str) -> bool {
 /// The row codex 0.177.4 draws under a finished turn's answer:
 /// `  Worked for <duration> • <HH:MM>`, the duration one to three `<n>h`,
 /// `<n>m`, `<n>s` words in that order (measured: `Worked for 3s • 21:20`).
-fn codex_completion(row: &str) -> bool {
+pub(crate) fn codex_completion(row: &str) -> bool {
     let Some((duration, clock)) = row
         .strip_prefix("  Worked for ")
         .and_then(|rest| rest.split_once(" • "))
@@ -2352,7 +2360,7 @@ fn braille_blanked(row: &str) -> String {
 /// Whether `row` is the codex placeholder, cell for cell, where a braille cell
 /// may stand in for any placeholder cell but the `›` (the letter shimmer), and
 /// anything after it is braille and blanks.
-fn codex_placeholder(row: &str) -> bool {
+pub(crate) fn codex_placeholder(row: &str) -> bool {
     let mut cells = row.chars();
     CODEX_PLACEHOLDER.chars().enumerate().all(|(at, expected)| {
         cells

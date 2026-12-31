@@ -2,8 +2,9 @@
 //! journal's account of it.
 //!
 //! A client that can no longer use its login can answer with the message in
-//! [`LOGIN_EXPIRED`] and stop there. The finding is provisional. The watchdog
-//! holds automatic moves and leaves the decision to the person.
+//! [`LOGIN_EXPIRED`] or [`CODEX_EXPIRED`] and stop there. The finding is
+//! provisional: the watchdog holds automatic moves and leaves the decision to
+//! the person.
 //!
 //! Three things live here, all pure:
 //!
@@ -20,6 +21,9 @@ use std::ops::Range;
 
 use crate::events::{Event, SessionKey};
 use crate::harness_state::{ClaudePane, claude_chrome, claude_done, claude_spinner};
+use crate::harness_state::{
+    codex_box, codex_completion, codex_ink, codex_placeholder, codex_running,
+};
 use crate::sgr::{self, Segment};
 
 /// The watchdog's record of a suspected expired login, addressed to the seat.
@@ -62,6 +66,37 @@ const LOGIN_EXPIRED: &[LoginRow] = &[LoginRow {
     ],
     prompt: '❯',
 }];
+
+/// Codex 0.180.0's words and red `■ ` cell, rebuilt from its source; never recorded.
+const CODEX_EXPIRED: [&str; 5] = [
+    "Your access token could not be refreshed because your refresh token has expired. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was already used. Please log out and sign in again.",
+    "Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.",
+    "Your access token could not be refreshed. Please log out and sign in again.",
+    "Your access token could not be refreshed because you have since logged out or signed in to another account. Please sign in again.",
+];
+
+/// The end of the cell at `all[from]`, when it spells one of [`CODEX_EXPIRED`] behind `■ `.
+fn codex_cell(all: &[&str], from: usize) -> Option<usize> {
+    let mut text = all.get(from)?.strip_prefix("■ ")?.to_owned();
+    let mut end = from + 1;
+    while !CODEX_EXPIRED.contains(&text.as_str()) {
+        // An indented or blank row leaves a double space, which no sentence has.
+        text = format!("{text} {}", all.get(end)?);
+        end += 1;
+    }
+    Some(end)
+}
+
+/// The login cell newest over codex's empty box, and the box's prompt row.
+fn codex_newest(capture: &str) -> Option<(Range<usize>, usize)> {
+    let (rows, at) = codex_box(capture)?;
+    let above: Vec<&str> = rows[..at - 1].iter().map(String::as_str).collect();
+    let end = above.iter().rposition(|row| !row.is_empty())? + 1;
+    let from = above[..end].iter().rposition(|row| row.starts_with("■ "))?;
+    let whole = codex_placeholder(&rows[at]) && codex_cell(&above, from) == Some(end);
+    whole.then_some((from..end, at))
+}
 
 /// The table row for the client `bin`.
 fn row_of(bin: &str) -> Option<&'static LoginRow> {
@@ -115,6 +150,9 @@ impl LoginRow {
 /// Whether the plain `capture` of `bin`'s pane shows the login row as the newest
 /// row over an open, empty composer. No style is read here: [`confirmed`] is.
 pub(crate) fn candidate(capture: &str, bin: &str) -> bool {
+    if bin == "codex" {
+        return codex_newest(capture).is_some();
+    }
     let Some(row) = row_of(bin) else {
         return false;
     };
@@ -125,11 +163,16 @@ pub(crate) fn candidate(capture: &str, bin: &str) -> bool {
 /// geometry on physical rows, one explicit foreground on every inked cell of the
 /// row, and, when the composer shows the hint, the hint's own rendering.
 pub(crate) fn confirmed(capture: &str, bin: &str) -> bool {
+    let segments = sgr::parse(capture);
+    let text = sgr::plain_rows(&segments);
+    if bin == "codex" {
+        return codex_newest(&text).is_some_and(|(cell, at)| {
+            one_colour(&segments, &cell) && drawn_hint('›', &segments, at)
+        });
+    }
     let Some(row) = row_of(bin) else {
         return false;
     };
-    let segments = sgr::parse(capture);
-    let text = sgr::plain_rows(&segments);
     let Some(pane) = ClaudePane::read(&text) else {
         return false;
     };
@@ -137,14 +180,14 @@ pub(crate) fn confirmed(capture: &str, bin: &str) -> bool {
         return false;
     };
     one_colour(&segments, &message)
-        && (pane.input() == Some("❯") || drawn_hint(row, &segments, pane.prompt))
+        && (pane.input() == Some("❯") || drawn_hint(row.prompt, &segments, pane.prompt))
 }
 
 /// Whether every inked segment across the message has the same explicit foreground.
 fn one_colour(segments: &[Segment], message: &Range<usize>) -> bool {
     let mut inked = segments
         .iter()
-        .filter(|segment| message.contains(&segment.line) && !is_blank(&segment.text))
+        .filter(|segment| message.contains(&segment.line) && codex_ink(&plain(&segment.text)))
         .map(|segment| segment.fg);
     let Some(Some(first)) = inked.next() else {
         return false;
@@ -152,13 +195,13 @@ fn one_colour(segments: &[Segment], message: &Range<usize>) -> bool {
     inked.all(|fg| fg == Some(first))
 }
 
-/// Whether the text on the prompt row is a placeholder as claude draws it: the
+/// Whether the text on the prompt row is a drawn placeholder: the
 /// cursor cell inverse or dim, every cell behind it dim, none of them bold.
-fn drawn_hint(row: &LoginRow, segments: &[Segment], prompt: usize) -> bool {
+fn drawn_hint(mark: char, segments: &[Segment], prompt: usize) -> bool {
     let mut cells = Vec::new();
     for segment in segments.iter().filter(|seg| seg.line == prompt) {
         for ch in segment.text.chars() {
-            if ch != ' ' && ch != '\u{a0}' && ch != row.prompt {
+            if ch != ' ' && ch != '\u{a0}' && ch != mark {
                 cells.push(segment);
             }
         }
@@ -207,12 +250,39 @@ impl Transcript {
 /// The transcript the plain `capture` of `bin`'s pane shows, or `None` when no
 /// composer can be read: a dialog, a blank read or another client's frame.
 pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
+    if bin == "codex" {
+        let (rows, at) = codex_box(capture)?;
+        let above: Vec<&str> = rows[..at - 1].iter().map(String::as_str).collect();
+        // Codex draws a turn under a second as `<1s`.
+        let done = |line: &str| codex_completion(&line.replacen("for <", "for ", 1));
+        let cell = |from| codex_cell(&above, from).is_some();
+        let drafted = !codex_placeholder(&rows[at]);
+        return Some(scan(&above, '›', drafted, cell, done, codex_running));
+    }
     let row = row_of(bin)?;
     let pane = ClaudePane::read(capture)?;
-    let drafted = pane.input() != Some("❯");
     let above = pane.output();
-    let echo = above.iter().rposition(|line| is_echo(row, line));
-    let logins = |mut range: Range<usize>| range.any(|at| row.ending(&above[..=at]).is_some());
+    Some(scan(
+        above,
+        row.prompt,
+        pane.input() != Some("❯"),
+        |at| row.ending(&above[..=at]).is_some(),
+        |line| claude_done(line) && !pane.interruptible(),
+        claude_spinner,
+    ))
+}
+
+/// The rows over one client's composer as [`Transcript`] says them.
+fn scan(
+    above: &[&str],
+    prompt: char,
+    drafted: bool,
+    login_at: impl Fn(usize) -> bool,
+    done: impl Fn(&str) -> bool,
+    running: impl Fn(&str) -> bool,
+) -> Transcript {
+    let echo = above.iter().rposition(|line| is_echo(prompt, line));
+    let logins = |mut range: Range<usize>| range.any(&login_at);
     let split = echo.map_or(0, |at| at + 1);
     let last = above.iter().rposition(|line| {
         let line = plain(line);
@@ -223,24 +293,22 @@ pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
         .iter()
         .rposition(|line| !is_blank(line) && !line.starts_with([' ', '\u{a0}', '\t']));
     let newest = match (last, head) {
-        (Some(at), _) if at >= split && claude_done(above[at]) && !pane.interruptible() => {
-            Newest::Done
-        }
-        (_, Some(at)) if at >= split && claude_spinner(above[at]) => Newest::Spinner,
+        (Some(at), _) if at >= split && done(above[at]) => Newest::Done,
+        (_, Some(at)) if at >= split && running(above[at]) => Newest::Spinner,
         _ => Newest::Other,
     };
-    Some(Transcript {
+    Transcript {
         echo: echo.map(|at| plain(above[at])),
         login_before: echo.is_some_and(|at| logins(0..at)),
         login_after: logins(split..above.len()),
         newest,
         drafted,
-    })
+    }
 }
 
 /// Whether `line` is a user's submitted turn: the marker at column 0 with text.
-fn is_echo(row: &LoginRow, line: &str) -> bool {
-    line.strip_prefix(row.prompt)
+fn is_echo(prompt: char, line: &str) -> bool {
+    line.strip_prefix(prompt)
         .is_some_and(|rest| rest.starts_with([' ', '\u{a0}']) && !is_blank(rest))
 }
 
@@ -348,10 +416,14 @@ pub(crate) fn ledger(source: crate::store::SourceRead) -> Result<Vec<Event>, Str
         .collect())
 }
 
-/// The message that names a suspected login to the human.
-pub(crate) fn message(agent: &str) -> String {
+/// The message that names a suspected login of client `bin` to the human.
+pub(crate) fn message(agent: &str, bin: &str) -> String {
+    let sign_in = match bin {
+        "codex" => "sign in again (codex login)",
+        _ => "run /login there",
+    };
     format!(
-        "{agent} may have an expired login (provisional): check its pane, run /login there, \
+        "{agent} may have an expired login (provisional): check its pane, {sign_in}, \
          then send it one message"
     )
 }

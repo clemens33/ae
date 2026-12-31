@@ -1394,9 +1394,10 @@ continue to rely on the watchdog for reporting.
 ## Suspected login expiry
 
 A Claude seat can answer a turn with
-`Login reached its time limit · Please run /login` and stop. The watchdog
-names that seat and holds its automatic moves. It never answers, never types `/login` and asks
-no vendor.
+`Login reached its time limit · Please run /login` and stop, and a Codex seat with one of five
+`Your access token could not be refreshed …` sentences. The watchdog
+names that seat and holds its automatic moves. It never answers, never types a login command and
+asks no vendor.
 
 - **Recognition** (`watchdog::login::LOGIN_EXPIRED`, Claude only). The exact sentence must end
   the transcript, above any notices at the box. It starts with `⏺`, `●` or `∷` in the first
@@ -1406,10 +1407,15 @@ no vendor.
   a personal status line. An offer to interrupt blocks both recognition and proof of a finished turn.
   The fixtures reconstruct the layout from HTTP 401 responses in Claude Code 2.1.330 and 2.1.358.
   The 2.1.358 expiry screen remains unverified. A 401 alone never triggers this report.
+- **Recognition, Codex** (`watchdog::login::CODEX_EXPIRED`). A `■ ` cell in the first column holds
+  exactly one of the five sentences and wraps at column 0. It is the newest thing over the ruled
+  box, which shows its dim placeholder, and one colour covers the cell. No ruled box, no mark. The
+  words and the cell come from the Codex 0.180.0 source: no expired login was recorded.
 - **Onset**. Two consecutive cycles must see the row on the same proven tool start. The second one
   also reads one styled, unjoined capture. The watchdog then journals `login-suspected` and one
   chat row (`<seat> may have an expired login (provisional): check its pane, run /login there,
-  then send it one message`). The local chat or forwarding receipt carries the episode's ref.
+  then send it one message`; for Codex the middle step reads `sign in again (codex login)`).
+  The local chat or forwarding receipt carries the episode's ref.
   While that exact episode stands, the watchdog checks that ref under the source journal
   lock and repairs a missing delivery through the owner route above.
 - **What stands**. `watchdog::login::standing` folds the journal: the newest `login-suspected`
@@ -1426,7 +1432,8 @@ no vendor.
   sees a running turn and a later cycle of the same start sees it finished, with no other message
   and no login row between. Both need an empty composer: the hint does not count as empty here. Or the recorded login source
   differs from the onset's, read again under the lock. The journal keeps a digest of the source,
-  never its path. A new pid or launch id alone proves nothing.
+  never its path. A new pid or launch id alone proves nothing. For Codex the message is the `›`
+  row, the running turn the `Working` row and the finished turn the `Worked for` row, also `<1s`.
 - **Commit rule**. An onset, a release and a chat repair are written only under the session's
   lifecycle lock, taken without waiting. An onset and a release first prove their evidence again:
   the same start, or the recorded source. A chat repair proves under the events lock that its exact

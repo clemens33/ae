@@ -280,12 +280,12 @@ impl Cycle<'_> {
         key: SessionKey<'_>,
         err: &mut impl Write,
     ) -> crate::error::Result<()> {
-        self.journal()
-            .tell_if(episode, &login::message(seat.agent), err, |events| {
-                login::standing(events, key, seat.slot, seat.agent)
-                    .is_some_and(|now| now.episode == episode)
-                    && !login::told(events, episode)
-            })
+        let text = login::message(seat.agent, seat.tool);
+        self.journal().tell_if(episode, &text, err, |events| {
+            login::standing(events, key, seat.slot, seat.agent)
+                .is_some_and(|now| now.episode == episode)
+                && !login::told(events, episode)
+        })
     }
 
     /// Append `line` while the journal, read in the same hold, still owes it.

@@ -458,7 +458,7 @@ fn the_ledger_skips_a_damaged_line_and_refuses_an_unreadable_journal() {
 #[test]
 fn the_message_names_the_seat_and_every_step() {
     assert_eq!(
-        message("scout"),
+        message("scout", "claude"),
         "scout may have an expired login (provisional): check its pane, run /login there, then send it one message"
     );
 }
