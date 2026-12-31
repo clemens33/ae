@@ -1477,11 +1477,12 @@ fn a_resume_says_one_time_what_became_of_each_message() {
     let dir = bench.rig.dir(bench.session);
     let dir = dir.display();
     let reminder = format!(
-        "⟦ae:ctx⟧\nae: this conversation was resumed. \
+        "⟦ae:ctx⟧\nae: this conversation was resumed. You are agent {PEER} (slot {SLOT}) \
+         of session {}, and the helpers in {dir}/ are your own. \
          At this start these requests to you were open: {arrived} from lead, {} from lead. \
          Go on with them: run {dir}/requests inbox to see which are still open, and \
          {dir}/reply --as \"{PEER}\" \"<id>\" \"<your reply>\" to answer each one.",
-        claimed.0
+        bench.session, claimed.0
     );
     for resumes in 2..=3 {
         bench.stop();

@@ -33,7 +33,7 @@ fn launch(tag: &str, others: &[&str]) -> Rig {
     rig
 }
 
-fn command(rig: &Rig, args: &[&str]) -> String {
+pub(super) fn command(rig: &Rig, args: &[&str]) -> String {
     let (code, out, err) = public(rig, args);
     assert_eq!(code, Some(0), "{args:?} {out} {err}");
     format!("{out}\n{err}")
@@ -386,12 +386,10 @@ fn a_real_cut_follows_the_session_through_a_stopped_rename() {
     assert!(advice.contains("was cut in a turn"), "{advice}");
 }
 
-fn observe_repair(rig: &Rig) {
-    let dir = rig.dir(SESSION);
-    std::fs::write(dir.join(ae::store::LAUNCH_ATTEMPT), "1").expect("past startup grace");
+pub(super) fn verdicts(rig: &Rig, dir: &std::path::Path, more: u64) -> crate::cli::OwnedChild {
     let daemon = crate::cli::ae()
         .arg(ae::cli::WATCHDOG_RUN)
-        .arg(&dir)
+        .arg(dir)
         .args(["--interval", "60", "--step-channel", "live"])
         .args(["--idle-nudge-secs", "0", "--tg-supervise-secs", "0"])
         .env("HOME", &rig.scratch)
@@ -400,7 +398,16 @@ fn observe_repair(rig: &Rig) {
         .env("CONFIG_FILE", &rig.config)
         .spawn()
         .expect("one watchdog observation");
-    crate::watchdog_step::Stepper::new(&rig.sock, "live").ready();
+    let mut steps = crate::watchdog_step::Stepper::new(&rig.sock, "live");
+    steps.ready();
+    steps.steps(more);
+    daemon
+}
+
+fn observe_repair(rig: &Rig) {
+    let dir = rig.dir(SESSION);
+    std::fs::write(dir.join(ae::store::LAUNCH_ATTEMPT), "1").expect("past startup grace");
+    let daemon = verdicts(rig, &dir, 0);
     let fixed = events(&dir)
         .into_iter()
         .filter(|e| e.action == "dead-cleared" && e.target.as_deref() == Some("bob"));

@@ -1527,8 +1527,14 @@ mod renamequiet {
         let uuid = value(&read(&rig.tool.dir.join("meta")), "session_id").to_owned();
         rig.tmux(&["new-session", "-d", "-s", "sentinel"]);
         rig.tmux(&["kill-session", "-t", &format!("={}", rig.home)]);
+        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("true")).expect("watch on");
         assert!(rename(&mut rig, "quiet").contains("stopped"));
-        assert!(rows(&rig, "rename").is_empty());
+        let notices = rows(&rig, "rename");
+        assert_eq!(notices.len(), usize::from(!edited));
+        for row in notices {
+            assert_eq!(row.target_slot.value(), Some("main"));
+            assert_eq!(row.summary.as_deref(), Some("rqstop -> quiet"));
+        }
         rig.tmux(&["new-session", "-d", "-s", &rig.home]);
         let pane = window(&rig);
         pane.trim().clone_into(&mut rig.tool.pane);
