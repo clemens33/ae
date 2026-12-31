@@ -64,13 +64,13 @@ fn limit_quote(summary: &str) -> &str {
 
 /// The display column can cut the notice short or leave just the start
 /// of a hint after it. In either case the common prefix is all we know.
+/// A row of v2026.12.156 spells the vendor's `·` and `’` as the cut's `?`.
 fn same_limit_notice(saved: &str, live: &str) -> bool {
     let (old, new) = (limit_quote(saved), limit_quote(live));
-    if !old.ends_with('…') && !new.ends_with('…') {
-        return old == new;
-    }
+    let cut = old.ends_with('…') || new.ends_with('…');
     let (old, new) = (old.trim_end_matches('…'), new.trim_end_matches('…'));
-    old.starts_with(new) || new.starts_with(old)
+    let same = |(was, is): (char, char)| was == is || (was == '?' && matches!(is, '-' | '\''));
+    old.chars().zip(new.chars()).all(same) && (cut || old.chars().count() == new.chars().count())
 }
 
 impl Cycle<'_> {
