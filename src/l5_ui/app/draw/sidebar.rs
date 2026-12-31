@@ -820,6 +820,13 @@ fn agent_block(
         meta: [label.as_str(), effort.as_str()],
     };
     let mut rows = seat_rows(ctx, &seat, column, room);
+    // A row of its own, first under the name: a narrow sidebar cuts the state to `needs you`.
+    if let Some(at) = entry.limit_resets.get(&agent.name) {
+        rows.insert(
+            1,
+            under_name(ctx, &agent.name, &format!("resets {at}"), room),
+        );
+    }
     rows.extend(declaration_row(ctx, entry, &agent.name, room));
     rows.extend(owed_row(ctx, entry, &agent.name, room));
     rows
@@ -1022,21 +1029,25 @@ fn owed_row(ctx: &Ctx<'_, '_>, entry: &SessionEntry, name: &str, room: u16) -> O
         .owes
         .as_ref()?;
     // As a declaration's words: under the name, dim.
-    let lead = 2;
     let words = crate::board::terminal_text(&format!("open ask from {owes}"));
-    Some(Cells {
+    Some(under_name(ctx, name, &words, room))
+}
+
+/// A seat's further row: `words` dim under its name, cut to the room.
+fn under_name(ctx: &Ctx<'_, '_>, name: &str, words: &str, room: u16) -> Cells {
+    // The mark and its blank.
+    let lead = 2;
+    let words = fit(words, "", room.saturating_sub(lead));
+    Cells {
         left: Line::from(vec![
             Span::raw(" ".repeat(usize::from(lead))),
-            Span::styled(
-                fit(&words, "", room.saturating_sub(lead)),
-                ctx.paint.fg(|p| p.dim),
-            ),
+            Span::styled(words, ctx.paint.fg(|p| p.dim)),
         ]),
         right: None,
         seat: Some(name.to_owned()),
         continued: true,
         toggle: false,
-    })
+    }
 }
 
 /// The dim row under seat `name`: its newest declaration's own reason and the
@@ -1069,21 +1080,11 @@ fn declaration_row(
             reason = format!("{note} · {reason}");
         }
     }
-    // The mark and its blank, so the words sit under the name.
-    let lead = 2;
-    let width = room.saturating_sub(lead);
+    // The words sit under the name, past the mark and its blank.
+    let width = room.saturating_sub(2);
     let words = match age {
         Some(age) => aged_by(&crate::board::terminal_text(&reason), &age, width),
         None => fit(&crate::board::terminal_text(&reason), "", width),
     };
-    Some(Cells {
-        left: Line::from(vec![
-            Span::raw(" ".repeat(usize::from(lead))),
-            Span::styled(words, ctx.paint.fg(|p| p.dim)),
-        ]),
-        right: None,
-        seat: Some(name.to_owned()),
-        continued: true,
-        toggle: false,
-    })
+    Some(under_name(ctx, name, &words, room))
 }

@@ -867,6 +867,8 @@ pub struct SessionEntry {
     /// The proved orchestrator's own unread relay evidence from this fleet
     /// read. The JSON key set stays the published contract.
     pub(crate) unread_relays: Option<UnreadRelays>,
+    /// The local reset time of each seat at its usage limit, by agent name, where recorded.
+    pub(crate) limit_resets: std::collections::BTreeMap<String, String>,
 }
 
 /// A concise table cell and the corresponding explanation for a seat's brief.
@@ -1049,7 +1051,17 @@ impl SessionEntry {
             pending_briefs: Vec::new(),
             requested_reseat: None,
             unread_relays: None,
+            limit_resets: std::collections::BTreeMap::new(),
         }
+    }
+
+    /// What a person is told when their line goes to a seat at its usage limit.
+    pub(crate) fn limit_note(&self, seat: &str) -> Option<String> {
+        let agent = self.agents.iter().find(|agent| agent.name == seat)?;
+        let limited = agent.reason == Some(Reason::Limit) && agent.block.is_none();
+        let reset = self.limit_resets.get(seat);
+        let when = reset.map_or_else(String::new, |at| format!(", resets {at}"));
+        limited.then(|| format!("{seat} is out of quota{when}; your message waits"))
     }
 
     /// The degraded entry: identity kept, everything unreadable

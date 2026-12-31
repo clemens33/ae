@@ -534,6 +534,10 @@ or relaunched before the paste gets nothing, and the line comes back. A change
 after the paste and before Enter presses no Enter: the outcome is unknown and
 the lines to that seat pause (`paused: … (unknown)`).
 
+A line to a seat at its usage limit is accepted. `ae chat` and `ae app` say
+`lead is out of quota, resets 16:45; your message waits` when you send it, and the Telegram
+answer ends with the same words; the time is left out when none is recorded.
+
 Each waiting line shows one row, `@<seat>: <state>`. Only a paused row names
 the line's id, because only a paused line needs one:
 

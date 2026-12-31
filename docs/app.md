@@ -117,7 +117,8 @@ recorded config first.
   declaration (`colimafix result · 12m`); `no reason given` when it left none,
   `reason unavailable` when the journal could not be read, never a reason ae
   made up. A seat that is idle and still owes an answer to an ask from before the session's last
-  start gets one more dim row, `open ask from <name>`. The tmux picker and pane border omit the reason and age. The picker
+  start gets one more dim row, `open ask from <name>`. A seat at its usage limit whose reset
+  the watchdog recorded has a row `resets 16:45` directly under its name. The tmux picker and pane border omit the reason and age. The picker
   says `waiting on an agent`. The border names the target when the seat declared
   one. In the 44-cell sidebar a long state such as `needs you (waiting on you)`
   can move the label to its second row. A seat with the
@@ -1883,6 +1884,10 @@ the lane gives the reason and the ask starts with it. For a busy lead you see
 If both are busy, the line waits for the lead (`queued for lead (both busy)`).
 If both are unavailable, the line waits for the lead and the lane gives both reasons.
 Replies are unchanged.
+
+A line that goes to a seat at its usage limit is accepted like any other. The lane then says
+`lead is out of quota, resets 16:45; your message waits` when you send it, in place of the
+routing note, and leaves the time out when none is recorded.
 
 If both seats are free and none of the three rules picks a seat, quota breaks the tie.
 Each seat's pressure is the effective percentage `ae quota` judges (never

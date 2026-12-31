@@ -783,7 +783,9 @@ seat with no current declaration and `unknown` when the source cannot be trusted
 seat then reads its newest declaration's own reason and age (`· review complete ·
 12m`), `no reason given` when it left none and `reason unavailable` when the journal
 could not be read. A seat on its usage limit keeps `needs you (usage limit)` and
-labels the declaration `declared:` so the words never read as the limit's. `observed:input ready` is an empty input box and says nothing about
+labels the declaration `declared:` so the words never read as the limit's. Where the watchdog
+recorded when the limit lifts, the words are `needs you (usage limit, resets 16:45)`, with the
+day for another one (`resets Jan 7 16:45`), in the clock of the session's tmux server. `observed:input ready` is an empty input box and says nothing about
 the task, so `finished · observed:input ready` is normal. `ae list --json` keeps the
 protocol words (`done`, `idle`, `waiting-agent`, ...) unchanged.
 While the watchdog publishes a fresh roster, a seat with no current `done`, waiting or
@@ -1423,9 +1425,10 @@ $ ae next
 my-feature  attn:blocked  rank:3  codex:coworker  waits at a question: Trust this folder?
 ```
 
-For `limit`, that field is the command that moves the seat to a profile with room, or else the
-first reset: `ae reseat my-feature colead --using spare`, `... (its quota is unknown)` or
-`no profile has room; earliest reset 2026-01-07T16:45:00Z`. ae moves nothing by it. It names the
+For `limit`, that field is `resets 16:45` where the watchdog recorded the reset, then the command
+that moves the seat to a profile with room, or else the first reset:
+`ae reseat my-feature colead --using spare`, `... (its quota is unknown)` or
+`no profile has room; earliest reset Jan 7 16:45` (in UTC when tmux gives no zone). ae moves nothing by it. It names the
 profile an automatic move would take, with the lead floor and the other limits of that move. With
 `auto_reseat` off the `[auto_reseat]` row still counts.
 

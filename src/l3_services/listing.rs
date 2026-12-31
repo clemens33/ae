@@ -629,6 +629,7 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
         push_limit_cell(
             out,
             agent.block.map_or("limit", crate::vendorblock::Kind::word),
+            session,
             agent,
         );
     } else if agent.unreachable {
@@ -651,7 +652,8 @@ fn push_verdict(out: &mut String, session: &SessionEntry, agent: &AgentEntry, no
         let typed = agent.wait_words(now);
         wait_cell(agent, typed.as_deref(), out);
     } else if exact && matches!(agent.state.as_deref(), Some("billing" | "account")) {
-        push_limit_cell(out, agent.state.as_deref().unwrap_or_default(), agent);
+        let word = agent.state.as_deref().unwrap_or_default();
+        push_limit_cell(out, word, session, agent);
     } else {
         out.push_str(match (exact, agent.state.as_deref()) {
             (true, Some(state)) => crate::theme::seat_word(state),
@@ -841,10 +843,14 @@ fn push_declaration(out: &mut String, session: &SessionEntry, agent: &AgentEntry
 }
 
 /// The verdict cell of a seat on its usage limit or an account block (`word`:
-/// `limit`, `billing` or `account`): the move off it, while an auto reseat
-/// attempt is open.
-fn push_limit_cell(out: &mut String, word: &str, agent: &AgentEntry) {
-    out.push_str(crate::theme::seat_word(word));
+/// `limit`, `billing` or `account`), with its reset time where one is recorded, and the move off
+/// it, while an auto reseat attempt is open.
+fn push_limit_cell(out: &mut String, word: &str, session: &SessionEntry, agent: &AgentEntry) {
+    let words = crate::theme::seat_word(word);
+    let reset = session.limit_resets.get(&agent.name);
+    let timed = reset.zip(words.strip_suffix(')'));
+    let timed = timed.map(|(at, head)| format!("{head}, resets {at})"));
+    out.push_str(timed.as_deref().unwrap_or(words));
     if agent.auto_reseat_open {
         out.push_str(" · auto-reseat in flight");
     }

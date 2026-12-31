@@ -302,7 +302,37 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
     }
 }
 
+/// The local clock offset of `session`'s server in seconds, when it answers one.
+pub(crate) fn clock_offset(server: &inventory::ServerId, session: &str) -> Option<i64> {
+    let zone = transport::observe_clock_zone(server, session);
+    crate::watchdog::schedwake::zone_offset(zone.as_deref()).ok()
+}
+
+/// Each limited seat's recorded reset, in the clock of its session's server.
+fn mark_limit_resets(
+    entry: &mut digest::SessionEntry,
+    events: &[crate::events::Event],
+    (server, session): (&inventory::ServerId, &str),
+    now: i64,
+) {
+    let mut zone = None;
+    for agent in &entry.agents {
+        let (Some(Reason::Limit), Some(slot)) = (agent.reason, agent.slot.as_deref()) else {
+            continue;
+        };
+        let seat = (slot, agent.name.as_str());
+        let Some(reset) = crate::watchdog::limit_reset_of(events, session, seat, now) else {
+            continue;
+        };
+        if let Some(offset) = *zone.get_or_insert_with(|| clock_offset(server, session)) {
+            let words = crate::watchdog::reset_words(reset.at, now, offset);
+            entry.limit_resets.insert(agent.name.clone(), words);
+        }
+    }
+}
+
 /// A seat whose turn was cut, with none since, needs the human unless its pane is busy.
+/// The same walk notes each limited seat's reset.
 fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
     let home = doors::home();
     for (entry, classified) in world.sessions.iter_mut().zip(&snapshot.sessions) {
@@ -352,6 +382,8 @@ fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
             });
         }
         entry.attention = Reason::rollup(entry.agents.iter().filter_map(|agent| agent.reason));
+        let at = (&server, record.name.as_str());
+        mark_limit_resets(entry, &read.events, at, world.now.epoch());
     }
 }
 

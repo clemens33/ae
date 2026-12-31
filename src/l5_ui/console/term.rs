@@ -523,7 +523,7 @@ pub(crate) fn submit_external(
     let (dir, session, pair) = (ask.dir, ask.session, ask.pair);
     let mut wrote = String::new();
     let mut wait = None;
-    let carried = submit_external_with(
+    let mut carried = submit_external_with(
         ask,
         || read_standing(root, dir, session, pair),
         |carry| {
@@ -533,11 +533,20 @@ pub(crate) fn submit_external(
             said
         },
     )?;
+    // The phone hears it too: a seat at its limit takes the line only much later.
+    carried.note = limit_note_in(root, session, &carried.seat).or(carried.note);
     Ok(Carried {
         wrote,
         wait,
         ..carried
     })
+}
+
+/// What the person hears when their line goes to a seat at its usage limit.
+fn limit_note_in(root: &std::path::Path, session: &str, seat: &str) -> Option<String> {
+    let (_, world) = crate::fleet_read::current_world(root);
+    let entry = world.sessions.iter().find(|entry| entry.name == session)?;
+    entry.limit_note(seat)
 }
 
 /// The fleet's verdict and the judged quota of each `pair` seat of `session`.
@@ -1594,7 +1603,9 @@ impl Term {
     fn ask(&mut self, console: &mut Console, raw: &[u8], seat: &str, body: String) -> Effect {
         let dest = Self::dest(console, None);
         match self.queue(console, raw, (seat, body), dest) {
-            Ok(()) => Effect::Lane(String::new()),
+            Ok(()) => (self.root.as_deref())
+                .and_then(|root| limit_note_in(root, console.name(), seat))
+                .map_or_else(|| Effect::Lane(String::new()), Effect::Print),
             Err(why) => Effect::Print(why),
         }
     }

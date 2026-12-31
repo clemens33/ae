@@ -5484,16 +5484,21 @@ fn run_next(
     // rank under every present attention.
     let named = next::choose(world)
         .map(|choice| {
-            // A seat at its limit also gets the command that moves it, or the first reset.
+            // A seat at its limit also gets its reset and the command that moves it.
+            let seat = world
+                .sessions
+                .iter()
+                .find(|entry| entry.name == choice.name);
+            let reset = seat.and_then(|entry| entry.limit_resets.get(&choice.agent));
             let advice = state_root()
                 .filter(|_| choice.reason == crate::attention::Reason::Limit)
                 .and_then(|root| {
                     autoreseat::leg::room_advice(&root, &choice.name, &choice.agent, world.now)
                 });
-            let line = advice.map_or_else(
-                || choice.line(),
-                |more| format!("{}  {more}\n", choice.line().trim_end()),
-            );
+            let reset = reset.map(|at| format!("resets {at}"));
+            let line = (reset.into_iter().chain(advice)).fold(choice.line(), |line, more| {
+                format!("{}  {more}\n", line.trim_end())
+            });
             (line, choice.name, choice.reason.as_str())
         })
         .or_else(|| next_unsent(world))

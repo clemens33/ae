@@ -483,7 +483,12 @@ impl App {
             .writer_input_mut()
             .map(console::input::Input::take_entered)
             .unwrap_or_default();
-        let (seat, body, note) = self.routed(about, &raw, seat, body);
+        let (seat, body, mut note) = self.routed(about, &raw, seat, body);
+        // Said now, not once it is sent: a seat at its limit takes the line only much later.
+        if let Some(waits) = self.entry(about).and_then(|to| to.limit_note(&seat)) {
+            self.notice(about, waits);
+            note = None;
+        }
         let mut provenance = provenance;
         provenance.cut = self.cut(&seat, None);
         self.queued.push(Queued {

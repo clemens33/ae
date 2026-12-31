@@ -1978,7 +1978,15 @@ pub(crate) fn room_advice(
     };
     let resets = spent.iter().filter_map(reopens).chain(own);
     let first = resets.filter(|reset| *reset > at).min();
-    let first = first.map(|reset| format!("; earliest reset {}", Timestamp::from_epoch(reset)));
+    // In the clock of the session's server, as the seat's own reset is shown; else in UTC.
+    let server = meta.server_selector().entitles().cloned();
+    let server = server.map(crate::inventory::ServerId::Selected);
+    let offset = server.and_then(|server| crate::fleet_read::clock_offset(&server, session));
+    let words = |reset: i64| {
+        let local = offset.map(|offset| crate::watchdog::reset_words(reset, at, offset));
+        local.unwrap_or_else(|| Timestamp::from_epoch(reset).to_string())
+    };
+    let first = first.map(|reset| format!("; earliest reset {}", words(reset)));
     Some(format!("no profile has room{}", first.unwrap_or_default()))
 }
 
