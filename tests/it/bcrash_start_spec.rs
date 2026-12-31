@@ -12,6 +12,9 @@
 #[path = "stopwork_spec.rs"]
 mod stopwork_spec;
 
+#[path = "codexresume158.rs"]
+mod codexresume158;
+
 use std::time::{Duration, Instant};
 
 use super::{Rig, pair_rig, plant_transcript, public, skip, stop};
@@ -134,7 +137,7 @@ fn a_start_names_each_running_seat_that_lost_its_conversation() {
 /// Red at `session_launch/ready.rs:68` and `seat_relaunch.rs:1318`: the turn that a start and a
 /// relaunch paste never asks the journal. Without an open request the turn stays as it is.
 #[test]
-fn the_turn_of_a_resumed_codex_names_its_open_requests() {
+fn a_pending_codex_still_registers_and_names_its_open_requests() {
     if skip() {
         return;
     }
@@ -167,16 +170,7 @@ fn the_turn_of_a_resumed_codex_names_its_open_requests() {
     start(&rig, session);
     let open = pasted();
 
-    // The tool ends, and its pane shows the shell.
-    let panes = rig.panes(session);
-    let lead_pane = panes.iter().find(|(_, slot, _)| slot == "main");
-    let (pane, ..) = lead_pane.expect("the pane of lead");
-    let end = ["respawn-pane", "-k", "-t", pane, "exec /bin/sh"];
-    assert!(rig.tmux(&end).0, "SETUP: the tool ends");
-    let until = Instant::now() + PANE_WAIT;
-    pane_command(|args| rig.tmux(args), pane, until, is_shell);
-    let (code, out, err) = public(&rig, &[&format!("@{session}"), "relaunch", "lead"]);
-    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
+    relaunch(&rig, session);
     let relaunched = pasted();
 
     let head = format!(
@@ -188,4 +182,17 @@ fn the_turn_of_a_resumed_codex_names_its_open_requests() {
     );
     let work = format!("{head}. {}", block(&dir, &format!("{} from bob", id(1))));
     assert_eq!([closed, open, relaunched], [wait, work.clone(), work]);
+}
+
+fn relaunch(rig: &Rig, session: &str) {
+    // The tool ends, and its pane shows the shell.
+    let panes = rig.panes(session);
+    let lead_pane = panes.iter().find(|(_, slot, _)| slot == "main");
+    let (pane, ..) = lead_pane.expect("the pane of lead");
+    let end = ["respawn-pane", "-k", "-t", pane, "exec /bin/sh"];
+    assert!(rig.tmux(&end).0, "SETUP: the tool ends");
+    let until = Instant::now() + PANE_WAIT;
+    pane_command(|args| rig.tmux(args), pane, until, is_shell);
+    let (code, out, err) = public(rig, &[&format!("@{session}"), "relaunch", "lead"]);
+    assert_eq!(code, Some(0), "stdout: {out}\nstderr: {err}");
 }

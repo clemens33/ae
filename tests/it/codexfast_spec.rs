@@ -12,7 +12,7 @@ use ae::json::{Value, parse};
 
 use super::{Rig, ae, bare_session, helper, public, skip, stop};
 
-const ID: &str = "0199c0de-2222-4890-abcd-ef0123456789";
+pub(super) const ID: &str = "0199c0de-2222-4890-abcd-ef0123456789";
 
 fn config(rig: &Rig, suffix: &str) -> String {
     let base = fs::read_to_string(&rig.config).expect("fixture config");
@@ -246,7 +246,7 @@ fn roster_tier_for_a_claude_seat_refuses_before_launch() {
     assert!(!rig.launched.exists());
 }
 
-fn register_conversation(rig: &Rig, session: &str) {
+pub(super) fn register_conversation(rig: &Rig, session: &str, home: &str) {
     let meta = rig.meta(session);
     let row = |key| {
         meta.lines()
@@ -257,7 +257,7 @@ fn register_conversation(rig: &Rig, session: &str) {
     let token = row("launch_id.main=");
     let born = ae::time::Timestamp::from_epoch(floor).to_string();
     let date = born[..10].replace('-', "/");
-    let day = rig.scratch.join("codex-alt").join("sessions").join(date);
+    let day = rig.scratch.join(home).join("sessions").join(date);
     fs::create_dir_all(&day).expect("private rollout directory");
     let cwd = Value::str(rig.project.to_string_lossy()).render();
     fs::write(
@@ -334,7 +334,7 @@ fn tier_only_reseat_keeps_the_selected_account_and_exact_conversation() {
         &["--local", session, "--seat", "orchestrator=codex@alt"],
     );
     assert!(!rig.launch_argv().is_empty());
-    register_conversation(&rig, session);
+    register_conversation(&rig, session, "codex-alt");
     let pane = rig
         .panes(session)
         .into_iter()

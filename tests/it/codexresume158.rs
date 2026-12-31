@@ -1,0 +1,188 @@
+//! A resumed conversation gets one turn only for work it owes. Inspect the fake's actual input.
+use super::super::codexfast_spec::{ID, register_conversation};
+use super::*;
+use crate::codexfake::{Question, taken};
+use std::fs;
+
+const NAME: &str = "resumeseat";
+const HEADER: &str = "⟦ae:ctx⟧\nae: this conversation was resumed.";
+const CUT: &str = "Your last turn was cut: check what its command already did before you go on.";
+
+fn fake(rig: &Rig, question: Question) {
+    let plan = Plan {
+        starting: Duration::ZERO,
+        late: Duration::ZERO,
+        question,
+        ..Plan::KNOWN
+    };
+    install(&rig.scratch.join("codex"), &rig.scratch, plan);
+}
+
+fn registered() -> Rig {
+    let rig = Rig::new(NAME, &["codex"], None);
+    rig.without_chat();
+    native(&rig, "codex");
+    fake(&rig, Question::Never);
+    start(&rig, NAME);
+    register_conversation(&rig, NAME, ".codex");
+    stop(&rig, NAME);
+    rig
+}
+
+fn resume(rig: &Rig) {
+    fake(rig, Question::Never);
+    start(rig, NAME);
+    assert_eq!(recorded(rig, NAME, "harness_session.main="), ID);
+}
+
+fn ask(rig: &Rig) -> String {
+    let dir = rig.dir(NAME);
+    let uuid = recorded(rig, NAME, "session_id=");
+    let (bob, lead) = (["bob", "worker.0"], ["lead", "main"]);
+    let row = between([NAME, &uuid], "ask", 1, bob, lead);
+    ae::store::open(&dir).append_event(&row).expect("ask");
+    block(&dir, &format!("{} from bob", id(1)))
+}
+
+fn cut(rig: &Rig) {
+    let uuid = recorded(rig, NAME, "session_id=");
+    let seat = ae::effort_journal::DiscardSeat {
+        session: NAME,
+        session_id: &uuid,
+        slot: "main",
+        agent: "lead",
+    };
+    let now = ae::time::Timestamp::now();
+    let row = ae::effort_journal::line(now, &seat, "turn-cut", "", ae::conversation::CUT_WORDS);
+    ae::store::open(&rig.dir(NAME))
+        .append_event(&format!("{row}\n"))
+        .expect("cut");
+}
+
+fn one(rig: &Rig) -> String {
+    let body = turn(&rig.scratch);
+    let turns = taken(&rig.scratch);
+    let count = turns.iter().filter(|s| s.starts_with("turn ")).count();
+    assert_eq!(count, 1, "{turns:?}");
+    assert!(!body.contains("do not start any work"), "{body}");
+    assert!(!body.contains("_register-sid main once"), "{body}");
+    fs::remove_file(rig.scratch.join("codex.turn")).expect("consume the turn");
+    body
+}
+
+#[test]
+fn a_recorded_id_with_a_missing_rollout_still_needs_registration() {
+    if skip() {
+        return;
+    }
+    let rig = registered();
+    fs::remove_dir_all(rig.scratch.join(".codex/sessions")).expect("lose the rollout");
+    fake(&rig, Question::Never);
+    start(&rig, NAME);
+    let fallback = turn(&rig.scratch);
+    assert!(fallback.contains("_register-sid main once"), "{fallback}");
+    assert!(fallback.contains("do not start any work"), "{fallback}");
+}
+
+#[test]
+fn an_exact_codex_is_silent_even_at_a_cut_then_names_it_with_an_ask() {
+    if skip() {
+        return;
+    }
+    let rig = registered();
+    for interrupted in [false, true] {
+        if interrupted {
+            cut(&rig);
+        }
+        resume(&rig);
+        assert!(taken(&rig.scratch).is_empty(), "{:?}", taken(&rig.scratch));
+        stop(&rig, NAME);
+    }
+    resume(&rig);
+    relaunch(&rig, NAME);
+    assert!(taken(&rig.scratch).is_empty());
+    stop(&rig, NAME);
+    let request = ask(&rig);
+    resume(&rig);
+    assert_eq!(one(&rig), format!("{HEADER} {request} {CUT}"));
+}
+
+#[test]
+fn a_new_render_is_owed_until_submit_and_shares_one_turn_with_the_ask() {
+    if skip() {
+        return;
+    }
+    let rig = registered();
+    let stamp = || recorded(&rig, NAME, "instructions.main=");
+    let before = stamp();
+    let changed = "Count the blue doors twice.";
+    let prompt = format!("[prompt]\ninstructions = {changed}\n[profiles]");
+    edit(&rig, "[profiles]", &prompt);
+    fake(&rig, Question::AfterPaste);
+    start(&rig, NAME);
+    assert!(taken(&rig.scratch).iter().any(|s| s.starts_with("paste ")));
+    assert!(!rig.scratch.join("codex.turn").exists());
+    assert_eq!(stamp(), before, "no proven submit");
+    stop(&rig, NAME);
+    resume(&rig);
+    let update = one(&rig);
+    let head = format!("{HEADER}\n\nINSTRUCTIONS UPDATE (ae ");
+    assert!(update.starts_with(&head), "{update}");
+    assert!(update.contains(changed), "{update}");
+    assert_ne!(stamp(), before);
+    stop(&rig, NAME);
+    resume(&rig);
+    assert!(taken(&rig.scratch).is_empty());
+    stop(&rig, NAME);
+    edit(&rig, changed, "Count the green doors twice.");
+    let request = ask(&rig);
+    cut(&rig);
+    resume(&rig);
+    let all = one(&rig);
+    let prefix = format!("{HEADER} {request} {CUT}\n\nINSTRUCTIONS UPDATE (ae ");
+    assert!(all.starts_with(&prefix), "{all}");
+    assert!(all.contains("Count the green doors twice."), "{all}");
+}
+
+#[test]
+fn claude_receives_the_ask_at_the_pane_on_an_exact_resume() {
+    if skip() {
+        return;
+    }
+    let rig = Rig::new(NAME, &["claude"], None);
+    rig.without_chat();
+    let file = native(&rig, "claude");
+    let script = fs::read_to_string(&file).expect("fake");
+    let log = rig.scratch.join("typed");
+    let capture = format!(
+        "open(my $keys, '>>', '{}') or die; while (sysread(STDIN,my $key,1)) {{ syswrite($keys,$key); }}",
+        log.display()
+    );
+    fs::write(file, edit_once(&script, "while (1) { sleep 1; }", &capture)).expect("record input");
+    start(&rig, NAME);
+    let sid = recorded(&rig, NAME, "harness_session.main=");
+    let project = fs::canonicalize(&rig.project).expect("project");
+    plant_transcript(&rig.scratch.join(".claude"), &project, &sid);
+    stop(&rig, NAME);
+    edit(
+        &rig,
+        "[profiles]",
+        "[prompt]\ninstructions = Count again.\n[profiles]",
+    );
+    start(&rig, NAME);
+    stop(&rig, NAME);
+    assert_eq!(fs::read(&log).expect("quiet Claude"), b"");
+    let request = ask(&rig);
+    start(&rig, NAME);
+    assert_eq!(recorded(&rig, NAME, "harness_session.main="), sid);
+    let typed = evidence("Claude submit", || {
+        let text = fs::read_to_string(&log).map_err(|why| why.to_string())?;
+        let body = text.replace('\r', "\n");
+        if body.ends_with('\n') {
+            Ok(body)
+        } else {
+            Err(body)
+        }
+    });
+    assert_eq!(typed.matches(request.as_str()).count(), 1, "{typed}");
+}
