@@ -348,6 +348,61 @@ format character (a quoted U+2028, for example), which prints as a visible `\u{â
 
 See [the profile picture](../reference/commands.md#the-profile-picture).
 
+## Setup recipes
+
+Run `ae init`, then check one global profile against your installed client, account and model.
+Suppose you checked `sol62orch` with `gpt-6.2-sol` in the [example](#example).
+If you approve it for build work at the build tier, add this row to `[admission]`
+in `~/.ae/config`. Use the profile name in your own file.
+You choose the tier and roles. `[roles]` only orders eligible profiles.
+
+```toml
+[admission]
+sol62orch = tier=build roles=build
+```
+
+This lets automatic spawn and setups consider that profile for `build/S` and `build/M`
+at the default tiers. Check the policy with `ae profiles --for build`, then check
+`small` and `build` in [ae setups](../reference/commands.md#ae-setups).
+If you have profiles but lack `[admission]`, the report suggests rows for models ae can identify.
+Replace the placeholders before you use them.
+
+| Built-in | Seats and location | Purpose |
+|---|---|---|
+| `small` | `lead=build/S` | One quick fix. |
+| `build` | `lead=build/M` | Build a feature. |
+| `research` | `lead=research/M` | Compare options. |
+| `large` | `lead=judge/L colead=judge/L` | Share a project. |
+| `explore` | `lead=build/S worktree` | Try an idea. |
+
+Add setups to the global config. For example, this replaces `explore` with a single
+named lead and removes its worktree request. It also adds a pair called `comparison`.
+
+```toml
+[setups]
+explore = lead=sol62orch
+comparison = lead=build/M colead=review/M
+```
+
+A replacement drops the old purpose and every omitted option. Write `lead=` once.
+You may add `colead=` and the word `worktree` once each. Separate words with spaces.
+Use a bare profile name or a role and size from the [tier table](#automatic-spawn-tiers).
+For example, `build/M` means a medium build task. Sizes are `S`, `M` and `L`.
+Automatic choices can include approved `profile@client` pairs. Write exact names without `@client`.
+
+You can define 32 distinct setup names, including replacements. Start with an ASCII letter
+or underscore. Then use ASCII letters, digits, underscores or hyphens. Names are case-sensitive.
+A duplicate, malformed or excess row becomes unavailable, even when it replaces a built-in.
+Other rows stay usable. Run `ae doctor` for row warnings and `ae setups` for seat decisions.
+
+Only the global file defines recipes and grants admission. A project can withhold a profile.
+A role needs its minimum tier. An exact profile skips only the role and tier checks.
+Both need a usable global admission row and must pass session, data, model, effort,
+vendor and account checks. ae excludes holds, `use=explicit` and explicit-only efforts.
+Stored quota can rule out a seat. A profile with `use=sparing` needs its own scope's USE IT.
+A pair needs two different proven providers. ae tries a lower-ranked lead if necessary.
+If no pair fits, check each profile separately or try a recipe with one lead.
+
 ## `[prices]`
 
 Override an exact model's API reference price without extending the INI grammar:

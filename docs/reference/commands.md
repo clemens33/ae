@@ -45,6 +45,8 @@ ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
 ae fleet run --items FILE --using SEATS --out DIR
                        Run one job per non-empty line in the foreground
 ae fleet status DIR    Show counts and unfinished items
+ae setups [--dir PATH] [--session NAME] [--json]
+                       Preview setup seats and reasons without starting a session
 ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
                        [--pair ROLE [--strong] | --against SEAT]
                        The profiles your [admission] policy admits for a role, in your
@@ -2252,6 +2254,49 @@ It clears the inherited harness directory only for a known foreign client store,
 then applies child assignments. The caller supplies the prompt on standard input,
 checks exit status and reads the Claude JSON result or the final text from
 Codex, Grok or Antigravity.
+
+## `ae setups`
+
+```text
+ae setups [--dir PATH] [--session NAME] [--json]
+```
+
+Use `ae setups` to see which [setup recipes](../getting-started/config.md#setup-recipes)
+fit now. For example, run `ae setups --dir ./project --session sketch --json` before
+a session called `sketch` exists. The folder must exist. ae reads its `.ae/config` if
+present. The default is the current directory. The proposed name selects session and
+data rules. Without `--session`, ae treats both as unknown, even inside a session.
+
+For a role, ae uses automatic spawn order. It prefers the requested tier, then more
+remaining quota when enabled, then lower cost and role order.
+ae reads stored quota without polling providers. It starts no session or harness,
+writes no config, takes no session lock and creates no worktree. This preview
+reserves no seats. A later check can give a different answer.
+
+Each text line starts with the name, a colon and `available` or `unavailable`. It shows
+the chosen `lead=profile` and any `colead=profile`, with `@client` for a client pair.
+The `worktree` flag, built-in purpose and reason follow when present.
+An unavailable setup gives a reason and leaves all seats empty.
+
+`--json` returns an object with `schema_version` 1 and an ordered `setups` array.
+Each row has a string `name`, booleans `available` and `worktree`, a string `purpose`
+or null for user rows, a `seats` array and a string `reason`. Each seat has a
+`seat` string (`lead` or `colead`), a `profile` string and a `client` string or null.
+For an invalid name, both formats show `!LINE-PREFIX` with up to 24 safe characters of the name.
+Check `available` in each row. A complete report exits 0 even if every row fails.
+Invalid arguments, an inaccessible folder or a config read error exit 2.
+If ae cannot locate its state directory, it exits 1.
+
+Both formats reduce a hold to its label unless the text matches one of these statuses,
+optionally followed by `here` or `there`: `paused`, `suspended`, `pending`, `maintenance`,
+`on hold`, `later`, `unavailable`.
+If your `[profiles]` includes `orflash` and you use the hold in the
+[configuration guide](../getting-started/config.md), run `ae profiles --for build`.
+The `excluded orflash` line below shows the full reason, `OpenRouter unfunded`.
+
+For an existing session named `setups`, put the flag first with `ae --resume setups`.
+The bare command selects the report. Before a reboot, rename the running session
+with `ae rename setups NAME`. A reboot under the reserved name stops before archiving.
 
 ## `ae profiles`
 
