@@ -32,11 +32,8 @@ window.fetch = async (input, options) => {
     if (w.bodies.length === 3) {
       w.headers = performance.now();
       // The reply line arrived, but the body never does. Check the same id again.
-      return new Response(new ReadableStream({
-        start(stream) {
-          options.signal.addEventListener('abort', () => stream.error(options.signal.reason));
-        }
-      }), {status: 200});
+      return {status: 200, text: () => new Promise((_, no) =>
+        options.signal.addEventListener('abort', () => no(options.signal.reason)))};
     }
     if (w.bodies.length === 4) {
       w.bodyWait = performance.now() - w.headers;
