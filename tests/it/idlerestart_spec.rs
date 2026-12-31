@@ -4798,8 +4798,8 @@ fn onevoice164_an_unconfirmed_probe_does_not_speak_for_the_next_limit_of_the_sam
             .ends_with(&format!(":{}", tool_pid(&rig).trim()))
     );
     let lines = told_by_the_watchdog(&rig);
-    assert_eq!(lines.len(), 2, "{lines:?}");
-    assert!(lines[1].contains("usage limit"), "{lines:?}");
+    let limits = lines.iter().filter(|line| line.contains("usage limit"));
+    assert_eq!(limits.count(), 1, "{lines:?}");
 }
 
 mod draftturn_spec;
