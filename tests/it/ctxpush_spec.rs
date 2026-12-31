@@ -1397,3 +1397,263 @@ fn the_debt_step_observes_a_worker_on_an_unmeasured_tool() {
     );
     assert!(receipt(&rig, "").0.is_empty());
 }
+
+mod renamequiet {
+    //! A rename is one submitted turn only when the launch can account for its text.
+
+    use super::*;
+
+    fn launch(tag: &str) -> (Rig, PathBuf) {
+        let rig = Rig::new(tag);
+        let overlay = fresh_codex(&rig);
+        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
+        run_codex(&rig);
+        let _rollout = capture_codex(&rig, CODEX_ID);
+        expect_stale(&rig, &[]);
+        declare_for(&rig, &rig.tool.pane, "done");
+        (rig, overlay)
+    }
+
+    fn rename(rig: &mut Rig, new: &str) -> String {
+        let out = command(rig, &["rename", &rig.home, new]);
+        rig.home = new.to_owned();
+        rig.tool.dir.set_file_name(new);
+        out
+    }
+
+    fn held(rig: &Rig) -> String {
+        let meta = read(&rig.tool.dir.join("meta"));
+        recorded(rig, "main", value(&meta, "launch_id.main")).expect("confirmed launch text")
+    }
+
+    fn current(rig: &Rig, overlay: &Path) {
+        assert_eq!(
+            held(rig),
+            ae::install::sha256_hex(render(rig, "main", overlay).as_bytes())
+        );
+        expect_stale(rig, &[]);
+    }
+
+    fn short(rig: &Rig, prefix: &str) {
+        let (text, enters) = receipt(rig, prefix);
+        assert_eq!(enters, 1, "{text}");
+        assert!(text.len() <= 600, "{text}");
+        let dir = format!("sessions/{}", rig.home);
+        assert!(text.contains(&dir), "{text}");
+        let lower = text.to_ascii_lowercase();
+        assert!(lower.contains("other instructions are unchanged"), "{text}");
+        assert!(!text.contains("workspace.md") && !text.contains(HEAD));
+    }
+
+    fn window(rig: &Rig) -> String {
+        let home = &rig.home;
+        rig.tmux(&["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", home])
+    }
+
+    #[test]
+    fn burst_reaches_each_seat_once_and_keeps_each_verdict() {
+        let mut rig = Rig::new("rqburst");
+        turn_fixture(&rig);
+        let overlay = lead_config(&rig);
+        ae::meta::rewrite(&rig.tool.dir, "watchdog", Some("false")).expect("manual cycles");
+        // Both leads have a known render but no proof of adoption.
+        let extra = window(&rig);
+        let pane = extra.trim();
+        rig.tmux(&["set-option", "-p", "-t", pane, "@ae_slot", "spawned.0"]);
+        rig.tmux(&["set-option", "-p", "-t", pane, "@ae_agent", "extra"]);
+        turn_fixture_on(&rig, pane, "extra-", FOOTER, HarnessState::Idle);
+        let file = rig.tool.dir.join("meta");
+        let meta = read(&file);
+        fs::write(file, format!("{meta}seat.spawned.0=extra\nprofile.spawned.0=fixture\nagent_bin.spawned.0=codex\nharness_session.spawned.0=pending\nlaunch_id.spawned.0=t-extra\nlaunch_time.spawned.0=0\npane.spawned.0={pane}\n")).expect("extra seat");
+        seed_start(
+            &rig,
+            "spawned.0",
+            "t-extra",
+            &render(&rig, "spawned.0", &overlay),
+        );
+        let peer = window(&rig);
+        let peer = peer.trim();
+        rig.tmux(&["set-option", "-p", "-t", peer, "@ae_slot", "worker.0"]);
+        rig.tmux(&["set-option", "-p", "-t", peer, "@ae_agent", "colead"]);
+        turn_fixture_on(&rig, peer, "peer-", FOOTER, HarnessState::Idle);
+        for (slot, launch) in [("main", "tok-rig"), ("worker.0", "tok-peer")] {
+            seed_start(&rig, slot, launch, &render(&rig, slot, &overlay));
+        }
+        declare_for(&rig, &rig.tool.pane, "done");
+        declare_for(&rig, peer, "done");
+        expect_stale(&rig, &["lead", "colead", "extra"]);
+        rename(&mut rig, "middle");
+        rename(&mut rig, "newest");
+        let (_daemon, mut cycles) = start_watchdog(&rig, &rig.root.join("config"));
+        cycles.ready();
+        cycles.steps(2);
+        for prefix in ["", "peer-", "extra-"] {
+            short(&rig, prefix);
+        }
+        assert!(rows(&rig, ACTION).is_empty());
+        expect_stale(&rig, &["lead", "colead", "extra"]);
+        assert!(command(&rig, &["list"]).contains("instructions not proved"));
+    }
+
+    #[test]
+    fn a_confirmed_notice_retires_the_update() {
+        let (mut rig, overlay) = launch("rqone");
+        current(&rig, &overlay);
+        rename(&mut rig, "quiet");
+        let (_daemon, mut cycles) = start_watchdog(&rig, &rig.root.join("config"));
+        cycles.ready();
+        cycles.steps(2);
+        short(&rig, "");
+        assert!(rows(&rig, ACTION).is_empty());
+        current(&rig, &overlay);
+    }
+
+    #[test]
+    fn a_stopped_rename_resumes_the_same_conversation_current() {
+        resume(false);
+        resume(true);
+    }
+
+    fn resume(edited: bool) {
+        let (mut rig, overlay) = launch("rqstop");
+        if edited {
+            write_prompt(&overlay, A);
+        }
+        let uuid = value(&read(&rig.tool.dir.join("meta")), "session_id").to_owned();
+        rig.tmux(&["new-session", "-d", "-s", "sentinel"]);
+        rig.tmux(&["kill-session", "-t", &format!("={}", rig.home)]);
+        assert!(rename(&mut rig, "quiet").contains("stopped"));
+        assert!(rows(&rig, "rename").is_empty());
+        rig.tmux(&["new-session", "-d", "-s", &rig.home]);
+        let pane = window(&rig);
+        rig.tool.pane = pane.trim().to_owned();
+        rig.tmux(&["set-option", "-t", &rig.home, "@ae_session_uuid", &uuid]);
+        for (key, val) in [("@ae_slot", "main"), ("@ae_agent", "lead")] {
+            rig.tmux(&["set-option", "-p", "-t", &rig.tool.pane, key, val]);
+        }
+        ae::meta::rewrite(&rig.tool.dir, "main_pane", Some(&rig.tool.pane)).expect("resume pane");
+        rig.tmux(&["set-environment", "-t", &rig.home, "AE_SESSION", "1"]);
+        run_codex(&rig);
+        assert_eq!(
+            value(&read(&rig.tool.dir.join("meta")), "harness_session.main"),
+            CODEX_ID
+        );
+        if edited {
+            expect_stale(&rig, &["lead"]);
+        } else {
+            current(&rig, &overlay);
+        }
+    }
+
+    fn fallback(tag: &str, change: impl FnOnce(&Rig, &Path)) {
+        let (mut rig, overlay) = launch(tag);
+        change(&rig, &overlay);
+        rename(&mut rig, "changed");
+        let (_daemon, mut cycles) = start_watchdog(&rig, &rig.root.join("config"));
+        cycles.ready();
+        cycles.steps(2);
+        assert_eq!(rows(&rig, ACTION).len(), 1, "{tag}");
+        let (received, _) = receipt(&rig, "");
+        assert!(
+            received.contains(HEAD) && !received.contains("instructions are unchanged"),
+            "{tag}: {received}"
+        );
+        assert_eq!(
+            held(&rig),
+            ae::install::sha256_hex(render(&rig, "main", &overlay).as_bytes())
+        );
+        expect_stale(&rig, &["lead"]);
+    }
+
+    #[test]
+    fn a_prompt_edit_before_rename_needs_the_full_turn() {
+        fallback("rqedit", |_, overlay| write_prompt(overlay, A));
+    }
+
+    #[test]
+    fn uncertain_or_unusable_records_need_the_full_turn() {
+        for case in ["missing", "damaged", "duplicate", "pending", "foreign"] {
+            fallback(case, |rig, _| {
+                let path = rig.tool.dir.join("meta");
+                let meta = read(&path);
+                let launch = value(&meta, "launch_id.main");
+                let digest = held(rig);
+                let key = "instructions.main";
+                let row = format!("{key}={launch}:{digest}\n");
+                let changed = match case {
+                    "missing" => meta.replace(&row, ""),
+                    "damaged" => meta.replace(&row, &format!("{key}={launch}:bad\n")),
+                    "duplicate" => format!("{meta}{row}"),
+                    "pending" => format!("{meta}instructions_pending.main={launch}:{digest}\n"),
+                    "foreign" => meta.replace(&row, &format!("{key}=other:{digest}\n")),
+                    _ => unreachable!(),
+                };
+                assert_ne!(meta, changed);
+                fs::write(path, changed).expect("inject launch evidence");
+            });
+        }
+    }
+
+    #[test]
+    fn a_landed_update_remains_stale_after_rename() {
+        let (mut rig, overlay) = launch("rqstale");
+        write_prompt(&overlay, A);
+        {
+            let (_daemon, mut cycles) = start_watchdog(&rig, &rig.root.join("config"));
+            cycles.ready();
+            assert!(receipt(&rig, "").0.contains(HEAD));
+            expect_stale(&rig, &["lead"]);
+        }
+        rename(&mut rig, "quiet");
+        let (_daemon, mut cycles) =
+            start_watchdog_on_channel(&rig, &rig.root.join("config"), "rqsecond");
+        cycles.ready();
+        cycles.steps(2);
+        assert!(receipt(&rig, "").0.contains("instructions are unchanged"));
+        assert_eq!(rows(&rig, ACTION).len(), 1);
+        expect_stale(&rig, &["lead"]);
+    }
+
+    #[test]
+    fn uncertain_or_refused_notices_never_advance_the_proof() {
+        for swallow in [true, false] {
+            let (mut rig, overlay) = launch("rqunsure");
+            let old = held(&rig);
+            let proof = read(&rig.tool.dir.join("policy.main"));
+            rename(&mut rig, "quiet");
+            let path = if swallow {
+                rig.root.join("control.swallow")
+            } else {
+                rig.tool.dir.join("messages")
+            };
+            fs::write(&path, []).expect("hold submission or block body storage");
+            let (_daemon, mut cycles) = start_watchdog(&rig, &rig.root.join("config"));
+            cycles.ready();
+            if swallow {
+                assert!(rows(&rig, "session-notice").iter().any(|e| {
+                    e.summary
+                        .as_deref()
+                        .is_some_and(|s| s.contains("unconfirmed"))
+                }));
+                assert!(rig.screen(&rig.tool.pane).contains("quiet"));
+            } else {
+                cycles.steps(3);
+                assert_eq!(rows(&rig, "session-notice-gave-up").len(), 1);
+                assert_eq!(receipt(&rig, "").1, 0);
+            }
+            assert_eq!(held(&rig), old);
+            assert_eq!(read(&rig.tool.dir.join("policy.main")), proof);
+            expect_stale(&rig, &["lead"]);
+            fs::remove_file(path).expect("restore submissions");
+            if swallow {
+                rig.key(&rig.tool.pane, "C-u");
+                rig.wait(&rig.tool.pane, "idle", |s| {
+                    classify(s, ToolKind::Codex) == HarnessState::Idle
+                });
+            }
+            let before = receipt(&rig, "");
+            cycles.steps(2);
+            submitted_render(&rig, &before, "", HEAD, &render(&rig, "main", &overlay));
+        }
+    }
+}
