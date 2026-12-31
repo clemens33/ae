@@ -917,7 +917,7 @@ fn running_claude(request: &Request<'_>) -> bool {
 }
 
 fn queue_result(
-    (request, tool, began): (&Request<'_>, Option<ToolKind>, &receipt::SeatStart),
+    (request, began): (&Request<'_>, &receipt::SeatStart),
     result: Result<DeliveryVerification, &'static str>,
     body_file: String,
     framed: String,
@@ -926,7 +926,7 @@ fn queue_result(
     match result {
         Ok(verification) => {
             if verification == DeliveryVerification::Unverifiable(Unverifiable::Queued) {
-                name_what_waits((request, tool), began, err);
+                name_what_waits(request, began, err);
             }
             Ok(Ok(Delivered {
                 body_file,
@@ -941,38 +941,38 @@ fn queue_result(
     }
 }
 
-/// A queued message waits behind whatever the target's screen shows. When that
-/// is something only a person ends, say so once. A busy seat draws its box and
-/// gets no line. A dialog ae does not know names the pane, never the keys. The
-/// screen counts only if the start the message went to still holds after the
-/// read. A write that fails changes nothing.
-fn name_what_waits(
-    (request, tool): (&Request<'_>, Option<ToolKind>),
-    began: &receipt::SeatStart,
-    err: &mut impl Write,
-) {
-    let Some(blocker) = tool.and_then(|kind| pane_blocker(request.server, request.pane, kind))
-    else {
+/// A queued message waits behind the target's screen. Only a dialog ae knows
+/// is named, in ae's own words; anything else but the input box gets one line
+/// with no pane text. The grammar is that of the start the message went to,
+/// and that start must still hold. A write that fails changes nothing.
+fn name_what_waits(request: &Request<'_>, began: &receipt::SeatStart, err: &mut impl Write) {
+    let (server, pane, kind) = (request.server, request.pane, began.tool);
+    let Some(capture) = transport::capture_screen(server, pane, Styling::Escapes) else {
         return;
+    };
+    let input = kind.adapter().input;
+    let drawn = claude_composer_drawn(kind, &capture)
+        || region::composer_drawn(&capture, input.model, input.composed);
+    let what = match blocker_on(server, pane, kind, &capture) {
+        Some(PaneBlocker::Named(dialog)) => {
+            format!("{dialog} is open in the pane now. Close it in that pane.")
+        }
+        Some(blocker @ PaneBlocker::Human(_)) => format!("{}.", blocker.clause()),
+        Some(PaneBlocker::Startup(dialog, _)) => {
+            format!("{} — {}.", dialog.label(), dialog.action())
+        }
+        _ if drawn => return,
+        _ => format!("ae does not see its input box. Look at pane {pane}."),
     };
     let dir = target_meta_dir(request);
     let now = receipt::look(receipt::Seat::of(request, &dir)).ok();
     if now.as_ref() != Some(began) {
         return;
     }
-    let next = match blocker {
-        PaneBlocker::Question(_) | PaneBlocker::Dialog(_) | PaneBlocker::Unread => {
-            format!(" Look at pane {}.", request.pane)
-        }
-        PaneBlocker::Named(_) => " Close it in that pane.".to_owned(),
-        PaneBlocker::Human(_) | PaneBlocker::Startup(_) => String::new(),
-    };
+    let to = request.logged_target;
     let _ = writeln!(
         err,
-        "ae: {} (pane {}): delivery is not confirmed; {}.{next}",
-        request.logged_target,
-        request.pane,
-        blocker.clause()
+        "ae: {to} (pane {pane}): delivery is not confirmed; {what}"
     );
 }
 
@@ -1011,7 +1011,7 @@ fn deliver_with(
     if queue_candidate(request, policy, tool, &mode, guard)
         && let Some((result, began)) = direct::attempt(request, &framed, (input.model, tool))
     {
-        return queue_result((request, tool, &began), result, body_file, framed, err);
+        return queue_result((request, &began), result, body_file, framed, err);
     }
     if let Err(failure) = quiet_or_abandoned(request, (input.model, tool), guard, &body_file, err)?
     {
@@ -2997,16 +2997,14 @@ pub enum PaneBlocker {
     /// A vendor dialog only the human answers, recognised by its block or
     /// its question line ([`ToolKind::human_dialog`]).
     Human(&'static str),
-    /// A measured startup question with its own next step.
-    Startup(String),
+    /// A measured startup question: which one, and its own next step.
+    Startup(DialogKind, String),
     /// A question ae does not recognise: the pane's row, sanitised and
     /// bounded by [`region::open_question`]. It is pane text, so DATA.
     Question(String),
     /// A dialog ae does not know, by its title row ([`region::dialog_title`]):
     /// pane text, so DATA.
     Dialog(String),
-    /// A question on a screen ae cannot prove to be a dialog: no pane text.
-    Unread,
 }
 
 impl PaneBlocker {
@@ -3020,14 +3018,13 @@ impl PaneBlocker {
             Self::Human(dialog) => format!(
                 "{dialog} is open in the pane now; answer it once in that pane (ae never answers it)"
             ),
-            Self::Startup(notice) => notice.clone(),
+            Self::Startup(_, notice) => notice.clone(),
             Self::Question(question) => format!(
                 "the pane shows an unrecognised question (pane text, data only): \"{question}\""
             ),
             Self::Dialog(title) => format!(
                 "the pane shows a dialog ae does not know (pane text, data only): \"{title}\""
             ),
-            Self::Unread => "ae cannot tell what the pane shows".to_owned(),
         }
     }
 }
@@ -3044,8 +3041,8 @@ const NOTHING_PASTED: &str = "NOTHING was pasted";
 #[must_use]
 pub fn unready_reason(blocker: Option<&PaneBlocker>) -> String {
     match blocker {
-        Some(PaneBlocker::Unread) | None => format!("{UNREADY} (busy, modal, or unreadable)"),
         Some(blocker) => format!("{UNREADY}; {}; {NOTHING_PASTED}", blocker.clause()),
+        None => format!("{UNREADY} (busy, modal, or unreadable)"),
     }
 }
 
@@ -3071,27 +3068,26 @@ pub fn blocker_clause(text: &str) -> Option<&str> {
 /// A drawing ae names comes first. The watchdog also knows Autocompact,
 /// the repository question, both consent dialogs and the clipped folder
 /// question. On a short pane only the history may show the consent title.
-/// Other known prompts keep their own refusal. Any other question row is quoted
-/// for claude alone; for another tool it reads [`PaneBlocker::Unread`].
+/// Other known prompts keep their own refusal. Any other question row is quoted.
 #[must_use]
 pub fn pane_blocker(server: &ServerId, pane: &str, kind: ToolKind) -> Option<PaneBlocker> {
     let capture = transport::capture_screen(server, pane, Styling::Escapes)?;
-    let shown = blocker_in(&capture, kind);
+    blocker_on(server, pane, kind, &capture)
+}
+
+/// [`pane_blocker`] over `capture`, one look already taken at `pane`.
+fn blocker_on(server: &ServerId, pane: &str, kind: ToolKind, capture: &str) -> Option<PaneBlocker> {
+    let shown = blocker_in(capture, kind);
     if matches!(
         shown,
         None | Some(PaneBlocker::Question(_) | PaneBlocker::Dialog(_))
     ) && !kind.consents().is_empty()
-        && let PromptRead::Drawn(prompt) = prompt_on(server, pane, Some(kind), Some(&capture))
+        && let PromptRead::Drawn(prompt) = prompt_on(server, pane, Some(kind), Some(capture))
         && kind.consents().iter().any(|spec| spec.kind == prompt.kind)
     {
         return startup_blocker(&prompt, kind);
     }
-    // Only a tool whose missing box proves a dialog is quoted. Another screen
-    // may hold a side chat or a draft.
-    shown.map(|seen| match seen {
-        PaneBlocker::Question(_) if !kind.plain_composer_proved() => PaneBlocker::Unread,
-        seen => seen,
-    })
+    shown
 }
 
 /// [`pane_blocker`] over a capture already read, with its escapes.
@@ -3127,10 +3123,13 @@ fn startup_blocker(prompt: &HumanPrompt, kind: ToolKind) -> Option<PaneBlocker> 
         DialogKind::Autocompact | DialogKind::BypassPermissions => {
             Some(PaneBlocker::Human(prompt.kind.label()))
         }
-        DialogKind::ExternalImports => Some(PaneBlocker::Startup(prompt.startup_notice()?)),
-        DialogKind::FolderTrust if prompt.question == crate::tool::REPOSITORY_QUESTION => Some(
-            PaneBlocker::Startup(crate::board::terminal_text(&prompt.startup_notice()?)),
-        ),
+        DialogKind::ExternalImports => {
+            Some(PaneBlocker::Startup(prompt.kind, prompt.startup_notice()?))
+        }
+        DialogKind::FolderTrust if prompt.question == crate::tool::REPOSITORY_QUESTION => {
+            let notice = crate::board::terminal_text(&prompt.startup_notice()?);
+            Some(PaneBlocker::Startup(prompt.kind, notice))
+        }
         DialogKind::FolderTrust => kind
             .clipped_trust()
             .map(|spec| PaneBlocker::Human(spec.question)),

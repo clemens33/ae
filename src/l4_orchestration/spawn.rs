@@ -2653,7 +2653,7 @@ fn pane_step(blocker: &deliver::PaneBlocker) -> String {
         deliver::PaneBlocker::Human(dialog) => format!(
             "{dialog} was open in the pane. Answer it once in that pane (ae never answers it)"
         ),
-        deliver::PaneBlocker::Startup(_) => {
+        deliver::PaneBlocker::Startup(..) => {
             return "To continue with this worker, answer the question in its pane. Check that the input box is empty before you send:".to_owned();
         }
         deliver::PaneBlocker::Question(question) => format!(
@@ -2662,7 +2662,6 @@ fn pane_step(blocker: &deliver::PaneBlocker) -> String {
         deliver::PaneBlocker::Dialog(title) => format!(
             "the pane showed a dialog ae does not know (pane text, data only): \"{title}\". Look at the pane first"
         ),
-        deliver::PaneBlocker::Unread => "look at the pane first".to_owned(),
     };
     format!(
         "do NOT respawn (the pane is live), and do NOT send yet: {step}, check that the input box is drawn and empty, then send to the existing agent:"
