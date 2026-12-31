@@ -5,10 +5,9 @@
 //! private tmux server; nothing on the judged path is mocked.
 //!
 //! The contract this file freezes, beyond the brief's invariants:
-//! * Wording fragments: an offer draws "kept line from an earlier window",
-//!   "may already have been sent", "Enter restores" and "Esc discards";
-//!   a filled kept line (own or accepted) draws the existing
-//!   "Kept line, maybe already sent" warning.
+//! * Legacy and uncertain offers warn of a possible duplicate on offer and
+//!   fill. A proven queued line says "queued, never sent" and fills without
+//!   that warning. All offers name both keys. Own restores keep their banner.
 //! * Offers and own restores are judged ONLY at an acquisition (an app
 //!   entering writing into an empty composer, an owner chat's promotion),
 //!   one orphan per acquisition; a nonempty composer is offered nothing.
@@ -33,7 +32,7 @@
 )]
 
 use crate::app_mode::writing;
-use std::collections::BTreeSet;
+use Delivery::{Queued, Uncertain};
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -53,7 +52,7 @@ pub(crate) const OFFER_FILL: &str = "Enter restores";
 pub(crate) const OFFER_DROP: &str = "Esc discards";
 /// The offer's duplicate-send warning fragment.
 pub(crate) const OFFER_WARN: &str = "may already have been sent";
-/// The filled kept line's warning, unchanged from before S1.
+/// The warning after an uncertain fill or an own restore.
 pub(crate) const KEPT_WARN: &str = "Kept line, maybe already sent";
 
 /// Whether `screen` shows the S1 orphan offer with all four fragments.
@@ -67,6 +66,40 @@ pub(crate) fn offer_shown(screen: &str) -> bool {
 /// Count full offer lines when a pane can still show an earlier offer.
 pub(crate) fn offer_line_count(screen: &str) -> usize {
     screen.lines().filter(|line| offer_shown(line)).count()
+}
+
+/// A live or unprovable owner must block all three kinds of offer, even
+/// when the line is plain text or ae can prove that it never typed a byte.
+fn no_offer(screen: &str) -> bool {
+    !screen.contains(OFFER_FILL) && !screen.contains(OFFER_DROP)
+}
+
+#[derive(Clone, Copy)]
+enum Delivery {
+    Uncertain,
+    Queued,
+}
+
+impl Delivery {
+    fn offered(self, screen: &str) -> bool {
+        match self {
+            Uncertain => offer_shown(screen),
+            Queued => {
+                screen.contains("queued, never sent")
+                    && screen.contains(OFFER_FILL)
+                    && screen.contains(OFFER_DROP)
+                    && !screen.contains(OFFER_WARN)
+            }
+        }
+    }
+
+    fn check_fill(self, screen: &str) {
+        assert_eq!(
+            screen.contains(KEPT_WARN),
+            matches!(self, Uncertain),
+            "{screen}"
+        );
+    }
 }
 
 /// The kept draft bodies in session directory `dir`, sorted: every
@@ -415,10 +448,10 @@ impl Rig {
     }
 
     /// Enter writing where the S1 orphan offer must be shown, unfilled.
-    fn enter_offering(&self, pane: &str, line: &str) {
+    fn enter_offering(&self, pane: &str, line: &str, delivery: Delivery) {
         self.raw(pane, "i");
         let screen = self.wait(pane, "S1 orphan is offered, not auto-filled", |s| {
-            offer_shown(s)
+            delivery.offered(s)
         });
         assert!(
             !self.draft_row(&screen).contains(line),
@@ -499,16 +532,14 @@ impl Rig {
             .collect()
     }
 
-    /// Accept a shown offer with one fresh Enter: it must FILL `line`
-    /// behind the kept-line warning and send nothing by itself.
-    fn accept_offer(&self, pane: &str, line: &str) {
+    /// One fresh Enter fills the composer and sends nothing by itself.
+    fn accept_offer(&self, pane: &str, line: &str, delivery: Delivery) {
         let before = self.asks().len();
         self.key(pane, "Enter");
-        self.wait(
-            pane,
-            "S1 Enter on the offer fills behind the warning",
-            |s| self.draft_row(s).contains(line) && s.contains(KEPT_WARN),
-        );
+        let filled = self.wait(pane, "S1 Enter on the offer fills", |s| {
+            self.draft_row(s).contains(line)
+        });
+        delivery.check_fill(&filled);
         assert_eq!(
             self.asks().len(),
             before,
@@ -662,14 +693,6 @@ impl Rig {
             "fake harness confirms no new submit"
         );
     }
-
-    fn entries(&self) -> BTreeSet<String> {
-        fs::read_dir(&self.tool.dir)
-            .expect("session dir is listable")
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect()
-    }
 }
 
 /// Control: the rig's plain and failed paths behave on ANY build, so the
@@ -716,7 +739,7 @@ fn a_live_windows_kept_line_is_never_offered_in_another_window_but_is_once_it_di
     rig.enter(&b);
     let screen = rig.screen(&b);
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "S1 a live instance's record is never offered: {screen}"
     );
     assert!(
@@ -725,8 +748,8 @@ fn a_live_windows_kept_line_is_never_offered_in_another_window_but_is_once_it_di
     );
     rig.escape(&b);
     rig.kill(&a);
-    rig.enter_offering(&b, "dc-live-kept");
-    rig.accept_offer(&b, "dc-live-kept");
+    rig.enter_offering(&b, "dc-live-kept", Uncertain);
+    rig.accept_offer(&b, "dc-live-kept", Uncertain);
     assert_eq!(
         rig.asks().len(),
         1,
@@ -765,7 +788,7 @@ fn enter_on_an_offer_fills_only_and_the_next_fresh_enter_sends() {
     );
     assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
     assert_kept_drafts(&rig.tool.dir, &[b"dc-legacy-line"]);
-    rig.accept_offer(&pane, "dc-legacy-line");
+    rig.accept_offer(&pane, "dc-legacy-line", Uncertain);
     assert!(
         rig.tool.submitted().is_empty(),
         "the fill submitted nothing"
@@ -781,7 +804,7 @@ fn escape_on_an_offer_discards_the_line_durably() {
     let rig = Rig::new("dcesc");
     rig.kept("dc-discard-line");
     let pane = rig.outside("win-a");
-    rig.enter_offering(&pane, "dc-discard-line");
+    rig.enter_offering(&pane, "dc-discard-line", Uncertain);
     rig.key(&pane, "Escape");
     rig.wait_bodies(&[]);
     assert!(rig.asks().is_empty() && rig.tool.submitted().is_empty());
@@ -815,14 +838,14 @@ fn only_one_window_recovers_an_orphan_and_a_second_waits_for_the_claimant_to_die
     rig.kill(&a);
     rig.fix_target();
     let b = rig.outside("win-b");
-    rig.enter_offering(&b, "dc-one-line");
-    rig.accept_offer(&b, "dc-one-line");
+    rig.enter_offering(&b, "dc-one-line", Queued);
+    rig.accept_offer(&b, "dc-one-line", Queued);
     rig.escape(&b);
     let c = rig.outside("win-c");
     rig.enter(&c);
     let screen = rig.screen(&c);
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "S1 a claimed record is refused to a second window: {screen}"
     );
     assert!(
@@ -831,8 +854,8 @@ fn only_one_window_recovers_an_orphan_and_a_second_waits_for_the_claimant_to_die
     );
     rig.escape(&c);
     rig.kill(&b);
-    rig.enter_offering(&c, "dc-one-line");
-    rig.accept_offer(&c, "dc-one-line");
+    rig.enter_offering(&c, "dc-one-line", Queued);
+    rig.accept_offer(&c, "dc-one-line", Queued);
     assert!(
         rig.asks().is_empty(),
         "recovery between windows sent nothing"
@@ -849,17 +872,17 @@ fn a_claimant_that_crashes_offered_or_filled_leaves_the_line_offerable() {
     let rig = Rig::new("dccrash");
     rig.kept("dc-crash-line");
     let b1 = rig.outside("win-b1");
-    rig.enter_offering(&b1, "dc-crash-line");
+    rig.enter_offering(&b1, "dc-crash-line", Uncertain);
     rig.kill(&b1);
     rig.free();
     let b2 = rig.outside("win-b2");
-    rig.enter_offering(&b2, "dc-crash-line");
-    rig.accept_offer(&b2, "dc-crash-line");
+    rig.enter_offering(&b2, "dc-crash-line", Uncertain);
+    rig.accept_offer(&b2, "dc-crash-line", Uncertain);
     rig.kill(&b2);
     rig.free();
     let c = rig.outside("win-c");
-    rig.enter_offering(&c, "dc-crash-line");
-    rig.accept_offer(&c, "dc-crash-line");
+    rig.enter_offering(&c, "dc-crash-line", Uncertain);
+    rig.accept_offer(&c, "dc-crash-line", Uncertain);
     assert!(rig.asks().is_empty(), "two crashes sent nothing");
     assert_kept_drafts(&rig.tool.dir, &[b"dc-crash-line"]);
 }
@@ -878,7 +901,7 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
     rig.enter(&a2);
     let screen = rig.screen(&a2);
     assert!(
-        !offer_shown(&screen) && !rig.draft_row(&screen).contains("dc-orphan-one"),
+        no_offer(&screen) && !rig.draft_row(&screen).contains("dc-orphan-one"),
         "S1 the second live window starts clean: {screen}"
     );
     rig.fix_target();
@@ -893,8 +916,9 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
     rig.fix_target();
     let b = rig.outside("win-b");
     rig.raw(&b, "i");
-    let screen = rig.wait(&b, "S1 first orphan is offered", offer_shown);
-    let first_offers = offer_line_count(&screen);
+    let screen = rig.wait(&b, "S1 first orphan is offered", |s| Queued.offered(s));
+    let offers = |s: &str| s.lines().filter(|line| Queued.offered(line)).count();
+    let first_offers = offers(&screen);
     assert_eq!(first_offers, 1, "the fresh window shows one offer");
     assert!(
         !rig.draft_row(&screen).contains("dc-orphan-one")
@@ -902,11 +926,10 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
         "S1 an offer fills nothing"
     );
     rig.key(&b, "Enter");
-    let screen = rig.wait(&b, "S1 first offer fills behind the warning", |s| {
-        s.contains(KEPT_WARN)
-            && (rig.draft_row(s).contains("dc-orphan-one")
-                || rig.draft_row(s).contains("dc-orphan-two"))
+    let screen = rig.wait(&b, "S1 first offer fills", |s| {
+        rig.draft_row(s).contains("dc-orphan-one") || rig.draft_row(s).contains("dc-orphan-two")
     });
+    Queued.check_fill(&screen);
     let first = if rig.draft_row(&screen).contains("dc-orphan-one") {
         "dc-orphan-one"
     } else {
@@ -929,10 +952,10 @@ fn several_orphans_are_offered_one_per_acquisition_until_all_are_resolved() {
     rig.wait(
         &b,
         "P2 next offer appears without changing writing mode",
-        |s| writing(s) && offer_line_count(s) > first_offers && rig.draft_row(s).trim().is_empty(),
+        |s| writing(s) && offers(s) > first_offers && rig.draft_row(s).trim().is_empty(),
     );
     rig.free();
-    rig.accept_offer(&b, other);
+    rig.accept_offer(&b, other, Queued);
     rig.submit(&b, other, 2);
     rig.wait_bodies(&[]);
     let asks = rig.asks();
@@ -968,7 +991,7 @@ fn an_own_kept_line_restores_with_the_warning_and_precedes_any_orphan() {
         rig.draft_row(s).contains("dc-own-line") && s.contains(KEPT_WARN)
     });
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "S1 own restore needs no consent offer: {screen}"
     );
     assert!(
@@ -988,7 +1011,7 @@ fn an_own_kept_line_restores_with_the_warning_and_precedes_any_orphan() {
         "S1 offer fills nothing before Enter"
     );
     rig.free();
-    rig.accept_offer(&pane, "dc-orphan-legacy");
+    rig.accept_offer(&pane, "dc-orphan-legacy", Uncertain);
     assert_eq!(rig.asks().len(), 1, "the fill sent nothing");
 }
 
@@ -1013,7 +1036,7 @@ fn one_windows_sent_ask_never_clears_another_live_windows_kept_line() {
     rig.enter(&b);
     let screen = rig.screen(&b);
     assert!(
-        !offer_shown(&screen) && !rig.draft_row(&screen).contains("dc-cap-kept"),
+        no_offer(&screen) && !rig.draft_row(&screen).contains("dc-cap-kept"),
         "S1 A's live kept line is invisible to B: {screen}"
     );
     rig.typed(&b, "/close");
@@ -1045,16 +1068,19 @@ fn owner_chat_offers_a_dead_windows_line_and_enter_fills_without_sending() {
     rig.kill(&a);
     rig.fix_target();
     let chat = rig.console(true);
-    let screen = rig.wait(&chat, "S1 owner chat offers the orphan", offer_shown);
+    let screen = rig.wait(&chat, "S1 owner chat offers the orphan", |s| {
+        Queued.offered(s)
+    });
     assert!(
         !screen.contains("to lead> @lead dc-chat-offered"),
         "S1 the offer never fills the chat prompt: {screen}"
     );
     assert!(rig.asks().is_empty());
     rig.key(&chat, "Enter");
-    rig.wait(&chat, "S1 chat Enter fills only", |s| {
+    let filled = rig.wait(&chat, "S1 chat Enter fills only", |s| {
         s.contains("to lead> @lead dc-chat-offered")
     });
+    Queued.check_fill(&filled);
     assert!(
         rig.asks().is_empty() && rig.tool.submitted().is_empty(),
         "the filling Enter submitted nothing"
@@ -1115,7 +1141,7 @@ fn owner_chat_never_offers_a_live_apps_kept_line() {
     std::thread::sleep(Duration::from_millis(500));
     let screen = rig.screen(&chat);
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "S1 a live app's line is never offered to the chat: {screen}"
     );
     assert!(
@@ -1152,7 +1178,7 @@ fn draft_like_names_that_are_not_records_are_never_offered_or_touched() {
     let link = dir.join("console.draft.0199c0de-dddd-4890-abcd-ef0123456789");
     std::os::unix::fs::symlink(&secret, &link).expect("valid-name symlink record");
     let pane = rig.outside("win-a");
-    rig.enter_offering(&pane, "dc-real-legacy");
+    rig.enter_offering(&pane, "dc-real-legacy", Uncertain);
     let screen = rig.screen(&pane);
     for hostile in [
         "dc-hostile-empty",
@@ -1165,7 +1191,7 @@ fn draft_like_names_that_are_not_records_are_never_offered_or_touched() {
             "S1 hostile bytes never reach the screen: {hostile}"
         );
     }
-    rig.accept_offer(&pane, "dc-real-legacy");
+    rig.accept_offer(&pane, "dc-real-legacy", Uncertain);
     assert!(rig.asks().is_empty());
     assert_eq!(
         fs::read(dir.join("console.draft.")).expect("empty instance untouched"),
@@ -1198,53 +1224,30 @@ fn draft_like_names_that_are_not_records_are_never_offered_or_touched() {
 #[test]
 fn an_orphan_whose_liveness_cannot_be_proven_is_not_offered_and_not_touched() {
     let rig = Rig::new("dcunknown");
-    let baseline = rig.entries();
     let a = rig.outside("win-a");
     rig.enter(&a);
     rig.failed_send(&a, "dc-unknown-line", false);
     rig.clear(&a, "dc-unknown-line");
     rig.escape(&a);
     rig.kill(&a);
-    // Discover this instance's own files without assuming their names:
-    // everything new beside the known session-scoped locks (admission,
-    // draft mutation guard) and body store,
-    // split into the record (it holds the line) and the rest (the
-    // lifetime lock a claimant must take to prove A gone).
-    let mut records = Vec::new();
-    let mut locks = Vec::new();
-    for name in rig.entries().difference(&baseline) {
-        if name == ".console-admission.lock"
-            || name == ".console-draft-mutation.lock"
-            || name == "messages"
-        {
-            continue;
-        }
-        let path = rig.tool.dir.join(name);
-        if fs::read(&path).is_ok_and(|body| body == b"@lead dc-unknown-line") {
-            records.push(name.clone());
-        } else {
-            locks.push(name.clone());
-        }
-    }
-    assert_eq!(
-        records.len(),
-        1,
-        "exactly one record holds the line: {records:?}"
-    );
-    assert!(
-        !locks.is_empty(),
-        "S1 the instance holds a separate lifetime lock file beside its record"
-    );
-    for lock in &locks {
-        let path = rig.tool.dir.join(lock);
-        fs::remove_file(&path).expect("lock node replaced");
-        fs::create_dir(&path).expect("lock node is now a directory");
-    }
+    // Break only the lifetime lock. Treating every sibling as a lock
+    // also destroys the proof and turns this into an uncertain offer.
+    let dir = &rig.tool.dir;
+    let record = fs::read_dir(dir)
+        .expect("session directory")
+        .filter_map(Result::ok)
+        .find(|e| fs::read(e.path()).is_ok_and(|body| body == b"@lead dc-unknown-line"))
+        .expect("the kept record");
+    let mark = dir.join(format!(".queued.{}", record.file_name().to_string_lossy()));
+    let proof = fs::read(&mark).expect("the pre-input failure retained its proof");
+    let lock = ae::store::lock_path(&record.path());
+    fs::remove_file(&lock).expect("lock node replaced");
+    fs::create_dir(&lock).expect("lock node is now a directory");
     let b = rig.outside("win-b");
     rig.enter(&b);
     let screen = rig.screen(&b);
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "S1 unknown liveness offers nothing: {screen}"
     );
     assert!(
@@ -1253,12 +1256,10 @@ fn an_orphan_whose_liveness_cannot_be_proven_is_not_offered_and_not_touched() {
     );
     assert_kept_drafts(&rig.tool.dir, &[b"@lead dc-unknown-line"]);
     rig.escape(&b);
-    for lock in &locks {
-        let path = rig.tool.dir.join(lock);
-        fs::remove_dir(&path).expect("lock node restored");
-        fs::write(&path, "").expect("lock node is a free regular file again");
-    }
-    rig.enter_offering(&b, "dc-unknown-line");
-    rig.accept_offer(&b, "dc-unknown-line");
+    assert_eq!(fs::read(&mark).expect("proof still present"), proof);
+    fs::remove_dir(&lock).expect("lock node restored");
+    fs::write(&lock, "").expect("lock node is a free regular file again");
+    rig.enter_offering(&b, "dc-unknown-line", Queued);
+    rig.accept_offer(&b, "dc-unknown-line", Queued);
     assert!(rig.asks().is_empty(), "the recovered line was never resent");
 }
