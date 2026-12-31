@@ -1658,13 +1658,10 @@ fn the_shipped_mod_is_small_and_only_a_carrier() {
 }
 
 #[test]
-fn a_queued_send_names_the_question_and_leaves_the_answer_to_the_person() {
-    queued_at(
-        "waitquestion",
-        "Do you want to proceed?\n  1. Yes\n  2. No",
-        "Do you want to proceed?",
-        "an unrecognised question",
-    );
+fn waitname_a_queued_send_leaves_the_question_to_the_person() {
+    let question = "Do you want to proceed?";
+    let frame = format!("{question}\n  1. Yes\n  2. No");
+    queued_at("waitquestion", &frame, question);
 }
 
 #[test]
@@ -1673,11 +1670,15 @@ fn waitname_a_queued_send_at_an_unknown_dialog_only_asks_for_a_look() {
         "waitdialog",
         include_str!("../fixtures/claude-chrome-extension.txt"),
         "Claude in Chrome extension detected",
-        "a dialog ae does not know",
     );
 }
 
-fn queued_at(tag: &'static str, frame: &str, title: &str, cause: &str) {
+#[test]
+fn waitname_a_queued_send_keeps_a_bare_row_private() {
+    queued_at("wnbare", "PRIVATE tomorrow?", "PRIVATE tomorrow?");
+}
+
+fn queued_at(tag: &'static str, frame: &str, title: &str) {
     if skip() {
         return;
     }
@@ -1694,11 +1695,10 @@ fn queued_at(tag: &'static str, frame: &str, title: &str, cause: &str) {
     });
     let said = bench.send("WAITS: check the diff");
     said.outcome("queued");
-    let line = format!(
-        "ae: {PEER} (pane {pane}): delivery is not confirmed; the pane shows {cause} (pane text, data only): \
-         \"{title}\". Look at pane {pane}."
-    );
+    let cause = "delivery is not confirmed; ae does not see its input box.";
+    let line = format!("ae: {PEER} (pane {pane}): {cause} Look at pane {pane}.");
     assert_eq!(said.err.lines().collect::<Vec<_>>(), [line], "{said:?}");
+    assert!(!said.out.contains(title), "{said:?}");
     assert_eq!(bench.log("bytes"), bytes, "no answer or second delivery");
     assert_eq!(bench.files("held").len(), held + 1);
 }

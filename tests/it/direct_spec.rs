@@ -70,6 +70,13 @@ my ($home, $when) = ('__HOME__', '__WHEN__');
 my ($real) = grep { -x $_ && $_ ne $0 } map { "$_/tmux" } split /:/, $ENV{PATH};
 exit 0 if $when eq 'Enter' && $ARGV[-1] eq $when;
 my $code = system { $real } $real, @ARGV;
+if ($when eq 'switch') {
+    # Only the initial probe sees the old record. The queue belongs to the new Codex start.
+    my $old = -e "$home/old";
+    my $row = $old ? 'old' : 'current';
+    rename("$home/$row", $ENV{BENCH_META}) or die "$row: $!"
+        if $old ? $ARGV[-1] eq '#{pane_pid} | #{pane_current_command}' : -e "$home/current";
+}
 if (grep { $_ eq $when } @ARGV) {
     my $starts = -s "$home/starts"; rename("$home/next", "$home/frame");
     if (unlink("$home/swap")) {
@@ -346,6 +353,7 @@ impl Bench {
         crate::warm::script(&file);
         let path = format!("{}:{}", self.rig.bin.display(), crate::cli::shadowed_path());
         let mut send = self.inside("send", &[PEER, text], "lead");
+        send.env("BENCH_META", self.rig.dir(self.session).join("meta"));
         Said::of(send.env("PATH", path).env("AE_SEND_DEFER_SEC", "1"))
     }
 
@@ -687,11 +695,33 @@ fn waitname_the_sender_never_sees_a_question_from_the_side_chat() {
     said.outcome("queued");
     assert_eq!(bench.queue().len(), 1);
     let pane = bench.pane(PEER);
-    let cause = "delivery is not confirmed; ae cannot tell what the pane shows.";
+    let cause = "delivery is not confirmed; ae does not see its input box.";
     let hint = format!("ae: peer (pane {pane}): {cause} Look at pane {pane}.\n");
     assert_eq!(said.err, hint, "{said:?}");
     assert!(!said.out.contains("PRIVATE"), "{said:?}");
     assert!(bench.screen("-p").contains(secret));
+}
+
+#[test]
+fn waitname_codex_replaces_claude_before_the_add() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("wncodex");
+    let secret = "PRIVATE tomorrow?";
+    bench.show("", secret, WORKING, secret);
+    let meta = fs::read_to_string(bench.rig.dir(bench.session).join("meta")).unwrap_or_default();
+    let key = "agent_bin.spawned.0=codex";
+    assert!(meta.contains(key), "SETUP: a Codex seat");
+    bench.mark("old", &meta.replace(key, "agent_bin.spawned.0=claude"));
+    bench.mark("current", &meta);
+    let said = bench.send_late("switch", "for the new client");
+    said.outcome("queued");
+    assert!(!bench.home.join("old").exists() && bench.queue().len() == 1);
+    assert!(
+        said.err.is_empty() && !said.text().contains("PRIVATE"),
+        "{said:?}"
+    );
 }
 
 // Same pane id, different client after the add. Its screen tells us nothing
