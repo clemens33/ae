@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use crate::events::Event;
+use crate::events::{Event, SessionKey};
 use crate::launch::{PENDING, id_probeable, shell_quote};
 use crate::launch_cmd::Resolved;
 use crate::tool::ToolKind;
@@ -467,6 +467,16 @@ pub const TURN_CUT: &str = "turn-cut";
 pub const CUT_WORDS: &str =
     "was cut in a turn by the last stop; check what its command already did, then ask it to go on";
 
+/// Whether `event` is ae's own cut row for this seat; the session id decides, so a rename keeps it.
+pub(crate) fn cut_row(event: &Event, session: SessionKey<'_>, slot: &str, agent: &str) -> bool {
+    event.action == TURN_CUT
+        && event.actor == crate::watchdog::WATCHDOG_ACTOR
+        && event.target.as_deref() == Some(agent)
+        && event.target_slot.value() == Some(slot)
+        && event.target_session_id.value() == session.id
+        && crate::watchdog::event_is_addressed_to_in(event, session, slot, agent)
+}
+
 /// Whether `recorded` opened new, with no act, cut turn, delivery or spawn prompt of its seat.
 #[must_use]
 pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), recorded: &str) -> bool {
@@ -474,13 +484,15 @@ pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), record
         return false;
     };
     let events = crate::watchdog::since_retirement(&events, slot, agent);
-    let to = |event: &&Event| crate::watchdog::event_is_addressed_to(event, session, slot, agent);
+    let pinned = crate::meta::session_id_in(dir);
+    let key = SessionKey::new(session, &pinned);
+    let to = |event: &&Event| crate::watchdog::event_is_addressed_to_in(event, key, slot, agent);
     let used = events.iter().any(|event| {
-        crate::watchdog::event_is_actor(event, session, slot, agent)
+        crate::watchdog::event_is_actor_in(event, key, slot, agent)
+            || cut_row(event, key, slot, agent)
             || (to(&event)
-                && (event.action == TURN_CUT
-                    || crate::events::landed(event)
-                        && event.unverifiable.as_deref() != Some("queued")))
+                && crate::events::landed(event)
+                && event.unverifiable.as_deref() != Some("queued"))
             // The brief retry writes half a routing key, so its row goes by name.
             || (event.action == "brief-delivered" && event.target.as_deref() == Some(agent))
     });

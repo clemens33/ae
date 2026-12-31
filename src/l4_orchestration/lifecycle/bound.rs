@@ -518,11 +518,14 @@ fn stopped(
             "Warning: '{name}' {found}, but ae could not record the stop result ({why})."
         )?;
     }
+    if matches!(outcome, StopOutcome::Stopped(_)) {
+        super::record_cuts((dir, name), &ends, Some(&hold), &mut held_err);
+    }
     drop(hold);
     // The rest completes before anything reaches the caller, so a closed
     // stream cannot skip the migration note or the model publication.
     if matches!(outcome, StopOutcome::Stopped(_)) {
-        super::report_ends((dir, name), &ends, true, &mut held_out, &mut held_err)?;
+        super::report_ends(name, &ends, &mut held_out)?;
     }
     if let Some(note) = crate::migrate::session_noted(dir, name) {
         writeln!(held_err, "{note}")?;

@@ -2591,7 +2591,7 @@ fn stop_target(
     if !kill_verified(server, name, &format!("ae end {name}{history}"), id, err)? {
         return Ok(false);
     }
-    let _ = super::report_ends((dir, name), &ends, false, err, &mut io::sink());
+    let _ = super::report_ends(name, &ends, err);
     if let Some(note) = handoff_note {
         // A retry (an end whose archive may already be complete) is always
         // Keep, so it names the same id the git and local paths name; emit

@@ -2493,22 +2493,41 @@ struct SeatCapture {
 /// only its background work).
 type End = (String, String, bool);
 
-/// After a proven kill, say whose work it ended; a stop (`keep`) also journals each cut turn.
-fn report_ends(
+/// Journal a stop's cut turns as one batch: under the bound stop's hold, else without waiting.
+fn record_cuts(
     (dir, name): (&Path, &str),
     ends: &[End],
-    keep: bool,
-    out: &mut impl Write,
+    hold: Option<&crate::store::EventsHold>,
     err: &mut impl Write,
-) -> io::Result<()> {
-    let id = meta::session_id_in(dir);
-    // Every row before any line: a closed output must not lose one.
-    for (slot, agent, _) in ends.iter().filter(|end| keep && end.2) {
-        let seat = (name, id.as_str(), slot.as_str(), agent.as_str());
-        if let Err(why) = crate::run::journal_seat(dir, seat, (TURN_CUT, ""), CUT_WORDS) {
-            let _ = writeln!(err, "Warning: {agent}'s cut turn was not recorded ({why})");
-        }
+) {
+    let (now, id) = (crate::time::Timestamp::now(), meta::session_id_in(dir));
+    let row = |(slot, agent, _): &End| {
+        let seat = crate::effort_journal::DiscardSeat {
+            session: name,
+            session_id: &id,
+            slot,
+            agent,
+        };
+        crate::effort_journal::line(now, &seat, TURN_CUT, "", CUT_WORDS) + "\n"
+    };
+    let rows: String = ends.iter().filter(|end| end.2).map(row).collect();
+    let written = match hold {
+        _ if rows.is_empty() => Ok(()),
+        Some(hold) => hold.append_event(&rows),
+        None => crate::store::open(dir)
+            .hold_events_for(Duration::ZERO)
+            .and_then(|hold| hold.append_event(&rows)),
+    };
+    if let Err(why) = written {
+        let _ = writeln!(
+            err,
+            "Warning: {name}: the cut turns were not recorded ({why})"
+        );
     }
+}
+
+/// After a proven kill, say whose work it ended.
+fn report_ends(name: &str, ends: &[End], out: &mut impl Write) -> io::Result<()> {
     for (_, agent, turn) in ends {
         if *turn {
             writeln!(
@@ -2850,7 +2869,8 @@ fn stop_one(
     if expect.is_none() {
         let outcome = kill_under_lock(&server, name, &session_id, None, drafts, out, err)?;
         if matches!(outcome, StopOutcome::Stopped(_)) {
-            report_ends(at, &ends, true, out, err)?;
+            record_cuts(at, &ends, None, err);
+            report_ends(name, &ends, out)?;
             feed_stopped(root, &dir, name, who, err);
         }
         return Ok(outcome);
@@ -2870,7 +2890,8 @@ fn stop_one(
         &mut confirmed_err,
     )?;
     if matches!(outcome, StopOutcome::Stopped(_)) {
-        report_ends(at, &ends, true, &mut confirmed_out, &mut confirmed_err)?;
+        record_cuts(at, &ends, None, &mut confirmed_err);
+        report_ends(name, &ends, &mut confirmed_out)?;
         feed_stopped(root, &dir, name, who, &mut confirmed_err);
     }
     emit_stop_event(

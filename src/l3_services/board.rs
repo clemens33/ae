@@ -2012,17 +2012,18 @@ pub(crate) fn open_cut(
     (home, until): (Option<&Path>, i64),
 ) -> Option<crate::time::Timestamp> {
     let (slot, agent) = (row.slot.as_str(), row.name.as_str());
+    let id = crate::meta::session_id_in(dir);
+    let key = crate::events::SessionKey::new(session, &id);
+    // A row dated ahead of this reading is not believed: no turn could ever follow it.
+    let now = crate::time::Timestamp::now();
     let cut = crate::watchdog::since_retirement(events, slot, agent)
         .iter()
         .rev()
         .take_while(|event| {
             event.declared_state().is_none()
-                || !crate::watchdog::event_is_actor(event, session, slot, agent)
+                || !crate::watchdog::event_is_actor_in(event, key, slot, agent)
         })
-        .find(|event| {
-            event.action == crate::conversation::TURN_CUT
-                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
-        })?
+        .find(|event| event.ts <= now && crate::conversation::cut_row(event, key, slot, agent))?
         .ts;
     let input = crate::usage::SessionInput {
         name: session.to_owned(),

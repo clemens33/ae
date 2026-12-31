@@ -3122,8 +3122,12 @@ fn report_resumed_seats(
             pid,
             &table,
         ) && let Some(message) = crate::conversation::said(&record, &agent.name).or_else(|| {
-            (record.start == crate::conversation::Start::New)
-                .then(|| format!("{} starts its first conversation", agent.name))
+            (record.start == crate::conversation::Start::New).then(|| {
+                format!(
+                    "{}: no earlier use on record; it starts a new conversation (a turn typed only in its pane is not recorded)",
+                    agent.name
+                )
+            })
         }) {
             lines.push(format!("Session '{name}': {message}"));
         }

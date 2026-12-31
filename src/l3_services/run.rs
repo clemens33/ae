@@ -882,7 +882,7 @@ fn record_choice(
 /// # Errors
 ///
 /// The failed append.
-pub(crate) fn journal_seat(
+fn journal_seat(
     dir: &Path,
     (session, session_id, slot, agent): (&str, &str, &str, &str),
     (action, reference): (&str, &str),

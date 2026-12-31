@@ -526,8 +526,9 @@ If a seat starts a fresh conversation on resume, ae names the seat and gives the
 when it can verify the decision for this start. A seat that receives start instructions
 on resume or relaunch also sees up to five open requests, oldest first, and a count of the
 rest. Each entry names the request id and sender. The instructions tell the seat how to
-check its inbox and reply. A reseat has its own handover. A seat that never acted and has no
-conversation to resume starts its first one, and ae says so.
+check its inbox and reply. A reseat has its own handover. A seat with no earlier use on record
+and no conversation to resume starts a new one, and ae says so. A turn typed only in its pane is
+not recorded.
 
 `ae stop` and `ae end` name each seat whose turn they cut. After a stop, the next starts,
 `ae next`, `ae brief` and `ae list` repeat it until the seat declares a state or its transcript
