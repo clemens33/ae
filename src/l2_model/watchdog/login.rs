@@ -21,9 +21,7 @@ use std::ops::Range;
 
 use crate::events::{Event, SessionKey};
 use crate::harness_state::{ClaudePane, claude_chrome, claude_done, claude_spinner};
-use crate::harness_state::{
-    codex_box, codex_completion, codex_ink, codex_placeholder, codex_running,
-};
+use crate::harness_state::{codex_box, codex_completion, codex_ink, codex_running};
 use crate::sgr::{self, Segment};
 
 /// The watchdog's record of a suspected expired login, addressed to the seat.
@@ -90,11 +88,11 @@ fn codex_cell(all: &[&str], from: usize) -> Option<usize> {
 
 /// The login cell newest over codex's empty box, and the box's prompt row.
 fn codex_newest(capture: &str) -> Option<(Range<usize>, usize)> {
-    let (rows, at) = codex_box(capture)?;
+    let (rows, at, empty) = codex_box(capture)?;
     let above: Vec<&str> = rows[..at - 1].iter().map(String::as_str).collect();
     let end = above.iter().rposition(|row| !row.is_empty())? + 1;
     let from = above[..end].iter().rposition(|row| row.starts_with("■ "))?;
-    let whole = codex_placeholder(&rows[at]) && codex_cell(&above, from) == Some(end);
+    let whole = empty && codex_cell(&above, from) == Some(end);
     whole.then_some((from..end, at))
 }
 
@@ -251,13 +249,12 @@ impl Transcript {
 /// composer can be read: a dialog, a blank read or another client's frame.
 pub(crate) fn transcript(capture: &str, bin: &str) -> Option<Transcript> {
     if bin == "codex" {
-        let (rows, at) = codex_box(capture)?;
+        let (rows, at, empty) = codex_box(capture)?;
         let above: Vec<&str> = rows[..at - 1].iter().map(String::as_str).collect();
         // Codex draws a turn under a second as `<1s`.
-        let done = |line: &str| codex_completion(&line.replacen("for <", "for ", 1));
+        let done = |line: &str| codex_completion(&line.replacen("for <1s ", "for 1s ", 1));
         let cell = |from| codex_cell(&above, from).is_some();
-        let drafted = !codex_placeholder(&rows[at]);
-        return Some(scan(&above, '›', drafted, cell, done, codex_running));
+        return Some(scan(&above, '›', !empty, cell, done, codex_running));
     }
     let row = row_of(bin)?;
     let pane = ClaudePane::read(capture)?;

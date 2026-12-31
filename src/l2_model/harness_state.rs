@@ -2180,12 +2180,15 @@ fn codex_ruled(capture: &str) -> Option<CodexRuled> {
     })
 }
 
-/// Every row of codex's main thread and its prompt's index, when [`codex_ruled`] reads one box.
-pub(crate) fn codex_box(capture: &str) -> Option<(Vec<String>, usize)> {
+/// Codex's rows, its prompt's index and whether the box is empty, when [`codex_ruled`] reads it.
+pub(crate) fn codex_box(capture: &str) -> Option<(Vec<String>, usize, bool)> {
     codex_ruled(capture).filter(|ruled| ruled.contiguous)?;
-    let rows = codex_rows(&main_thread(capture));
-    let prompt = codex_prompt(&rows)?;
-    Some((rows, prompt))
+    let main = main_thread(capture);
+    let rows = codex_rows(&main);
+    let at = codex_prompt(&rows)?;
+    let row = normalized_row(main.lines().nth(at)?);
+    let empty = ruled_end(&rows, at) == Some(at + 1) && codex_placeholder(&row);
+    Some((rows, at, empty))
 }
 
 /// The status row over codex's box: the nearest row `over` it that is no
@@ -2360,7 +2363,7 @@ fn braille_blanked(row: &str) -> String {
 /// Whether `row` is the codex placeholder, cell for cell, where a braille cell
 /// may stand in for any placeholder cell but the `›` (the letter shimmer), and
 /// anything after it is braille and blanks.
-pub(crate) fn codex_placeholder(row: &str) -> bool {
+fn codex_placeholder(row: &str) -> bool {
     let mut cells = row.chars();
     CODEX_PLACEHOLDER.chars().enumerate().all(|(at, expected)| {
         cells
