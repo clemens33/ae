@@ -340,7 +340,9 @@ impl AgentEntry {
             return None;
         }
         match record.action.as_str() {
-            crate::dialog::OPEN_ACTION => Some(record.summary.clone()),
+            crate::dialog::OPEN_ACTION | crate::conversation::TURN_CUT => {
+                Some(record.summary.clone())
+            }
             "human-prompt" => {
                 let question = record.summary.split(" — press: ").next()?;
                 let clean = printable_line(question);

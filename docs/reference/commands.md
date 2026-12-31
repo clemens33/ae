@@ -526,7 +526,13 @@ If a seat starts a fresh conversation on resume, ae names the seat and gives the
 when it can verify the decision for this start. A seat that receives start instructions
 on resume or relaunch also sees up to five open requests, oldest first, and a count of the
 rest. Each entry names the request id and sender. The instructions tell the seat how to
-check its inbox and reply. A reseat has its own handover.
+check its inbox and reply. A reseat has its own handover. A seat that never acted and has no
+conversation to resume starts its first one, and ae says so.
+
+`ae stop` and `ae end` name each seat whose turn they cut. After a stop, the next starts,
+`ae next`, `ae brief` and `ae list` repeat it until the seat declares a state or its transcript
+shows a newer turn, and a busy pane hides it. For a tool without a readable transcript only a
+declaration ends it, so it can return after a busy turn.
 
 When ae resumes an existing Claude Code conversation, it sets
 `CLAUDE_CODE_RESUME_THRESHOLD_MINUTES=99999999` unless the client already

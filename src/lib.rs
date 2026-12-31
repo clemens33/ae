@@ -1620,11 +1620,12 @@ fn enrich_table_and_brief(
             world_now,
         );
         for (seat, fact) in &mut entry.instructions {
-            if entry
-                .agents
-                .iter()
-                .any(|agent| agent.name == *seat && agent.pane_question().is_some())
-            {
+            if entry.agents.iter().any(|agent| {
+                agent.name == *seat
+                    && agent
+                        .pane_question()
+                        .is_some_and(|words| words != conversation::CUT_WORDS)
+            }) {
                 fact.answer_first();
             }
         }

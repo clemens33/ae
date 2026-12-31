@@ -290,7 +290,10 @@ fn attribute(
             .find(|agent| agent.reference == reference)
             .and_then(|agent| agent.observed_attention.as_ref())
             .and_then(|attention| attention.record.as_ref())
-            .filter(|record| record.action == crate::dialog::OPEN_ACTION)
+            .filter(|record| {
+                [crate::dialog::OPEN_ACTION, crate::conversation::TURN_CUT]
+                    .contains(&record.action.as_str())
+            })
     {
         return Found {
             source: Source::Alert {

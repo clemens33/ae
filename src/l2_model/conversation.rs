@@ -461,6 +461,39 @@ pub fn said(record: &Record, who: &str) -> Option<String> {
     ))
 }
 
+/// The journal row of a turn that a stop cut, written as the watchdog about the seat.
+pub const TURN_CUT: &str = "turn-cut";
+
+pub const CUT_WORDS: &str =
+    "was cut in a turn by the last stop; check what its command already did, then ask it to go on";
+
+/// Whether `recorded` opened new, with no act, cut turn, delivery or spawn prompt of its seat.
+#[must_use]
+pub fn never_used(dir: &Path, (session, slot, agent): (&str, &str, &str), recorded: &str) -> bool {
+    let Ok(events) = crate::watchdog::login::ledger(crate::store::open(dir).events_source()) else {
+        return false;
+    };
+    let events = crate::watchdog::since_retirement(&events, slot, agent);
+    let to = |event: &&Event| crate::watchdog::event_is_addressed_to(event, session, slot, agent);
+    let used = events.iter().any(|event| {
+        crate::watchdog::event_is_actor(event, session, slot, agent)
+            || (to(&event)
+                && (event.action == TURN_CUT
+                    || crate::events::landed(event)
+                        && event.unverifiable.as_deref() != Some("queued")))
+            // The brief retry writes half a routing key, so its row goes by name.
+            || (event.action == "brief-delivered" && event.target.as_deref() == Some(agent))
+    });
+    let spawns = |event: &&Event| to(event) && matches!(&*event.action, "spawn" | "spawn-failed");
+    let spawn = events.iter().rfind(spawns);
+    let briefed = spawn.is_some_and(|row| row.action == "spawn" && row.summary.is_some());
+    let id = Some(recorded)
+        .filter(|id| id_probeable(id))
+        .unwrap_or(PENDING);
+    let newest = events.iter().rev().filter(to).find_map(decode);
+    !used && !briefed && matches!(newest, Some(Ok(row)) if row.start == Start::New && row.id == id)
+}
+
 /// What `_run` says on stderr about a loss; a launched id is the
 /// `--session-id` the fresh start was handed.
 #[must_use]

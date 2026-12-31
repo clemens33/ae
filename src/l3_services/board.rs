@@ -2003,6 +2003,37 @@ pub(crate) fn observe_seat_turns(
     (collect(rows), coverage)
 }
 
+/// When a stop cut the seat's turn and nothing has followed: no declaration of its own and
+/// no turn in its transcript before `until` (micros). A transcript ae cannot read shows none.
+pub(crate) fn open_cut(
+    events: &[crate::events::Event],
+    (session, dir): (&str, &Path),
+    row: &crate::meta::RosterEntry,
+    (home, until): (Option<&Path>, i64),
+) -> Option<crate::time::Timestamp> {
+    let (slot, agent) = (row.slot.as_str(), row.name.as_str());
+    let cut = crate::watchdog::since_retirement(events, slot, agent)
+        .iter()
+        .rev()
+        .take_while(|event| {
+            event.declared_state().is_none()
+                || !crate::watchdog::event_is_actor(event, session, slot, agent)
+        })
+        .find(|event| {
+            event.action == crate::conversation::TURN_CUT
+                && crate::watchdog::event_is_addressed_to(event, session, slot, agent)
+        })?
+        .ts;
+    let input = crate::usage::SessionInput {
+        name: session.to_owned(),
+        path: dir.to_path_buf(),
+    };
+    // A turn's last row can carry the second of the cut.
+    let after = cut.epoch().saturating_add(1).saturating_mul(1_000_000);
+    let (turns, _) = observe_seat_turns(&input, row, home);
+    (!turns.iter().any(|turn| (after..until).contains(&turn.ts))).then_some(cut)
+}
+
 /// Read one roster seat: its current conversation, then — nearest first, at
 /// most [`crate::meta::PRIOR_MAX`] — its recorded predecessors. Every
 /// generation runs through the ONE read below; the current seat's id may be

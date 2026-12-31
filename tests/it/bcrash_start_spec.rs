@@ -96,6 +96,13 @@ fn a_start_names_each_running_seat_that_lost_its_conversation() {
 
     let first = start(&rig, session);
     let lost = conversation();
+    // Both seats acted, so a conversation that is gone is a loss and not a first one.
+    for seat in ["lead", "colead"] {
+        let now = ae::time::Timestamp::now();
+        let act = ae::state::event_line(now, seat, "state", "working", "checking the build");
+        let journal = ae::store::open(&rig.dir(session));
+        journal.append_event(&act).expect("an act of the seat");
+    }
     stop(&rig, session);
     std::fs::write(&amy, "exit 1;\n").expect("a tool that ends at once");
     let second = start(&rig, session);

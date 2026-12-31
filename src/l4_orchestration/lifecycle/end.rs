@@ -2585,9 +2585,13 @@ fn stop_target(
         return Ok(true);
     };
     let handoff_note = handoff_clients_before_kill(server, name);
+    let mut ends = Vec::new();
+    // An end cuts turns as a stop does. It keeps no mark, and no failed read or write stops it.
+    let _ = super::capture_models(dir, server, name, &mut Vec::new(), &mut ends);
     if !kill_verified(server, name, &format!("ae end {name}{history}"), id, err)? {
         return Ok(false);
     }
+    let _ = super::report_ends((dir, name), &ends, false, err, &mut io::sink());
     if let Some(note) = handoff_note {
         // A retry (an end whose archive may already be complete) is always
         // Keep, so it names the same id the git and local paths name; emit

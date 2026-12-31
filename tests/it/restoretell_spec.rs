@@ -147,6 +147,12 @@ fn a_restore_names_each_seat_that_is_not_ready_in_one_order() {
     };
     codexfake::install(&script, &fleet.scratch, known);
     fleet.launch("toy");
+    // lead acted, so the conversation that the restore cannot find is a loss.
+    let now = ae::time::Timestamp::now();
+    let act = ae::state::event_line(now, "lead", "state", "working", "checking the build");
+    ae::store::open(&fleet.dir("toy"))
+        .append_event(&act)
+        .unwrap_or_else(|why| panic!("SETUP: an act of lead: {why}"));
     let [reader, dan] = two_that_stay_down(&fleet, "spawned.2");
     let asks = Plan {
         question: Question::AfterStart,

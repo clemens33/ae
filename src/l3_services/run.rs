@@ -9,7 +9,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
 use crate::birth::FactKind;
-use crate::conversation::{Probe, Start};
+use crate::conversation::Probe;
 use crate::launch;
 use crate::tool::{ContextChannel, ResumeForm, StoreProbe, ToolKind};
 
@@ -882,7 +882,7 @@ fn record_choice(
 /// # Errors
 ///
 /// The failed append.
-fn journal_seat(
+pub(crate) fn journal_seat(
     dir: &Path,
     (session, session_id, slot, agent): (&str, &str, &str, &str),
     (action, reference): (&str, &str),
@@ -1121,13 +1121,13 @@ fn build_with_snapshot(
     let proof = context_proof(dir, slot, seat.tool, exact);
     let handed = hands_context(seat.tool, exact).then_some(rendered);
     let (ctx, rules, rules_notice) = owner_rules_context(dir, slot, proof, ctx);
-    let ctx = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
+    let (ctx, told) = told_context(dir, slot, &seat, probe, taken.as_deref(), ctx);
     // What this start hands the seat, read from the very text that goes out.
     let chat_style = handed.is_some() && ctx.contains(crate::tracked::CHAT_REPLY_STYLE);
     slim::apply(&mut seat, &slim_words);
     apply_tier(&mut seat);
     let composed = compose(dir, slot, &seat, &ctx, mode, exact)?;
-    let choice = choice(&seat, slot, probe, composed.fresh.as_ref());
+    let choice = choice(&seat, slot, told, composed.fresh.as_ref());
     let start = instructions_start(
         &seat,
         session_id,
@@ -1719,7 +1719,13 @@ fn told_context(
     probe: Option<Probe>,
     taken: Option<&str>,
     mut ctx: String,
-) -> String {
+) -> (String, Option<Probe>) {
+    // A resume of a conversation that never had a turn is a first start, not a loss.
+    let key = (seat.session.as_str(), slot, seat.agent.as_str());
+    let probe = probe.filter(|probe| {
+        !matches!(probe, Probe::NotFound | Probe::NoId)
+            || !crate::conversation::never_used(dir, key, &seat.harness_session)
+    });
     let (start, prior) = crate::conversation::chosen(probe, &seat.harness_session);
     let who = if slot == "main"
         && crate::meta::read_bytes(dir).is_ok_and(|bytes| {
@@ -1739,10 +1745,11 @@ fn told_context(
         use std::fmt::Write as _;
         let _ = write!(ctx, " --- Use {head} for every ae command in this session.");
     }
-    match crate::conversation::told_with(&head, start, prior, taken, who) {
+    let ctx = match crate::conversation::told_with(&head, start, prior, taken, who) {
         Some(line) => format!("{ctx} {line}"),
         None => ctx,
-    }
+    };
+    (ctx, probe)
 }
 
 /// What this start chose, from the ONE probe's verdict: `None` is a create.
@@ -1753,11 +1760,7 @@ fn choice(seat: &Seat, slot: &str, probe: Option<Probe>, fresh: Option<&FreshRec
         .and_then(|fresh| fresh.minted.as_deref())
         .unwrap_or_default();
     let (start, prior) = crate::conversation::chosen(probe, recorded);
-    let id = if matches!(start, Start::Lost(_)) {
-        minted
-    } else {
-        recorded
-    };
+    let id = if fresh.is_some() { minted } else { recorded };
     let record = crate::conversation::Record {
         start,
         start_key: format!("{slot}:{}:{}", seat.launch_id, std::process::id()),

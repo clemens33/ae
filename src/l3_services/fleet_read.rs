@@ -1,6 +1,7 @@
 //! One fleet read's owner: one record snapshot per durable source, one
 //! cache, one assembly. [`world_read`] is the read; the rest serves it.
 
+use crate::attention::Reason;
 use crate::{
     digest, doors, inventory, listing, liveness, meta, read_gate, session, shape, time, tmux,
     transport,
@@ -284,6 +285,9 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
             &runtimes,
         );
         attach_unread_relays(root, &snapshot, &mut world);
+        if DISPLAY {
+            mark_cut_turns(&mut world, &snapshot);
+        }
         WorldRead {
             snapshot,
             world,
@@ -291,6 +295,59 @@ impl<const DISPLAY: bool> Reader<DISPLAY> {
             pids,
             sockets,
         }
+    }
+}
+
+/// A seat whose turn a stop cut, with none since, needs the human unless its pane is busy.
+fn mark_cut_turns(world: &mut listing::World, snapshot: &liveness::Snapshot) {
+    let home = doors::home();
+    for (entry, classified) in world.sessions.iter_mut().zip(&snapshot.sessions) {
+        let Some(record) = classified.candidate.durable.as_ref() else {
+            continue;
+        };
+        let (Some(meta), Some(read), Some(selector)) = (
+            record.snapshot.meta.as_ref(),
+            record.snapshot.events.as_ref(),
+            record.server.entitles(),
+        ) else {
+            continue;
+        };
+        let server = inventory::ServerId::Selected(selector.clone());
+        for agent in &mut entry.agents {
+            let row = meta
+                .roster()
+                .iter()
+                .find(|row| Some(&row.slot) == agent.slot.as_ref());
+            // Panes are listed for a running session alone; an observation keeps its place.
+            let (Some(pane), Some(row), None) =
+                (agent.pane.as_deref(), row, &agent.observed_attention)
+            else {
+                continue;
+            };
+            let at = (record.name.as_str(), record.path.as_path());
+            let ever = (home.as_deref(), i64::MAX);
+            let Some(cut) = crate::board::open_cut(&read.events, at, row, ever) else {
+                continue;
+            };
+            let binary = row.binary.as_deref().unwrap_or_default();
+            let screen = transport::capture_screen(&server, pane, tmux::Styling::Escapes);
+            let screen = screen.unwrap_or_default();
+            if crate::harness_state::running_turn(&crate::deliver::printed_rows(&screen), binary) {
+                continue;
+            }
+            agent.reason = agent.reason.or(Some(Reason::Blocked));
+            agent.observed_attention = Some(digest::ObservedAttention {
+                reason: Reason::Blocked,
+                record: Some(digest::ObservedAttentionRecord {
+                    action: crate::conversation::TURN_CUT.to_owned(),
+                    summary: crate::conversation::CUT_WORDS.to_owned(),
+                    at: cut,
+                    seat_unreachable: false,
+                    unreachable_lead: false,
+                }),
+            });
+        }
+        entry.attention = Reason::rollup(entry.agents.iter().filter_map(|agent| agent.reason));
     }
 }
 

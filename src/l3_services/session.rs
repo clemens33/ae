@@ -1322,8 +1322,13 @@ fn agent_entries(
             // still read as current here and, past its ceiling, escalate on
             // the human-marker surfaces; the pane's own border follows the
             // daemon. This residual is named in AGENTS.md.
-            let declaration =
-                read.and_then(|read| declaration_of(&read.events, session, &slot.slot, &reference));
+            // A `working` of an earlier run says nothing of this one.
+            let declaration = read
+                .and_then(|read| declaration_of(&read.events, session, &slot.slot, &reference))
+                .filter(|(event, _)| {
+                    event.declared_state() != Some("working")
+                        || started_epoch.is_none_or(|start| event.ts.epoch() >= start)
+                });
             let declared = declaration.map(|(event, _)| event);
             let declared_state = declared.and_then(Event::declared_state);
             let declared_age_secs =

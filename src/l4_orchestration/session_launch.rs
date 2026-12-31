@@ -3093,10 +3093,21 @@ fn report_resumed_seats(
     let panes = transport::observe_watch_panes(at.server, name).unwrap_or_default();
     let table = std::cell::OnceCell::new();
     let table = || table.get_or_init(crate::procs::snapshot).as_deref();
+    // A cut is named at each start: turns after this one answer ae's launch text.
+    let home = crate::doors::home();
+    let started = meta.started_epoch().unwrap_or(i64::MAX);
+    let reach = (home.as_deref(), started.saturating_mul(1_000_000));
     let mut lines = Vec::new();
     for agent in launching {
         if ended.contains(&agent.name.as_str()) {
             continue;
+        }
+        let row = meta.roster().iter().find(|row| row.slot == agent.slot);
+        if let (Some(row), Some(read)) = (row, read.as_ref())
+            && crate::board::open_cut(&read.events, (name, at.dir), row, reach).is_some()
+        {
+            let words = crate::conversation::CUT_WORDS;
+            lines.push(format!("Session '{name}': {} {words}", agent.name));
         }
         let pid = panes
             .iter()
@@ -3110,8 +3121,10 @@ fn report_resumed_seats(
             Some(true),
             pid,
             &table,
-        ) && let Some(message) = crate::conversation::said(&record, &agent.name)
-        {
+        ) && let Some(message) = crate::conversation::said(&record, &agent.name).or_else(|| {
+            (record.start == crate::conversation::Start::New)
+                .then(|| format!("{} starts its first conversation", agent.name))
+        }) {
             lines.push(format!("Session '{name}': {message}"));
         }
     }

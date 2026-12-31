@@ -450,8 +450,8 @@ fn stopped(
     let bound = Bound::new(name, uuid, provenance);
     let mut held_err = Vec::new();
     let other = super::settle_for_stop(dir, &server, name, &mut held_err)?;
-    let mut drafts = Vec::new();
-    let captured = match capture_models(dir, &server, name, &mut drafts) {
+    let (mut drafts, mut ends) = (Vec::new(), Vec::new());
+    let captured = match capture_models(dir, &server, name, &mut drafts, &mut ends) {
         Ok((captures, gaps)) => {
             for gap in gaps {
                 warn_model(&mut held_err, name, &gap)?;
@@ -521,6 +521,9 @@ fn stopped(
     drop(hold);
     // The rest completes before anything reaches the caller, so a closed
     // stream cannot skip the migration note or the model publication.
+    if matches!(outcome, StopOutcome::Stopped(_)) {
+        super::report_ends((dir, name), &ends, true, &mut held_out, &mut held_err)?;
+    }
     if let Some(note) = crate::migrate::session_noted(dir, name) {
         writeln!(held_err, "{note}")?;
     }

@@ -30,6 +30,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use crate::conversation::{CUT_WORDS, TURN_CUT};
 use crate::error::with_status;
 use crate::inventory::ServerId;
 use crate::meta::{self, Selector, ServerSelector};
@@ -2470,8 +2471,9 @@ fn observe_models_before_stop(
     server: &ServerId,
     name: &str,
     drafts: &mut Vec<String>,
+    ends: &mut Vec<End>,
 ) -> Result<Vec<String>, String> {
-    let (captures, mut uncovered) = capture_models(dir, server, name, drafts)?;
+    let (captures, mut uncovered) = capture_models(dir, server, name, drafts, ends)?;
     uncovered.extend(publish_models(dir, captures));
     Ok(uncovered)
 }
@@ -2485,6 +2487,39 @@ struct SeatCapture {
     text: String,
     launch_id: String,
     pins: crate::model_drift::Pins,
+}
+
+/// A seat whose work a stop ends: slot, name, and whether a turn runs in its pane (else
+/// only its background work).
+type End = (String, String, bool);
+
+/// After a proven kill, say whose work it ended; a stop (`keep`) also journals each cut turn.
+fn report_ends(
+    (dir, name): (&Path, &str),
+    ends: &[End],
+    keep: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    let id = meta::session_id_in(dir);
+    // Every row before any line: a closed output must not lose one.
+    for (slot, agent, _) in ends.iter().filter(|end| keep && end.2) {
+        let seat = (name, id.as_str(), slot.as_str(), agent.as_str());
+        if let Err(why) = crate::run::journal_seat(dir, seat, (TURN_CUT, ""), CUT_WORDS) {
+            let _ = writeln!(err, "Warning: {agent}'s cut turn was not recorded ({why})");
+        }
+    }
+    for (_, agent, turn) in ends {
+        if *turn {
+            writeln!(
+                out,
+                "{name}: stopped while {agent} was working; that turn was cut, and any command it ran ended with it."
+            )?;
+        } else {
+            writeln!(out, "{name}: a background shell of {agent} ended too.")?;
+        }
+    }
+    Ok(())
 }
 
 /// Record the copy each Claude seat of the live session `name` went on in, while
@@ -2538,6 +2573,7 @@ fn capture_models(
     server: &ServerId,
     name: &str,
     drafts: &mut Vec<String>,
+    ends: &mut Vec<End>,
 ) -> Result<(Vec<SeatCapture>, Vec<String>), String> {
     let bytes = meta::read_bytes(dir).map_err(|why| why.to_string())?;
     let parsed = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
@@ -2548,22 +2584,31 @@ fn capture_models(
     let mut captures = Vec::new();
     let mut uncovered: Vec<String> = Vec::new();
     for entry in parsed.roster() {
-        let tool =
-            crate::tool::ToolKind::from_binary_name(entry.binary.as_deref().unwrap_or_default());
-        if !tool.adapter().model.observes() {
-            continue;
-        }
+        let binary = entry.binary.as_deref().unwrap_or_default();
+        let tool = crate::tool::ToolKind::from_binary_name(binary);
+        let observes = tool.adapter().model.observes();
         let Some(pane) = panes
             .iter()
             .find(|pane| pane.slot.as_deref() == Some(entry.slot.as_str()))
         else {
-            uncovered.push(format!("seat {} has no live pane", entry.slot));
+            if observes {
+                uncovered.push(format!("seat {} has no live pane", entry.slot));
+            }
             continue;
         };
         let styled =
             transport::capture_screen(server, &pane.pane_id, crate::tmux::Styling::Escapes)
                 .unwrap_or_default();
         let text = crate::deliver::region::plain_text(&styled);
+        // The same read says whose work ends; only a named shell or terminal counts.
+        let turn = crate::harness_state::running_turn(&text, binary);
+        let shell = |work: String| work.contains("shell") || work.contains("terminal");
+        if turn || crate::harness_state::background_work(&text, tool).is_some_and(shell) {
+            ends.push((entry.slot.clone(), entry.name.clone(), turn));
+        }
+        if !observes {
+            continue;
+        }
         if crate::config::is_agent_name(&entry.name)
             && !text.contains(char::REPLACEMENT_CHARACTER)
             && crate::orchestrator::idle::visible_draft(&styled, &text, tool)
@@ -2797,13 +2842,15 @@ fn stop_one(
     // lock held. Best-effort: every uncovered seat and every failure warns and
     // the stop proceeds.
     settle_seats(&dir, &server, name, err)?;
-    let mut drafts = Vec::new();
-    let observed = observe_models_before_stop(&dir, &server, name, &mut drafts);
+    let (mut drafts, mut ends) = (Vec::new(), Vec::new());
+    let observed = observe_models_before_stop(&dir, &server, name, &mut drafts, &mut ends);
     warn_uncovered_models(name, observed, err)?;
     let drafts = draft_warning(name, &drafts, err);
+    let at = (dir.as_path(), name);
     if expect.is_none() {
         let outcome = kill_under_lock(&server, name, &session_id, None, drafts, out, err)?;
         if matches!(outcome, StopOutcome::Stopped(_)) {
+            report_ends(at, &ends, true, out, err)?;
             feed_stopped(root, &dir, name, who, err);
         }
         return Ok(outcome);
@@ -2823,6 +2870,7 @@ fn stop_one(
         &mut confirmed_err,
     )?;
     if matches!(outcome, StopOutcome::Stopped(_)) {
+        report_ends(at, &ends, true, &mut confirmed_out, &mut confirmed_err)?;
         feed_stopped(root, &dir, name, who, &mut confirmed_err);
     }
     emit_stop_event(
