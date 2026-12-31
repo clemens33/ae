@@ -987,6 +987,29 @@ mod mac {
     }
 
     #[test]
+    fn keptline158_doctor_names_the_limit_of_the_installed_login_item_for_another_root() {
+        let rig = Install::new("otherroot");
+        succeeds(&rig.login_start("on"));
+        let report = |root: &Path| {
+            let mut command = rig.command(&rig.link(), &["doctor"]);
+            command.env("AE_HOME", root);
+            words(&finish(&mut command))
+        };
+        let default = report(&rig.state());
+        assert!(state_line(&default).contains(HONEST), "{default}");
+        let other = rig.home.join("private");
+        fs::create_dir(&other).expect("another root");
+        fs::write(other.join("config"), CONFIG).expect("private config");
+        let private = report(&other);
+        let row = state_line(&private);
+        assert!(
+            row.contains("covers only the default state root ~/.ae"),
+            "{private}"
+        );
+        assert!(!row.contains("starts at your next login"), "{row}");
+    }
+
+    #[test]
     fn doctor_tells_on_off_or_refused_and_the_limit() {
         let rig = Install::new("doctor");
         let report = rig.doctor();
