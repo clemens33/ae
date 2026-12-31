@@ -6,17 +6,11 @@ use std::time::UNIX_EPOCH;
 
 // The dialog from q-one-wide, without the preceding conversation.
 const ASK: &str = "────────────────────────────────────────────────────────────────────────────────
-  Ask · Color
-
-  Which color do you prefer?
-  ❯ 1. Red
-       A warm color
-    2. Blue
-       A cool color
-    3. Type something else
-
-  ↑/↓ to navigate · enter to select · esc to cancel
-";
+  Ask · Color\n\n  Which color do you prefer?
+  ❯ 1. Red\n       A warm color
+    2. Blue\n       A cool color
+    3. Type something else\n
+  ↑/↓ to navigate · enter to select · esc to cancel\n";
 const QUESTION: &str = "Claude asks a question — press: your choice in its pane";
 const PERMISSION: &str = "Claude asks for permission — press: your choice in its pane";
 const SESSION: &str = "0199c0de-3122-4890-abcd-ef0123456789";
@@ -81,6 +75,12 @@ fn asknotice165_a_long_question_gets_one_line_even_across_a_restart() {
     let line = format!("lead is waiting for you: {QUESTION}");
     assert_eq!(summary(&rig, "chat"), line);
     record(&rig, 3, "asks", "question", 605_000, SESSION);
+    let ps = rig.root.join("bin/ps");
+    crate::deadtool::script(&ps, "echo missed >> \"$HOME/missed\"; exit 1\n");
+    step(&rig);
+    step(&rig);
+    fs::remove_file(ps).expect("restore ps");
+    assert!(text(rig.root.join("missed")).lines().count() >= 2);
     rig.wait_five_cycles();
     rows(&rig, 1, 0);
     assert_eq!(rig.count("dialog-stuck"), 0);
