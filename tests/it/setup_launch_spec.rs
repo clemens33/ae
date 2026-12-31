@@ -636,7 +636,10 @@ fn an_explicit_place_wins_over_the_worktree_word() {
 // L10. Kills: a rename alias that a setup reclaims for a second session.
 #[test]
 fn a_setup_never_takes_the_old_name_of_a_session() {
-    let bench = Bench::stopped("slalias", "old");
+    let bench = Bench::new("slalias", IDLE);
+    bench.keep();
+    bench.start("old");
+    // Only the rename of a running session leaves its old name as an alias.
     let out = bench.run("rename old kept");
     assert_eq!(out.0, Some(0), "setup: {out:?}");
     assert!(
@@ -664,80 +667,99 @@ fn without_a_policy_or_a_config_nothing_is_made() {
 // command stays the same. Kills: a seat, lead or colead, that starts on an account nobody judged.
 // The start by hand shows that the change lands.
 #[test]
-fn an_account_that_moves_after_the_choice_stops_only_the_setup() {
-    for (tag, line, seat, moved) in [
-        ("slmove", "--setup small --lead a", ["main", "lead"], "a"),
-        ("slpeer", "--setup large", ["worker.0", "colead"], "x"),
-        ("slhand", "--solo --lead a", ["main", "lead"], "a"),
-    ] {
-        let bench = lab(
-            tag,
-            &team("a claude top; x codex top", "[roles]\njudge = a, x\n"),
-        );
-        for name in ["a", "c", "x"] {
-            bench.file(&format!("acct/{name}/who"), &format!("{name}\n"));
-        }
-        // The marker tells that the whole change stands.
-        let hook = format!(
-            "(cd @R && mv move going 2>/dev/null && mv acct/{moved} acct/old && \
-             ln -s c acct/{moved} && mv going moved)\n"
-        );
-        bench.file(".profile", &hook);
-        bench.file("home/.profile", &hook);
-        bench.file("move", "");
-        let out = bench.run(&format!("new --local --no-attach {line}"));
-        let (until, place) = (Instant::now() + PANE_WAIT, format!("acct/{moved}"));
-        // Until the changed account is used, or its own seat tells the refusal and is at its shell.
-        let (main, down) = loop {
-            let format = "#{@ae_slot} #{pane_current_command} #{pane_id}";
-            let text = bench
-                .world
-                .tmux("list-panes -s -t", &["=new:", "-F", format])
-                .1;
-            let panes: Vec<Vec<&str>> =
-                text.lines().map(|line| line.split(' ').collect()).collect();
-            let at = |slot: &str| panes.iter().find(|pane| pane.len() == 3 && pane[0] == slot);
-            let own = at(seat[0]);
-            let shown = own.map(|pane| bench.world.tmux("capture-pane -p -J -t", &[pane[2]]).1);
-            let said = out.2.clone() + "\n" + &shown.unwrap_or_default();
-            // The server answers, still holds the keeper and has no such session: a real teardown.
-            let (up, sessions) = bench.world.tmux("list-sessions -F #{session_name}", &[]);
-            let has = |name: &str| sessions.lines().any(|line| line == name);
-            let down = up && has("keeper") && !has("new");
-            let idle = own.map_or(down, |pane| crate::support::is_shell(pane[1]));
-            // Its own words: the account by its path, or the seat with its account as the cause.
-            let refused = said.lines().any(|line| {
-                let (words, has) = (tokens(line), |word: &&str| line.contains(*word));
-                let named = words.contains(&moved) || seat.iter().any(|name| words.contains(name));
-                let cause = ["account", "config_home", "store"].iter().any(has);
-                ["ae: ", "Error: "].iter().any(has) && (line.contains(&place) || named && cause)
-            });
-            if refused && idle || bench.log().iter().any(|start| start.ends_with(" c")) {
-                let main = at("main").map(|pane| format!("{} claude a", pane[2]));
-                break (main, down);
-            }
-            assert!(
-                Instant::now() < until,
-                "{line}: {:?} {out:?} {said}",
-                bench.log()
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        };
-        // No retry and no other seat: only the lead in its own pane runs beside a refused colead.
-        let mut log = bench.log();
-        let own = |start: &String| {
-            main.as_ref()
-                .map_or(down && start.ends_with(" claude a"), |by| start == by)
-        };
-        if let Some(at) = log.iter().position(own).filter(|_| moved == "x") {
-            log.remove(at);
-        }
-        assert_eq!(log.is_empty(), tag != "slhand", "{line}: {log:?} {out:?}");
-        assert!(
-            bench.root.join("moved").exists(),
-            "{line}: no change landed"
-        );
+fn a_lead_whose_account_moves_after_the_choice_does_not_start() {
+    moves("slmove", "--setup small --lead a", ["main", "lead"], "a");
+}
+
+#[test]
+fn a_colead_whose_account_moves_after_the_choice_does_not_start() {
+    moves("slpeer", "--setup large", ["worker.0", "colead"], "x");
+}
+
+#[test]
+fn a_seat_that_a_human_starts_follows_its_moved_account() {
+    moves("slhand", "--solo --lead a", ["main", "lead"], "a");
+}
+
+/// Start `line` while the account `moved` of the seat `seat` (slot, name) becomes the account `c`.
+#[track_caller]
+fn moves(tag: &str, line: &str, seat: [&str; 2], moved: &str) {
+    let bench = lab(
+        tag,
+        &team("a claude top; x codex top", "[roles]\njudge = a, x\n"),
+    );
+    for name in ["a", "c", "x"] {
+        bench.file(&format!("acct/{name}/who"), &format!("{name}\n"));
     }
+    // The marker tells that the whole change stands.
+    let hook = format!(
+        "(cd @R && mv move going 2>/dev/null && mv acct/{moved} acct/old && \
+         ln -s c acct/{moved} && mv going moved)\n"
+    );
+    bench.file(".profile", &hook);
+    bench.file("home/.profile", &hook);
+    bench.file("move", "");
+    let out = bench.run(&format!("new --local --no-attach {line}"));
+    // A launch refused before its panes changes no account: nothing is left to wait for. The
+    // session is read first: a teardown between the two reads leaves the marker behind.
+    let alive = bench.runs("new") || bench.root.join("moved").exists();
+    assert!(alive, "{line}: no pane: {out:?}");
+    let (until, place) = (Instant::now() + PANE_WAIT, format!("acct/{moved}"));
+    // Until the changed account is used, or its own seat tells the refusal and is at its shell.
+    let (main, down) = loop {
+        let format = "#{@ae_slot} #{pane_current_command} #{pane_id}";
+        let text = bench
+            .world
+            .tmux("list-panes -s -t", &["=new:", "-F", format])
+            .1;
+        let panes: Vec<Vec<&str>> = text.lines().map(|line| line.split(' ').collect()).collect();
+        let at = |slot: &str| panes.iter().find(|pane| pane.len() == 3 && pane[0] == slot);
+        let own = at(seat[0]);
+        let shown = own.map(|pane| bench.world.tmux("capture-pane -p -J -t", &[pane[2]]).1);
+        let said = out.2.clone() + "\n" + &shown.unwrap_or_default();
+        // The server answers, still holds the keeper and has no such session: a real teardown.
+        let (up, sessions) = bench.world.tmux("list-sessions -F #{session_name}", &[]);
+        let has = |name: &str| sessions.lines().any(|line| line == name);
+        let down = up && has("keeper") && !has("new");
+        let idle = own.map_or(down, |pane| crate::support::is_shell(pane[1]));
+        // Its own words: the account by its path, or the seat with its account as the cause.
+        let refused = said.lines().any(|line| {
+            let (words, has) = (tokens(line), |word: &&str| line.contains(*word));
+            let named = words.contains(&moved) || seat.iter().any(|name| words.contains(name));
+            let cause = ["account", "config_home", "store"].iter().any(has);
+            ["ae: ", "Error: "].iter().any(has) && (line.contains(&place) || named && cause)
+        });
+        if refused && idle || bench.log().iter().any(|start| start.ends_with(" c")) {
+            let main = at("main").map(|pane| format!("{} claude a", pane[2]));
+            break (main, down);
+        }
+        assert!(
+            Instant::now() < until,
+            "{line}: {:?} {out:?} {said}",
+            bench.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // No retry and no other seat: only the lead in its own pane runs beside a refused colead.
+    let mut log = bench.log();
+    let own = |start: &String| {
+        main.as_ref()
+            .map_or(down && start.ends_with(" claude a"), |by| start == by)
+    };
+    if let Some(at) = log.iter().position(own).filter(|_| moved == "x") {
+        log.remove(at);
+    }
+    let moved_to = log.iter().filter(|start| start.ends_with(" claude c"));
+    let (used, by_hand) = (moved_to.count(), usize::from(!line.contains("--setup")));
+    assert_eq!(
+        (log.len(), used),
+        (by_hand, by_hand),
+        "{line}: {log:?} {out:?}"
+    );
+    assert!(
+        bench.root.join("moved").exists(),
+        "{line}: no change landed"
+    );
 }
 
 // L16. Kills: a project that swaps the command or the account behind the chosen name, a choice
