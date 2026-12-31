@@ -962,13 +962,13 @@ fn everything_that_is_no_message_of_an_agent_stays_typed() {
 const SPIN: &str = include_str!("../fixtures/harness-state/claude-busy-167x40.txt");
 const WITH_INPUT: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
 const PERMISSION: &str = include_str!("../fixtures/dialoganswer-false-stuck/permission.txt");
+const MIC: &str = include_str!("../fixtures/harness-state/claude-voice-warming-2.1.332-120x40.txt");
 const HELD: &str = "peer is busy and has the message; it reads it at its next step unless that turn is interrupted. Do not send it again.";
 
 fn screen(bench: &Bench, frame: &str, witness: &str) {
     let pane = bench.pane(bench.session, PEER);
-    let resized = bench
-        .rig
-        .tmux(&["resize-window", "-t", &pane, "-x", "420", "-y", "80"]);
+    let size = ["resize-window", "-t", &pane, "-x", "420", "-y", "80"];
+    let resized = bench.rig.tmux(&size);
     assert!(resized.0, "SETUP: {resized:?}");
     bench.mark("screen", &frame.replace('\n', "\r\n"));
     bench.say("screen");
@@ -1161,16 +1161,18 @@ fn busyqueue_a_replacement_with_the_same_busy_screen_does_not_inherit_the_claim(
 }
 
 #[test]
-fn busyqueue_a_permission_question_does_not_prove_a_running_turn() {
+fn busyqueue_neither_dictation_nor_a_permission_question_proves_a_running_turn() {
     if skip() {
         return;
     }
     let bench = Bench::new("bqhuman");
     bench.through("the working way");
-    screen(&bench, PERMISSION, "proceed?");
     let before = bench.log("bytes");
-    let start = Instant::now();
-    slow(start, bench.begin("send", "WAITS: a question", "held").0);
+    for (frame, witness) in [(MIC, "keep holding"), (PERMISSION, "proceed?")] {
+        screen(&bench, frame, witness);
+        let start = Instant::now();
+        slow(start, bench.begin("send", "WAITS: a question", "held").0);
+    }
     assert_eq!(bench.log("bytes"), before);
 }
 
