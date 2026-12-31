@@ -575,11 +575,24 @@ changes.
 
 Only the proved orchestrator seat can run `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.
 This form drops the colead of another running pair without asking, attaching or moving a client.
-The stored ask must name the exact session and say `solo`, or say `colead`, `co-lead`, `coleads` or
+A typed ask must name the exact session and say `solo`, or say `colead`, `co-lead`, `coleads` or
 `co-leads` with `end`, `drop`, `remove`, `retire`, `disable`, `stop`, `close`, `beende`, `beenden`, `entferne`
 or `entfernen`. The seat word also accepts a space between `co` and `lead`, a hyphen, nonbreaking
 hyphen or en dash, and suffixes such as `colead-seat`. The target name itself counts only as a name
 for this check. Actions ignore ASCII case. A final period follows the bound stop rule.
+The owner can also tap an option on the orchestrator's decision board. Cite the stored ask
+`D<n> <k>` before the next board change. The board must predate the tap by at least one clock
+second. If they share a second or the board changed, ask again. The chosen option alone must say
+`end the colead of portfolio` or `end the coleads of portfolio and homeserver` with the exact
+session names. For three or more, write `end the coleads of A, B and C`. The verb can also be
+`drop`, `stop`, `close` or `disable`. Fixed words ignore ASCII case. Only a final period or
+`(recommended)` may follow.
+
+Try every named session before editing the board. Once ae records approval, you can retry
+a busy session after an edit with the same ask id, name and session UUID. A newer tap on that
+decision supersedes the earlier one for every session. Each retry checks the running session
+and the colead again.
+
 A colead word bars owner approval for stop, end and rename. The approval covers an unreadable
 screen or a draft. A running turn, background work or an owed reply still refuses. One ask can
 authorize one drop in each named session.

@@ -3830,14 +3830,26 @@ fn run_bound_solo(
         Ok(Some(relay::SeatClass::Dispatcher(seat))) => Some(seat),
         Ok(_) => None,
     };
-    let approved = owner_approval(seat.as_ref(), SOLO, name, Some(input), err)?;
-    let (Some(true), Some(seat)) = (approved, seat) else {
+    let approved = owner_approval(seat.as_ref(), SOLO, name, Some(input), Some(&uuid), err)?;
+    let (Some((true, board)), Some(seat)) = (approved, seat) else {
         return Ok(entry::EXIT_FAILED);
     };
     if name == orchestrator::ORCHESTRATOR_SESSION || seat.session == name || seat.uuid == uuid {
         writeln!(
             err,
             "ae: solo REFUSED — the orchestrator never drops its own colead. {}",
+            SOLO.nothing
+        )?;
+        return Ok(entry::EXIT_FAILED);
+    }
+    let mut dispatch = seat_dispatch(&seat, SOLO.word, name, name, &uuid);
+    dispatch.owner_input = Some(input.to_owned());
+    if board.is_some()
+        && let Err(why) = dispatch.approve_solo()
+    {
+        writeln!(
+            err,
+            "ae: solo REFUSED — cannot record approval ({why}). Retry before the next board change. {}",
             SOLO.nothing
         )?;
         return Ok(entry::EXIT_FAILED);
@@ -3870,8 +3882,6 @@ fn run_bound_solo(
         writeln!(err, "Error: {why}. {}", SOLO.nothing)?;
         return Ok(entry::EXIT_FAILED);
     }
-    let mut dispatch = seat_dispatch(&seat, SOLO.word, name, name, &uuid);
-    dispatch.owner_input = Some(input.to_owned());
     if let Err(why) = dispatch.request() {
         writeln!(
             err,
@@ -3880,6 +3890,7 @@ fn run_bound_solo(
         )?;
         return Ok(entry::EXIT_FAILED);
     }
+    drop(board);
     let (mut held_out, mut held_err) = (Vec::new(), Vec::new());
     let code = execute(&req, &armed, &held, &mut held_out, &mut held_err);
     finish_dispatch(

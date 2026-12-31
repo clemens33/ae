@@ -2,8 +2,8 @@
 //! still stands on the board although the owner chose one of its options.
 //!
 //! A pure fold over the orchestrator session's journal and the board record.
-//! It writes nothing and takes no lock. Its words claim only what the journal
-//! proves:
+//! The display takes no lock. Solo approval holds the board writer through
+//! dispatch. The display claims only what the journal proves:
 //!
 //! * `held`: the owner chose an option of this opening, nothing relayed it,
 //!   and nothing replays it by itself.
@@ -118,7 +118,7 @@ struct Attempt {
 
 /// `text` as the owner's bare choice `D<n> <k>`: the item and the option, and
 /// nothing else in the words.
-fn choice_of(text: &str) -> Option<(Id, usize)> {
+pub(crate) fn choice_of(text: &str) -> Option<(Id, usize)> {
     let (token, number) = text.split_once(' ')?;
     let item = record::parse_id(token).filter(|id| id.section == Section::Decide)?;
     let plain = !number.is_empty()
@@ -127,6 +127,94 @@ fn choice_of(text: &str) -> Option<(Id, usize)> {
         && number.bytes().all(|byte| byte.is_ascii_digit());
     plain.then_some(())?;
     Some((item, number.parse().ok()?))
+}
+
+/// A fresh approval holds the board through dispatch. A retry rechecks the
+/// owner and any later choice in journal order, without reading the board.
+pub(crate) fn solo_option(
+    seat: &relay::Dispatcher,
+    id: &str,
+    (item, k): (Id, usize),
+    name: &str,
+    uuid: &str,
+) -> Result<Option<(crate::deskstore::DeskLock, String)>, String> {
+    let held = crate::deskstore::lock_writer(&seat.dir)
+        .map_err(|why| format!("{why}. Retry after the writer finishes"))?;
+    let (_, events) = relay::strict_journal(&seat.dir)?;
+    let taps = picks(&seat.dir, &events, &seat.uuid);
+    let newest = taps
+        .iter()
+        .rfind(|p| p.item == item)
+        .ok_or("no owner tap. Ask again")?;
+    if newest.ask != id || newest.choice != k {
+        return Err(format!(
+            "a newer tap on {item} supersedes it. Check ask {}",
+            newest.ask
+        ));
+    }
+    let later = &events[newest.at + 1..];
+    let owner = |e: &&Event| !e.forwarded && super::is_owner_opening(e, &seat.uuid);
+    for e in later.iter().filter(owner) {
+        let ask = e.reference.as_deref().ok_or("missing ask id. Ask again")?;
+        relay::source_ask(&seat.dir, &events, ask, &seat.uuid)
+            .map_err(|why| format!("{why}. Ask again"))?;
+    }
+    if later.iter().any(|e| {
+        e.action == crate::tracked::SOLO_APPROVAL
+            && e.actor == crate::tracked::ORCHESTRATOR_DISPLAY
+            && e.actor_session_id.value() == Some(seat.uuid.as_str())
+            && e.owner_input.as_deref() == Some(id)
+            && e.target_session.value() == Some(name)
+            && e.target_session_id.value() == Some(uuid)
+            && e.target_session_uuid.as_deref() == Some(uuid)
+    }) {
+        return Ok(None);
+    }
+    let board = crate::deskstore::read(&seat.dir)
+        .map_err(|why| format!("cannot read the board ({why}). Repair it and ask again"))?
+        .ok_or("there is no board. Set it and ask again")?;
+    let history = audits(&events);
+    if board.updated >= newest.ts || history.iter().any(|row| row.at >= newest.at) {
+        return Err("the board changed or shares the tap second. Act before you change the board or ask again".into());
+    }
+    let current = board.items.iter().find(|line| line.id == item);
+    let line = current.ok_or_else(|| format!("{item} is absent. Offer it and ask again"))?;
+    if let Some(why) = unexplained(&board, &history) {
+        return Err(format!("{why}. Repair the board and ask again"));
+    }
+    let (opened, _) = lifetime(&history, item).map_err(|why| {
+        format!("{item}: {why}. Remove the item, set it as a new one and ask again")
+    })?;
+    if !proved_changes(&events, history, opened, &board) {
+        return Err("the board audit is incomplete. Repair it and ask again".into());
+    }
+    let option = choice::parse(&line.text)
+        .and_then(|menu| menu.options.into_iter().nth(k - 1))
+        .ok_or_else(|| format!("{item} has no option {k}. Offer it and ask again"))?;
+    Ok(Some((held, option)))
+}
+
+/// Undo audited changes back to the selected opening. Older history can be
+/// missing after journal rotation or a repair that reopened the whole board.
+fn proved_changes(events: &[Event], history: Vec<Audit>, opened: usize, board: &Desk) -> bool {
+    let mut ids: HashSet<_> = board.items.iter().map(|line| line.id).collect();
+    for row in history.into_iter().rev().take_while(|row| row.at >= opened) {
+        let delta = record::Delta {
+            added: row.added,
+            removed: row.removed,
+            changed: row.changed,
+        };
+        let written = record::summary(&delta, ids.len());
+        if events[row.at].summary.as_deref() != Some(written.as_str())
+            || !delta.changed.iter().all(|id| ids.contains(id))
+            || !delta.added.iter().all(|id| ids.remove(id))
+            || !delta.removed.iter().all(|id| ids.insert(*id))
+        {
+            return false;
+        }
+    }
+    let missing = |e: &Event| e.action == record::ACTION && e.summary.is_none();
+    !events[opened..].iter().any(missing)
 }
 
 /// Every owner ask of the session whose whole words are a bare choice, in

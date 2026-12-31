@@ -210,7 +210,8 @@ pub(crate) fn run(
         return Ok(EXIT_FAILED);
     }
     let owner_input = request.owner_input.as_deref();
-    let Some(approved) = guard::owner_approval(seat, END, name, owner_input, err)? else {
+    let Some((approved, _)) = guard::owner_approval(seat, END, name, owner_input, None, err)?
+    else {
         return Ok(EXIT_FAILED);
     };
     if !name_is_usable(root, name) {

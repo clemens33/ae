@@ -132,6 +132,8 @@ repeat an instruction.
 
 Charter version 15 teaches the orchestrator to drop a running session's colead once per named
 session on the owner's stored request with `ae <name> --solo --expect-uuid <uuid> --owner-input <ask-id>`.
+Charter version 16 teaches the orchestrator to write the whole drop and every session name
+in one decision option and to act on the owner's tap before the next board change.
 The watchdog uses the same delivery conditions as for earlier charters.
 The upgrade never stops or starts a seat.
 

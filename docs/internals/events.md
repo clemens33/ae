@@ -199,6 +199,11 @@ the human-opened ask a `bound` relay copied its quoted words from, and the
 type or duplicate key invalidates the record, and an older core steps over both
 additive keys as unknown data.
 
+When a board choice approves a colead drop, the orchestrator writes `solo-approval` in its journal
+before checking whether the colead can leave. The actor session UUID, `owner_input`, target session
+name and target session UUID identify the approval. A retry can use it after a board edit. A newer
+tap on the same decision supersedes it. Only the dispatch request spends the ask.
+
 A bound colead drop records `solo <name>` in the orchestrator's `dispatch-request` and its outcome
 in the paired `dispatch-result`. Both carry `owner_input` and `target_session_uuid`. The request
 spends the ask for this session, even on failure. Only solo requests for distinct sessions may share it.

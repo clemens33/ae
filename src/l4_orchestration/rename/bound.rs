@@ -209,7 +209,8 @@ pub(super) fn run(
         return Ok(EXIT_FAILED);
     }
     let owner_input = request.owner_input.as_deref();
-    let Some(approved) = guard::owner_approval(seat, RENAME, old, owner_input, err)? else {
+    let Some((approved, _)) = guard::owner_approval(seat, RENAME, old, owner_input, None, err)?
+    else {
         return Ok(EXIT_FAILED);
     };
     let (first, second) = if old < new { (old, new) } else { (new, old) };

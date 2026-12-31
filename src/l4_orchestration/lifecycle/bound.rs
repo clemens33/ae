@@ -172,7 +172,8 @@ pub(super) fn run(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let Some(approved) = owner_approval(seat, STOP, name, request.owner_input, err)? else {
+    let Some((approved, _)) = owner_approval(seat, STOP, name, request.owner_input, None, err)?
+    else {
         return Ok(EXIT_FAILED);
     };
     if !name_is_usable(root, name) {
@@ -255,25 +256,23 @@ const STOP: Verb = Verb {
     nothing: "Nothing was stopped.",
 };
 
-/// Whether the `verb` of `name` carries owner words that approve it:
-/// `Some(false)` without `--owner-input`, `Some(true)` when the proved seat
-/// cites stored owner words naming the verb and this session, and `None` once
-/// a refusal is written: another caller cites them, or the words do not
-/// approve it.
+/// A refusal returns None. Otherwise return whether the owner approved the act
+/// and, for a solo tap, the board lock to hold through the dispatch request.
 pub(crate) fn owner_approval(
     seat: Option<&crate::relay::Dispatcher>,
     verb: Verb,
     name: &str,
     owner_input: Option<&str>,
+    solo_uuid: Option<&str>,
     err: &mut impl Write,
-) -> io::Result<Option<bool>> {
+) -> io::Result<Option<(bool, Option<crate::deskstore::DeskLock>)>> {
     let Verb {
         word,
         gerund,
         nothing,
     } = verb;
     match (seat, owner_input) {
-        (_, None) => Ok(Some(false)),
+        (_, None) => Ok(Some((false, None))),
         (None, Some(_)) => {
             writeln!(
                 err,
@@ -282,29 +281,88 @@ pub(crate) fn owner_approval(
             Ok(None)
         }
         (Some(seat), Some(id)) => {
-            let approval =
-                crate::relay::stored_owner_words(&seat.dir, &seat.uuid, id).and_then(|words| {
-                    if let crate::relay::OwnerName::CheckLegacy(dotted) =
-                        crate::relay::words_name(&words, word, name)?
-                        && !seat.dir.parent().is_some_and(|sessions| {
-                            crate::store::node_meta(&sessions.join(dotted))
-                                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-                        })
-                    {
-                        return Err(format!("'{dotted}' may name a session. Say {word} {name}"));
+            let approval = (|| {
+                let words = crate::relay::stored_owner_words(&seat.dir, &seat.uuid, id)?;
+                let tap = if let Some(uuid) = solo_uuid
+                    && let Some(pick) = crate::deskcheck::answered::choice_of(&words)
+                {
+                    match crate::deskcheck::answered::solo_option(seat, id, pick, name, uuid)? {
+                        None => return Ok(None),
+                        fresh => fresh,
                     }
-                    Ok(())
-                });
-            if let Err(why) = approval {
-                writeln!(
-                    err,
-                    "ae: {word} REFUSED — owner input {id} does not approve {gerund} '{name}': {why}. {nothing}"
-                )?;
-                return Ok(None);
+                } else {
+                    None
+                };
+                let proof = if let Some((_, label)) = &tap {
+                    drop_proof(label, name).ok_or_else(|| format!("the chosen option must say the whole drop for '{name}', for example: end the coleads of portfolio and homeserver"))?
+                } else {
+                    crate::relay::words_name(&words, word, name)?
+                };
+                if let crate::relay::OwnerName::CheckLegacy(dotted) = proof
+                    && !seat.dir.parent().is_some_and(|sessions| {
+                        crate::store::node_meta(&sessions.join(dotted))
+                            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+                    })
+                {
+                    if tap.is_some() {
+                        return Err(format!(
+                            "'{dotted}' may name a session. Write end the colead of {name} without a period and ask again"
+                        ));
+                    }
+                    return Err(format!("'{dotted}' may name a session. Say {word} {name}"));
+                }
+                Ok(tap.map(|(held, _)| held))
+            })();
+            match approval {
+                Ok(board) => Ok(Some((true, board))),
+                Err(why) => {
+                    writeln!(
+                        err,
+                        "ae: {word} REFUSED — owner input {id} does not approve {gerund} '{name}': {why}. {nothing}"
+                    )?;
+                    Ok(None)
+                }
             }
-            Ok(Some(true))
         }
     }
+}
+
+/// Match the complete label. Only the fixed words ignore ASCII case.
+fn drop_proof<'a>(label: &'a str, name: &str) -> Option<crate::relay::OwnerName<'a>> {
+    let fixed = label.to_ascii_lowercase();
+    let (verb, tail) = fixed.split_once(" the ")?;
+    let (role, lower) = tail.split_once(" of ")?;
+    let raw = label.get(label.len() - lower.len()..)?;
+    let body = lower
+        .strip_suffix('.')
+        .or_else(|| lower.strip_suffix(" (recommended)"))
+        .unwrap_or(lower);
+    let names = raw.get(..body.len())?;
+    if !matches!(verb, "end" | "drop" | "stop" | "close" | "disable") {
+        return None;
+    }
+    let (head, last) = match role {
+        "colead" => (None, names),
+        "coleads" => {
+            let (prefix, last) = names.rsplit_once(' ')?;
+            let (first, and) = prefix.rsplit_once(' ')?;
+            and.eq_ignore_ascii_case("and")
+                .then_some((Some(first), last))?
+        }
+        _ => return None,
+    };
+    let mut sessions = head
+        .into_iter()
+        .flat_map(|first| first.split(", "))
+        .chain(std::iter::once(last));
+    if !sessions.clone().all(crate::config::is_session_name) || !sessions.any(|s| s == name) {
+        return None;
+    }
+    Some(if last == name && raw.ends_with('.') {
+        crate::relay::OwnerName::CheckLegacy(raw.rsplit(' ').next()?)
+    } else {
+        crate::relay::OwnerName::Exact
+    })
 }
 
 /// The proved seat's audit of this bound stop (G4), not yet written.

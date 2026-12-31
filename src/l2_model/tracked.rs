@@ -4287,6 +4287,9 @@ impl RelayStamp {
 /// it runs: no effect happens unless this row is in its own journal.
 pub const DISPATCH_REQUEST: &str = "dispatch-request";
 
+/// A tap proved for this target. Only a dispatch request spends the ask.
+pub(crate) const SOLO_APPROVAL: &str = "solo-approval";
+
 /// The action of the audit row that closes a [`DISPATCH_REQUEST`] under the
 /// same `ref`.
 pub const DISPATCH_RESULT: &str = "dispatch-result";
@@ -4439,6 +4442,13 @@ impl Dispatch {
             }
         }
         Ok(None)
+    }
+
+    /// Record the choice before a busy turn can postpone the drop.
+    pub(crate) fn approve_solo(&self) -> Result<(), String> {
+        store::open(&self.dir)
+            .append_event(&self.line(SOLO_APPROVAL, &self.target))
+            .map_err(|why| why.to_string())
     }
 
     /// Write the request row before any effect, under the seat journal's

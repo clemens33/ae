@@ -252,11 +252,11 @@ pub(crate) fn set_backlog_with_sync(
 /// The writer lock of one session's board, held until it is dropped. A
 /// [`publish_locked`] takes it by reference, so no publish can run without it
 /// and no path takes the lock twice.
-struct DeskLock {
+pub(crate) struct DeskLock {
     _file: std::fs::File,
 }
 
-fn lock_writer(dir: &Path) -> Result<DeskLock, SetError> {
+pub(crate) fn lock_writer(dir: &Path) -> Result<DeskLock, SetError> {
     let lock = store::lock_path(&dir.join(RECORD_FILE));
     store::lock(&lock, store::LOCK_WAIT)
         .map(|file| DeskLock { _file: file })
