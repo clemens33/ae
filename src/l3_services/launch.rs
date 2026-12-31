@@ -695,7 +695,7 @@ fn request_sender(row: &crate::requests::Request) -> &str {
     }
 }
 
-fn request_block(dir: &Path, slot: &str, agent: &str) -> Option<String> {
+pub(crate) fn request_block(dir: &Path, slot: &str, agent: &str) -> Option<String> {
     let inbox = OpenRequests::read(dir)?;
     let mut owed = inbox.for_seat(slot);
     let mut names: Vec<_> = owed

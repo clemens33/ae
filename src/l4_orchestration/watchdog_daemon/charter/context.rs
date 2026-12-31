@@ -153,12 +153,14 @@ const fn summary(receipt: Receipt) -> &'static str {
 
 /// The first payload line of the turn, for the running core's release.
 fn head() -> String {
+    update_head(&format!("{} ", crate::render::ORCHESTRATOR_DUTY))
+}
+
+/// [`head`] after `duty`, the words that only a lead reads.
+pub(crate) fn update_head(duty: &str) -> String {
     head_line(
         HEAD,
-        &format!(
-            "{} your session instructions changed since this launch.",
-            crate::render::ORCHESTRATOR_DUTY
-        ),
+        &format!("{duty}your session instructions changed since this launch."),
         "The text below replaces your session instructions; an OWNER STANDING RULES block you hold stays in force.",
     )
 }

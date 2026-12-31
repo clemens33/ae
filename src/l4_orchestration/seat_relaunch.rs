@@ -244,6 +244,7 @@ pub(crate) fn run(
         return Ok(EXIT_FAILED);
     };
     let mut progress = SeatWait::new(&target.agent, &target.slot);
+    let before = crate::session_launch::held(dir, &target.slot);
     let outcome = progress.during(": its tool has not started yet", || {
         start(dir, &target, &seat, now, RELAUNCH_VERB, err)
     })?;
@@ -268,7 +269,7 @@ pub(crate) fn run(
             dir,
             &target,
             &seat,
-            resuming_seat,
+            (resuming_seat, &before),
             actor,
             &mut progress,
             (out, err),
@@ -1287,7 +1288,7 @@ fn finish(
     dir: &Path,
     target: &Target,
     proven: &Proven,
-    resuming_seat: bool,
+    (resuming_seat, held): (bool, &(Option<String>, String)),
     actor: Actor<'_>,
     progress: &mut SeatWait<'_>,
     (out, err): (&mut impl Write, &mut impl Write),
@@ -1324,25 +1325,28 @@ fn finish(
     let before = proven.id_before.as_str();
     let expected = crate::launch::id_probeable(before).then_some(before);
     let opened = opened(dir, target, tool, expected);
-    let prompt = crate::launch::resume_prompt(tool, dir, &target.slot, &target.agent);
-    let turn = if prompt.is_empty()
-        || !crate::session_launch::launch_turn_is_pasted(tool, resuming_seat)
-    {
-        None
-    } else {
-        Some(progress.turn(|| {
+    let seat = (&*proven.seat.session, &*target.slot, &*target.agent);
+    let carried = (resuming_seat && tool.proves_instructions())
+        .then(|| crate::session_launch::LaunchTurn::resumed(dir, seat, tool, held))
+        .flatten();
+    let turn = match &carried {
+        None => None,
+        Some(carried) => Some(progress.turn(|| {
             crate::session_launch::deliver_launch_turn(
                 dir,
                 &target.server,
                 &target.slot,
                 &target.pane,
                 tool,
-                &prompt,
+                &carried.text,
                 crate::session_launch::OnHumanPrompt::FailFast,
                 err,
             )
-        })?)
+        })?),
     };
+    if let Some((carried, outcome)) = carried.zip(turn) {
+        carried.settle(dir, &target.slot, outcome);
+    }
     // Re-read, because `_run` decided: a recorded id that failed its store
     // probe has been moved to the predecessor chain and the current row cleared.
     let bytes = crate::meta::read_bytes(dir).unwrap_or_default();

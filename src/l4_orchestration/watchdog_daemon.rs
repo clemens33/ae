@@ -104,7 +104,7 @@ mod blocknotice;
 mod boxalert;
 mod capnotice;
 mod charter;
-pub(crate) use charter::pane_frame_is_idle;
+pub(crate) use charter::{pane_frame_is_idle, update_head};
 mod consentnotice;
 mod continuation;
 mod cycle_apply;

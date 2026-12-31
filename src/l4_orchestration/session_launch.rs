@@ -113,8 +113,8 @@ use preflight::{
     seed_orchestrator_seat,
 };
 pub(crate) use ready::{
-    OnHumanPrompt, TurnOutcome, deliver_launch_turn, launch_token, launch_turn_is_pasted,
-    wait_for_agent_start,
+    LaunchTurn, OnHumanPrompt, TurnOutcome, deliver_launch_turn, held, launch_token,
+    launch_turn_is_pasted, wait_for_agent_start,
 };
 #[cfg(test)]
 use ready::{Readiness, ReadyRead, Start, await_start, pane_start, settle};
@@ -2996,8 +2996,8 @@ fn exec_seats<'l>(
     launching: &'l [Launching],
     setup: bool,
     err: &mut impl Write,
-) -> io::Result<Result<Vec<(&'l Launching, String)>, String>> {
-    let mut pending: Vec<(&Launching, String)> = Vec::with_capacity(launching.len());
+) -> io::Result<Result<Vec<(&'l Launching, LaunchTurn)>, String>> {
+    let mut pending: Vec<(&Launching, LaunchTurn)> = Vec::with_capacity(launching.len());
     for agent in launching {
         // A seat with no pane is a preserved roster row, not an agent to start.
         if agent.pane.is_empty() {
@@ -3005,7 +3005,7 @@ fn exec_seats<'l>(
         }
         match start_agent(shape, at.dir, at.core, agent, at.server, setup, err)? {
             Err(why) => return Ok(Err(format!("Error: {why}"))),
-            Ok(Some(prompt)) => pending.push((agent, prompt)),
+            Ok(Some(turn)) => pending.push((agent, turn)),
             Ok(None) => {}
         }
     }
@@ -3412,7 +3412,7 @@ fn watch_trust(
     at: Building<'_>,
     shape: &Session,
     launching: &[Launching],
-    pending: &[(&Launching, String)],
+    pending: &[(&Launching, LaunchTurn)],
     err: &mut impl Write,
 ) -> Vec<String> {
     let mut tried = Vec::new();
@@ -3567,7 +3567,7 @@ fn watched(mut read: impl FnMut() -> WatchRead, mut open: impl FnMut() -> bool) 
 fn deliver_and_settle<'a>(
     at: Building<'_>,
     shape: &Session,
-    pending: Vec<(&'a Launching, String)>,
+    pending: Vec<(&'a Launching, LaunchTurn)>,
     tried: &mut Vec<String>,
     err: &mut impl Write,
 ) -> io::Result<Vec<(&'a str, String)>> {
@@ -3576,20 +3576,21 @@ fn deliver_and_settle<'a>(
     // the durable failure inside `deliver_launch_turn`, whose errors are
     // swallowed, so no state is recreated and nothing panics. A concurrent
     // launch against this live session reattaches, never rebuilds.
-    for (agent, prompt) in pending {
+    for (agent, turn) in pending {
         // Only a single-slot caller maps the outcome onto an exit code.
         let mut answer = crate::autotrust::InWait::Again;
-        let (_, warning) = SeatWait::new(&agent.name, &agent.slot).turn(|| {
+        let (outcome, warning) = SeatWait::new(&agent.name, &agent.slot).turn(|| {
             ready::launch_turn(
                 (at.dir, at.server),
                 (&agent.slot, &agent.pane),
                 agent.tool,
-                &prompt,
+                &turn.text,
                 (OnHumanPrompt::Wait, Some(at.startup)),
                 &mut answer,
                 err,
             )
         })?;
+        turn.settle(at.dir, &agent.slot, outcome);
         if at.restore.is_some()
             && let Some(warning) = warning
         {

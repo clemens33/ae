@@ -12,6 +12,7 @@ use std::time::Duration;
 
 mod context;
 mod rules;
+pub(crate) use context::update_head;
 
 /// The first words of the turn, which the seat and its owner read.
 const HEAD: &str = "CHARTER UPDATE (ae ";

@@ -779,7 +779,11 @@ fn exec_between_facts(
 ) -> std::io::Result<std::io::Error> {
     record_start(dir, slot, plan, start, FactKind::StartAttempted, err)?;
     stamp_context(dir, slot, &plan.context_stamp, err)?;
-    stamp_instructions(dir, slot, &plan.context_stamp, err)?;
+    // A resume ignores new developer instructions (codex-cli 0.180.0): an exact one keeps the row.
+    let kept = plan.tool.adapter().launch.context == ContextChannel::DeveloperInstructions;
+    if !(kept && plan.mode == Mode::Resume && plan.fresh.is_none()) {
+        stamp_instructions(dir, slot, &plan.context_stamp, err)?;
+    }
     stamp_chat_style(dir, slot, &plan.context_stamp, err);
     stamp_voice(dir, slot, plan, err)?;
     let written = proof::record(dir, slot, &plan.context_stamp.launch_id, texts, err)?;

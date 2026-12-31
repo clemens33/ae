@@ -5,6 +5,8 @@ use super::{
     READY_CHUNKS, START_POLL, START_POLLS, ServerId, Session, ToolKind, Write, config, deliver, io,
     launch, meta, transport, write_private,
 };
+use crate::policy::files::{OnDisk, proved_start, read_proof};
+use crate::tool::ContextChannel;
 
 /// Phase 1 of a seat launch: hand one agent's pane the command that BECOMES
 /// its agent, and wait for the tool to take the pane over.
@@ -22,7 +24,7 @@ pub(super) fn start_agent(
     server: &ServerId,
     setup: bool,
     err: &mut impl Write,
-) -> io::Result<Result<Option<String>, String>> {
+) -> io::Result<Result<Option<LaunchTurn>, String>> {
     // THE MARKER IS THE CREATE-VS-RESUME DISCRIMINATOR, so a fresh seat must
     // not inherit one.
     if !shape.resuming
@@ -37,6 +39,7 @@ pub(super) fn start_agent(
     }
     let resuming_seat =
         crate::lifecycle::path_exists(&crate::run::started_marker(dir, &agent.slot));
+    let before = held(dir, &agent.slot);
     // Fire and forget: the reader here IS a shell, and an unconfirmed submit
     // must not abort a launch that may well have taken.
     // One head for line and wait: a link moving between two reads cannot disagree.
@@ -69,11 +72,100 @@ pub(super) fn start_agent(
             Some(&crate::time::Timestamp::now().epoch().to_string()),
         );
     }
-    if !launch_turn_is_pasted(agent.tool, resuming_seat) {
-        return Ok(Ok(None));
+    let proves = resuming_seat && agent.tool.proves_instructions();
+    let seat = (&*shape.name, &*agent.slot, &*agent.name);
+    let resumed = proves.then(|| LaunchTurn::resumed(dir, seat, agent.tool, &before));
+    Ok(Ok(resumed.flatten()))
+}
+
+/// The proof's start and the recorded id of a seat, read before the pane command of a start.
+pub(crate) fn held(dir: &Path, slot: &str) -> (Option<String>, String) {
+    let bytes = meta::read_bytes(dir).unwrap_or_default();
+    let id = crate::lifecycle::meta_value(&bytes, &format!("harness_session.{slot}"));
+    (proved_start(dir, slot), id)
+}
+
+/// The launch, render fingerprint and start of an instructions claim.
+type Claim = (String, String, Option<String>);
+
+/// The text of a launch turn, with the claim of the update that it carries.
+pub(crate) struct LaunchTurn {
+    pub(crate) text: String,
+    claim: Option<Claim>,
+}
+
+impl LaunchTurn {
+    /// The turn of a resumed seat. An exact resume, where the proof names a new start of the
+    /// recorded id, gets one turn for what ae owes it or none. Every doubt keeps the turn of
+    /// [`launch::resume_prompt`].
+    pub(crate) fn resumed(
+        dir: &Path,
+        (session, slot, agent): (&str, &str, &str),
+        tool: ToolKind,
+        (start, id): &(Option<String>, String),
+    ) -> Option<Self> {
+        let exact = launch::id_probeable(id)
+            && matches!(read_proof(dir, slot), OnDisk::Proof(proof)
+                if proof.binding.conversation == *id && Some(&proof.binding.start) != start.as_ref());
+        if !exact {
+            let text = launch::resume_prompt(tool, dir, slot, agent);
+            return (!text.is_empty()).then_some(Self { text, claim: None });
+        }
+        let asks = launch::request_block(dir, slot, agent);
+        let (body, claim) = claim_update(dir, session, slot, tool).unzip();
+        // Nothing owed: no turn.
+        asks.as_ref().or(body.as_ref())?;
+        let head = Some("ae: this conversation was resumed.".to_owned());
+        let said = [head, asks, cut(dir, session, slot)];
+        let said = said.into_iter().flatten().collect::<Vec<_>>().join(" ");
+        let text = said + body.as_deref().unwrap_or_default();
+        let text = crate::provenance::first_line(&crate::provenance::ctx(), &text);
+        Some(Self { text, claim })
     }
-    let prompt = launch::resume_prompt(agent.tool, dir, &agent.slot, &agent.name);
-    Ok(Ok((!prompt.is_empty()).then_some(prompt)))
+
+    /// The stamp moves only after a proven submit, and a turn that never landed releases its claim.
+    pub(crate) fn settle(self, dir: &Path, slot: &str, outcome: TurnOutcome) {
+        let Some((launch, wanted, start)) = self.claim else {
+            return;
+        };
+        if matches!(outcome, TurnOutcome::Undelivered | TurnOutcome::Blocked) {
+            let _ = meta::release_instructions(dir, slot, &launch, &wanted);
+        } else {
+            let (to, sent) = ((slot, launch.as_str()), outcome == TurnOutcome::Submitted);
+            let _ = meta::settle_pasted(dir, to, &wanted, start.as_deref(), sent);
+        }
+    }
+}
+
+/// The update that the exact resume of `slot` is owed, claimed: its text and its claim.
+fn claim_update(dir: &Path, session: &str, slot: &str, tool: ToolKind) -> Option<(String, Claim)> {
+    // The charter step of the orchestrator seat owns its instructions.
+    if tool.adapter().launch.context != ContextChannel::DeveloperInstructions
+        || crate::run::instructions::is_charter_seat(dir, slot)
+        || crate::session_notice::holds_update(dir, session, slot)
+    {
+        return None;
+    }
+    let (render, _) = crate::run::current_context(dir, slot).ok()?;
+    let wanted = crate::run::instructions_fingerprint(&render);
+    let launch = recorded_launch(dir, slot)?;
+    let start = proved_start(dir, slot);
+    meta::claim_instructions(dir, slot, &launch, &wanted, false)
+        .ok()
+        .filter(|taken| *taken)?;
+    let head = crate::watchdog_daemon::update_head("");
+    Some((format!("\n\n{head}\n\n{render}"), (launch, wanted, start)))
+}
+
+/// The sentence for a turn that a stop cut and nothing followed.
+fn cut(dir: &Path, session: &str, slot: &str) -> Option<String> {
+    let bytes = meta::read_bytes(dir).unwrap_or_default();
+    let meta = meta::Meta::parse(&String::from_utf8_lossy(&bytes));
+    let row = meta.roster().iter().find(|row| row.slot == slot)?;
+    let events = crate::session::SessionRead::open(dir).ok()?.events;
+    let home = crate::doors::home();
+    crate::board::open_cut(&events, (session, dir), row, (home.as_deref(), i64::MAX))?;
+    Some("Your last turn was cut: check what its command already did before you go on.".to_owned())
 }
 
 /// The launch ID this seat launches with: the one it already has, else a fresh
