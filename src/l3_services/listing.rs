@@ -5,6 +5,7 @@
 //! chance to disagree. The machine rendering is [`crate::digest::Digest`]
 //! verbatim; this module calls it and does not re-derive the shape.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use crate::digest::{AgentEntry, Digest, SessionEntry, Status, UnreadRelayCount};
@@ -478,9 +479,24 @@ fn push_session_line(out: &mut String, session: &SessionEntry) {
     out.push('\n');
 }
 
+/// The seat as its row says it: a running row says neither a `working` of an earlier run nor
+/// its words. A stopped row says that it was the last word before the stop.
+fn row_view<'a>(session: &SessionEntry, agent: &'a AgentEntry) -> Cow<'a, AgentEntry> {
+    if !agent.earlier_working || session.status == Status::Stopped {
+        return Cow::Borrowed(agent);
+    }
+    Cow::Owned(AgentEntry {
+        state: None,
+        declaration: Some(crate::digest::Declaration::Absent),
+        ..agent.clone()
+    })
+}
+
 /// One seat's line: reference, profile, session id, verdict, declaration and
 /// the observations after it.
 fn push_agent_line(out: &mut String, session: &SessionEntry, agent: &AgentEntry, now: Timestamp) {
+    let view = row_view(session, agent);
+    let agent: &AgentEntry = &view;
     out.push_str("  ");
     push_padded(out, &agent.reference, AGENT_WIDTH);
     let profile = if agent.reference == agent.name {

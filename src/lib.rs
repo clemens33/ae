@@ -1625,7 +1625,7 @@ fn enrich_table_and_brief(
                 agent.name == *seat
                     && agent
                         .pane_question()
-                        .is_some_and(|words| !conversation::is_cut_words(words))
+                        .is_some_and(|words| !conversation::is_cut_words(&words))
             }) {
                 fact.answer_first();
             }

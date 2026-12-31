@@ -36,6 +36,8 @@ pub(crate) struct Seen {
     row: Word,
     offset: u64,
     header: Header,
+    /// The last row of a Claude conversation is a local command or a harness note.
+    local_last: bool,
 }
 
 impl Seen {
@@ -277,6 +279,9 @@ impl Seen {
                 _ => return None,
             };
             let role = message.get_str("role")?;
+            self.local_last = role == "user"
+                && (content.starts_with("<bash-")
+                    || super::claude::is_plumbing(&row, content, false));
             if role == "user" {
                 if content.starts_with("[Request interrupted") {
                     self.state = fresh().map_or("", |()| "ended");
@@ -308,7 +313,8 @@ impl Seen {
 }
 
 /// Whether the conversation that `entry` records ends inside a turn that began at or after
-/// `since`, by the watchdog's own reading, without the process that a crash took.
+/// `since`, by the watchdog's own reading, without the process that a crash took. A local
+/// command after the last proof of the turn takes the proof away.
 pub(crate) fn ends_mid_turn(
     (dir, meta, home): (&Path, &Meta, Option<&Path>),
     entry: &Seat,
@@ -331,7 +337,7 @@ pub(crate) fn ends_mid_turn(
     if word == Some("prefix") {
         word = seen.read(dir, meta, entry, tool);
     }
-    word == Some("running")
+    word == Some("running") && !seen.local_last
 }
 
 fn records(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {

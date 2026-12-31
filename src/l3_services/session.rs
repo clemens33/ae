@@ -1322,22 +1322,13 @@ fn agent_entries(
             // still read as current here and, past its ceiling, escalate on
             // the human-marker surfaces; the pane's own border follows the
             // daemon. This residual is named in AGENTS.md.
-            // A `working` of an earlier run of this seat says nothing of this one.
-            let declaration = read.and_then(|read| {
-                declaration_of(&read.events, session, &slot.slot, &reference).filter(
-                    |(event, _)| {
-                        let seat = (slot.slot.as_str(), slot.name.as_str());
-                        event.declared_state() != Some("working")
-                            || (started_epoch.is_none_or(|start| event.ts.epoch() >= start)
-                                && !crate::conversation::started_since(
-                                    &read.events,
-                                    event,
-                                    key,
-                                    seat,
-                                ))
-                    },
-                )
-            });
+            // A `working` of an earlier run says nothing of this one.
+            let declaration = read
+                .and_then(|read| declaration_of(&read.events, session, &slot.slot, &reference))
+                .filter(|(event, _)| {
+                    event.declared_state() != Some("working")
+                        || started_epoch.is_none_or(|start| event.ts.epoch() >= start)
+                });
             let declared = declaration.map(|(event, _)| event);
             let declared_state = declared.and_then(Event::declared_state);
             let declared_age_secs =
@@ -1499,6 +1490,11 @@ fn agent_entries(
                 // (and in `brief`'s needs), never by rewriting the value.
                 state: declared_state.map(ToOwned::to_owned),
                 declaration_current: declaration.map(|(_, current)| current),
+                earlier_working: read.zip(declaration).is_some_and(|(read, (event, _))| {
+                    let seat = (slot.slot.as_str(), slot.name.as_str());
+                    event.declared_state() == Some("working")
+                        && crate::conversation::started_since(&read.events, event, key, seat)
+                }),
                 done_progress: read.and_then(|read| {
                     let (progress, _) = crate::watchdog::done_progress_since(
                         &read.events,

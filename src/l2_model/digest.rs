@@ -113,6 +113,9 @@ pub struct AgentEntry {
     pub state: Option<String>,
     /// Currency of the raw declaration, when one exists. Human table only.
     pub declaration_current: Option<bool>,
+    /// The declared `working` is from before the seat started again. TABLE only:
+    /// `--json` keeps the declaration.
+    pub earlier_working: bool,
     /// Done confirmation status, for the human table only.
     pub done_progress: Option<crate::watchdog::DoneProgress>,
     /// Wait confirmation status, for the human table only.
