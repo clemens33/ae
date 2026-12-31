@@ -461,6 +461,25 @@ fn run_public(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Re
     let observational = match args.first().map(String::as_str) {
         Some("features") => Some(run_public_features(shape, &args[1..], out, err)?),
         Some("fleet") => Some(run_public_fleet(&args[1..], out, err)?),
+        Some("setups") => {
+            let Some(root) = doors::state_root(shape) else {
+                writeln!(err, "ae: {NO_STATE_ROOT}")?;
+                return Ok(EXIT_UNAVAILABLE);
+            };
+            let global = doors::config_file(shape, &root);
+            Some(
+                match spawn::setups::report(&args[1..], &global, &root.join("sessions")) {
+                    Ok(text) => {
+                        write!(out, "{text}")?;
+                        0
+                    }
+                    Err(why) => {
+                        writeln!(err, "ae setups: {why}")?;
+                        entry::EXIT_USAGE
+                    }
+                },
+            )
+        }
         Some("profiles") => Some(run_public_profiles(shape, &args[1..], out, err)?),
         Some("quota") => Some(run_public_quota(shape, &args[1..], out, err)?),
         Some("usage") => Some(run_public_usage(shape, &args[1..], out, err)?),

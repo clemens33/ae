@@ -52,6 +52,16 @@ pub(super) fn check_spelling(
     Ok(ControlFlow::Continue(()))
 }
 
+/// A legacy record may omit its ID. A repeated ID fails the first-versus-sole check.
+pub(super) fn recorded_setup(dir: &Path) -> bool {
+    use crate::store::{META, SourceRead, read_capped_in};
+    matches!(read_capped_in(dir, META, 1 << 20), Ok(SourceRead::Ready(bytes))
+        if meta::sole_value(&bytes, "session") == Some(b"setups".as_slice())
+        && meta::session_id_damage(&bytes).is_none()
+        && meta::first_value(&bytes, "session_id") == meta::sole_value(&bytes, "session_id")
+        && std::str::from_utf8(&bytes).is_ok_and(|text| Meta::parse(text).mode().and_then(Mode::parse).is_some()))
+}
+
 /// The session name, and the guards on it that precede every side effect: it
 /// is given, it matches the grammar, it is not a word the entry routes itself,
 /// no pending rename owns it, and no unfinished teardown has parked its state
@@ -60,6 +70,7 @@ pub(super) fn check_name(
     env: &Env,
     plan: &Plan,
     expected_launch: Option<&ExpectedLaunch>,
+    restoring: bool,
     err: &mut impl Write,
 ) -> crate::error::Result<ControlFlow<u8, String>> {
     let Some(session) = plan.name.clone() else {
@@ -80,7 +91,17 @@ pub(super) fn check_name(
     // answer the command and never reach the session. The picker's own resume
     // is exempt, because it addresses a session that already EXISTS and a
     // legacy one may still carry such a name.
-    if expected_launch.is_none() && crate::entry::name_is_routed_verb(&session) {
+    if session == "setups" {
+        if !(plan.resume || restoring || expected_launch.is_some_and(ExpectedLaunch::is_resume))
+            || !recorded_setup(&env.sessions().join(&session))
+        {
+            writeln!(
+                err,
+                "Use ae --resume setups only for an existing session named setups."
+            )?;
+            return Ok(ControlFlow::Break(EXIT_USAGE));
+        }
+    } else if expected_launch.is_none() && crate::entry::name_is_routed_verb(&session) {
         writeln!(err, "{}", crate::entry::routed_verb_refusal(&session))?;
         return Ok(ControlFlow::Break(EXIT_USAGE));
     }

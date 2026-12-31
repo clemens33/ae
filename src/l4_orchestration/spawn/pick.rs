@@ -43,16 +43,16 @@ struct Candidate {
 }
 
 impl Candidate {
-    fn check(parsed: &Parsed, fit: Fit) -> Result<Self, String> {
+    fn check(parsed: Option<&Parsed>, fit: Fit) -> Result<Self, String> {
         let lexed = crate::launch_cmd::lex_simple_command(fit.command.as_str())
             .map_err(|why| why.to_string())?;
         let tool = lexed.tool();
-        if let Some((_, flag)) = parsed.tier
+        if let Some((_, flag)) = parsed.and_then(|args| args.tier)
             && let Some(why) = super::tier_tool_refusal(flag, &fit.name, tool)
         {
             return Err(why);
         }
-        if parsed.slim.is_some() {
+        if parsed.is_some_and(|args| args.slim.is_some()) {
             crate::run::slim::check(&lexed)?;
         }
         let store = account(&fit.command, &lexed)?;
@@ -99,6 +99,16 @@ pub(super) fn choose(dir: &Path, parsed: &Parsed, now: Timestamp) -> Result<Choi
         mut reasons,
         witness,
     } = pool(dir, parsed, now)?;
+    let mut choices = rank(Some(parsed), requested, fits, &mut reasons).into_iter();
+    finish(requested, &reasons, witness, &mut choices)
+}
+
+fn rank(
+    parsed: Option<&Parsed>,
+    requested: Tier,
+    fits: Vec<Fit>,
+    reasons: &mut Vec<String>,
+) -> Vec<Candidate> {
     let mut ranked = Vec::new();
     for fit in fits {
         if price(fit.tier) < price(requested) {
@@ -108,6 +118,9 @@ pub(super) fn choose(dir: &Path, parsed: &Parsed, now: Timestamp) -> Result<Choi
         let name = fit.name.clone();
         match Candidate::check(parsed, fit) {
             Ok(candidate) => ranked.push(candidate),
+            Err(_) if parsed.is_none() => {
+                reasons.push(format!("{name}: command or account not proved"));
+            }
             Err(why) => reasons.push(format!("{name}: {why}")),
         }
     }
@@ -125,7 +138,23 @@ pub(super) fn choose(dir: &Path, parsed: &Parsed, now: Timestamp) -> Result<Choi
             distinct.push(candidate);
         }
     }
-    let mut choices = distinct.into_iter();
+    distinct
+}
+
+pub(super) fn preview(mut pool: Pool) -> Result<Vec<Fit>, String> {
+    let seats = rank(None, pool.requested, pool.fits, &mut pool.reasons);
+    if seats.is_empty() {
+        return Err(pool.reasons.join("; "));
+    }
+    Ok(seats.into_iter().map(|seat| seat.fit).collect())
+}
+
+fn finish(
+    requested: Tier,
+    reasons: &[String],
+    witness: Option<Witness>,
+    choices: &mut impl Iterator<Item = Candidate>,
+) -> Result<Choice, String> {
     let Some(winner) = choices.next() else {
         return Err(format!(
             "no candidate for tier {}: {}. Check [admission] or use --using",

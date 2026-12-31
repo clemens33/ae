@@ -327,6 +327,7 @@ fn place<'a>(bytes: &'a [u8], key: &str) -> Result<Option<&'a str>, String> {
 pub(crate) use producer::Witness;
 
 pub(crate) struct Fit {
+    pub provider: Option<&'static str>,
     pub command: crate::config::ResolvedCommand,
     pub name: String,
     pub tier: Tier,
@@ -354,6 +355,55 @@ pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, S
             producer::pinned(record, name).map_err(|why| format!("producer {name}: {why}"))
         })
         .transpose()?;
+    ranked_pool(&read, inputs, ask, requested, proof, None)
+}
+
+impl Read {
+    pub(crate) fn preview(inputs: &Inputs<'_>) -> Result<(Self, bool), String> {
+        let mut files = Files::of(inputs, None)?;
+        for project in &mut files.projects {
+            project.optional = true;
+        }
+        let text = crate::config::read_present(&files.global).map_err(|why| why.to_string())?;
+        let missing = text.is_none();
+        Ok((Self::from_text(&files, text.unwrap_or_default())?, missing))
+    }
+
+    pub(crate) fn setup(
+        &self,
+        inputs: &Inputs<'_>,
+        session: Option<&str>,
+        role: &str,
+        size: &str,
+    ) -> Result<Pool, String> {
+        let ask = Ask {
+            role: role.to_owned(),
+            class: Class::Ordinary,
+            session: session.map(str::to_owned),
+            burn: false,
+            pair: None,
+            strong: false,
+            against: None,
+        };
+        let requested = if size.is_empty() {
+            Tier::Chore
+        } else {
+            Tier::requested(&self.file, &self.text, role, size)?
+        };
+        ranked_pool(self, inputs, &ask, requested, None, Some(size))
+    }
+}
+
+fn ranked_pool(
+    read: &Read,
+    inputs: &Inputs<'_>,
+    ask: &Ask,
+    requested: Tier,
+    proof: Option<(Proven, Witness)>,
+    preview: Option<&str>,
+) -> Result<Pool, String> {
+    // A setup specifies a size for an automatic role or an empty size for one bare profile.
+    let exact = preview == Some("");
     let (producer, witness) =
         proof.map_or((None, None), |(proof, pin)| (Some(Ok(proof)), Some(pin)));
     let mut observed = read.observed(inputs, producer.as_ref());
@@ -363,11 +413,19 @@ pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, S
     let order = read.policy.order(&ask.role);
     for &(profile, client) in &observed.candidates {
         let name = client.map_or_else(|| profile.to_owned(), |label| format!("{profile}@{label}"));
-        let refusal = match read.judged((profile, client), ask, &observed, inputs.home) {
+        if exact && (profile != ask.role || client.is_some()) {
+            continue;
+        }
+        let refusal = match read.judged((profile, client), ask, &observed, inputs.home, exact) {
             Judged::NoPolicy => "missing [admission]".to_owned(),
+            Judged::Excluded(why) if preview.is_some() => why
+                .iter()
+                .map(|note| preview_rule(note))
+                .collect::<Vec<_>>()
+                .join(", "),
             Judged::Excluded(why) => why.join(", "),
             Judged::Admitted(row) => {
-                if let Some(tier) = row.shown.tier {
+                if let Some(tier) = row.shown.tier.or(exact.then_some(requested)) {
                     let rank = match order {
                         Order::Listed(names) => names.iter().position(|p| p == profile),
                         _ => None,
@@ -396,6 +454,7 @@ pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, S
                             .ok_or("profile disappeared")?,
                     };
                     fits.push(Fit {
+                        provider: pair::provider(&row.shown, command.as_str()),
                         command,
                         name,
                         tier,
@@ -417,21 +476,59 @@ pub(crate) fn pool(inputs: &Inputs<'_>, ask: &Ask, size: &str) -> Result<Pool, S
     })
 }
 
+/// For holds, show only a known status optionally followed by " here" or " there".
+fn preview_rule(note: &str) -> &str {
+    let (field, detail) = note.split_once(": ").unwrap_or((note, ""));
+    let status = match detail.rsplit_once(' ') {
+        Some((word, "here" | "there")) => word,
+        _ => detail,
+    };
+    match field {
+        "hold" | "project hold" => match status {
+            "paused" | "suspended" | "pending" | "maintenance" | "on hold" | "later"
+            | "unavailable" => note,
+            _ => field,
+        },
+        _ if note.starts_with("vendor block ") => "vendor block",
+        _ if note.starts_with("effort ") && note.ends_with("is explicit-only") => {
+            "effort is explicit-only"
+        }
+        _ if note.starts_with("effort ") => "check efforts=",
+        _ if note.starts_with("model=") => "check model=",
+        _ if note.starts_with("does not resolve") => "profile command does not resolve",
+        _ if note.starts_with("project config") => "project config redefines it",
+        _ if note.starts_with("sessions=") || field == "data=private" => note,
+        _ if note.starts_with("clients=") => "check clients=",
+        _ if matches!(field, "use=explicit" | "use=sparing") => field,
+        _ if note.starts_with("roles=") => "check roles=",
+        _ if note.contains("row unusable") => note
+            .split('"')
+            .nth(1)
+            .filter(|key| crate::config::is_config_key(key) && note.ends_with("is not a token)"))
+            .unwrap_or("unusable [admission] row"),
+        _ => "check admission or quota",
+    }
+}
+
 /// Everything read from the files, each read once.
-struct Read {
+pub(crate) struct Read {
     policy: Policy,
     pairs: crate::pairs::ApprovedPairs,
-    global: IdentityConfig,
+    pub(crate) global: IdentityConfig,
     layered: Vec<IdentityConfig>,
     /// The global file, and the one version of its text that everything above came from.
     file: PathBuf,
-    text: String,
+    pub(crate) text: String,
     quota_aware: bool,
 }
 
 impl Read {
     fn of(files: &Files) -> Result<Self, String> {
         let text = crate::config::read_selected(&files.global).map_err(|why| why.to_string())?;
+        Self::from_text(files, text)
+    }
+
+    fn from_text(files: &Files, text: String) -> Result<Self, String> {
         let mut projects = Vec::new();
         for Project { path, optional } in &files.projects {
             match crate::config::read_present(path).map_err(|why| why.to_string())? {
@@ -561,6 +658,7 @@ impl Read {
         ask: &Ask,
         observed: &Observed<'_>,
         home: Option<&Path>,
+        exact: bool,
     ) -> Judged {
         if !self.policy.names(profile) {
             return Judged::NoPolicy;
@@ -605,7 +703,13 @@ impl Read {
             use_it: quota.use_it.as_deref(),
         };
         let proven = observed.producer.and_then(|outcome| outcome.as_ref().ok());
-        match self.policy.judge(profile, &subject, &ask.query()) {
+        let verdict = if exact {
+            self.policy
+                .judge_seat(profile, &subject, &ask.query(), true)
+        } else {
+            self.policy.judge(profile, &subject, &ask.query())
+        };
+        match verdict {
             Verdict::NoPolicy => Judged::NoPolicy,
             Verdict::Unusable(why) => {
                 Judged::Excluded(vec![format!("[admission] row unusable ({why})")])
@@ -689,7 +793,7 @@ impl Read {
             Order::Unusable(_) | Order::Unlisted => HashMap::new(),
         };
         for &(profile, client) in &observed.candidates {
-            let judged = self.judged((profile, client), ask, observed, inputs.home);
+            let judged = self.judged((profile, client), ask, observed, inputs.home, false);
             report.take((profile, client), ranks.get(profile).copied(), judged);
         }
         self.notes(ask, order, &observed.configured, &mut report);

@@ -204,6 +204,8 @@ Usage:
                          Give --items one item per line. In --prompt FILE, write
                          {item} where the line belongs
   ae fleet status DIR    Show counts and unfinished items
+  ae setups [--dir PATH] [--session NAME] [--json]
+      Show the seats each setup could use here without starting them.
   ae profiles --for <role> [--class bounded|ordinary|reserved] [--session <name>]
                          [--burn] [--pair <role> [--strong] | --against <seat>]
                          List the profiles your [admission] policy admits for a role, in
@@ -416,6 +418,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "rename",
     "reseat",
     "rm",
+    "setups",
     "stats",
     "status",
     "stop",
@@ -773,6 +776,7 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         Some("profiles") => Route::Core(with_head("profiles", &tail())),
         Some("quota") => Route::Core(with_head("quota", &tail())),
         Some("usage") => Route::Core(with_head("usage", &tail())),
+        Some("setups") => Route::Core(with_head("setups", &tail())),
         Some("stats") => Route::Core(with_head("stats", &tail())),
         Some("worktree") => Route::Core(with_head("worktree", &tail())),
         Some("reboot") => Route::Core(with_head(crate::cli::COMPACT, &tail())),

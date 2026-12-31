@@ -44,6 +44,7 @@ use crate::watchdog_glue;
 
 pub(crate) mod colead_drop;
 mod pick;
+pub(crate) mod setups;
 mod worktree;
 
 /// The usage line.

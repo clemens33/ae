@@ -982,7 +982,13 @@ fn launch(
     let worktrees = env.worktrees();
 
     // ---- the name, and the guards that must precede every side effect ----
-    let session = step!(check_name(env, plan, expected_launch, err));
+    let session = step!(check_name(
+        env,
+        plan,
+        expected_launch,
+        restore.is_some(),
+        err
+    ));
     let request = plan.name_request(caller.who, caller.route);
     step!(preflight::check_spelling(&env.home, &session, request, err));
     let dir = sessions.join(&session);
@@ -1123,7 +1129,8 @@ fn launch(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let mut lifecycle = if settings_start
+    let mut lifecycle = if session == "setups"
+        || settings_start
         || expected_resume
         || env.starter == Starter::Autostart
         || bound_uuid.is_some()
@@ -1145,6 +1152,13 @@ fn launch(
     };
     if lifecycle.is_some() {
         step!(preflight::check_spelling(&env.home, &session, request, err));
+    }
+    if session == "setups" && !preflight::recorded_setup(&dir) {
+        writeln!(
+            err,
+            "The session record for setups changed. Nothing was launched."
+        )?;
+        return Ok(EXIT_FAILED);
     }
     // Login alone honours a deliberate orchestrator stop. Read under the
     // autostart lock, before any reclaim, migration or launch can hide it.

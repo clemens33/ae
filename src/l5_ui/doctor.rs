@@ -1665,6 +1665,11 @@ pub fn run(
     watchdog_rows(root, &facts, &mut document);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);
+    if let Ok(text) = crate::config::read_selected(&global) {
+        for warning in crate::spawn::setups::warnings(&global, &text) {
+            document.push(Level::Warn, "setups", &warning);
+        }
+    }
     let switches = crate::features::load(&global).unwrap_or_default();
     if switches.value(crate::features::Feature::Filestate).0 {
         let dirs = crate::lifecycle::sessions_dir(root);

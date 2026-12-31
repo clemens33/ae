@@ -48,6 +48,13 @@ pub(crate) fn freeze(
         .unwrap_or_default()
         .to_owned();
 
+    if name == "setups" {
+        writeln!(
+            err,
+            "reboot: use ae rename setups NAME before rebooting this session."
+        )?;
+        return Ok(EXIT_FAILED);
+    }
     let Ok(bytes) = meta::read_bytes(dir) else {
         writeln!(
             err,

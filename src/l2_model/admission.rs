@@ -386,13 +386,26 @@ impl Policy {
     /// Judge one candidate of `profile`: every rule against it, in rule order.
     #[must_use]
     pub fn judge(&self, profile: &str, subject: &Subject<'_>, query: &Query<'_>) -> Verdict<'_> {
+        self.judge_seat(profile, subject, query, false)
+    }
+
+    /// An exact setup seat waives only the role requirement.
+    pub(crate) fn judge_seat(
+        &self,
+        profile: &str,
+        subject: &Subject<'_>,
+        query: &Query<'_>,
+        exact: bool,
+    ) -> Verdict<'_> {
         let row = match self.rows.get(profile) {
             None => return Verdict::NoPolicy,
             Some(Err(why)) => return Verdict::Unusable(why),
             Some(Ok(row)) => row,
         };
         let mut rules = Rules::default();
-        rules.role(row, query.role);
+        if !exact {
+            rules.role(row, query.role);
+        }
         rules.explicit(row);
         rules.effort(row, subject.effort);
         rules.sparing(row, query.class, subject.use_it);

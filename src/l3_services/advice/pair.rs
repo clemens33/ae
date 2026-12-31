@@ -102,6 +102,14 @@ impl<'a> Lab<'a> {
     }
 }
 
+pub(super) fn provider(shown: &Shown, command: &str) -> Option<&'static str> {
+    let proven = crate::tool::served_provider(command)?.word();
+    match Lab::of(shown) {
+        Lab::Known { key, .. } if key.eq_ignore_ascii_case(proven) => Some(key),
+        _ => None,
+    }
+}
+
 /// One candidate as a pair reads it.
 struct Seat<'a> {
     name: &'a str,
