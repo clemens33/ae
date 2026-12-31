@@ -69,7 +69,9 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use crate::app_writer_spec::Rig as Writer;
-use crate::draftclaim_spec::{assert_kept_drafts, draft_bodies, offer_shown};
+use crate::draftclaim_spec::{
+    OFFER_DROP, OFFER_FILL, assert_kept_drafts, draft_bodies, offer_shown,
+};
 
 const BUSY: &str = include_str!("../../fixtures/harness-state/claude-busy-167x40.txt");
 
@@ -387,11 +389,17 @@ fn chat_quit_and_crash_leave_only_the_waiting_records_in_recovery_order() {
 
         fs::remove_dir_all(writer.root.join("gates-owner")).unwrap();
         let recovered = start(&writer, true);
-        let offers = |screen: &str| screen.lines().filter(|line| offer_shown(line)).count();
+        // Both lines waited behind the lease and were never typed, and ae knows it.
+        let proven = |line: &str| {
+            line.contains("queued, never sent")
+                && line.contains(OFFER_FILL)
+                && line.contains(OFFER_DROP)
+        };
+        let offers = |screen: &str| screen.lines().filter(|line| proven(line)).count();
         let first = writer.wait(
             &recovered,
-            "oldest recovery offer warns before replay",
-            offer_shown,
+            "the oldest recovery offer says it was never sent",
+            |screen| offers(screen) > 0,
         );
         let seen = offers(&first);
         assert_eq!(seen, 1, "the fresh window shows one offer");
