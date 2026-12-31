@@ -792,7 +792,7 @@ impl App {
                         .filter(|writer| writer.console.dir() == dir)
                         .map(Binding::key);
                     if let Some(key) = key {
-                        self.offer_next(&key);
+                        self.offer_next(&key, false);
                     }
                 }
                 console::queue::Answer::Settled(done) => self.returned(done),
@@ -860,12 +860,13 @@ impl App {
             self.notice(&flight.about, line);
         }
         self.reread_target(&flight.about);
-        self.offer_next(&flight.key);
+        self.offer_next(&flight.key, false);
     }
 
     /// After a verified Send, the next recovered draft of the composer that
-    /// sent it, offered when that composer is empty and offers nothing.
-    pub(super) fn offer_next(&mut self, key: &(String, String)) {
+    /// sent it, offered when that composer is empty and offers nothing. `asked`
+    /// (a discard or an empty Enter) makes an unsent text an offer first, too.
+    pub(super) fn offer_next(&mut self, key: &(String, String), asked: bool) {
         let writes = self.writer.as_ref().is_some_and(|w| w.key() == *key);
         let dir = self.writer.as_ref().map(|w| w.console.dir().to_path_buf());
         let Some(dir) = dir.filter(|_| writes) else {
@@ -886,19 +887,20 @@ impl App {
             && let Some(input) = self.inputs.get_mut(key)
             && let Some(saved) = self.unsent.get_mut(key)
         {
-            let shown = saved.restore(input, &record, found, "(Agents: n/p, oo opens a seat)");
+            let shown = match found {
+                submit::Found::Unsent(claim) if asked => input.offer_claim(claim, ""),
+                found => saved.restore(input, &record, found, "(Agents: n/p, oo opens a seat)"),
+            };
             self.effects(shown);
             self.recount();
         }
     }
 
-    /// Count the writer's waiting lines now, after it claimed or discarded.
+    /// Count the writer's lines after its claim or discard; unknown draws none.
     pub(super) fn recount(&mut self) {
-        if let Some(writer) = &self.writer
-            && let Some(count) = crate::lifecycle::waiting_lines(writer.console.dir())
-        {
-            let counted = (Instant::now(), count);
-            self.waiting.insert(writer.key().0, counted);
+        if let Some(writer) = &self.writer {
+            let count = crate::lifecycle::waiting_lines(writer.console.dir()).unwrap_or(0);
+            self.waiting.insert(writer.key().0, (Instant::now(), count));
         }
     }
 

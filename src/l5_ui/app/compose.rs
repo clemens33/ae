@@ -809,13 +809,11 @@ impl App {
                         self.reread();
                     }
                 }
-                let wanted = self
+                let asked = self
                     .writer_input_mut()
-                    .map(|input| std::mem::take(&mut input.kept_wanted));
-                if wanted == Some(true)
-                    && let Some(key) = self.writer.as_ref().map(Binding::key)
-                {
-                    self.offer_next(&key);
+                    .is_some_and(|input| std::mem::take(&mut input.kept_wanted));
+                if asked && let Some(key) = self.writer.as_ref().map(Binding::key) {
+                    self.offer_next(&key, true);
                 }
                 if !self.writer_input().is_some_and(Input::confirming)
                     && let Some(entry) = &mut self.entered
