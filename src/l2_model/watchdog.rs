@@ -348,6 +348,8 @@ const CLAUDE_ACCOUNT_PROMPT: AccountPrompt = AccountPrompt {
 const NOTICE_CELLS: usize = 160;
 
 pub(crate) mod blocked;
+pub(crate) mod limit_reset;
+pub use limit_reset::{LIMIT_RESET_ACTION, LimitSpan, SeatReset, limit_reset_of, reset_words};
 pub mod login;
 pub mod quietbound;
 pub mod reach;

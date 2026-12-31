@@ -591,7 +591,7 @@ pub(super) fn limit_release() -> [Effect; 2] {
     [
         Effect::Emit {
             action: "alert-cleared",
-            summary: "usage limit cleared — pane no longer shows it".to_owned(),
+            summary: crate::watchdog::limit_reset::LIMIT_CLEARED.to_owned(),
         },
         Effect::QuotaRefresh,
     ]
