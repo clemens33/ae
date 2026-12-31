@@ -13,6 +13,8 @@ const LONGER: &str = "alpha-two";
 /// What a refusal shows the orchestrator as the words an option needs.
 const EXAMPLE: &str = "end the coleads of portfolio and homeserver";
 const ACT: &str = "D7 | Save tokens? 1) end the colead of alpha 2) keep it";
+/// The mark of a board audit in the journal.
+const DESK_ROW: &str = r#""action":"desk""#;
 const BARE: &str = "D7 | End the colead of alpha? 1) yes 2) no";
 
 /// The orchestrator writes its board with its own helper.
@@ -56,7 +58,15 @@ fn one_tap_drops_the_colead_of_each_session_its_option_names_once() {
     let far = pair(&rig, FAR);
     let longer = pair(&rig, LONGER);
     let item = "D50 | Save tokens for alpha-two? 1) keep them 2) End the coleads of alpha and beta (recommend 1) #tokens";
-    board(&rig, &seat, &[item]);
+    // As in a real journal, no audit of the older items is left: the first one names one new item.
+    let old = "D8 | Ship it? 1) ship 2) hold";
+    board(&rig, &seat, &[old]);
+    let path = rig.dir(DISPATCHER).join("events.jsonl");
+    let journal = fs::read_to_string(&path).expect("the journal");
+    let rows = journal.lines();
+    let rest: Vec<_> = rows.filter(|row| !row.contains(DESK_ROW)).collect();
+    fs::write(&path, rest.join("\n") + "\n").expect("the journal without that audit");
+    board(&rig, &seat, &[old, item]);
     let input = tap(&rig, "D50 2", 1001);
     for named in [&near, &far] {
         dropped(&rig, named, &solo(&rig, named, Some(&seat), &input));
@@ -163,13 +173,14 @@ fn a_board_that_is_not_older_than_the_tap_refuses() {
     let newest = |action: &str| journal.iter().rfind(|row| row.action == action);
     let old = newest("desk").expect("the audit of the board").ts;
     let at = newest("ask").expect("the tap").ts;
-    let mark = r#""action":"desk""#;
-    edit_row(&rig, mark, &old.to_string(), &at.to_string());
+    edit_row(&rig, DESK_ROW, &old.to_string(), &at.to_string());
     let text = ACT.replace(" | ", "\t");
     let record = format!("ae-desk 1\nupdated {at}\n{text}\n");
     fs::write(rig.dir(DISPATCHER).join("desk-record"), record).expect("the interrupted edit");
     refused(&input);
 
+    // The remedy works, also after a damaged board: its repair opens every item again.
+    fs::write(rig.dir(DISPATCHER).join("desk-record"), "no board\n").expect("a damaged board");
     board(&rig, &seat, &[ACT, other]);
     let input = tap(&rig, "D7 1", 1062);
     dropped(&rig, &near, &solo(&rig, &near, Some(&seat), &input));
@@ -223,7 +234,7 @@ fn a_doubtful_tap_or_board_refuses_and_typed_words_need_no_board() {
     });
     // The last cell: a damaged audit row stays in the journal.
     refused(1076, &|_| {
-        edit_row(&rig, r#""action":"desk""#, "D8 ", "D8x ");
+        edit_row(&rig, DESK_ROW, "D8 ", "D8x ");
     });
     fs::write(&record, "no board\n").expect("a damaged board");
     let _writer = hold();
