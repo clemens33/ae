@@ -280,6 +280,9 @@ pub enum SubmitState {
 pub enum Unverifiable {
     /// Codex accepted the submission but its rollout has no receipt yet.
     Queued,
+    /// The Claude Code client of a seat in a running turn holds the message.
+    /// The ledger calls it `queued` too: no transcript row names it yet.
+    Held,
     /// ae has no grammar for this tool's input box.
     Unmodelled,
     /// tmux did not return a screen capture.
@@ -293,7 +296,11 @@ pub enum Unverifiable {
 
 impl Unverifiable {
     pub(crate) const fn queued(self) -> bool {
-        matches!(self, Self::Queued)
+        matches!(self, Self::Queued | Self::Held)
+    }
+
+    pub(crate) const fn held(self) -> bool {
+        matches!(self, Self::Held)
     }
 
     /// Stable marker spelling for the event ledger.
@@ -303,7 +310,7 @@ impl Unverifiable {
             Self::Unmodelled => "unmodelled-input",
             Self::CaptureUnreadable => "unreadable-capture",
             Self::PaneUnparseable => "unparseable-input",
-            Self::Queued => "queued",
+            Self::Queued | Self::Held => "queued",
             Self::Unconfirmed => "unconfirmed-input",
         }
     }
@@ -889,6 +896,24 @@ fn running_codex(request: &Request<'_>, (model, tool): (InputModel, Option<ToolK
         && region::occupancy(&frame, model) == Occupancy::Idle
         && crate::harness_state::classify(&printed_rows(&frame), codex)
             == crate::harness_state::HarnessState::Busy
+}
+
+/// Whether the Claude seat runs a turn now, by the screen a person reads: a
+/// spinner or the offer to interrupt, and no question that waits for the person.
+/// A draft or a queued line in the box does not hide the turn. A dictation
+/// reads as busy while no turn runs, so a screen with one proves nothing.
+fn running_claude(request: &Request<'_>) -> bool {
+    let tool = ToolKind::carrier();
+    transport::capture_screen(request.server, request.pane, Styling::Escapes).is_some_and(|frame| {
+        let rows = printed_rows(&frame);
+        !frame.contains(char::REPLACEMENT_CHARACTER)
+            && matches!(
+                single_frame_prompt(Some(tool), Some(&frame)),
+                PromptRead::NoKnownPrompt
+            )
+            && !crate::harness_state::dictation(&rows, tool).active()
+            && crate::harness_state::running_turn(&rows, tool.as_str())
+    })
 }
 
 fn queue_result(

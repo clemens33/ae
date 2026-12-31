@@ -70,15 +70,16 @@ fn receipt_line(
     action: &str,
     target: &str,
     pane: Option<&str>,
-    outcome: &str,
+    (advice, outcome): (&str, &str),
 ) {
     if action == ACTION {
-        outcome_line(out, ACTION, target, pane, outcome);
+        outcome_line(out, ACTION, target, pane, (advice, outcome));
     }
 }
 
 /// The one stdout line of a delivering helper that exits 0: its verb, the
-/// recipient, its pane when one was pasted into, and the outcome in the words
+/// recipient, its pane when one was pasted into, what the sender should know
+/// ([`crate::tracked::Receipt::advice`]) and the outcome in the words
 /// `relay` prints. A closed stdout is ignored: the delivery is already
 /// recorded, and a failing exit would invite a second paste.
 pub(crate) fn outcome_line(
@@ -86,15 +87,14 @@ pub(crate) fn outcome_line(
     verb: &str,
     target: &str,
     pane: Option<&str>,
-    outcome: &str,
+    (advice, outcome): (&str, &str),
 ) {
     let pane = pane.map_or_else(String::new, |pane| format!(" (pane {pane})"));
-    let advice = if outcome == crate::tracked::Receipt::Queued.word() {
-        " The client may still deliver this message. Do not send it again."
-    } else {
-        ""
-    };
-    let _ = writeln!(out, "{verb} to {target}{pane}:{advice} outcome: {outcome}");
+    let gap = if advice.is_empty() { "" } else { " " };
+    let _ = writeln!(
+        out,
+        "{verb} to {target}{pane}:{gap}{advice} outcome: {outcome}"
+    );
 }
 
 /// Machine-readable stdout for watchdog turns proven refused before input.
@@ -506,7 +506,7 @@ pub(crate) fn run_with_seat(
             writeln!(err, "ae: {action} to {} not recorded: {why}", parsed.target)?;
             return Ok(EXIT_FAILED);
         }
-        receipt_line(out, &action, &parsed.target, None, "recorded");
+        receipt_line(out, &action, &parsed.target, None, ("", "recorded"));
         return Ok(0);
     }
     let (resolved, server) = match tracked::resolve_on(&parsed.target, own_session, dir) {
@@ -625,9 +625,12 @@ pub(crate) fn run_with_seat(
     let what = format!("to {target_name}");
     let record =
         |delivery, err: &mut Vec<u8>| record_send_delivery(dir, &event, delivery, env, cross, err);
-    let code = tracked::record_told(told, (&action, &what), receipt, delivery, record, err)?;
+    let told_of = (action.as_str(), what.as_str(), target_name.as_str());
+    let code = tracked::record_told(told, told_of, receipt, delivery, record, err)?;
     if code == 0 {
-        receipt_line(out, &action, &target_name, Some(&resolved.pane), outcome);
+        let advice = receipt.advice(&target_name);
+        let words = (advice.as_str(), outcome);
+        receipt_line(out, &action, &target_name, Some(&resolved.pane), words);
     }
     Ok(code)
 }
@@ -779,7 +782,7 @@ pub fn report(
         writeln!(err, "ae: send to {target} not recorded: {why}")?;
         return Ok(EXIT_FAILED);
     }
-    receipt_line(out, ACTION, target, None, "recorded");
+    receipt_line(out, ACTION, target, None, ("", "recorded"));
     Ok(0)
 }
 

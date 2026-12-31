@@ -240,9 +240,14 @@ After the first typed turn, ae can deliver an agent’s `send`, `ask`, `review` 
 Only the direct copy carries a final line with the message id. The first turn, owner input, interrupts and composed seats stay typed.
 An unknown or older release, a changed mod or missing readiness proof also keeps delivery on the pane.
 
-ae reports `sent` after the conversation file shows the exact plugin message. After 15 seconds without proof ae reports `queued`.
+ae reports `sent` after the conversation file shows the exact plugin message.
+The client writes that message when the agent reads it, so an agent in a long command gives no such proof.
+If the client holds the message and the screen shows a running turn, ae does not wait. It answers within a few seconds:
+`<agent> is busy and has the message; it reads it at its next step unless that turn is interrupted. Do not send it again.`
+The outcome is `queued`. In every other case ae reports `queued` after 15 seconds without proof.
 Do not repeat it. A prompt the client drops while the sender waits can take the pane path once in the same conversation.
-The watchdog records late losses in the sender’s journal. A proven loss closes the request as `not delivered`.
+An interrupt can drop a message that waits. After ae has answered, ae does not type it again.
+The watchdog records late losses in the sender’s journal as a `direct-cleanup` row. A proven loss closes the request as `not delivered`, and `requests` then shows it as `retired` by `ae`.
 A claimed message without proof at restart stays `uncertain` and the request stays open.
 If you use `/clear` or `/resume` during the last answer, Claude Code can move a queued message into the new conversation.
 ae then reports `uncertain` because it checks the original conversation. Linux and a real account on 2.1.333 remain unmeasured.

@@ -3997,6 +3997,8 @@ pub fn run(
 pub(crate) enum Receipt {
     /// Codex holds the message until a turn accepts it.
     Queued,
+    /// A busy Claude Code client holds the message and reads it at its next step.
+    Held,
     /// The submit was proved: the input box read clear after Enter.
     Sent,
     /// Text may have reached the input and its submit is unproved.
@@ -4009,10 +4011,24 @@ impl Receipt {
     /// The word a relay prints and journals for it.
     pub(crate) const fn word(self) -> &'static str {
         match self {
-            Self::Queued => "queued",
+            Self::Queued | Self::Held => "queued",
             Self::Sent => "sent",
             Self::Uncertain => "uncertain",
             Self::NotDelivered => "not-delivered",
+        }
+    }
+
+    /// What a success line says before the outcome word about the recipient
+    /// `name`; empty for every other receipt.
+    pub(crate) fn advice(self, name: &str) -> String {
+        match self {
+            Self::Queued => {
+                "The client may still deliver this message. Do not send it again.".to_owned()
+            }
+            Self::Held => format!(
+                "{name} is busy and has the message; it reads it at its next step unless that turn is interrupted. Do not send it again."
+            ),
+            Self::Sent | Self::Uncertain | Self::NotDelivered => String::new(),
         }
     }
 
@@ -4026,6 +4042,7 @@ impl Receipt {
         match delivery {
             Ok(delivered) => match delivered.verification {
                 DeliveryVerification::Verified => Self::Sent,
+                DeliveryVerification::Unverifiable(reason) if reason.held() => Self::Held,
                 DeliveryVerification::Unverifiable(reason) if reason.queued() => Self::Queued,
                 DeliveryVerification::Unverifiable(_) => Self::Uncertain,
             },
@@ -5285,7 +5302,14 @@ fn run_pinned(
         record_tracked_delivery_with_launches(dir, &fields, delivery, cross, launches, keys, err)
     };
     let receipt = Receipt::of(&delivery, false);
-    let code = record_told(told, (action, &req_id), receipt, delivery, record, err)?;
+    let code = record_told(
+        told,
+        (action, &req_id, &target_name),
+        receipt,
+        delivery,
+        record,
+        err,
+    )?;
     drop(fence);
     opened(out, &req_id, code)
 }
@@ -5429,7 +5453,7 @@ pub(crate) const NOT_PASTED: &str = "ae: Nothing pasted. ae queued nothing.";
 /// that shows it. `None` is any other caller, which reads what `record` wrote.
 pub(crate) fn record_told<D, F: FailedFault>(
     direct: Option<(&str, &str)>,
-    (action, what): (&str, &str),
+    (action, what, name): (&str, &str, &str),
     receipt: Receipt,
     delivery: Result<D, F>,
     record: impl FnOnce(Result<D, F>, &mut Vec<u8>) -> io::Result<u8>,
@@ -5440,13 +5464,11 @@ pub(crate) fn record_told<D, F: FailedFault>(
     let landed = delivery.is_ok() || staged || reached == Some(Stage::Pasted);
     let mut said = Vec::new();
     let code = record(delivery, &mut said)?;
-    if landed && code == 0 && receipt == Receipt::Queued && matches!(action, "ask" | "review") {
-        writeln!(
-            err,
-            "ae: {action} {what} queued. The client may still deliver this message. Do not send it again."
-        )?;
+    let waits = matches!(receipt, Receipt::Queued | Receipt::Held);
+    if landed && code == 0 && waits && matches!(action, "ask" | "review") {
+        writeln!(err, "ae: {action} {what} queued. {}", receipt.advice(name))?;
     }
-    let quiet = !landed || (matches!(receipt, Receipt::Sent | Receipt::Queued) && code == 0);
+    let quiet = !landed || ((waits || receipt == Receipt::Sent) && code == 0);
     // On exit 0 an uncertain paste's `said` is the advice replaced below.
     if direct.is_none() || quiet || code != 0 {
         err.write_all(&said)?;
@@ -6072,7 +6094,7 @@ mod failed_carry {
             let mut err = Vec::new();
             let code = super::record_told(
                 None,
-                (action, "request-id"),
+                (action, "request-id", "kid"),
                 super::Receipt::Queued,
                 Ok::<(), Busy>(()),
                 |_, _| Ok(0),

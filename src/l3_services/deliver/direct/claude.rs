@@ -42,7 +42,7 @@ fn ready(door: &Path, target: &Target, start: &str) -> Option<i64> {
     .then(|| number(&value, "generation"))?
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Refusal {
     Stale,
     Drop,
@@ -54,6 +54,15 @@ fn refusal(door: &Path, id: &str) -> Option<Refusal> {
         return Some(Refusal::Stale);
     }
     (!receipt.strip_prefix("drop ")?.trim().is_empty()).then_some(Refusal::Drop)
+}
+
+/// The mod takes a message when it moves it to `held`. A stale refusal follows
+/// that move at once, so only a claim that stood one second is the client's.
+fn taken(door: &Path, file: &str, since: &mut Option<Instant>) -> bool {
+    if since.is_none() && read(&door.join("held"), file, 1 << 22).is_some() {
+        *since = Some(Instant::now());
+    }
+    since.is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
 }
 
 pub(super) fn submit(
@@ -107,13 +116,16 @@ pub(super) fn submit(
         finish()?;
         return None;
     }
+    let mut entered = || proof(home, thread, &door, &mut offset, Some(&text), false) == Some(true);
     let until = Instant::now() + Duration::from_secs(15);
+    let mut since = None;
     while Instant::now() < until {
-        if proof(home, thread, &door, &mut offset, Some(&text), false) == Some(true) {
+        if entered() {
             let _ = finish();
             return Some(Ok(Proof::Verified));
         }
-        if let Some(reason) = refusal(&door, &id)
+        let refused = refusal(&door, &id);
+        if let Some(reason) = refused
             && finish().is_some()
             && std::fs::remove_file(door.join("receipts").join(&id)).is_ok()
         {
@@ -127,6 +139,21 @@ pub(super) fn submit(
             return Some(Err(
                 "the conversation changed or the seat could no longer be proved",
             ));
+        }
+        // Leave early only when the client holds the text and will read it: the
+        // same start runs a turn now. The row stays pending for the watchdog.
+        if refused.is_none()
+            && taken(&door, &file, &mut since)
+            && super::super::running_claude(request)
+            && target.live(seat).as_ref() == Some(&start)
+        {
+            // The text can have entered or been refused while the screen was read.
+            if entered() {
+                let _ = finish();
+                return Some(Ok(Proof::Verified));
+            } else if refusal(&door, &id).is_none() {
+                return Some(Ok(Proof::Unverifiable(Unverifiable::Held)));
+            }
         }
         std::thread::sleep(Duration::from_millis(200));
     }

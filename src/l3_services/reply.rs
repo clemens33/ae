@@ -764,7 +764,7 @@ pub fn run(
     if tracked::is_external(&reply_target) {
         let code = record_for_sink(dir, &fields, &reply_target, &parsed, err)?;
         if code == 0 {
-            crate::send::outcome_line(out, ACTION, &reply_target, None, "recorded");
+            crate::send::outcome_line(out, ACTION, &reply_target, None, ("", "recorded"));
         }
         return Ok(code);
     }
@@ -863,9 +863,12 @@ pub fn run(
     let record = |delivery, err: &mut Vec<u8>| {
         tracked::record_tracked_delivery(dir, &fields, delivery, cross_session, err)
     };
-    let code = tracked::record_told(told, (ACTION, &parsed.id), receipt, delivery, record, err)?;
+    let told_of = (ACTION, parsed.id.as_str(), target_name.as_str());
+    let code = tracked::record_told(told, told_of, receipt, delivery, record, err)?;
     if code == 0 {
-        crate::send::outcome_line(out, ACTION, &target_name, Some(&resolved.pane), outcome);
+        let advice = receipt.advice(&target_name);
+        let words = (advice.as_str(), outcome);
+        crate::send::outcome_line(out, ACTION, &target_name, Some(&resolved.pane), words);
     }
     Ok(code)
 }
