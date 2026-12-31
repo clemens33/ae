@@ -310,32 +310,32 @@ pub(crate) fn open(
     };
     let (created, out) = transport::run_tmux_op(&argv(server, &window));
     let pane = interpret_pane_id(created, &out).ok_or("tmux did not open the chat window")?;
-    let finished =
-        if transport::publish_option(server, OptionScope::Pane, &pane, "@ae_console", uuid) {
-            if home.parked {
-                let scope = OptionScope::Pane;
-                let _ = transport::publish_option(server, scope, &pane, CHAT_PARKED_OPTION, "1");
-            }
-            let tmux = |op: &Op<'_>| transport::run_tmux_op(&argv(server, op)).0;
-            let kept = tmux(&Op::SetWindowOption {
-                target: &pane,
-                name: "remain-on-exit",
-                value: "on",
+    let stamp = |name: &str, value: &str| {
+        transport::publish_option(server, OptionScope::Pane, &pane, name, value)
+    };
+    // A chat that nobody opened must carry the mark, or it takes a kept line.
+    let stamped = stamp("@ae_console", uuid) && (!home.parked || stamp(CHAT_PARKED_OPTION, "1"));
+    let finished = if stamped {
+        let tmux = |op: &Op<'_>| transport::run_tmux_op(&argv(server, op)).0;
+        let kept = tmux(&Op::SetWindowOption {
+            target: &pane,
+            name: "remain-on-exit",
+            value: "on",
+        });
+        let started = kept
+            && tmux(&Op::RespawnPane {
+                pane: &pane,
+                work_dir: "",
+                command: &command,
             });
-            let started = kept
-                && tmux(&Op::RespawnPane {
-                    pane: &pane,
-                    work_dir: "",
-                    command: &command,
-                });
-            if started {
-                Ok(())
-            } else {
-                Err("tmux refused to start the chat in its window")
-            }
+        if started {
+            Ok(())
         } else {
-            Err("tmux refused to stamp the chat pane")
-        };
+            Err("tmux refused to start the chat in its window")
+        }
+    } else {
+        Err("tmux refused to stamp the chat pane")
+    };
     let Err(why) = finished else {
         return Ok(pane);
     };

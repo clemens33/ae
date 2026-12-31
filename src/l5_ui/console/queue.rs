@@ -277,8 +277,10 @@ pub(crate) struct Done {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Back {
     pub(crate) raw: Vec<u8>,
-    /// The record that still holds them.
+    /// The record kept for them.
     pub(crate) keep: Option<String>,
+    /// Whether that record's save answered: only then does it hold them.
+    pub(crate) saved: bool,
     pub(crate) claim: Option<store::Claim>,
 }
 
@@ -292,7 +294,12 @@ pub(crate) fn gathered(backs: impl IntoIterator<Item = Back>) -> Option<(Vec<u8>
     }
     let lines: Vec<&[u8]> = backs.iter().map(|back| back.raw.as_slice()).collect();
     let raw = lines.join(&b"\n\n"[..]);
-    let mut carried = Provenance::default();
+    // On disk only when a saved record holds every line that came back.
+    let kept = backs.iter().all(|back| back.saved).then(|| raw.clone());
+    let mut carried = Provenance {
+        kept,
+        ..Provenance::default()
+    };
     for back in backs {
         carried.supersedes.extend(back.keep);
         if carried.claim.is_none() {
@@ -311,6 +318,10 @@ pub(crate) enum Leave {
 
 /// What the queue keeps about one record beyond the model.
 #[derive(Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent facts of one line: bound direct, left, record kept, save answered"
+)]
 struct Meta {
     hand: Hand,
     id: String,
@@ -325,6 +336,8 @@ struct Meta {
     left: bool,
     /// Its record stays after it left: the address is kept.
     kept: bool,
+    /// A save of its record answered: only then does the record hold it.
+    saved: bool,
 }
 
 impl Meta {
@@ -574,6 +587,7 @@ impl Queue {
                 minted,
                 left: false,
                 kept: false,
+                saved: false,
             },
         );
         state.jobs.push_back(Job::Publish {
@@ -945,6 +959,7 @@ impl State {
                         words: why,
                         back: Some(Back {
                             raw: meta.raw.clone(),
+                            saved: keep.is_some() && meta.saved,
                             keep,
                             claim,
                         }),
@@ -1144,7 +1159,8 @@ fn save(shared: &Shared) {
                 let mut state = shared.lock();
                 let commit = state.model.commit(&record, published);
                 let failed = matches!(commit, Commit::Unsaved(_));
-                if let Some(meta) = state.meta.get(&record) {
+                if let Some(meta) = state.meta.get_mut(&record) {
+                    meta.saved |= !failed;
                     let (hand, id) = (meta.hand, meta.id.clone());
                     let answer = match commit {
                         Commit::Queued => Some(Answer::Queued {

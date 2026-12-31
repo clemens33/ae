@@ -2119,14 +2119,14 @@ impl Input {
     /// with the records and the claim they carry.
     pub(crate) fn give_back(&mut self, raw: &[u8], carried: Provenance) {
         let alone = self.composer.bytes.is_empty();
-        let recorded = carried.claim.is_some() || !carried.supersedes.is_empty();
         self.put_back(raw);
         self.provenance.supersedes.extend(carried.supersedes);
         if carried.claim.is_some() {
             self.provenance.claim = carried.claim;
         }
-        if alone && recorded {
-            self.provenance.kept = Some(self.composer.resolved());
+        // Only the caller knows what a record holds: a refused edit holds none.
+        if alone {
+            self.provenance.kept = carried.kept;
         }
     }
 

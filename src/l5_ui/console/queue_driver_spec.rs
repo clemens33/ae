@@ -332,16 +332,19 @@ fn lines_given_back_together_are_one_restore_in_send_order() {
         Back {
             raw: b"@lead first".to_vec(),
             keep: Some("one".to_owned()),
+            saved: true,
             claim: None,
         },
         Back {
             raw: b"@lead second\nwith two lines".to_vec(),
             keep: None,
+            saved: false,
             claim: Some(claim(7, b"@lead second\nwith two lines")),
         },
         Back {
             raw: b"@colead third".to_vec(),
             keep: Some("three".to_owned()),
+            saved: true,
             claim: Some(claim(9, b"@colead third")),
         },
     ];
@@ -367,6 +370,7 @@ fn one_line_given_back_is_restored_unchanged() {
     let Some((raw, carried)) = gathered([Back {
         raw: b"@lead only".to_vec(),
         keep: None,
+        saved: false,
         claim: None,
     }]) else {
         panic!("one line came back");

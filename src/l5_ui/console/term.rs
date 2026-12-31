@@ -1094,18 +1094,18 @@ impl Term {
         let declared = doors::declared_server(crate::shape::current());
         let server = doors::launch_target(declared.as_ref());
         let me = doors::calling_pane_id();
-        let mut recovery = crate::console::submit::Recovery::default();
-        recovery.parked = server
+        let parked = server
             .as_ref()
             .zip(me.as_deref())
             .is_some_and(|(server, me)| {
                 let option = tmux::CHAT_PARKED_OPTION;
-                transport::observe_pane_option(server, me, option).as_deref() == Some("1")
+                // Unset answers empty; no answer leaves the line alone.
+                transport::observe_pane_option(server, me, option).as_deref() != Some("")
             });
         Ok(Self {
             root: Some(root),
             input: Input::new(pair.iter().map(|seat| seat.name.clone()).collect()),
-            recovery,
+            recovery: crate::console::submit::Recovery::chat(parked),
             clipboard: None,
             clip: None,
             pair,

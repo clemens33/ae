@@ -329,6 +329,14 @@ impl Default for Recovery {
 }
 
 impl Recovery {
+    /// A chat's own: `parked` when a launch opened it and nobody looked yet.
+    pub(crate) fn chat(parked: bool) -> Self {
+        Self {
+            parked,
+            ..Self::default()
+        }
+    }
+
     /// Only the app moves a claimed unsent text to its own checkpoint.
     /// Chat keeps a plain offer on its writer, so it keeps the unsent
     /// classification. A chat killed over a legacy offer loses that warning.
