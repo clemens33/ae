@@ -6,7 +6,7 @@ use crate::board::{plant_transcript, user};
 use crate::relay_chat_spec::events;
 use crate::support::{PANE_WAIT, observe};
 use ae::time::Timestamp;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const SESSION: &str = "toy";
 const BUSY: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
@@ -314,7 +314,10 @@ fn a_busy_journal_cannot_charge_the_stop_a_wait_for_each_seat() {
     let elapsed = before.elapsed();
     drop(held);
     assert_eq!(rc, Some(0), "{out} {err}");
-    assert!(elapsed.as_secs() < 4, "{elapsed:?} {out} {err}");
+    // The stop request and result already wait once each (lifecycle.rs:1172,1182).
+    // Allow time for tmux, but less than one more journal wait for the cut turns.
+    let budget = 2 * ae::store::LOCK_WAIT + Duration::from_secs(3);
+    assert!(elapsed < budget, "{elapsed:?} {out} {err}");
     let warnings = err.matches("the cut turns were not recorded").count();
     assert_eq!(warnings, 1, "{err}");
     for who in ["lead", "bob"] {
