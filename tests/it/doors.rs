@@ -791,13 +791,35 @@ fn the_boot_time_proof_is_reachable_from_exactly_its_named_operations() {
     // refactor that adds another `classify_absence(` / `probe_absence(` /
     // `boot_time(` anywhere but the one shared composition goes RED here.
     let count_in = |file: &str, needle: &str| tree_text(file).matches(needle).count();
-    for needle in ["classify_absence(", "probe_absence(", "boot_time("] {
+    for needle in ["classify_absence(", "boot_time("] {
         assert_eq!(
             count_in("src/l4_orchestration/lifecycle/end.rs", needle),
             1,
             "end.rs must compose `{needle}` exactly once, inside boot_proved_stopped"
         );
     }
+    assert_eq!(
+        count_in("src/l4_orchestration/lifecycle/end.rs", "probe_absence("),
+        2,
+        "end.rs may probe the absence only in boot_proved_stopped and in gone_words"
+    );
+    // `gone_words` only words a refusal or a count. A new caller must show that it acts on nothing.
+    for (file, expected) in [
+        ("src/l4_orchestration/lifecycle/end.rs", 3),
+        ("src/l4_orchestration/lifecycle/bound.rs", 1),
+        ("src/l4_orchestration/lifecycle.rs", 2),
+    ] {
+        assert_eq!(
+            count_in(file, "gone_words("),
+            expected,
+            "{file}: gone_words gained (or lost) a caller"
+        );
+    }
+    assert_eq!(
+        holders("gone_words(").len(),
+        3,
+        "gone_words gained a holder file"
+    );
     assert_eq!(
         count_in(
             "src/l4_orchestration/lifecycle/end.rs",
