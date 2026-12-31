@@ -1821,7 +1821,8 @@ fn hookstate165_one_cycle_publishes_the_source_and_off_removes_it() -> std::io::
     assert_eq!(seat.and_then(|s| s.get_str("state")), Some("ended"));
     assert_eq!(seat.and_then(|s| s.get_str("source")), Some("hook"));
     assert_eq!(source(), Some(Value::str("hook")));
-    let doctor = Said::of(bench.outside(ae(), &["doctor"]).output()).text();
+    let mut check = bench.outside(ae(), &["doctor", "--global"]);
+    let doctor = Said::of(check.arg(&bench.rig.config).output()).text();
     assert!(
         doctor.contains("hook state hook: agree 1, disagree 0"),
         "{doctor}"
