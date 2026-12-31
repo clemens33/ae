@@ -15,6 +15,9 @@ use crate::procs::Descendancy;
 #[path = "watchdog/agylimit_spec.rs"]
 mod agylimit_spec;
 #[cfg(test)]
+#[path = "watchdog/codexapproval_spec.rs"]
+mod codexapproval_spec;
+#[cfg(test)]
 #[path = "watchdog/desk_watchdog_spec.rs"]
 mod desk_watchdog_spec;
 #[cfg(test)]
@@ -793,6 +796,58 @@ fn turn_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPro
         dismiss: false,
         differs: None,
     })
+}
+
+/// Whether a Codex frame shows an open approval dialog: the command, patch and MCP tool shapes of
+/// Codex 0.180.0, for the hook state only. Such a dialog is drawn in place of the input box, so
+/// its footer must be the last text of the frame: the same words above a drawn box are a quote.
+/// Above the footer stands a selected numbered choice, and above that the question. Codex's other
+/// dialogs are not measured and are no question here.
+#[must_use]
+pub fn codex_approval(capture: &str) -> bool {
+    let mut rows = capture.trim_end().lines().rev().map(str::trim);
+    if !approval_footer(&mut rows) {
+        return false;
+    }
+    let (mut chosen, mut block) = (false, String::new());
+    for row in rows {
+        if row.is_empty() {
+            block.clear();
+        } else if chosen {
+            block = format!("{row} {block}");
+            if approval_question(&block) {
+                return true;
+            }
+        } else {
+            chosen = row
+                .strip_prefix("› ")
+                .and_then(|choice| choice.split_once(". "))
+                .is_some_and(|(number, _)| number.parse::<u8>().is_ok());
+        }
+    }
+    false
+}
+
+/// Take the footer of an approval dialog from the bottom rows, also wrapped by a narrow pane.
+fn approval_footer<'a>(rows: &mut impl Iterator<Item = &'a str>) -> bool {
+    const FOOTERS: [&str; 2] = [
+        "Press enter to confirm or esc to cancel",
+        "enter to submit | esc to cancel",
+    ];
+    let mut tail = String::new();
+    rows.by_ref().take(4).any(|row| {
+        tail = format!("{row} {tail}");
+        FOOTERS.contains(&tail.trim_end())
+    })
+}
+
+fn approval_question(block: &str) -> bool {
+    block.contains("Would you like to run the following command?")
+        || block.contains("Would you like to make the following edits?")
+        || block
+            .split_once("Allow the ")
+            .and_then(|(_, rest)| rest.split_once(" MCP server to run tool "))
+            .is_some_and(|(_, tool)| tool.contains('?'))
 }
 
 fn legacy_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPrompt> {

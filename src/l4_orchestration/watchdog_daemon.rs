@@ -3590,10 +3590,11 @@ impl Cycle<'_> {
             if decayed {
                 harness.frame = HarnessState::Unknown;
             }
-            // The hook state compares a Claude seat's record with its file and its screen.
-            let judged = hooked && tool.names_its_conversation();
-            let read_file = measure
-                && (tool.names_its_conversation() || tool == crate::tool::ToolKind::steered());
+            // The hook state compares a seat's record, its file and its screen. Only Claude runs
+            // ae's module, so only a Claude seat has a record.
+            let codex = tool == crate::tool::ToolKind::steered();
+            let readable = tool.names_its_conversation() || codex;
+            let (judged, read_file) = (hooked && readable, measure && readable);
             if judged || read_file {
                 let screen = match harness.frame {
                     state if state.is_busy() => "busy",
@@ -3607,9 +3608,11 @@ impl Cycle<'_> {
                     _ => "",
                 };
                 if judged {
-                    let asks = crate::watchdog::human_prompt_class(&capture, bin).is_some();
+                    let asks = crate::watchdog::human_prompt_class(&capture, bin).is_some()
+                        || codex && crate::watchdog::codex_approval(&capture);
                     let screen = crate::hookfile::screen(asks, screen);
-                    shown.push((slot.clone(), start.clone(), screen));
+                    let module = start.clone().filter(|_| tool.names_its_conversation());
+                    shown.push((slot.clone(), module, screen));
                 }
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }

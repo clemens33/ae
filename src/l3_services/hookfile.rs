@@ -4,7 +4,7 @@
 
 use crate::board::filestate;
 use crate::digest::AgentEntry;
-use crate::hookstate::{Memory, RECORD_CAP, Record, Screen, decide, heard};
+use crate::hookstate::{Memory, RECORD_CAP, Record, Screen, Source, State, decide, heard};
 use crate::json::Value as V;
 use crate::meta::{Meta, RecordedConfigHome, RosterEntry};
 use crate::store::SourceRead;
@@ -77,8 +77,8 @@ pub(crate) fn read(session_dir: &Path, seat: &Seat<'_>) -> Option<Record> {
     mine.then_some(record)
 }
 
-/// What a Claude seat showed in a cycle: its slot, its proven start `slot:launch:pid` and its
-/// screen.
+/// What a judged seat showed in a cycle: its slot, the proven start `slot:launch:pid` of a seat
+/// that runs the module, and its screen.
 pub(crate) type Shown = (String, Option<String>, Screen);
 /// What the decision keeps of each slot.
 pub(crate) type Memories = BTreeMap<String, Memory>;
@@ -117,7 +117,7 @@ fn bound(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Record> {
     read(dir, &seat)
 }
 
-/// Decide the state of each Claude seat of a cycle and publish it with the counts of each source.
+/// Decide the state of each judged seat of a cycle and publish it with the counts of each source.
 /// A verdict counts for the highest source that said something. Only a seat of this cycle keeps its
 /// memory, so a second verdict needs two cycles in a row.
 pub(crate) fn publish(
@@ -132,6 +132,8 @@ pub(crate) fn publish(
     let now = millis(SystemTime::now())?;
     let before = stored(dir);
     let mut counts = SOURCES.map(|source| tally(before.as_ref(), source));
+    // A time carries over only from a document that is still current.
+    let held = before.filter(current);
     let mut seats = Vec::new();
     let mut prior = std::mem::take(memories);
     for (slot, start, screen) in shown {
@@ -149,8 +151,8 @@ pub(crate) fn publish(
             && let Some(source) = heard(hook, file, *screen, now)
             && let Some(at) = SOURCES.iter().position(|&known| known == source.as_str())
         {
-            let held = &mut counts[at][usize::from(verdict.conflict)];
-            *held = held.saturating_add(1);
+            let count = &mut counts[at][usize::from(verdict.conflict)];
+            *count = count.saturating_add(1);
         }
         let mut seat = vec![
             ("state", V::str(verdict.state.as_str())),
@@ -159,6 +161,17 @@ pub(crate) fn publish(
         // Only a seat with a proven start can have a record of its module.
         if start.is_some() {
             seat.push(("record", V::Bool(record.is_some())));
+        }
+        // A turn runs by the file and the screen says nothing, as at a question of the client
+        // that ae does not read: doctor names a seat that stays so for a minute.
+        if (verdict.state, verdict.source) == (State::Running, Source::File)
+            && *screen == Screen::Unknown
+        {
+            let since = held
+                .as_ref()
+                .and_then(|document| number(document.get("seats")?.get(slot)?, "unseen_since"))
+                .unwrap_or(now);
+            seat.push(("unseen_since", V::Num(i64::try_from(since).ok()?)));
         }
         seats.push((slot.clone(), V::obj(seat)));
     }
@@ -196,20 +209,30 @@ fn stored(dir: &Path) -> Option<V> {
     (document.get("v") == Some(&V::Num(1))).then_some(document)
 }
 
-/// The published document, unless it is stale: older than three cycles of its watchdog and older
-/// than a minute.
+/// The published document, unless it is stale.
 fn published(dir: &Path) -> Option<V> {
-    let document = stored(dir)?;
-    let number = |key: &str| match document.get(key) {
+    stored(dir).filter(current)
+}
+
+/// Whether a published document is current: not older than three cycles of its watchdog, or not
+/// older than a minute.
+fn current(document: &V) -> bool {
+    let (Some(every), Some(at), Some(now)) = (
+        number(document, "every"),
+        number(document, "at"),
+        millis(SystemTime::now()),
+    ) else {
+        return false;
+    };
+    now.saturating_sub(at) <= every.saturating_mul(3).max(60).saturating_mul(1000)
+}
+
+/// The member `key` of `object`, when it is a count or a time.
+fn number(object: &V, key: &str) -> Option<u64> {
+    match object.get(key) {
         Some(&V::Num(n)) => u64::try_from(n).ok(),
         _ => None,
-    };
-    let holds = number("every")?
-        .saturating_mul(3)
-        .max(60)
-        .saturating_mul(1000);
-    let age = millis(SystemTime::now())?.saturating_sub(number("at")?);
-    (age <= holds).then_some(document)
+    }
 }
 
 /// The agreements and disagreements of `source` in a published document.
@@ -222,7 +245,8 @@ fn tally(document: Option<&V>, source: &str) -> [i64; 2] {
     })
 }
 
-/// What `ae doctor` says of a session: the counts of each source, and each seat without a record.
+/// What `ae doctor` says of a session: the counts of each source, each seat without a record, and
+/// each seat whose screen stays unknown while its file says that a turn runs.
 pub(crate) fn lines(dir: &Path) -> Vec<String> {
     let Some(document) = published(dir) else {
         return Vec::new();
@@ -237,9 +261,18 @@ pub(crate) fn lines(dir: &Path) -> Vec<String> {
         }
     }
     if let Some(V::Obj(seats)) = document.get("seats") {
+        let at = number(&document, "at").unwrap_or_default();
         for (slot, seat) in seats {
-            if crate::requests::is_slot(slot) && seat.get("record") == Some(&V::Bool(false)) {
+            if !crate::requests::is_slot(slot) {
+                continue;
+            }
+            if seat.get("record") == Some(&V::Bool(false)) {
                 lines.push(format!("hook state: {slot} has no record of its module"));
+            }
+            if number(seat, "unseen_since").is_some_and(|since| at.saturating_sub(since) > 60_000) {
+                lines.push(format!(
+                    "hook state: {slot} reads running from its file and its screen is unknown"
+                ));
             }
         }
     }

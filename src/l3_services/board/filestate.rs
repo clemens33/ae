@@ -1,6 +1,7 @@
 //! Watchdog measurements, whose verdicts never leave this module, and two readings of a seat's
 //! file: its last turn for the hook state, and whether a resumed conversation ends inside a turn.
 use super::{ToolKind, Value as V, codex};
+use crate::hookstate::Class;
 use crate::meta::{Meta, RosterEntry as Seat, Rows::Valid};
 use crate::time::Timestamp;
 use std::collections::BTreeMap;
@@ -41,6 +42,9 @@ pub(crate) struct Seen {
     header: Header,
     /// The last row of a Claude conversation is a local command or a harness note.
     local_last: bool,
+    /// The class of the last end that this reading proved for a Codex turn, also of one whose
+    /// start it did not see. The hook state reads it; filestate's own word does not change.
+    end: Option<Class>,
 }
 
 impl Seen {
@@ -134,6 +138,7 @@ impl Seen {
         let until = stat.len().min(at.saturating_add(4 * cap));
         if at != from || from == 0 {
             self.state = "";
+            self.end = None;
         }
         let mut file = super::open_located(&self.path, &stat).ok()?;
         file.seek(SeekFrom::Start(at)).ok()?;
@@ -152,10 +157,10 @@ impl Seen {
             self.offset = 0;
             "prefix"
         } else if self.header != Header::Mine {
-            self.state = "";
+            (self.state, self.end) = ("", None);
             "launch"
         } else if !clean {
-            self.state = "";
+            (self.state, self.end) = ("", None);
             "unreadable row"
         } else if torn {
             "cut row"
@@ -231,34 +236,35 @@ impl Seen {
             if codex::carries(&row, "AE_CODEX_LAUNCH_ID=") {
                 let mine = codex::carries(&row, &format!("AE_CODEX_LAUNCH_ID={launch}"));
                 self.header = if mine { Header::Mine } else { Header::Foreign };
-                self.state = "";
+                (self.state, self.end) = ("", None);
             }
             if prefix {
                 return Some(());
             }
-            let kind = || match row.get("payload")?.get_str("type")? {
-                "task_started" => Some("task_started"),
-                "turn_started" => Some("turn_started"),
-                "turn_complete" => Some("turn_complete"),
-                "task_complete" => Some("task_complete"),
-                "turn_aborted" => Some("turn_aborted"),
-                _ => None,
-            };
             match codex::boundary_of(&row).ok()? {
                 Some(Started {
                     root: true,
                     turn_id,
                 }) => {
                     self.turn = turn_id;
-                    self.row = kind()?;
-                    self.state = fresh().map_or("", |()| "running");
+                    self.row = kind(&row)?;
+                    (self.state, self.end) = (fresh().map_or("", |()| "running"), None);
                 }
                 Some(Ended { turn_id })
                     if self.state == "running"
                         && turn_id.as_deref().is_none_or(|t| t == self.turn) =>
                 {
                     self.state = "ended";
-                    self.row = kind()?;
+                    self.row = kind(&row)?;
+                    self.end = Some(error_class(&row));
+                }
+                // More than a window grew since the last reading, so the start of this turn
+                // was never read. An end that names its own turn as the root still counts.
+                Some(Ended {
+                    turn_id: Some(turn),
+                }) if self.state.is_empty() && is_root(&row, &turn) && fresh().is_some() => {
+                    self.turn = turn;
+                    self.end = Some(error_class(&row));
                 }
                 Some(Unreadable) => return None,
                 _ => {}
@@ -334,10 +340,11 @@ impl Seen {
 pub(crate) fn fact(carry: &Carry, slot: &str) -> Option<crate::hookstate::FileFact> {
     use crate::hookstate::{FileFact, Turn};
     let seen = carry.get(slot)?;
-    let turn = match seen.pair?.0 {
-        "running" => Turn::Running,
-        "ended" => Turn::Ended,
-        "failed" => Turn::Failed,
+    let (turn, class) = match (seen.pair?.0, seen.end) {
+        ("running", _) => (Turn::Running, Class::None),
+        ("failed", _) => (Turn::Failed, Class::None),
+        ("ended", None) | ("ended" | "no start", Some(Class::None)) => (Turn::Ended, Class::None),
+        ("ended" | "no start", Some(class)) => (Turn::Failed, class),
         _ => return None,
     };
     Some(FileFact {
@@ -345,7 +352,49 @@ pub(crate) fn fact(carry: &Carry, slot: &str) -> Option<crate::hookstate::FileFa
         prompt: seen.turn.clone(),
         row_at: seen.row_at,
         grown_at: crate::hookfile::millis(seen.stamp.as_ref()?.modified().ok()?)?,
+        class,
     })
+}
+
+/// The name of a Codex boundary row, as the counts book it.
+fn kind(row: &V) -> Option<&'static str> {
+    match row.get("payload")?.get_str("type")? {
+        "task_started" => Some("task_started"),
+        "turn_started" => Some("turn_started"),
+        "turn_complete" => Some("turn_complete"),
+        "task_complete" => Some("task_complete"),
+        "turn_aborted" => Some("turn_aborted"),
+        _ => None,
+    }
+}
+
+/// Whether the end row `row` names `turn` as its own root, as the end of a turn without a
+/// parent does.
+fn is_root(row: &V, turn: &str) -> bool {
+    let payload = row.get("payload");
+    payload.and_then(|payload| payload.get_str("root_turn_id")) == Some(turn)
+}
+
+/// The class of the error that ended a Codex turn, or none. Only the code of the error and the
+/// status of its HTTP answer are read, never its message.
+fn error_class(row: &V) -> Class {
+    let error = row.get("payload").and_then(|payload| payload.get("error"));
+    let Some(error) = error.filter(|error| **error != V::Null) else {
+        return Class::None;
+    };
+    match error.get("codex_error_info") {
+        Some(V::Str(code)) if code == "usage_limit_exceeded" => Class::Limit,
+        Some(V::Str(code)) if code == "unauthorized" => Class::Login,
+        // A code with details is one object: `{"<code>":{"http_status_code":401}}`.
+        Some(V::Obj(codes))
+            if codes
+                .iter()
+                .any(|(_, detail)| detail.get("http_status_code") == Some(&V::Num(401))) =>
+        {
+            Class::Login
+        }
+        _ => Class::Api,
+    }
 }
 
 /// Whether the conversation that `entry` records ends inside a turn that began at or after
@@ -610,6 +659,10 @@ pub fn fuzz(bytes: &[u8], tool: ToolKind) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "filestate_spec.rs"]
+mod spec;
 
 #[cfg(test)]
 mod tests {

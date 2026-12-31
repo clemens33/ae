@@ -106,14 +106,15 @@ pub enum Turn {
     Failed,
 }
 
-/// The session file's last deciding row: its turn, that turn's prompt id, its time and the last
-/// time the file grew.
+/// The session file's last deciding row: its turn, that turn's prompt id, its time, the last
+/// time the file grew and the class of a failed turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileFact {
     pub turn: Turn,
     pub prompt: String,
     pub row_at: u64,
     pub grown_at: u64,
+    pub class: Class,
 }
 
 /// What this cycle's screen says, in the order of the columns of the table.
@@ -358,6 +359,7 @@ pub fn decide(
         (Source::Hook, State::Failed | State::Asks) => {
             hook.map_or(Class::None, |record| record.class)
         }
+        (Source::File, State::Failed) => file.map_or(Class::None, |row| row.class),
         _ => Class::None,
     };
     Verdict {
