@@ -85,6 +85,7 @@ fn kept(tag: &str, tool: &str) -> Rig {
     let rig = Rig::new(tag, tool, "main", Some(ID), tool != "codex");
     let project = std::fs::canonicalize(&rig.project).expect("the physical project");
     let store = if tool == "claude" {
+        crate::deadtool::claude_release(&rig.scratch.join("bin/claude"), "2.1.358");
         let key = ae::carry::project_key(&project);
         rig.home.join(".claude/projects").join(key)
     } else {

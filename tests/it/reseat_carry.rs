@@ -106,8 +106,24 @@ fn planted_seat(rig: &Rig, liveness: Liveness) -> String {
     planted_seat_in(rig, liveness, &work, &ae::carry::project_key(&work))
 }
 
+// The release probe calls the interpreter without claude.pl. A current client
+// takes the prompt on exact resume without a second copy in the input box.
+fn current_claude(rig: &Rig) {
+    crate::deadtool::claude_release(&rig.scratch.join("tools/claude"), "2.1.358");
+}
+
+fn kept_seat(rig: &Rig) -> String {
+    current_claude(rig);
+    super::keepconv_spec::configured(
+        rig,
+        "--model opus --effort high",
+        "--model sonnet --effort low",
+    )
+}
+
 /// The same seat for working copy `work`, whose store sits under `key` in account `a`.
 fn planted_seat_in(rig: &Rig, liveness: Liveness, work: &Path, key: &str) -> String {
+    current_claude(rig);
     rig.seat_rows("spawned.0", "scout", "claude-a", "claude");
     let pane = rig.new_pane("spawned.0", "scout");
     rig.start(&pane, "spawned.0", "claude");
@@ -1041,11 +1057,7 @@ fn limitact160_manual_carry_starts_one_real_resume_turn_for_the_requests_still_o
     for tag in ["owedcarry", "owedkeep"] {
         let rig = Rig::new(tag);
         let target = if tag == "owedkeep" {
-            super::keepconv_spec::configured(
-                &rig,
-                "--model opus --effort high",
-                "--model sonnet --effort low",
-            );
+            kept_seat(&rig);
             "fake-keep-target"
         } else {
             running_seat(&rig);
@@ -3486,11 +3498,7 @@ fn forkid_a_lost_or_foreign_witness_after_up_forbids_the_second_enter() {
 #[test]
 fn forkid_a_different_live_conversation_is_never_reported_as_kept_or_exact() {
     let rig = Rig::new("forkother");
-    let pane = super::keepconv_spec::configured(
-        &rig,
-        "--model opus --effort high",
-        "--model sonnet --effort low",
-    );
+    let pane = kept_seat(&rig);
     stamp_session(&rig);
     write(&rig.scratch.join("fork-scenario"), b"other-ready");
     let receipt = consent_on_resume_frame(&rig, CONSENT2354, "steady-idle");
