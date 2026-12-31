@@ -13,6 +13,8 @@
 //! * Before each resume of the conversation, also by a relaunch or a refresh, ae removes its own rows
 //!   and says so. A row that it cannot remove stops nothing, and the lead hears which message can
 //!   still arrive.
+//! * A running turn over an empty box, both proved by one screen, gets the message typed: the queue
+//!   waits until the turn ends. The way is chosen before the queue is asked and never changes.
 //!
 //! The queue is a folder of the account with one file for each row, so a removal and the window that
 //! takes a row exclude each other, as measured (30 of 30 races). A word in a message picks the fault:
@@ -26,7 +28,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use ae::deliver::region::{Occupancy, occupancy};
 use ae::json::{Value, parse};
+use ae::tool::{InputModel, ToolKind};
 
 use super::{Rig, ae, helper, pane_command, skip};
 use crate::cli::Runner;
@@ -39,6 +43,44 @@ const ADD: &str = "thread/queue/add";
 const OTHER_THREAD: &str = "01a2c754-e794-7c73-961e-b48b1ba7e1bc";
 /// Rows of a person at the window and of another tool. The last name begins almost like one of ae.
 const FOREIGN: [&str; 2] = ["1d23ba79-9bc8-4fa0-b13c-9549f523d8ba", "aerial-tool-7"];
+
+/// A running turn over an empty box, and two screens without a box, as codex draws them.
+const WORKING: &str = include_str!("../fixtures/codex-composer/codex-working-0.180.0-80x30.esc");
+const SERVICE_WAIT: &str =
+    include_str!("../fixtures/codex-composer/codex-service-wait-0.170.0-80w.esc");
+const DIALOG: &str = include_str!("../fixtures/codex-trust/codex-trust-modal-0.180.0-80x24.esc");
+const RUNS: &str = "esc to interrupt)";
+const DRAFT: &str = "my own words";
+
+/// The window shows the screen in `frame` with a draft in its box. `behind`: a person types right
+/// behind the paste.
+const SHOW: &str = r#"    settled();
+    if (defined(my $new = q_read("$ENV{CODEX_HOME}/frame"))) {
+        ($person, $draft, $frame{ready}) = split /\t/, $new, 3; undef $draft if $draft eq '';
+        ($typed, $columns, $frame{filled}) = ('', 80, "\n  \e[1mtab\e[0m to queue message");
+        draw(); unlink("$ENV{CODEX_HOME}/frame");
+    }
+"#;
+
+/// A `tmux` that loses each Enter, or lets the pane change during the call with the word `__WHEN__`:
+/// the window shows `next`, or another client replaces it (`swap`). `-e` is a styled look.
+const LATE: &str = r#"#!/usr/bin/perl
+use strict; use warnings;
+my ($home, $when) = ('__HOME__', '__WHEN__');
+my ($real) = grep { -x $_ && $_ ne $0 } map { "$_/tmux" } split /:/, $ENV{PATH};
+exit 0 if $when eq 'Enter' && $ARGV[-1] eq $when;
+my $code = system { $real } $real, @ARGV;
+if (grep { $_ eq $when } @ARGV) {
+    my $starts = -s "$home/starts"; rename("$home/next", "$home/frame");
+    if (unlink("$home/swap")) {
+        my @server = @ARGV[0 .. (grep { $ARGV[$_] eq 'capture-pane' } 0 .. $#ARGV)[0] - 1];
+        my @swap = (qw(respawn-pane -k -t), $ARGV[-1], "exec env CODEX_HOME=$home " . $0 =~ s/tmux\z/codex/r);
+        ++$starts unless system { $real } $real, @server, @swap;
+    }
+    for (1 .. 500) { last if !-e "$home/frame" && -s "$home/starts" >= $starts; select(undef, undef, undef, 0.02); }
+}
+exit($code >> 8);
+"#;
 
 /// What the stub does before it is a window: serve the queue, and take a row as the window does.
 const SERVER: &str = r#"
@@ -141,6 +183,7 @@ const SERVER: &str = r#"
                 print $fh join("\t", $row, $thread, $client, $text);
                 close($fh) or die "queue: $!";
                 rename("$home/queue/.$at", $file) or die "queue: $!";
+                rename("$home/next", "$home/frame"); # a turn may start right after this add
                 exit 0 if $text =~ /MUTE/;
                 q_hang() if $text =~ /HANG/;
                 $good->(qq({"queuedSubmission":{"id":"$row","input":[{"type":"text","text":"$text","text_elements":[]}],"clientUserMessageId":"$client","responsesapiClientMetadata":null}}));
@@ -232,6 +275,7 @@ impl Bench {
             if tool == "codex" {
                 let server = SERVER.replace("__OTHER__", OTHER_THREAD);
                 body = body.replacen("use warnings;\n", &format!("use warnings;\n{server}"), 1);
+                body = body.replacen("    settled();\n", SHOW, 1);
             }
             assert!(fs::write(&file, body).is_ok(), "SETUP: the stub {tool}");
             let mode = fs::Permissions::from_mode(0o755);
@@ -269,6 +313,36 @@ impl Bench {
         let mut bench = Self::unbound(session);
         bench.bind();
         bench
+    }
+
+    /// The window, now wide enough for [`WORKING`], shows this, with the words `seen`: see [`SHOW`].
+    #[track_caller]
+    fn show(&self, person: &str, draft: &str, screen: &str, seen: &str) {
+        let peer = self.pane(PEER);
+        let resize = ["resize-window", "-t", &peer, "-x", "240", "-y", "60"];
+        assert!(self.rig.tmux(&resize).0, "SETUP: a wide window");
+        self.mark("next", &format!("{person}\t{draft}\t{screen}"));
+        let frame = self.home.join("frame");
+        let _ = fs::rename(self.home.join("next"), &frame);
+        self.until(seen, || !frame.exists() && self.screen("-p").contains(seen));
+    }
+
+    fn screen(&self, how: &str) -> String {
+        let look = ["capture-pane", how, "-t", &self.pane(PEER)];
+        self.rig.tmux(&look).1
+    }
+
+    /// [`Bench::send`] through the `tmux` of [`LATE`].
+    fn send_late(&self, when: &str, text: &str) -> Said {
+        let file = self.rig.bin.join("tmux");
+        let late = LATE.replace("__HOME__", &self.home.display().to_string());
+        let made = fs::write(&file, late.replace("__WHEN__", when));
+        let mode = fs::Permissions::from_mode(0o755);
+        assert!(made.is_ok() && fs::set_permissions(&file, mode).is_ok());
+        crate::warm::script(&file);
+        let path = format!("{}:{}", self.rig.bin.display(), crate::cli::shadowed_path());
+        let mut send = self.inside("send", &[PEER, text], "lead");
+        Said::of(send.env("PATH", path).env("AE_SEND_DEFER_SEC", "1"))
     }
 
     /// Prove the conversation of the worker, as its first turn does.
@@ -905,4 +979,110 @@ fn a_resume_without_a_list_names_only_what_can_still_arrive() {
     for id in [&old, &adds[0]] {
         assert!(!bench.told(id, known, &resumed), "{id} arrived long ago");
     }
+}
+
+/// RED on 845b81b27: ae asks the queue, and the message waits there until the turn has ended.
+///
+/// Kills: a queue or a record of it before ae types, a message that goes both ways, and a waiting row
+/// that ae takes away.
+#[test]
+fn a_running_turn_gets_a_message_in_its_empty_box() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("directbusy");
+    bench.plant();
+    bench.mark("window", "open");
+    bench.show("", "", WORKING, &"─".repeat(80));
+    let before = bench.keys().len();
+    let said = bench.send("a correction");
+    assert!(bench.adds().is_empty(), "the turn runs: {said:?}");
+    said.outcome("sent");
+    let once = ["paste ready", "enter ready draft", "turn sent"];
+    assert!(bench.keys().split_off(before) == once && bench.typed("a correction"));
+    let asked = bench.ask("a question");
+    assert!(bench.typed(&asked) && bench.request(&asked).0, "{asked}");
+    let review = bench.run("review", &[PEER, "a review"], "lead");
+    assert!(review.code == Some(0) && bench.typed("a review"));
+    let owed = bench.run("ask", &["lead", "a question back"], PEER);
+    let reply = [owed.out.trim(), "an answer"];
+    bench.run("reply", &reply, "lead").outcome("sent");
+    assert!(bench.typed("an answer"));
+    assert_eq!(bench.keys().split_off(before), once.repeat(4));
+    assert_eq!(bench.queue(), FOREIGN, "the rows that wait still wait");
+    assert!(bench.log("servers").is_empty() && !bench.journal().contains("direct-pending"));
+}
+
+/// GREEN on 845b81b27: a guard. [`a_message_reaches_a_codex_seat_without_a_key`] has the idle box.
+///
+/// Kills: a key into a draft, a search, a dialog or a service wait, a turn that only a cut row or two
+/// screens suggest, and an unknown add that is typed because a turn runs by then.
+#[test]
+fn without_a_running_turn_and_an_empty_box_the_queue_takes_it() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("directother");
+    let keys = bench.keys();
+    bench.mark("next", &format!("\t\t{WORKING}"));
+    let mute = bench.send("MUTE: the turn starts after this add");
+    bench.until("SETUP: the turn", || bench.screen("-p").contains(RUNS));
+    assert!(mute.text().contains("uncertain"), "{mute:?}");
+    bench.mark("window", "open");
+    let (over, _) = WORKING.rsplit_once("\n  \u{1b}[1m←").unwrap_or_default();
+    let search = format!("{over}\n  \u{1b}[2mreverse-i-search: \u{1b}[0m");
+    let cut = WORKING.replacen(" to interrupt)", " to inter…", 1);
+    let bright = WORKING.replacen("\u{1b}[2mAsk", "Ask", 1);
+    for (draft, screen, seen) in [
+        ("", search.as_str(), "reverse-i-search:"),
+        ("", cut.as_str(), "esc to inter…"),
+        ("", SERVICE_WAIT, "Dismiss and keep waiting"),
+        ("", DIALOG, "Trust and continue"),
+        (DRAFT, WORKING, DRAFT),
+        ("", bright.as_str(), RUNS),
+    ] {
+        bench.show("", draft, screen, seen);
+        bench.send("this one waits").outcome("sent");
+        assert!(bench.screen("-p").contains(seen), "{seen}: it still stands");
+    }
+    // Printed it is a running turn, styled a draft. The second look finds an idle empty box.
+    let styled = occupancy(&bench.screen("-ep"), InputModel::StyleDelimited);
+    let printed = ae::harness_state::classify(&bench.screen("-p"), ToolKind::Codex);
+    assert_eq!((printed.as_str(), styled), ("busy", Occupancy::Occupied));
+    let (_, idle) = WORKING.split_once('\n').unwrap_or_default();
+    bench.mark("next", &format!("\t\t{idle}"));
+    bench.send_late("capture-pane", "late").outcome("sent");
+    assert_eq!((bench.keys(), bench.adds().len()), (keys, 8));
+}
+
+/// RED on 845b81b27: the first message goes to the queue.
+///
+/// Kills: a second way after a late draft, words behind the paste or a lost Enter, and a key for a
+/// client that replaced the proved one during the look that chose the way.
+#[test]
+fn a_message_for_the_box_never_enters_the_queue() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("directlost");
+    for (when, person, late, pasted) in [
+        ("-e", "", DRAFT, 0),
+        ("load-buffer", "", DRAFT, 0),
+        ("", "behind", "", 1),
+        ("Enter", "", "", 1),
+        ("-e", "", "swap", 0),
+    ] {
+        bench.show(person, "", WORKING, RUNS);
+        let change = if late == "swap" { late } else { "next" };
+        bench.mark(change, &format!("\t{late}\t{WORKING}"));
+        let before = bench.keys().len();
+        let said = bench.send_late(when, "for the box");
+        assert!(bench.adds().is_empty(), "{when} {late}: {said:?}");
+        let unknown = when == "Enter" && said.out.contains("outcome: uncertain");
+        assert!(said.code == Some(1) || unknown, "{when} {late}: {said:?}");
+        let keys = bench.keys().split_off(before);
+        assert_eq!(keys, vec!["paste ready"; pasted], "{when} {late}: {said:?}");
+    }
+    assert_eq!(bench.log("starts").len(), 2, "SETUP: another client");
+    assert!(bench.log("servers").is_empty() && !bench.journal().contains("direct-pending"));
 }
