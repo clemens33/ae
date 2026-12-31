@@ -4785,6 +4785,10 @@ fn onevoice164_an_unconfirmed_probe_does_not_speak_for_the_next_limit_of_the_sam
     draws(&rig, &next, "session limit");
     watch.stepper.steps(4);
     assert_eq!(rows(&rig, "limit").len(), 2);
+    // The new latch has its own two-minute hold for a move verdict.
+    drop(watch);
+    age_start(&rig, 125);
+    own_watchdog(&rig).stepper.steps(4);
     assert_eq!(rows(&rig, LIMIT_PROBE_ACTION).len(), 1);
     assert!(
         probe
