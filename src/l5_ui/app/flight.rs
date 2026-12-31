@@ -483,12 +483,7 @@ impl App {
             .writer_input_mut()
             .map(console::input::Input::take_entered)
             .unwrap_or_default();
-        let (seat, body, mut note) = self.routed(about, &raw, seat, body);
-        // Said now, not once it is sent: a seat at its limit takes the line only much later.
-        if let Some(waits) = self.entry(about).and_then(|to| to.limit_note(&seat)) {
-            self.notice(about, waits);
-            note = None;
-        }
+        let (seat, body, note) = self.routed(about, &raw, seat, body);
         let mut provenance = provenance;
         provenance.cut = self.cut(&seat, None);
         self.queued.push(Queued {
@@ -1040,6 +1035,10 @@ impl App {
                             let _ = self.model.newest();
                         }
                         (self.flight, self.unanswered) = (Some(hand), Some(hand));
+                        // Said once the queue has the line, and not only once it is sent:
+                        // a seat at its limit takes it much later.
+                        let own = q.redirect.is_none().then_some(q.about.as_str());
+                        let waits = own.and_then(|to| self.entry(to)?.limit_note(&q.seat));
                         self.sends.insert(
                             hand,
                             Flight {
@@ -1047,10 +1046,10 @@ impl App {
                                 about: destination,
                                 key: q.key,
                                 redirected: q.redirect.is_some(),
-                                note: q.note,
+                                note: q.note.filter(|_| waits.is_none()),
                             },
                         );
-                        Vec::new()
+                        waits.into_iter().collect()
                     }
                     Err(refused) => {
                         // A writer the refusal ended got its line back from `unproven`; the

@@ -533,8 +533,11 @@ pub(crate) fn submit_external(
             said
         },
     )?;
-    // The phone hears it too: a seat at its limit takes the line only much later.
-    carried.note = limit_note_in(root, session, &carried.seat).or(carried.note);
+    // The phone hears it too: a seat at its limit takes the line only much later. Only the
+    // answer to a line sent now carries a note.
+    if !carried.replayed && matches!(carried.outcome, submit::Outcome::Sent(..)) {
+        carried.note = limit_note_in(root, session, &carried.seat).or(carried.note);
+    }
     Ok(Carried {
         wrote,
         wait,
