@@ -1957,7 +1957,7 @@ pub(crate) fn room_advice(
         return Some(format!("ae reseat {session} {agent} --using {to}{doubt}"));
     }
     // With no pick, `skipped` holds every candidate in list order, each with the first rule
-    // that refused it: take the ones that only quota keeps out.
+    // that refused it: take those whose first rule is quota. A later rule may refuse them too.
     let spent: Vec<&Candidate> = (judged.iter().zip(&choice.skipped))
         .filter(|(_, (_, why))| {
             matches!(why, Skip::Exhausted | Skip::PeerLatched | Skip::LeftOnLimit)
