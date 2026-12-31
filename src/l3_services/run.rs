@@ -649,7 +649,7 @@ pub fn run(
 ) -> crate::error::Result<u8> {
     let mut claim = None;
     let lock = (!print).then_some(&mut claim);
-    let (mut plan, mut choice, mut texts) =
+    let (mut plan, mut choice, mut texts, setup) =
         match build_with_snapshot(dir, slot, command_snapshot, picked, lock) {
             Ok(built) => built,
             Err(why) => {
@@ -757,7 +757,8 @@ pub fn run(
     record_launch(dir, slot, &plan, err)?;
     record_version(dir, slot, &mut plan, err)?;
     let key = &choice.0.start_key;
-    let why = exec_between_facts(dir, slot, &plan, (key, &texts), &marker, err)?;
+    let expected = setup.as_ref();
+    let why = exec_between_facts(dir, slot, &plan, (key, &texts), &marker, expected, err)?;
     writeln!(err, "ae: could not start {} ({why})", plan.argv[0])?;
     err.flush()?;
     Ok(EXIT_FAILED)
@@ -773,6 +774,7 @@ fn exec_between_facts(
     plan: &Plan,
     (start, texts): (&str, &proof::Start),
     marker: &Path,
+    setup: Option<&Seat>,
     err: &mut impl Write,
 ) -> std::io::Result<std::io::Error> {
     record_start(dir, slot, plan, start, FactKind::StartAttempted, err)?;
@@ -781,7 +783,10 @@ fn exec_between_facts(
     stamp_chat_style(dir, slot, &plan.context_stamp, err);
     stamp_voice(dir, slot, plan, err)?;
     let written = proof::record(dir, slot, &plan.context_stamp.launch_id, texts, err)?;
-    let why = exec(plan);
+    let why = match setup.map(|seat| check_setup(dir, slot, seat)) {
+        Some(Err(reason)) => std::io::Error::other(reason),
+        _ => exec(plan),
+    };
     proof::undo(dir, slot, written, err)?;
     if plan.mode == Mode::Create {
         let _ = std::fs::remove_file(marker);
@@ -1070,17 +1075,19 @@ fn start_texts(
     Ok((texts, selection.words))
 }
 
+type BuiltStart = (Plan, Choice, proof::Start, Option<Seat>);
+
 fn build_with_snapshot(
     dir: &Path,
     slot: &str,
     command_snapshot: Option<&str>,
     picked: bool,
     claim: Option<&mut Option<std::fs::File>>,
-) -> Result<(Plan, Choice, proof::Start), String> {
+) -> Result<BuiltStart, String> {
     // Before the seat: an id that changes from here on differs from the one the
     // proof's writer finds, so the texts of this seat never bind to that session.
     let session_id = meta_session_id(dir);
-    let (mut seat, admission) = starting_seat(dir, slot, command_snapshot, picked)?;
+    let (mut seat, admission, setup) = starting_seat(dir, slot, command_snapshot, picked)?;
     let mode = launch_mode(dir, slot);
     // A resumed seat honors a recorded manual model; a fresh one never does —
     // a new conversation starts from the profile, exactly as before.
@@ -1183,7 +1190,7 @@ fn build_with_snapshot(
             chat_style,
         },
     };
-    Ok((plan, choice, start))
+    Ok((plan, choice, start, setup))
 }
 
 /// Whether this launch resumes a seat that started before.
@@ -2488,21 +2495,25 @@ struct ConfigHomeIdentity {
     new_base_row: Option<String>,
 }
 
+type StartingSeat = (Seat, Option<composed::Admission>, Option<Seat>);
+
 fn starting_seat(
     dir: &Path,
     slot: &str,
     snapshot: Option<&str>,
     picked: bool,
-) -> Result<(Seat, Option<composed::Admission>), String> {
+) -> Result<StartingSeat, String> {
     let (seat, proof) = authorized_seat(dir, slot, snapshot)?;
     if picked && matches!(slot, "main" | "worker.0") {
         let bytes = crate::meta::read_bytes(dir)
             .map_err(|_| format!("{} account proof unreadable", seat.agent))?;
         if crate::meta::sole_value(&bytes, "setup").is_some() {
             check_setup(dir, slot, &seat)?;
+            // Keep the original facts before slim and tier rewrite the command.
+            return Ok((seat.clone(), proof, Some(seat)));
         }
     }
-    Ok((seat, proof))
+    Ok((seat, proof, None))
 }
 
 /// As at automatic selection, only HOME comes from the environment. The
@@ -3458,6 +3469,7 @@ fn apply_config_home(
 }
 
 /// One seat, read back out of the session's own state.
+#[derive(Clone)]
 pub(crate) struct Seat {
     pub(crate) session: String,
     work_dir: String,
