@@ -9,6 +9,9 @@
     reason = "a setup that fails names the missing fact"
 )]
 
+#[path = "stopwork_spec.rs"]
+mod stopwork_spec;
+
 use std::time::{Duration, Instant};
 
 use super::{Rig, pair_rig, plant_transcript, public, skip, stop};

@@ -1,0 +1,293 @@
+//! A stop in a turn, through the real command and a private tmux. Only the tool, its
+//! store and the earlier declarations are fixtures. The stop writes its own evidence.
+
+use super::{Rig, edit, native, public, recorded, skip, start, stop};
+use crate::board::{plant_transcript, user};
+use crate::relay_chat_spec::events;
+use crate::support::{PANE_WAIT, observe};
+use ae::time::Timestamp;
+use std::time::Instant;
+
+const SESSION: &str = "toy";
+const BUSY: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
+const TURN: &str = include_str!("../fixtures/harness-state/claude-busy-167x40.txt");
+const SHELL: &str =
+    include_str!("../fixtures/harness-state/shellmark/shell1-fullscreen-2.1.357-80x24.esc");
+const QUESTION: &str = include_str!("../fixtures/dialoganswer-false-stuck/permission.txt");
+
+fn launch(tag: &str, others: &[&str]) -> Rig {
+    let rig = Rig::new(tag, &["claude"], None);
+    rig.without_chat();
+    native(&rig, "claude");
+    for name in others {
+        edit(&rig, "[roster]", &format!("[roster]\n{name} = claude"));
+    }
+    if !others.is_empty() {
+        let workers = format!("main = lead\nworkers = {}", others.join(", "));
+        edit(&rig, "main = lead", &workers);
+    }
+    start(&rig, SESSION);
+    rig
+}
+
+fn command(rig: &Rig, args: &[&str]) -> String {
+    let (code, out, err) = public(rig, args);
+    assert_eq!(code, Some(0), "{args:?} {out} {err}");
+    format!("{out}\n{err}")
+}
+
+// The fake has the tool's name and shows a measured frame until tmux ends it.
+fn draw(rig: &Rig, who: &str, frame: &str, witness: &str) {
+    let panes = rig.panes(SESSION);
+    let (pane, ..) = panes
+        .iter()
+        .find(|(_, _, name)| name == who)
+        .expect("a seat");
+    let file = rig.scratch.join(format!("frame-{who}"));
+    std::fs::write(&file, frame).expect("screen");
+    let bin = rig.bin.join("claude");
+    for args in [
+        &["resize-window", "-t", pane, "-x", "480", "-y", "120"][..],
+        &[
+            "respawn-pane",
+            "-k",
+            "-t",
+            pane,
+            bin.to_str().expect("tool"),
+            "-e",
+            "$|=1; print while <>; sleep 600;",
+            file.to_str().expect("frame"),
+        ],
+    ] {
+        let (ok, output) = rig.tmux(args);
+        assert!(ok, "{output}");
+    }
+    observe(
+        |args| rig.tmux(args),
+        &["capture-pane", "-p", "-t", pane],
+        Instant::now() + PANE_WAIT,
+        |text| text.contains(witness),
+    );
+}
+
+fn declare(rig: &Rig, seat: &str, state: &str) {
+    let ts = Timestamp::now();
+    ae::store::open(&rig.dir(SESSION))
+        .append_event(&ae::state::event_line(
+            ts,
+            seat,
+            "state",
+            state,
+            "checking the build",
+        ))
+        .expect("declaration");
+}
+
+fn transcript(rig: &Rig, rows: &[String]) -> String {
+    let id = recorded(rig, SESSION, "harness_session.main=");
+    let project = std::fs::canonicalize(&rig.project).expect("physical project");
+    let key = ae::carry::project_key(&project);
+    plant_transcript(&rig.scratch.join(".claude"), &key, &id, rows);
+    id
+}
+
+fn check_cut(rig: &Rig, open: bool) {
+    for args in [&["next"][..], &["brief", SESSION], &["list"]] {
+        if args == ["next"] && !open {
+            let (code, out, err) = public(rig, args);
+            assert_eq!(code, Some(1), "{out} {err}");
+            assert!(err.contains("no running session needs attention"), "{err}");
+            continue;
+        }
+        let text = command(rig, args);
+        let said = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(said.contains("was cut in a turn"), open, "{args:?} {text}");
+        if open {
+            assert!(said.contains("lead"), "{text}");
+            let advice = said.split_once("check what").expect("check first").1;
+            assert!(advice.contains("then ask"), "{text}");
+        }
+    }
+}
+
+fn resume_cut(rig: &Rig) {
+    let lines = start(rig, SESSION).join("\n");
+    assert!(
+        !lines.contains("lead starts its first conversation"),
+        "{lines}"
+    );
+    let count = lines.matches("lead was cut in a turn").count();
+    assert_eq!(count, 1, "{lines}");
+}
+
+fn next_second() {
+    let at = Timestamp::now();
+    crate::support::evidence("the next second", || {
+        let now = Timestamp::now();
+        (now.epoch() > at.epoch())
+            .then_some(())
+            .ok_or_else(|| now.to_string())
+    });
+}
+
+#[test]
+fn the_cut_survives_another_stop_and_ends_on_a_turn_typed_in_the_pane() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swturn", &[]);
+    let before = user("2026-01-01T10:00:00Z", "check the build");
+    let id = transcript(&rig, std::slice::from_ref(&before));
+    declare(&rig, "lead", "working");
+    assert!(command(&rig, &["list"]).contains("working"));
+    draw(&rig, "lead", BUSY, "esc to interrupt");
+    next_second();
+    let stopped = command(&rig, &["stop", SESSION]);
+    assert!(
+        stopped.contains("toy: stopped while lead was working"),
+        "{stopped}"
+    );
+    assert!(
+        stopped.contains("turn was cut") && stopped.contains("command it ran ended with it"),
+        "{stopped}"
+    );
+    let rows = events(&rig.dir(SESSION));
+    let mut cut = rows.iter().filter(|e| e.action == "turn-cut");
+    assert_eq!(cut.next().and_then(|e| e.target.as_deref()), Some("lead"));
+    assert!(cut.next().is_none(), "one mark per turn");
+    resume_cut(&rig);
+    assert_eq!(recorded(&rig, SESSION, "harness_session.main="), id);
+    let listed = command(&rig, &["list"]);
+    assert!(!listed.contains("working"), "{listed}");
+    check_cut(&rig, true);
+    assert!(!command(&rig, &["stop", SESSION]).contains("stopped while"));
+    resume_cut(&rig);
+    check_cut(&rig, true);
+
+    // Direct pane input leaves no helper event. Wait for a later timestamp, not a daemon tick.
+    next_second();
+    let after = user(&Timestamp::now().to_string(), "check the build output");
+    assert_eq!(transcript(&rig, &[before, after]), id);
+    check_cut(&rig, false);
+}
+
+// The same bound stop the orchestrator calls. The quiet seat declares nothing.
+#[test]
+fn the_bound_stop_and_end_each_name_the_interrupted_seat_once() {
+    if skip() {
+        return;
+    }
+    for bound in [true, false] {
+        let rig = launch(if bound { "swbound" } else { "swend" }, &["bob"]);
+        draw(&rig, "bob", TURN, "Enchanting");
+        let text = if bound {
+            let uuid = recorded(&rig, SESSION, "session_id=");
+            command(&rig, &["stop", SESSION, "--expect-uuid", &uuid])
+        } else {
+            command(&rig, &["end", SESSION, "-f", "--keep-history"])
+        };
+        let count = text.matches("stopped while bob was working").count();
+        assert_eq!(count, 1, "{text}");
+        assert!(!text.contains("lead was working"), "{text}");
+        if bound {
+            let report = start(&rig, SESSION).join("\n");
+            assert!(report.contains("bob was cut in a turn"), "{report}");
+            assert!(command(&rig, &["next"]).contains("bob"), "{report}");
+        }
+    }
+}
+
+#[test]
+fn a_permission_question_an_unreadable_frame_and_a_shell_are_not_turns() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swother", &["bob", "amy"]);
+    draw(&rig, "lead", QUESTION, "esc to cancel");
+    draw(&rig, "bob", SHELL, "1 shell");
+    draw(&rig, "amy", "no agent screen\n", "no agent screen");
+    let text = command(&rig, &["stop", SESSION]);
+    assert!(text.contains("background shell of bob"), "{text}");
+    assert!(!text.contains("was working"), "{text}");
+    assert!(
+        !events(&rig.dir(SESSION))
+            .iter()
+            .any(|e| e.action == "turn-cut")
+    );
+}
+
+#[test]
+fn a_crash_has_no_proven_stop_and_the_next_declaration_ends_a_real_cut() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swcrash", &[]);
+    draw(&rig, "lead", BUSY, "esc to interrupt");
+    stop(&rig, SESSION); // private tmux loss, no ae stop
+    start(&rig, SESSION);
+    check_cut(&rig, false);
+    draw(&rig, "lead", BUSY, "esc to interrupt");
+    command(&rig, &["stop", SESSION]);
+    resume_cut(&rig);
+    check_cut(&rig, true);
+    declare(&rig, "lead", "done");
+    check_cut(&rig, false);
+}
+
+#[test]
+fn a_busy_reading_hides_the_warning_even_without_a_transcript() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swbusy", &[]);
+    draw(&rig, "lead", BUSY, "esc to interrupt");
+    command(&rig, &["stop", SESSION]);
+    resume_cut(&rig);
+    check_cut(&rig, true);
+    draw(&rig, "lead", TURN, "Enchanting");
+    check_cut(&rig, false);
+}
+
+#[test]
+fn the_same_missing_store_means_first_conversation_for_only_the_untouched_seat() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swfirst", &["bob"]);
+    let lost = recorded(&rig, SESSION, "harness_session.main=");
+    declare(&rig, "lead", "done");
+    command(&rig, &["stop", SESSION]);
+    let report = start(&rig, SESSION).join("\n");
+    let first = "bob starts its first conversation";
+    assert!(report.contains(first), "{report}");
+    assert!(
+        !report.lines().any(|line| line.contains("bob")
+            && (line.contains("fresh") || line.contains("lost") || line.contains("not resumed"))),
+        "{report}"
+    );
+    assert!(
+        report.contains(&format!("{} was not resumed", &lost[..8])),
+        "{report}"
+    );
+    assert!(
+        command(&rig, &["list"])
+            .lines()
+            .any(|row| row.split_whitespace().next() == Some("lead") && row.contains("finished"))
+    );
+}
+
+#[test]
+fn the_stop_still_names_the_turn_when_the_journal_cannot_append() {
+    if skip() {
+        return;
+    }
+    let rig = launch("swlog", &[]);
+    draw(&rig, "lead", TURN, "Enchanting");
+    let file = rig.dir(SESSION).join(ae::store::EVENTS);
+    std::fs::rename(&file, file.with_extension("before")).expect("save the private journal");
+    std::fs::create_dir(&file).expect("a directory refuses appends even as root");
+    assert!(std::fs::OpenOptions::new().append(true).open(file).is_err());
+    let text = command(&rig, &["stop", SESSION]);
+    assert!(text.contains("stopped while lead was working"), "{text}");
+    assert!(!rig.tmux(&["has-session", "-t", SESSION]).0);
+}
