@@ -11,7 +11,10 @@ const VISIBLE_MS = 2000;
 const HIDDEN_MS = 30000;
 // A topic card read with no answer this long is a failed read.
 const READ_MS = 10000;
-const NO_SESSION = "open the newest link from ae web";
+const NO_SESSION = "Sign in: open the newest link from ae web";
+// The composer draft this tab keeps over a reload.
+const DRAFT_KEY = "ae-web-draft";
+const MAY_LAND = "no receipt yet: it may still land; Check again asks once more";
 // A queued or busy send is asked again this often, at most this many times,
 // before the page stops asking; the draft id stays, so a later send asks once
 // more and never carries twice.
@@ -236,19 +239,58 @@ function keep(secret) {
   }
 }
 
+// What the tab kept of the composer: a draft ae web does not hold, or an attempt
+// whose answer never came, which may have carried.
+function storedDraft() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT_KEY));
+    if (saved && typeof saved.text === "string" && typeof saved.body === "string" && Array.isArray(saved.images)) {
+      reached.add(draftNonce(saved.body));
+      return saved;
+    }
+  } catch (_) {
+    // Nothing kept, or nothing this page can read.
+  }
+  return { text: "", body: "", tag: "", images: [] };
+}
+
+function keepDraft(saved) {
+  try {
+    if (saved) {
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(saved));
+    } else {
+      sessionStorage.removeItem(DRAFT_KEY);
+    }
+  } catch (_) {
+    // A tab without storage keeps no draft across reloads.
+  }
+}
+
+// A state poll ends after 5 s, a paste after 60 s, any other request after 8 s.
 function api(path, init) {
   const headers = Object.assign({}, init && init.headers);
   const secret = stored();
   if (secret) {
     headers.Authorization = "Bearer " + secret;
   }
-  return fetch("/api/" + path, Object.assign({}, init, {
+  const deadline = path === "state" ? 5000 : path === "paste" ? 60000 : 8000;
+  return fetch("/api/" + path, Object.assign({ signal: AbortSignal.timeout(deadline) }, init, {
     headers,
     cache: "no-store",
     credentials: "omit",
     redirect: "error",
   }));
 }
+
+// A send its deadline cut is made once more before anything is said of it.
+const postSend = (init) =>
+  api("send", init).catch((error) => (error.name === "TimeoutError" ? api("send", init) : Promise.reject(error)));
+
+const posted = (body) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
 
 // The one-time code from the printed link, taken once and removed from the
 // address bar.
@@ -1390,12 +1432,12 @@ function Handle({ column }) {
 
 // The standing line under the topic list: nothing about the orchestrator while
 // a send can work, else why it cannot; then the version and the fleet line.
-function Standing({ state }) {
+function Standing({ state, signedOut }) {
   const blocked = state ? cannotSend(state) : null;
   const version = state ? "ae " + state.version : "";
   const fleet = fleetLine(state ? state.fleet : null);
   return html`<footer class="standing" data-role="standing">
-    ${state ? null : html`<span data-role="seat">connecting</span>`}
+    ${state ? null : html`<span data-role="seat">${signedOut ? NO_SESSION : "connecting"}</span>`}
     ${blocked ? html`<span class="st-need" data-role="seat" title=${blocked.tip || null}>${blocked.words}</span>` : null}
     ${version ? html` <span class="mute" data-role="version">${version}</span>` : null}
     ${state ? html`<span class="fleet" data-role="fleet" title=${fleet.title}>${fleet.text}</span>` : null}
@@ -1518,6 +1560,9 @@ function draftNonce(body) {
   }
 }
 
+// The server's words, and what a full cap means.
+const plainly = (words) => (words.includes("waiting: cap-full") ? words + ": ten lines have no answer" : words);
+
 // A draft that waits, as the server words it (202), with what its controls
 // need, or null for a 202 that names no draft id and no words: that one is
 // only "queued", as before, and gets no controls.
@@ -1536,6 +1581,7 @@ async function waitNote(answer, nonce) {
   // Retry only where the server offers it: a steered pause may have landed in
   // the running turn and offers Withdraw alone.
   const retry = row.retry === true;
+  row.words = plainly(row.words);
   return { kind: "wait", label: "", words: row.words, id: "", state, retry, nonce };
 }
 
@@ -1595,7 +1641,7 @@ async function carry(body, show) {
     let tries = 0;
     let why = "";
     while (tries < SEND_TRIES) {
-      const answer = await api("send", {
+      const answer = await postSend({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
@@ -1611,14 +1657,14 @@ async function carry(body, show) {
         // A 200 that carries no receipt, or one the page cannot read, is an
         // answer nobody can settle the draft with: it was reached, so it stays
         // open with its id and may still have landed.
-        return { open: true, note: line("error", "no receipt yet: it may still land; Check again asks once more") };
+        return { open: true, note: line("error", MAY_LAND) };
       }
       if (answer.status === 202) {
         const waiting = await waitNote(answer, nonce);
         if (!waiting) {
           tries += 1;
         }
-        show(waiting || line("wait", "queued"));
+        show({ ...(waiting || line("wait", "queued")), kept: true });
         await pause(SEND_AGAIN_MS);
         continue;
       }
@@ -1637,13 +1683,14 @@ async function carry(body, show) {
       return { open: true, note };
     }
     if (reached.has(nonce)) {
-      return { open: true, note: line("error", "no receipt yet: it may still land; Check again asks once more") };
+      return { open: true, note: line("error", MAY_LAND) };
     }
     const words = "not sent: " + (why || "ae web stayed busy") + "; nothing was typed; Send again sends it now";
     return { open: true, note: { ...line("error", words), unsent: true } };
-  } catch (_) {
+  } catch (error) {
     reached.add(nonce);
-    return { open: true, note: line("error", UNREACHABLE + "; Check again asks once more") };
+    const why = error.name === "TimeoutError" ? MAY_LAND : UNREACHABLE + "; Check again asks once more";
+    return { open: true, note: line("error", why) };
   }
 }
 
@@ -2095,11 +2142,6 @@ function WaitControls({ note }) {
   if (note.state !== "queued" && note.state !== "paused") {
     return null;
   }
-  const posted = (body) => ({
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
   // The answer of one control: its JSON, or null with the refusal shown.
   const settle = async (sent) => {
     try {
@@ -2184,6 +2226,7 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   const idle = r.phase === "idle";
   const live = aligned && idle && Boolean(route);
   // The one press that sends `<item> <reply>`; `choice` is the option's number, "" for a typed line.
+  const answered = aligned ? decision.answered : null;
   const answer = (choice) => {
     const reply = choice ? String(choice) : typed;
     if (live && reply !== "") {
@@ -2200,7 +2243,9 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
     html`<p class="dq-text"><span class="mute sm">${item}</span> ${words}${mark ? html` <span class="mute sm">${mark}</span>` : null}</p>`;
   return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
     ${heading(choices ? choices.question : withoutLegacyMarker(text))}
-    ${choices
+    ${answered
+      ? html`<p class="dq-text">Answered: ${answered.n}) ${answered.label}</p>`
+      : choices
       ? html`<fieldset class="dq-choices" data-role="choices" disabled=${!live} aria-label=${"Options for " + item}>
             ${choices.options.map(
               (option) => html`<button
@@ -2563,6 +2608,34 @@ function selectionRow(sent, held, tag, decide) {
   return row.choices.options.some((one) => String(one.n) === found[2]) ? row : null;
 }
 
+// The lines ae web keeps, read again after each answered poll, so a signed-out
+// tab asks for none. `skip` is the draft the composer itself shows.
+function KeptLines({ tick, skip }) {
+  const [rows, setRows] = useState([]);
+  const [cleared, setCleared] = useState(0);
+  useEffect(() => {
+    if (tick) {
+      api("lines")
+        .then(async (answer) => answer.status === 200 && setRows((await answer.json()).lines))
+        .catch(() => {});
+    }
+  }, [tick, cleared]);
+  const clear = (name) =>
+    api("clear", posted({ line: name })).then(() => setCleared((count) => count + 1), () => {});
+  const shown = rows.filter((row) => !skip || row.nonce !== skip);
+  return html`<ul class="kept" data-role="kept">
+        ${shown.map(
+          (row) => html`<li key=${row.line} data-role="kept-line">
+            <span class="mute sm">${row.at ? when(row.at * 1000) : ""}</span> <span>${row.text}</span>
+            <span class="mute sm">${plainly(row.words)}</span>
+            ${row.state === "kept" || row.state === "unreadable"
+              ? html`<button type="button" class="dq-btn" data-action="clear" onClick=${() => clear(row.line)}>Clear</button>`
+              : html`<${WaitControls} note=${row} />`}
+          </li>`,
+        )}
+  </ul>`;
+}
+
 // ---------------------------------------------------------------------------
 // The owner's composer. One draft id (nonce) per draft, and one attempt per
 // draft id: the exact body first posted (text, route and id) is posted again
@@ -2577,12 +2650,15 @@ function selectionRow(sent, held, tag, decide) {
 // `selectionRow`) is sent as the bare line `D<n> <k>` with the decision's bind,
 // the same line the answer controls send, because a tagged line is ordinary
 // conversation and no target can prove it as a board answer.
-function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
-  const [text, setText] = useState("");
+function Composer({ route, slug, untagged, setUntagged, news, decide, steer, tick, signedOut }) {
+  const [saved] = useState(storedDraft);
+  const [text, setText] = useState(saved.text);
   const [sending, setSending] = useState(false);
-  const [attempt, setAttempt] = useState("");
-  const [carried, setCarried] = useState("");
-  const [note, setNote] = useState(null);
+  const [attempt, setAttempt] = useState(saved.body);
+  const [carried, setCarried] = useState(saved.tag);
+  const [note, setNote] = useState(() => (saved.body ? line("error", MAY_LAND) : null));
+  // Whether ae web holds this draft: the tab then keeps no copy of it.
+  const accepted = useRef(false);
   const [pasting, setPasting] = useState(false);
   const [dropping, setDropping] = useState(false);
   const box = useRef(null);
@@ -2594,8 +2670,8 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
   const busy = useRef(false);
   // The images this draft holds ({ n, path, at }), the draft text their
   // places refer to, and whether an image is being saved.
-  const held = useRef([]);
-  const shown = useRef("");
+  const held = useRef(saved.images);
+  const shown = useRef(saved.text);
   const saving = useRef(false);
   const frozen = sending || Boolean(attempt);
   const tag = untagged ? "" : slug;
@@ -2604,6 +2680,11 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
   // Whether the draft takes a picked or dropped image now: as Send, it does
   // not while a send is open, without a route or while an image is saved.
   const takes = !frozen && Boolean(route) && !pasting;
+
+  useEffect(() => {
+    const unheld = !accepted.current && (text || attempt);
+    keepDraft(unheld ? { text, body: attempt, tag: carried, images: held.current } : null);
+  }, [text, attempt, note]);
 
   // The first key in the draft after a send clears a line that only reports: a
   // delivered receipt, or a wait that ended without an answer. A refused or
@@ -2618,6 +2699,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
   // Every edit of the draft, read from the field after it: the held images
   // move with the text, and one the edit touched is released and removed.
   const edit = (field) => {
+    accepted.current = false;
     typed();
     const next = field.value;
     const { kept, released } = moveImages(held.current, shown.current, next, field.selectionEnd);
@@ -2634,6 +2716,8 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
   // composer, so it is not sent twice.
   const settle = (receipt) => {
     const said = receiptNote(receipt);
+    // A refused line stays in the box, and the server may hold it no more.
+    accepted.current = accepted.current && said.kind !== "refused";
     setAttempt("");
     setNote(said);
     if (said.kind !== "refused") {
@@ -2655,8 +2739,9 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
     }
     const sent = wired(text, held.current);
     const pick = selectionRow(sent, held.current, tag, decide);
+    // An answered decision is changed by the bare line, which takes no bind.
     const made = pick
-      ? await draft(route, sent, { item: pick.item, bind: pick.bind })
+      ? await draft(route, sent, pick.answered ? undefined : { item: pick.item, bind: pick.bind })
       : await draft(route, tag ? "#" + tag + ": " + sent : sent);
     if (!made.body) {
       setNote(made.note);
@@ -2672,6 +2757,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
     }
     busy.current = true;
     if (!attempt) {
+      accepted.current = false;
       setCarried(tag);
     }
     setSending(true);
@@ -2681,7 +2767,10 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
       if (!body) {
         return;
       }
-      const done = await carry(body, setNote);
+      const done = await carry(body, (said) => {
+        accepted.current = accepted.current || Boolean(said.kept);
+        setNote(said);
+      });
       if (done.receipt) {
         settle(done.receipt);
         return;
@@ -2694,7 +2783,8 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
       }
       setNote(done.note);
     } catch (_) {
-      setNote(line("error", UNREACHABLE + "; Check again asks once more"));
+      // Only the making of a new draft fails this way: nothing was posted.
+      setNote(line("error", UNREACHABLE + "; nothing was sent, Send tries again"));
     } finally {
       busy.current = false;
       setSending(false);
@@ -2978,6 +3068,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
           onClick=${jumpNew}
         >${"↓ " + news.count + " new"}</button>`
       : null}
+    <${KeptLines} tick=${tick} skip=${attempt ? draftNonce(attempt) : ""} />
     ${note
       ? html`<p class=${"receipt k-" + note.kind} role="status" title=${idTip(note)}>
           ${note.label ? html`<b>${note.label}</b>${note.words ? " " : ""}` : null}${note.words}
@@ -3005,7 +3096,7 @@ function Composer({ route, slug, untagged, setUntagged, news, decide, steer }) {
         name="draft"
         rows=${rows}
         aria-label="Message to ae"
-        placeholder=${addressee(route)}
+        placeholder=${signedOut ? NO_SESSION : addressee(route)}
         value=${text}
         readOnly=${frozen}
         onInput=${(event) => edit(event.currentTarget)}
@@ -3478,6 +3569,9 @@ function App() {
   const [state, setState] = useState(null);
   const lines = useLines(state);
   const [problem, setProblem] = useState("");
+  // The polls ae web answered: the kept lines are read again after each.
+  const [tick, setTick] = useState(0);
+  const signedOut = problem === NO_SESSION;
   const tag = useRef("");
   // The selected topic, "" for All; `shut`, its slug while it may stay selected
   // although closed with no row of its own ("" else; it lives in this page
@@ -3715,6 +3809,8 @@ function App() {
         setProblem(why);
       }
     };
+    // When ae web last answered: a poll that gets no answer says since when.
+    let heard = new Date();
     const later = (ms) => {
       clearTimeout(timer);
       timer = setTimeout(poll, ms);
@@ -3736,6 +3832,8 @@ function App() {
       try {
         const headers = tag.current ? { "If-None-Match": tag.current } : {};
         const answer = await api("state", { headers });
+        heard = new Date();
+        setTick((count) => count + (answer.status === 401 ? 0 : 1));
         if (answer.status === 401) {
           if (stored() === used) {
             keep("");
@@ -3766,8 +3864,12 @@ function App() {
         } else {
           failed("ae web answered " + answer.status);
         }
-      } catch (_) {
-        failed("ae web is not reachable");
+      } catch (error) {
+        if (error.name === "TimeoutError") {
+          setProblem("no answer from ae since " + heard.toTimeString().slice(0, 5));
+        } else {
+          failed("ae web is not reachable");
+        }
       }
       busy = false;
       if (stopped) {
@@ -3880,7 +3982,7 @@ function App() {
     <main>
       <div class="left">
         <${SidePanel} lists=${lists} unread=${unread} active=${active} select=${selectTab} />
-        <${Standing} state=${state} />
+        <${Standing} state=${state} signedOut=${signedOut} />
       </div>
       <${Handle} column=${LEFT} />
       <section class="chat" aria-label="Chat">
@@ -3905,6 +4007,8 @@ function App() {
           news=${news}
           decide=${desk ? desk.decide : []}
           steer=${state ? state.chat.steer : null}
+          tick=${tick}
+          signedOut=${signedOut}
         />
       </section>
       <${Handle} column=${RIGHT} />

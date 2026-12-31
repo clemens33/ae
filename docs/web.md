@@ -35,7 +35,7 @@ session secret, which it keeps in the tab's `sessionStorage`.
 - A session lives while it is used: 12 idle hours end it, the hours `ae web` is not running
   included. At most 8 sessions live at once; a ninth ends the least recently used one. A recorded
   session outlives a restart and an upgrade ([Kept sign-ins](#kept-sign-ins)).
-- A page without a live session shows `no session: open the newest link from ae web`, and the
+- A page without a live session shows `Sign in: open the newest link from ae web`, and the
   terminal that runs `ae web` prints a fresh link (`ae web: new link …`). The listener prints at
   most one fresh link per 10 s, and none while the code of an earlier fresh link is unredeemed and
   unexpired. The code printed at start never holds a fresh link back. So a client that keeps
@@ -205,7 +205,9 @@ tagged with the topic (see [Topic side panel](#topic-side-panel)) and no coverag
 can be older than all the turns of the **ae** row's chat. When older turns are left out, a
 line at the top of the chat counts them. The page asks for changes every 2 s while it is visible
 and every 30 s while it is hidden; an unchanged answer is a `304` and costs no render. One failed
-poll shows nothing; the second in a row shows why at the top of the page. A poll that ae web
+poll shows nothing; the second in a row shows why at the top of the page. A poll with no answer
+after 5 s is not waited for: the page says `no answer from ae since <HH:MM>` at once and keeps
+polling. A poll that ae web
 answers with a `401` breaks the run of failed polls, and a `401` for this tab's session shows the
 no-session line at once. A card read that fails or has no answer in 10 s keeps the topic, its tag
 and the draft, and says why there until a good read; while a poll's line shows, that note does not
@@ -550,6 +552,7 @@ chip's **×** sends that one draft without it. While an attempt is open the chip
 attempt carries. One draft is the exception: an exact selection of an offered option of a
 board decision of this topic, such as `D12 1`, is sent bare with the decision's bind, as the answer
 controls send it, because a tagged line is conversation and no seat can prove it as a board
+answer. A decision that is already answered is sent bare without the bind: that line changes the
 answer. Any other draft, a near miss such as `D12 1 please`, keeps its tag. The chip, the draft, **Attach image** and **Send** sit in one bar. The bar shows a
 1 px focus ring while any of them has focus, and a halo only while the draft has it. Under keyboard
 focus, the chip's **×** and **Send** also show their own 2 px ring. Tab from the draft reaches
@@ -599,6 +602,9 @@ converted: a clipboard image that is not a PNG is refused. A pick or drop that w
 image shows `draft already holds 32 attachments`, and no image after it goes in. One image is
 saved at a time, and **Send** waits for it.
 
+- Every request has a deadline: a state poll 5 s, a paste 60 s, every other request 8 s. A send
+  with no answer in time is posted once more with the same body, and only then does the page say
+  `no receipt yet: it may still land` and offer **Check again**.
 - Every draft gets one draft id from `GET /api/nonce`. The page posts the text, the draft id and
   the route it shows (`POST /api/send`) and repeats that same post until it gets a receipt, so a
   lost answer or a restarted listener never sends the draft twice. While the server answers that
@@ -630,7 +636,8 @@ saved at a time, and **Send** waits for it.
   `202` with `state`, `id` (its request id) and `words`, and the page shows the words:
   - `queued (<n> ahead, waiting: <why>)`: nothing was typed for this attempt yet; after a
     confirmed Retry, the earlier paste may still have landed. `<why>` is what holds the seat
-    (`busy`, `draft`, `prompt`, `held`, `cap-full` and the other words of
+    (`busy`, `draft`, `prompt`, `held`, `cap-full`, to which the page adds `: ten lines have no
+    answer`, and the other words of
     [A chat line stays queued or paused](troubleshooting.md#a-chat-line-stays-queued-or-paused)),
     `ready` before the first look, or `paused` behind a paused draft. For `draft`, the row
     asks you to check the pane and send or clear the unsent text. A `held` row adds
@@ -675,9 +682,19 @@ saved at a time, and **Send** waits for it.
   again by another listener: its retry answers unknown. When no claim can be written, nothing is
   sent and the next retry answers `refused` with the reason. Claims older than 7 days are
   removed.
-- A listener that stops keeps nothing: ae sends no waiting draft later. The page keeps the text,
-  and the next listener answers `expired draft id: send it as a new message`, or `unknown` for a
-  draft that had a claim.
+- **Kept lines.** Before the listener answers that it accepted a draft, it writes the posted body
+  to `<state root>/web/lines/<sha256 of the draft id>` (mode 0600, synced to disk). If it cannot,
+  it refuses the post with `not sent: ae web could not keep this line: <why>` and the text stays in
+  the box. The record goes when the line is proven sent, on **Withdraw** or **Clear**, and at the
+  latest after 7 days. `GET /api/lines` lists the records, and the page shows them above the
+  composer, each with its time and one of: the waiting words (with **Withdraw**, and **Retry** for
+  a paused line); `queued, never sent`, only when no claim was ever written; `may already have been
+  sent`; `not sent: <why>`; or `this kept line cannot be read`. `POST /api/clear` with
+  `{"line":"<name>"}` removes a record that does not wait (`409` while it waits). Nothing is sent
+  again by itself.
+- A listener that stops sends no waiting draft later. The next listener answers `expired draft id:
+  send it as a new message`, or `unknown` for a draft that had a claim, and the kept line says
+  what is true of it.
 - An installed `ae web` follows a change of the command link. When the link changes to another
   core and automatic upgrades are on, it replaces itself with that core on the same port once no
   draft is queued, paused or carrying. While a draft waits for its seat or is paused, the listener
@@ -716,6 +733,11 @@ it waits `cap-full`.
   - **Talk it over** sends a question or objection instead, as the ordinary chat line
     `#<slug> D<n>: <text>` (without `#<slug> ` there), with no decision proof.
     It does not answer the item.
+- **Answered decisions.** A decision for which the journal proves a choice shows `Answered: 2)
+  Wait` in place of its options. A post with its bind gets `409 D1 is answered: 2) Wait. Type D1
+  <other number> to change it.`, the words of the Telegram bridge, and a post while another answer
+  for it waits gets `409 D1 has a waiting answer: withdraw it first`. `D1 <n>` typed in the
+  composer goes as that bare line, which changes the answer.
 - **No orchestrator to send to.** Without a route to a proven orchestrator, the options, **Talk it
   over**, the talk line's **Send** and a card's **Close with one line** are off, and they say the
   composer's words, `No orchestrator to send to`. An open attempt keeps **Check again**.
@@ -773,8 +795,11 @@ outcome, and does not resend automatically. An older charter may still read the 
   asker nothing to sign in with. A printed link is only as private as the terminal that runs
   `ae web`: a process that can read that terminal, as a tmux client can read a pane, reads the
   link. An `ae web` that the app started prints no link, so its tmux pane holds none.
-- The page keeps three things in the browser. The session secret is in the tab's `sessionStorage`,
-  as above. The column widths you set ([Column widths](#column-widths)) are in `localStorage` under
+- The page keeps four things in the browser. The session secret is in the tab's `sessionStorage`,
+  as above. A composer draft that `ae web` does not hold, or an attempt with no answer, is there
+  too, under `ae-web-draft`, until the listener has it or the tab closes. The listener keeps a line
+  it accepted and has not proven sent on disk, readable by you only
+  ([Sending](#sending)). The column widths you set ([Column widths](#column-widths)) are in `localStorage` under
   `ae-web-left-width` and `ae-web-right-width`, whole pixels in decimal digits and nothing else.
   The page reads them as untrusted: another value counts as none, one outside a column's limits
   shows as the nearer limit, and loading the page never rewrites them. The pins are in
