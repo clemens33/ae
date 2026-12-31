@@ -930,10 +930,11 @@ episode ends the transient streak.
 **Who hears about a usage limit.** For a proven reset time the watchdog records `limit-reset`
 for the seat, and `limit_reset_of` reads it for every process. The time comes from the seat's
 quota reading, else from the clock on the limit row when it lies within the window plus ten
-minutes. The owner gets one chat line per account pool and window of a session, on the route of
+minutes. The owner gets one chat line per account pool, window and reset time of a session, on the route of
 the login line. It names the seats, the client, the window and the time, and says which client
 continues by itself, whom ae wakes and for whom the owner must act. ae promises a wake only when
-the quota reading names the time and auto reseat will not move the seat. A seat with an open
+the quota reading names the time and auto reseat will not move the seat. A line sent without a
+time is not repeated for that limit, and a later window gets its own line. A seat with an open
 request to a limited seat gets one `limit-waiting` turn per pool and window, with the request
 ids. A seat that is limited itself gets it after its own reset, if the other seat still
 stands, and it gets no quota advisory and no checkpoint ask. An account block gets no line

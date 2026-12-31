@@ -21,12 +21,12 @@ pub enum LimitSpan {
 }
 
 impl LimitSpan {
-    /// The words before `usage limit`.
+    /// The words before `usage limit`, with their space.
     #[must_use]
     pub const fn words(self) -> &'static str {
         match self {
-            Self::FiveHours => "5 h",
-            Self::Weekly => "weekly",
+            Self::FiveHours => "5 h ",
+            Self::Weekly => "weekly ",
         }
     }
 
@@ -50,24 +50,25 @@ impl SeatReset {
         format!("{}{}", self.at, window.unwrap_or_default())
     }
 
-    fn parse(reference: &str) -> Option<Self> {
-        let mut parts = reference.splitn(2, ':');
-        let at = parts.next()?.parse().ok();
-        let at = at.filter(|at| (0..=LAST_CLOCK).contains(at))?;
-        let span = match parts.next() {
-            Some(minutes) => Some(LimitSpan::of_minutes(minutes.parse().ok()?)?),
-            None => None,
+    pub(crate) fn parse(reference: &str) -> Option<Self> {
+        let (at, span) = match reference.split_once(':') {
+            Some((at, minutes)) => (at, Some(LimitSpan::of_minutes(minutes.parse().ok()?)?)),
+            None => (reference, None),
         };
+        let at = at.parse().ok().filter(|at| (0..=LAST_CLOCK).contains(at))?;
         Some(Self { at, span })
     }
 }
 
-/// The newest reset row of the seat's standing usage limit, passed or not. A newer `limit` row
-/// or the row that ended the limit hides an older time.
-pub(crate) fn recorded_reset(
+/// The reset time of the seat's standing usage limit, or `None` where no time is proven or the
+/// time has passed. A newer `limit` row or the row that ended the limit hides an older time.
+/// `seat` is `(slot, agent)`.
+#[must_use]
+pub fn limit_reset_of(
     events: &[Event],
     session: &str,
     (slot, agent): (&str, &str),
+    now: i64,
 ) -> Option<SeatReset> {
     let row = events.iter().rev().find(|row| {
         row.actor == WATCHDOG_ACTOR
@@ -76,21 +77,8 @@ pub(crate) fn recorded_reset(
                 || row.summary.as_deref() == Some(LIMIT_CLEARED))
             && event_is_addressed_to(row, session, slot, agent)
     })?;
-    (row.action == LIMIT_RESET_ACTION)
-        .then(|| row.reference.as_deref().and_then(SeatReset::parse))
-        .flatten()
-}
-
-/// The reset time of the seat's standing usage limit, or `None` where no time is proven or the
-/// time has passed. `seat` is `(slot, agent)`.
-#[must_use]
-pub fn limit_reset_of(
-    events: &[Event],
-    session: &str,
-    seat: (&str, &str),
-    now: i64,
-) -> Option<SeatReset> {
-    recorded_reset(events, session, seat).filter(|reset| reset.at > now)
+    let reference = row.reference.as_deref()?;
+    SeatReset::parse(reference).filter(|reset| row.action == LIMIT_RESET_ACTION && reset.at > now)
 }
 
 /// `16:45` on the local day of `now`, else `Jan 7 16:45`. `offset` is the local zone in seconds.

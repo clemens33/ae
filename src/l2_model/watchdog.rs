@@ -1518,7 +1518,7 @@ pub fn limit_superseded(buf: &str, agent_bin: &str) -> bool {
     let tool = crate::tool::ToolKind::from_binary_name(agent_bin);
     match agent_bin {
         "claude" => claude_after_limit(buf).is_ok_and(|rows| {
-            rows.iter().any(|row| {
+            rows.lines().any(|row| {
                 (row.starts_with(['⏺', '●', '∷'])
                     || crate::harness_state::claude_spinner(row.trim()))
                     && !limit_furniture(row.trim(), tool)
@@ -1526,10 +1526,8 @@ pub fn limit_superseded(buf: &str, agent_bin: &str) -> bool {
         }),
         "codex" => newest_row(buf, &CODEX_BANNER).is_some_and(|(window, at, _)| {
             let mut rows = window[at + 1..].iter();
-            rows.any(|row| {
-                row.strip_prefix('›')
-                    .is_some_and(|typed| !typed.trim().is_empty())
-            }) && rows.any(|row| row.starts_with('•'))
+            let echo = |row: &&str| !row.strip_prefix("› ").map_or("", str::trim).is_empty();
+            rows.any(echo) && rows.any(|row| row.starts_with('•'))
         }),
         _ => false,
     }
@@ -1852,7 +1850,7 @@ fn agy_limit_standing(buf: &str) -> LimitStanding {
 
 /// The rows Claude draws between its newest limit cell and the box below it, or why there are
 /// none to judge.
-fn claude_after_limit(buf: &str) -> Result<Vec<String>, LimitStanding> {
+fn claude_after_limit(buf: &str) -> Result<String, LimitStanding> {
     let plain = crate::harness_state::claude_rows(buf).join("\n");
     let Some((window, at, _)) = newest_row(&plain, &CLAUDE_BANNER) else {
         return Err(LimitStanding::NoCell);
@@ -1876,10 +1874,7 @@ fn claude_after_limit(buf: &str) -> Result<Vec<String>, LimitStanding> {
     else {
         return Err(LimitStanding::NoBox);
     };
-    Ok(window[end..rule]
-        .iter()
-        .map(|&row| row.to_owned())
-        .collect())
+    Ok(window[end..rule].join("\n"))
 }
 
 fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
@@ -1889,7 +1884,7 @@ fn claude_limit_standing(buf: &str, agent_bin: &str) -> LimitStanding {
         Err(why) => return why,
     };
     let mut echo = false;
-    for row in &rows {
+    for row in rows.lines() {
         let text = row.trim().replace('\u{a0}', " ");
         if text.is_empty() {
             continue;
