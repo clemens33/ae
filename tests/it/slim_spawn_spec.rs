@@ -112,11 +112,22 @@ fn assert_slim(bench: &Bench, start: &Start, store: &str, form: &str, text: &str
     assert_eq!(told.matches(text).count(), 1, "the core text: {told}");
 }
 
-/// The start has no word of slim, and the normal seat text.
+/// A normal seat replaces the saved slim prompt only on an exact resume.
 #[track_caller]
 fn assert_normal(start: &Start) {
     for flag in ADDED {
-        assert!(!start.has(flag), "a normal start has no {flag}: {start:?}");
+        let joined = format!("{flag}=");
+        let count = start
+            .argv
+            .iter()
+            .filter(|word| *word == flag || word.starts_with(&joined))
+            .count();
+        if flag == "--system-prompt-snapshot" && start.has("--resume") {
+            assert_eq!(count, 1, "{start:?}");
+            assert_eq!(start.values(&[flag]), ["off"], "{start:?}");
+        } else {
+            assert_eq!(count, 0, "a normal start has no {flag}: {start:?}");
+        }
     }
     let told = start.values(&["--append-system-prompt"]).concat();
     assert!(
