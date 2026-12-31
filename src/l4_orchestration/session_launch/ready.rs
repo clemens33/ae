@@ -86,7 +86,7 @@ pub(crate) fn held(dir: &Path, slot: &str) -> (Option<String>, String) {
 }
 
 /// The launch, render fingerprint and start of an instructions claim.
-type Claim = (String, String, Option<String>);
+type Claim = (String, String, String);
 
 /// The text of a launch turn, with the claim of the update that it carries.
 pub(crate) struct LaunchTurn {
@@ -104,15 +104,20 @@ impl LaunchTurn {
         tool: ToolKind,
         (start, id): &(Option<String>, String),
     ) -> Option<Self> {
-        let exact = launch::id_probeable(id)
-            && matches!(read_proof(dir, slot), OnDisk::Proof(proof)
-                if proof.binding.conversation == *id && Some(&proof.binding.start) != start.as_ref());
-        if !exact {
+        // The claim is bound to the start of the proof that qualifies this resume.
+        let proven = match read_proof(dir, slot) {
+            OnDisk::Proof(proof) if proof.binding.conversation == *id => Some(proof.binding.start),
+            _ => None,
+        };
+        let proven = proven.filter(|now| launch::id_probeable(id) && Some(now) != start.as_ref());
+        let Some(proven) = proven else {
             let text = launch::resume_prompt(tool, dir, slot, agent);
             return (!text.is_empty()).then_some(Self { text, claim: None });
-        }
+        };
         let asks = launch::request_block(dir, slot, agent);
-        let (body, claim) = claim_update(dir, session, slot, tool).unzip();
+        let developer = tool.adapter().launch.context == ContextChannel::DeveloperInstructions;
+        let update = developer.then(|| claim_update(dir, session, slot, &proven));
+        let (body, claim) = update.flatten().unzip();
         // Nothing owed: no turn.
         asks.as_ref().or(body.as_ref())?;
         let head = Some("ae: this conversation was resumed.".to_owned());
@@ -128,20 +133,20 @@ impl LaunchTurn {
         let Some((launch, wanted, start)) = self.claim else {
             return;
         };
+        // A refused Codex turn can have been pasted: the exposure stays, only the claim goes.
         if matches!(outcome, TurnOutcome::Undelivered | TurnOutcome::Blocked) {
             let _ = meta::release_instructions(dir, slot, &launch, &wanted);
         } else {
             let (to, sent) = ((slot, launch.as_str()), outcome == TurnOutcome::Submitted);
-            let _ = meta::settle_pasted(dir, to, &wanted, start.as_deref(), sent);
+            let _ = meta::settle_pasted(dir, to, &wanted, Some(&start), sent);
         }
     }
 }
 
 /// The update that the exact resume of `slot` is owed, claimed: its text and its claim.
-fn claim_update(dir: &Path, session: &str, slot: &str, tool: ToolKind) -> Option<(String, Claim)> {
+fn claim_update(dir: &Path, session: &str, slot: &str, proven: &str) -> Option<(String, Claim)> {
     // The charter step of the orchestrator seat owns its instructions.
-    if tool.adapter().launch.context != ContextChannel::DeveloperInstructions
-        || crate::run::instructions::is_charter_seat(dir, slot)
+    if crate::run::instructions::is_charter_seat(dir, slot)
         || crate::session_notice::holds_update(dir, session, slot)
     {
         return None;
@@ -149,12 +154,16 @@ fn claim_update(dir: &Path, session: &str, slot: &str, tool: ToolKind) -> Option
     let (render, _) = crate::run::current_context(dir, slot).ok()?;
     let wanted = crate::run::instructions_fingerprint(&render);
     let launch = recorded_launch(dir, slot)?;
-    let start = proved_start(dir, slot);
-    meta::claim_instructions(dir, slot, &launch, &wanted, false)
+    let attempt = crate::watchdog_daemon::attempt_id();
+    // The proof names the render before the paste, so a lost settlement never reads current.
+    meta::claim_exposed(dir, (slot, &launch), &wanted, (&attempt, Some(proven)))
         .ok()
         .filter(|taken| *taken)?;
     let head = crate::watchdog_daemon::update_head("");
-    Some((format!("\n\n{head}\n\n{render}"), (launch, wanted, start)))
+    Some((
+        format!("\n\n{head}\n\n{render}"),
+        (launch, wanted, proven.to_owned()),
+    ))
 }
 
 /// The sentence for a turn that a stop cut and nothing followed.

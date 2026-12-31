@@ -1256,7 +1256,8 @@ recall turn is the proof). A tool reads `PASS` only when every step passed; `FAI
 observe) name the step. Nothing is green by omission. Exit status is non-zero on any FAIL.
 
 Spend: this runner sends two short turns per tool, never retried, on the cheapest model each; ae's
-own launch turn (codex's registration turn, on create and on resume) comes on top. The report
+own launch turn (codex's registration turn on create, and a resume turn only when ae cannot prove
+the resume exact or owes the seat something) comes on top. The report
 counts both: `runner=` is what this runner sent, `ae=` the launch/resume ATTEMPTS that carry ae's
 own turn (an upper bound: its delivery is not observed, and a tool that was absent or never
 launched counts none). Knobs: `AE_HARNESS_SMOKE_TOOLS` (default `claude,codex,muse,opencode`;

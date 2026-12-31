@@ -526,7 +526,9 @@ If a seat starts a fresh conversation on resume, ae names the seat and gives the
 when it can verify the decision for this start. A seat that receives start instructions
 on resume or relaunch also sees up to five open requests, oldest first, and a count of the
 rest. Each entry names the request id and sender. The instructions tell the seat how to
-check its inbox and reply. A reseat has its own handover. If a seat with no earlier use on record
+check its inbox and reply. A Codex or Claude seat that resumes its recorded conversation gets a
+turn only for what it owes: an open request, or, for Codex, changed session instructions. That turn
+also names a turn that a stop cut. A reseat has its own handover. If a seat with no earlier use on record
 has no conversation to resume, ae tells you that and reports no loss. A turn typed only in its
 pane is not recorded, so the seat still gets the text for a lost conversation.
 

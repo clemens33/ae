@@ -317,7 +317,7 @@ pub(super) fn attempt<W: Write>(
 
 /// A name no other attempt of this or another watchdog has: the owner of the
 /// exposure it adds.
-fn attempt_id() -> String {
+pub(crate) fn attempt_id() -> String {
     static NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     format!(
         "{}.{}.{}",

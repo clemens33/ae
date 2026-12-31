@@ -1587,8 +1587,8 @@ fn run_tool(
         token: sum.to_string(),
         operands,
     };
-    // ae pastes its own registration turn where the adapter has one: once on
-    // create, once more on resume.
+    // ae pastes its own registration turn where the adapter has one: on create, and on a resume
+    // it cannot prove exact. An exact resume gets a turn only for what ae owes: an upper bound.
     let ae_turn =
         u8::from(!ae::launch::initial_prompt_for(run.kind, Path::new("/"), SEAT).is_empty());
     let claude_home = plan.claude_home.clone();
