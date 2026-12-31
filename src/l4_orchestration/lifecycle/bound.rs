@@ -526,6 +526,8 @@ fn stopped(
     // stream cannot skip the migration note or the model publication.
     if matches!(outcome, StopOutcome::Stopped(_)) {
         super::report_ends(name, &ends, &mut held_out)?;
+        let kept = super::kept_lines(dir).len();
+        super::report_kept(name, kept, super::OFFERED_LATER, &mut held_out)?;
     }
     if let Some(note) = crate::migrate::session_noted(dir, name) {
         writeln!(held_err, "{note}")?;

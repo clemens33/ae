@@ -2886,6 +2886,7 @@ fn stop_one(
         if matches!(outcome, StopOutcome::Stopped(_)) {
             record_cuts(at, &ends, None, err);
             report_ends(name, &ends, out)?;
+            report_kept(name, kept_lines(&dir).len(), OFFERED_LATER, out)?;
             feed_stopped(root, &dir, name, who, err);
         }
         return Ok(outcome);
@@ -2907,6 +2908,12 @@ fn stop_one(
     if matches!(outcome, StopOutcome::Stopped(_)) {
         record_cuts(at, &ends, None, &mut confirmed_err);
         report_ends(name, &ends, &mut confirmed_out)?;
+        report_kept(
+            name,
+            kept_lines(&dir).len(),
+            OFFERED_LATER,
+            &mut confirmed_out,
+        )?;
         feed_stopped(root, &dir, name, who, &mut confirmed_err);
     }
     emit_stop_event(
@@ -2921,6 +2928,41 @@ fn stop_one(
     err.write_all(&confirmed_err)?;
     output?;
     Ok(outcome)
+}
+
+/// The fate of a kept line that a stop leaves, one and several.
+const OFFERED_LATER: [&str; 2] = [
+    "kept; ae offers it at the next start",
+    "kept; ae offers them at the next start",
+];
+
+/// The lines of the person that `dir`'s records keep and would offer again (no
+/// busy steer may have typed one), each with whether a live process holds it.
+pub(crate) fn kept_lines(dir: &Path) -> Vec<(Vec<u8>, bool)> {
+    let mut lines = crate::store::draft_lines(dir);
+    // The journal is read only for a session that keeps a record.
+    if lines.is_empty() {
+        return lines;
+    }
+    let Some(steers) = crate::tracked::console_steers(dir) else {
+        return Vec::new();
+    };
+    lines.retain(|(line, _)| !steers.holds(&crate::install::sha256_hex(line)));
+    lines
+}
+
+/// Say what happens to the person's unsent lines; `fate` words one and several.
+pub(crate) fn report_kept(
+    name: &str,
+    count: usize,
+    fate: [&str; 2],
+    out: &mut impl Write,
+) -> io::Result<()> {
+    match count {
+        0 => Ok(()),
+        1 => writeln!(out, "{name}: 1 unsent line is {}.", fate[0]),
+        _ => writeln!(out, "{name}: {count} unsent lines are {}.", fate[1]),
+    }
 }
 
 /// Keep only names. A failed warning must not prevent a confirmed stop.

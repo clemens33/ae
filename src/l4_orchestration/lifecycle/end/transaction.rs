@@ -162,8 +162,15 @@ pub(super) fn finish_vetoed(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> io::Result<bool> {
+    // Counted while the records still stand: a finished end deletes them.
+    let kept = crate::lifecycle::kept_lines(&sessions_dir(root).join(name)).len();
     let ended = finish_held(root, name, before, plan, git, veto, out, err)?;
     if ended {
+        let fate = match plan.action {
+            Action::Keep => "kept in the archive",
+            _ => "dropped; this end keeps no archive",
+        };
+        crate::lifecycle::report_kept(name, kept, [fate; 2], out)?;
         let uuid = archive::canonical_uuid(&meta_value(before, "session_id"));
         crate::fleetfeed::record_or_warn(
             root,

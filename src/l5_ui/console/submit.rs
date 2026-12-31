@@ -98,6 +98,13 @@ pub fn read_back(events: &[Event], id: &str, said: &str) -> Outcome {
     }
 }
 
+/// Whether ae can prove that `claim`'s line was queued and no byte of it
+/// typed. Each doubt answers no.
+pub(crate) fn never_typed(claim: &store::Claim) -> bool {
+    store::queued_proof(&claim.record)
+        .is_some_and(|proof| proof == crate::install::sha256_hex(&claim.bytes).into_bytes())
+}
+
 /// Whether a waiting record whose bytes are `bytes` may be offered or kept in
 /// the composer of session `dir`: the journal, read fresh, holds no busy steer
 /// of those bytes ([`tracked::SteerStates::holds`]). An unreadable journal, or

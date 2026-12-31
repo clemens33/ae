@@ -1813,6 +1813,8 @@ struct Offer {
 
 const OFFER: &str =
     "kept line from an earlier window; may already have been sent · Enter restores · Esc discards";
+/// The offer of a line ae can prove was queued and never typed.
+const QUEUED_OFFER: &str = "queued, never sent · Enter restores · Esc discards";
 
 impl Input {
     /// A read-only input for a lead pair, main seat first.
@@ -2036,6 +2038,7 @@ impl Input {
             }
             Draft::Kept(bytes) => {
                 self.composer.restore(&bytes);
+                self.provenance.kept = Some(self.composer.resolved());
                 let seats = self.pair.join(", ");
                 format!("Kept line, maybe already sent: check {seats} panes {how} before Enter")
             }
@@ -2064,7 +2067,9 @@ impl Input {
         if self.since.is_none() {
             return Vec::new();
         }
-        let words = if how.is_empty() {
+        let words = if super::submit::never_typed(&claim) {
+            QUEUED_OFFER
+        } else if how.is_empty() {
             "unsent text from an earlier window · Enter restores · Esc discards"
         } else {
             OFFER
@@ -2113,11 +2118,21 @@ impl Input {
     /// A Send's words back in the composer, ahead of anything typed since,
     /// with the records and the claim they carry.
     pub(crate) fn give_back(&mut self, raw: &[u8], carried: Provenance) {
+        let alone = self.composer.bytes.is_empty();
+        let recorded = carried.claim.is_some() || !carried.supersedes.is_empty();
         self.put_back(raw);
         self.provenance.supersedes.extend(carried.supersedes);
         if carried.claim.is_some() {
             self.provenance.claim = carried.claim;
         }
+        if alone && recorded {
+            self.provenance.kept = Some(self.composer.resolved());
+        }
+    }
+
+    /// Whether the composer holds just what a record already keeps.
+    pub(crate) fn draft_on_disk(&self) -> bool {
+        self.provenance.kept.as_deref() == Some(self.composer.resolved().as_slice())
     }
 
     pub(crate) fn plain_draft(&self) -> bool {
@@ -2284,13 +2299,14 @@ impl Input {
                 match key {
                     Key::Enter => {
                         if let Some(offer) = self.offer.take() {
-                            if offer.how.is_empty() {
+                            if offer.how.is_empty() || offer.words == QUEUED_OFFER {
                                 self.composer.restore(&offer.bytes);
                             } else {
                                 effects
                                     .extend(self.restore_for(Draft::Kept(offer.bytes), &offer.how));
                             }
                             self.provenance.claim = offer.claim;
+                            self.provenance.kept = Some(self.composer.resolved());
                         }
                         self.spent = Some(origin);
                     }
@@ -2574,6 +2590,7 @@ impl Input {
     pub(crate) fn resume_unsent(&mut self, bytes: &[u8]) -> Vec<Effect> {
         self.cancel_confirmation();
         self.composer.restore(bytes);
+        self.provenance.kept = Some(self.composer.resolved());
         self.resumed = Some(Instant::now());
         vec![Effect::Print("your unsent text is back".to_owned())]
     }

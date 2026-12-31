@@ -106,6 +106,9 @@ pub(crate) struct Provenance {
     /// The seat as the Enter bound it, or why it could not be, for a Send
     /// staged until a later frame: that Send never binds again.
     pub(crate) cut: Option<Result<Bind, String>>,
+    /// The composer's bytes as a record restored them: unchanged, they are
+    /// not lost when the window ends.
+    pub(crate) kept: Option<Vec<u8>>,
 }
 
 /// One entered line, ready to Send.
@@ -524,6 +527,17 @@ impl Queue {
         let mut state = self.shared.lock();
         if bind.direct {
             state.model.direct_allowed(&bind.key)?;
+        }
+        // A kept line that is sent again may be typed from here on.
+        let claimed = provenance.claim.iter().map(|claim| claim.record.clone());
+        let returned = provenance.supersedes.iter().map(|record| {
+            let at = state.addresses.get(record).map_or(&dest.dir, |at| &at.dir);
+            store::draft_path(at, record)
+        });
+        for record in claimed.chain(returned) {
+            store::drop_queued_mark(&record).map_err(|why| {
+                format!("not queued: the queued mark of the kept line stays ({why})")
+            })?;
         }
         let bytes = waiting::record_text(&seat, &body).into_bytes();
         let ticket = state.model.reserve(bytes.len())?;

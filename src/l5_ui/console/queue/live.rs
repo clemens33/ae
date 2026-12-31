@@ -533,6 +533,8 @@ impl Io for Live {
             let _ = draft.retire();
             return Err(why.to_string());
         }
+        // Stands before the row shows as queued; typing takes it away first.
+        draft.mark_queued(crate::install::sha256_hex(bytes).as_bytes());
         locked(&self.records).insert((dest.dir.clone(), record.to_owned()), draft);
         Ok(RecordProof {
             record: record.to_owned(),
@@ -636,6 +638,9 @@ impl Io for Live {
             Ok(submit::Admission::Fresh(admitted)) => admitted,
             Ok(submit::Admission::Recorded(outcome)) => {
                 // Its ask row already exists: that row decides, nothing is typed.
+                if let Err(why) = unmark(item) {
+                    return failed(begin, why);
+                }
                 if begin(Start::Plain).is_err() {
                     return Step::Stopped;
                 }
@@ -666,11 +671,22 @@ impl Io for Live {
         } else {
             Start::Plain
         };
+        if let Err(why) = unmark(item) {
+            return failed(begin, why);
+        }
         if begin(start).is_err() {
             return Step::Stopped;
         }
         self.carried(item, &console, (admitted, &mut held), steered)
     }
+}
+
+/// The line's queued proof goes before a byte of it may be typed.
+fn unmark(item: &Carrying) -> Result<(), String> {
+    let moved = crate::lifecycle::aliases::resolve(&item.dest.dir);
+    let dir = moved.as_ref().unwrap_or(&item.dest.dir);
+    store::drop_queued_mark(&store::draft_path(dir, &item.record))
+        .map_err(|why| format!("not sent: the queued mark of this line stays ({why})"))
 }
 
 /// The place a refusal named for the line `id`, taken once; the place named

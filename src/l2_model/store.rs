@@ -1172,7 +1172,7 @@ impl DraftRecord {
             return Err(io::Error::other("the edited line is over the draft limit"));
         }
         if bytes.is_empty() {
-            remove_if_present(&owner.path)?;
+            remove_record(&owner.path)?;
         } else {
             publish_private(&owner.path, &bytes)?;
         }
@@ -1181,7 +1181,7 @@ impl DraftRecord {
         }
         for file in returned.iter().copied().chain([self]) {
             if file.path != owner.path {
-                remove_if_present(&file.path)?;
+                remove_record(&file.path)?;
             }
         }
         Ok(())
@@ -1197,7 +1197,7 @@ impl DraftRecord {
         if DraftIncarnation::read(dir)?.directory == self.incarnation.directory
             && names_file(&lock, &self.lifetime)?
         {
-            remove_if_present(&self.path)?;
+            remove_record(&self.path)?;
             remove_if_present(&lock)?;
         }
         Ok(())
@@ -1208,6 +1208,13 @@ impl DraftRecord {
         if let Ok(_mutation) = self.mutation_for(Duration::ZERO) {
             let _ = remove_if_present(&lock_path(&self.path));
         }
+    }
+
+    /// Stand `proof` beside the waiting line this record now holds: ae saved
+    /// it as queued and typed no byte of it. A proof that cannot be written
+    /// only leaves the careful words.
+    pub(crate) fn mark_queued(&self, proof: &[u8]) {
+        let _ = publish_private(&queued_mark(&self.path), proof);
     }
 
     /// The session directory this record lives in.
@@ -1250,10 +1257,7 @@ impl DraftRecord {
     /// A busy guard, a stale incarnation, or the removal's failure.
     pub fn clear(&self) -> io::Result<()> {
         let _mutation = self.mutation()?;
-        match std::fs::remove_file(&self.path) {
-            Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
-            done => done,
-        }
+        remove_record(&self.path)
     }
 
     /// This record's own line as a claim of its own: the Send that carries
@@ -1478,8 +1482,14 @@ impl DraftRecord {
             if unlink {
                 before_rename(&source, &self.path);
             }
+            // A proof left at this path must never speak for the claimed line.
+            if let Err(why) = drop_queued_mark(&self.path) {
+                return Ok(Scan::Failed(why));
+            }
             return Ok(match std::fs::rename(&source, &self.path) {
                 Ok(()) => {
+                    // Lost on the way, the proof only leaves the careful words.
+                    let _ = std::fs::rename(queued_mark(&source), queued_mark(&self.path));
                     let writer = console_draft_instance(&name)
                         .is_some_and(|id| id.get(UUID_VERSION) == Some(WRITER_VERSION));
                     Scan::Moved(bytes, legacy || writer)
@@ -1507,7 +1517,7 @@ impl DraftRecord {
             Ok(SourceRead::Ready(bytes)) if bytes == claim.bytes => {}
             _ => return Ok(Consumed::Stale),
         }
-        std::fs::remove_file(&self.path)?;
+        remove_record(&self.path)?;
         self.claimed.store(0, Ordering::SeqCst);
         Ok(Consumed::Done)
     }
@@ -1521,7 +1531,7 @@ impl DraftRecord {
     /// A busy guard, a stale incarnation, or either removal's failure.
     pub fn retire(self) -> io::Result<()> {
         let _mutation = self.mutation()?;
-        remove_if_present(&self.path)?;
+        remove_record(&self.path)?;
         remove_if_present(&lock_path(&self.path))
     }
 
@@ -1554,6 +1564,67 @@ fn draft_names(dir: &Path) -> io::Result<Vec<String>> {
         .collect();
     names.sort();
     Ok(names)
+}
+
+/// Every line a recovery record of `dir` holds, and whether a live process
+/// holds that record.
+pub(crate) fn draft_lines(dir: &Path) -> Vec<(Vec<u8>, bool)> {
+    let line = |name: String| {
+        let path = dir.join(&name);
+        let Ok(SourceRead::Ready(bytes)) = read_capped(&path, CONSOLE_DRAFT_CAP) else {
+            return None;
+        };
+        // The legacy record has no holder, and no lock file means no holder.
+        let lifetime = lock_path(&path);
+        let held = name != CONSOLE_DRAFT
+            && source_presence(&lifetime) != SourcePresence::Absent
+            && lock(&lifetime, Duration::ZERO).is_err();
+        (!bytes.is_empty()).then_some((bytes, held))
+    };
+    let names = draft_names(dir).unwrap_or_default();
+    names.into_iter().filter_map(line).collect()
+}
+
+/// Where the record of writer `instance` in session `dir` stands.
+pub(crate) fn draft_path(dir: &Path, instance: &str) -> PathBuf {
+    dir.join(format!("{CONSOLE_DRAFT}.{instance}"))
+}
+
+/// Beside a waiting line's record, the proof that no byte of it was typed.
+fn queued_mark(record: &Path) -> PathBuf {
+    // Outside `console.draft*`, where each file is a record or its lock.
+    let mut name = std::ffi::OsString::from(".queued.");
+    name.push(record.file_name().unwrap_or_default());
+    record.with_file_name(name)
+}
+
+/// What stands as the proof beside `record`, if anything readable does.
+pub(crate) fn queued_proof(record: &Path) -> Option<Vec<u8>> {
+    match read_capped(&queued_mark(record), 64) {
+        Ok(SourceRead::Ready(proof)) => Some(proof),
+        _ => None,
+    }
+}
+
+/// Take the proof of `record` away, durably: a byte of its line may be typed
+/// only after this returned.
+///
+/// # Errors
+///
+/// The proof could not be removed for good.
+pub(crate) fn drop_queued_mark(record: &Path) -> io::Result<()> {
+    match std::fs::remove_file(queued_mark(record)) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(()),
+        done => {
+            done.and_then(|()| crate::archive::fsync_dir(record.parent().unwrap_or(Path::new("."))))
+        }
+    }
+}
+
+/// Remove a record and, with it, its proof.
+fn remove_record(path: &Path) -> io::Result<()> {
+    let _ = drop_queued_mark(path);
+    remove_if_present(path)
 }
 
 /// Stream recovery records or ignored worktree entries without buffering a directory.

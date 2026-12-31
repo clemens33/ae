@@ -4697,6 +4697,8 @@ Before closing the panes, ae warns about visible drafts in Claude Code and Codex
 It names a Claude draft even during a turn. An interrupt hint in Claude, a running
 Codex turn or an unreadable box can hide a draft. ae also names the chat window if
 `ae chat` or `ae app` there reports a draft. Older chats can miss one.
+A line that a record already keeps is not such a draft: after the stop ae says
+`<name>: 1 unsent line is kept; ae offers it at the next start.`
 The warning goes to stderr or, for a detached stop, to the tmux client in the stop notice.
 ae saves no draft and does not ask about a running turn. Check the panes before you stop.
 
@@ -4996,6 +4998,8 @@ including drafts, seeds, raw meta backups, cursor files, scripts and unknown loc
 publication temps. Helper-named **symlinks** and exact generated registration files
 are omitted; regular files with helper names are retained without execution bits.
 Other links, special nodes and unreadable files refuse with the path and remedy.
+For an unsent line that a record keeps, End says `<name>: 1 unsent line is kept in the archive.`
+With `--purge-history` it says `<name>: 1 unsent line is dropped; this end keeps no archive.`
 Pre-canonical `.ae/<name>` state in the origin or managed workdir stays in place;
 End reports each existing path.
 

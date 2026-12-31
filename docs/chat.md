@@ -328,7 +328,8 @@ of this.
 `prefix h` opens (or returns from) a `chat` window running
 `ae chat <session> --follow`; `prefix H` jumps to the lead pane. The window
 carries `@ae_console` (the session uuid). Its pane sets `@ae_chat_idle` to `draft` while an
-editor holds unsent text, `yes` when ae can safely restart the chat and `no` otherwise.
+editor holds unsent text, `kept` while records already keep all of that text, `yes` when ae can
+safely restart the chat and `no` otherwise.
 The watchdog sees no agent in this window. `remain-on-exit` keeps a chat that stopped following
 (a replaced session) on screen with its reopen hint; `prefix h` respawns it.
 A launch opens the window itself, at the session's first index. Attaching or
@@ -491,8 +492,10 @@ An unsent text from the app without a seat prefix says
 `unsent text from an earlier window · Enter restores · Esc discards`.
 When writing starts, a line from an earlier process is offered only if its
 lifetime lock proves that process gone. Unknown liveness skips the record.
-The offer says `kept line from an earlier window; may already have been sent`,
-with `Enter restores` and `Esc discards`. Enter fills the composer only; a
+A line that ae can prove was queued and never typed says `queued, never sent`. The proof is a
+file `.queued.<record>` beside the record. ae removes it before it types the line. Without the
+proof, the offer says `kept line from an earlier window; may already have been sent`.
+Both offers show `Enter restores` and `Esc discards`. Enter fills the composer only; a
 second fresh Enter sends. Other keys leave the offer standing. The offer
 exclusively claims one line: another window cannot recover it while the
 claimant lives, and quitting or crashing leaves it recoverable. Old unstamped
@@ -631,6 +634,7 @@ OpenCode, unknown tools) gets a direct line: one attended attempt under the same
 binding, never a wait. A direct line is refused while earlier lines to that seat
 wait: `not sent: earlier messages to <seat> wait; /close them first`. The next
 start offers the records of a window that is gone as kept lines, oldest first.
+`ae stop` and `ae end` say what happens to such a line, and do not call it lost.
 
 The queue leaves the [Telegram bridge](#telegram) unchanged: a phone message is
 never a waiting line, and it keeps the bridge's at-least-once delivery with the

@@ -786,6 +786,8 @@ pub(crate) mod retained;
 mod store;
 
 use request_states::{RequestRow, request_states};
+/// The directory sync, also the draft proof's removal.
+pub(crate) use store::fsync_dir;
 /// The entry paths directly under a directory: the archive's listing door,
 /// also the statistics store's.
 pub(crate) use store::read_dir as read_entries;

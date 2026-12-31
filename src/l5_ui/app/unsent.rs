@@ -12,6 +12,11 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    /// Whether the last change is in this draft's file.
+    fn saved(&self) -> bool {
+        self.written && self.due.is_none()
+    }
+
     pub(super) fn new(writer: &DraftRecord) -> Self {
         let open = || {
             let dir = writer.dir().ok_or("no draft directory")?;
@@ -131,6 +136,18 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Whether every unsent draft of this app is already in a file.
+    pub(super) fn drafts_kept(&self) -> bool {
+        let mut open = self
+            .inputs
+            .iter()
+            .filter(|(_, input)| !input.draft().is_empty());
+        open.all(|(key, input)| {
+            let saved = self.unsent.get(key).is_some_and(Draft::saved);
+            input.draft_on_disk() || (saved && !input.unsent().starts_with(b"!"))
+        })
     }
 
     /// End the composer holds before acknowledging a takeover, independently

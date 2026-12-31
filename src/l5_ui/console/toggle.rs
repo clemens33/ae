@@ -219,8 +219,15 @@ fn move_chat_first(
 pub(crate) struct IdleStamp(Option<&'static str>);
 
 impl IdleStamp {
-    pub(crate) fn update(&mut self, at: Option<(&ServerId, &str)>, free: bool, draft: bool) {
+    pub(crate) fn update(
+        &mut self,
+        at: Option<(&ServerId, &str)>,
+        free: bool,
+        draft: bool,
+        kept: bool,
+    ) {
         let value = match (draft, free) {
+            (true, _) if kept => "kept",
             (true, _) => "draft",
             (false, true) => "yes",
             (false, false) => "no",

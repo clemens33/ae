@@ -403,7 +403,7 @@ pub(super) fn exists(path: &Path) -> bool {
 
 /// `File::open` of a directory, to `fsync` it — how a rename or a new entry is
 /// made durable on Unix.
-pub(super) fn fsync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn fsync_dir(dir: &Path) -> io::Result<()> {
     #[allow(
         clippy::disallowed_methods,
         reason = "a door: opens a directory to fsync it for durable publication — see clippy.toml"

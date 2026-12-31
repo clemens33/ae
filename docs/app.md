@@ -1989,7 +1989,7 @@ at once. A paste follows it. A fresh Enter sends it to the address you see or as
 A line starting with `@`, an old recovery file or a line that may have reached
 a seat gets the `Kept line, maybe already sent` banner, which names a way to check the target pair from the app (the
 Agents: `n` / `p`, `oo` opens a seat), never `prefix H`, which jumps the
-host's own pair; a draft kept in memory wins, never merged. The owner `ae chat`
+host's own pair; a line that ae proves was queued and never typed says `queued, never sent` and gets no banner; a draft kept in memory wins, never merged. The owner `ae chat`
 tries the lease inside its own admission: while an app is sending to its
 session, it refuses its sends and `/close`. A window's `/close` withdraws the
 session's newest open ask whichever window or bridge sent it, and every

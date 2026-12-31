@@ -5860,6 +5860,26 @@ impl SteerStates {
     }
 }
 
+/// The console's busy steers of the journal in `dir`, read whole and
+/// strictly; `None` when it cannot be read that way.
+pub(crate) fn console_steers(dir: &std::path::Path) -> Option<SteerStates> {
+    let source = crate::store::open(dir).events_source();
+    if source.unterminated() {
+        return None;
+    }
+    let bytes = match source.complete() {
+        crate::store::SourceRead::Ready(bytes) => bytes,
+        crate::store::SourceRead::Absent => Vec::new(),
+        _ => return None,
+    };
+    let lines = std::str::from_utf8(&bytes).ok()?.lines();
+    let rows: Option<Vec<_>> = lines
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| crate::events::Event::parse_line_with_origin(line).ok())
+        .collect();
+    Some(steer_states(&rows?, SteerOrigin::Console))
+}
+
 /// Every steer of `read`'s origin in `rows`, keyed by id and folded in
 /// journal order. Only [`CONSOLE_SINK`] rows count, and a row's origin is its
 /// STRICT member ([`crate::events::OriginMember`]), never the lenient label.
