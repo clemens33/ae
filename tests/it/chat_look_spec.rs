@@ -1108,6 +1108,8 @@ print $log join(' ', @ARGV), "\n";
 my $format = $ARGV[-1] // '';
 if ((grep { $_ eq 'list-panes' } @ARGV) && $format =~ /ae_console/) { print "%99 | \@9 |  |  | 0199c0de-aaaa-4890-abcd-ef0123456789 | 0 | 0 | 0 | \n"; }
 elsif ((grep { $_ eq 'list-panes' } @ARGV) && $format =~ /ae_agent/) { print "%5 | lead\n"; }
+# An ordinary chat carries no parked mark: tmux answers nothing for an unset option.
+elsif ($format eq '@ae_chat_parked') {}
 elsif (grep { $_ eq 'show-options' } @ARGV) { print "0199c0de-aaaa-4890-abcd-ef0123456789\n"; }
 elsif ($format =~ /ae_slot/) { print "main | one | lead | 0199c0de-aaaa-4890-abcd-ef0123456789 | $ENV{LOOK_SOCK}\n"; }
 elsif ($format eq '#{session_id} | #{session_created}') { print "\$1 | 1\n"; }
