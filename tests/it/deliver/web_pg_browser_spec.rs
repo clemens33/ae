@@ -243,7 +243,7 @@ if (![b, f, a, s].every((r) => r && r.width > 0 && r.height > 0)) {
 const inside = (r) => r.left >= b.left - 1 && r.right <= b.right + 1 &&
   r.top >= b.top - 1 && r.bottom <= b.bottom + 1;
 return {ok: innerWidth === 360 && document.documentElement.scrollWidth <= innerWidth &&
-  [f, a, s].every(inside) && f.width > 0 && f.right <= a.left + 1 && a.right <= s.left + 1,
+  [f, a, s].every(inside) && f.width > 0 && f.bottom <= a.top + 1 && a.right <= s.left + 1,
   saw: {width: innerWidth, scroll: document.documentElement.scrollWidth, bar: b, field: f,
     attach: a, send: s}};
 ";

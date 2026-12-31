@@ -253,8 +253,11 @@ fn tabs_and_filter(tab: &mut Tab, rig: &Rig) -> Checked {
         "const box = document.querySelector('.composer textarea'); \
          const saw = {value: box?.value, focused: document.activeElement === box}; \
          return {ok: saw.value === want && saw.focused, saw};",
-        "draft survives tabs",
+        "",
     )?;
+    choose(tab, CHECK, "smoke")?;
+    tab.holds(CHECK, "const saw = document.querySelector('.composer textarea').value; return {ok:saw===want,saw};","draft survives tabs")?;
+    choose(tab, CHECK, "calm")?;
     for (item, recommendation) in [("D62", "1"), ("D68", "")] {
         let selector = Value::str(format!("form[data-item={item}]")).render();
         wait(

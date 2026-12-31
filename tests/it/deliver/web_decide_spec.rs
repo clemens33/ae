@@ -95,6 +95,11 @@ fn s3a_state_and_cards_keep_decision_identity_and_board_order() {
             .collect::<Vec<_>>(),
         ["D2", ITEM],
     );
+    assert!(
+        decisions
+            .iter()
+            .all(|d| d.get("needs_you") == Some(&Value::Bool(true)))
+    );
     assert_eq!(text(&decisions[1], "text"), QUESTION);
     assert_eq!(
         array(&decisions[1], "tags"),
@@ -115,13 +120,10 @@ fn s3a_state_and_cards_keep_decision_identity_and_board_order() {
             .flat_map(|group| array(group, "rows"))
             .find(|row| row.get_str("slug") == Some(slug))
             .expect("tagged topic row");
+        let card = get(&web, &format!("/api/topic/{slug}"));
+        assert_eq!(card.get_str("group"), Some("needs_you"));
         one_wait(row, "waits", ITEM, QUESTION);
-        one_wait(
-            &get(&web, &format!("/api/topic/{slug}")),
-            "waits",
-            ITEM,
-            QUESTION,
-        );
+        one_wait(&card, "waits", ITEM, QUESTION);
     }
 
     // Independently calculated HMAC-SHA256 for the documented message and key.
@@ -440,6 +442,10 @@ fn weblines162_a_new_listener_remembers_the_pick_and_refuses_a_second_choice() {
     let fresh = Web::live(&rig, &time, 0);
     let state = get(&fresh, "/api/state");
     let row = &decide(&state)[0];
+    assert_eq!(row.get("needs_you"), Some(&Value::Bool(false)));
+    let card = get(&fresh, "/api/topic/release");
+    assert_eq!(card.get_str("group"), Some("quiet"));
+    assert_eq!(card.get("verdict"), Some(&Value::Null));
     let answer = row.get("answered").unwrap_or_else(|| panic!("{row}"));
     assert_eq!(answer.get("n"), Some(&Value::Num(2)), "{row}");
     assert_eq!(answer.get_str("label"), Some("Wait"), "{row}");
@@ -527,4 +533,29 @@ fn s3a_docs_name_the_owner_lines_keyboard_charter_and_cap() {
         assert!(docs.contains(expected), "web docs missing {expected:?}");
     }
     assert!(docs.contains("ten open asks") || docs.contains("10 open asks"));
+}
+
+#[test]
+fn webneeds166_a_failed_pick_still_needs_the_owner() {
+    let rig = role_rig("webfailed");
+    board(&rig, MENU);
+    let time = TestClock::new();
+    let web = Web::live(&rig, &time, 0);
+    let draft = web.draft(&web.route(&rig), "D67 2");
+    let id = confirmed(&settled(&web, &payload(&draft, ITEM, &bind(&web))), &rig);
+    drop(web);
+    let event = Value::obj([
+        ("ts", Value::str("2026-12-30T10:00:00Z")),
+        ("actor", Value::str(ae::tracked::CONSOLE_SINK)),
+        ("action", Value::str("delivery-abandoned")),
+        ("ref", Value::str(id)),
+    ]);
+    ae::store::open(&rig.dir)
+        .append_event(&format!("{}\n", event.render()))
+        .expect("delivery failed");
+    let fresh = Web::live(&rig, &time, 0);
+    assert_eq!(
+        decide(&get(&fresh, "/api/state"))[0].get("needs_you"),
+        Some(&Value::Bool(true))
+    );
 }

@@ -579,6 +579,10 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     if failure.is_none() {
+        let ran = web_topic_lifecycle_browser_spec::check_webneeds(&mut tab);
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
+    if failure.is_none() {
         let ran = web_side_panel_browser_spec::check_t4(&mut tab);
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }

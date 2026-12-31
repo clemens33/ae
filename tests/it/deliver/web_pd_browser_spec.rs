@@ -131,10 +131,10 @@ const hint = form.querySelector('[data-role=keys]');
 const saw = {width: innerWidth, placeholder: editor.placeholder, hint: hint?.textContent, bar, field,
   chip, send, minHeight, lineHeight, formPadding, fieldPadding};
 return {ok: innerWidth === width && document.documentElement.scrollWidth <= width &&
-  saw.placeholder === destination && !hint && chip.right <= field.left + 1 &&
-  field.right <= send.left + 1 && field.width > 0 && send.bottom <= bar.bottom &&
+  saw.placeholder === destination && !hint && field.bottom <= chip.top + 1 &&
+  chip.right <= send.left + 1 && field.width > 0 && send.bottom <= bar.bottom &&
   formPadding.join(',') === '8,12,10,12' && fieldPadding.every(px => px === 6) &&
-  Math.abs(minHeight - (2 * lineHeight + 12)) <= 1 && field.height >= minHeight - 1, saw};
+  Math.abs(minHeight - (lineHeight + 12)) <= 1 && field.height >= minHeight - 1, saw};
 ";
 
 const RECORD_IDLE: &str = r"

@@ -220,7 +220,7 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
         r#"<divclass="side-top">"#,
         r#"<ul><li><${SideRow}slug=""label="aeorchestrator"title=${WHOLE_CHAT}"#,
         r#"<h2class="side-head">Topics</h2>"#,
-        "${lists.filter(({group})=>!group.hidden)",
+        "${shownGroups(lists,dead.total||untagged).map(",
     ];
     let places: Vec<usize> = marks
         .iter()
@@ -233,7 +233,7 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     assert!(!app.contains(r#"label="orchestrator""#));
     assert!(app.contains(r#"constWHOLE_CHAT="Thewholeaechat."#));
     assert!(app.contains(
-        r#"{id:"needs",label:"Needsyou",has:(row)=>row.state==="needs"||decides(row)>0},"#
+        r#"{id:"needs",label:"Needsyou",has:(row,pins,owed)=>row.state==="needs"||decides(row,owed)>0},"#
     ));
     assert!(
         app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>row.waits.length>0},"#)

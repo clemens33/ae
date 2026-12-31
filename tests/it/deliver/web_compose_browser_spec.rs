@@ -726,7 +726,7 @@ fn wait_for_new_topic_rows(tab: &mut Tab, cell: Cell) -> Checked {
         __s3.waitingRows = () => ['note', 'uebergabe-note'].map(slug =>
             [...document.querySelectorAll('[data-panel=all] button.row')].some(row => {
                 const line = row.querySelector('.ln')?.textContent;
-                return line?.split(' ')[0] === '#' + slug && line.includes('waits on you') &&
+                return line?.split(' ')[0] === '#' + slug && line.includes('waiting for a reply (1)') &&
                     row.querySelector('.nm')?.textContent === slug;
             }));
         __s3.checkAgain = () => {

@@ -55,7 +55,7 @@ const ASK_ONLY: &str = r"
 const rows = ['s2-a', 't4-bare', 't4-waiting'].map(slug => document.querySelector(
   '[data-group=reply] [data-slug=' + slug + ']'));
 const saw = rows.map(row => ({
-  marker: !!row?.querySelector('.dot.needs_you'),
+  marker: !!row && !row.querySelector('.dot.needs_you'),
   decisions: !!row?.querySelector('[data-role=decisions]')
 }));
 return {ok: saw.every(row => row.marker && !row.decisions), saw};
@@ -149,7 +149,7 @@ const VIEWS: &str = r"
 const shown = selector => (document.querySelector(selector)?.getBoundingClientRect().height ?? 0) > 0;
 const buttons = [...document.querySelectorAll('nav.views button')];
 const saw = {nav: buttons.filter(button => button.getBoundingClientRect().height > 0)
-  .map(button => button.textContent.trim()).join('|'),
+  .map(button => button.cloneNode(true)).map(button => {button.querySelector('[data-role=needs-count]')?.remove(); return button.textContent.trim();}).join('|'),
   view: [['topics', 'main nav[aria-label=Topics]'], ['chat', 'main .chat'], ['panel', 'main .panel']]
     .filter(([, selector]) => shown(selector)).map(([name]) => name).join(' '),
   width: document.documentElement.scrollWidth};
@@ -192,7 +192,7 @@ const card = document.querySelector('[data-panel=topic][data-slug=t4-order-a]');
 const fields = [...(card?.querySelectorAll('.fld p.raw') || [])].map(field => field.textContent);
 const waits = [...(card?.querySelectorAll('.fld.need li') || [])].map(wait => wait.textContent);
 const saw = {selected: !!row, fields, waits};
-return {ok: saw.selected && fields.includes('quiet') && waits.length === 1 && waits[0].includes(want), saw};
+return {ok: saw.selected && !fields.includes('quiet') && waits.length === 1 && waits[0].includes(want) && card.textContent.includes('cannot be closed from here'), saw};
 ";
 
 const ALL_CARD: &str = r"

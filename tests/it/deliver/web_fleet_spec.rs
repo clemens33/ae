@@ -343,6 +343,8 @@ fn web_fleet_distinguishes_a_complete_empty_read_from_a_source_failure() {
         ("background", Value::Num(0)),
         ("needy", Value::Num(0)),
         ("partial", Value::Bool(false)),
+        ("dead", Value::Arr(vec![])),
+        ("dead_total", Value::Num(0)),
     ]);
     await_evidence(WAIT, || {
         (web.state(None).json().get("fleet") == Some(&zero)).then_some(())
@@ -413,7 +415,23 @@ fn web_fleet_matches_the_live_sidebar_and_polls_during_a_held_read() {
     let Some(Value::Obj(count)) = value.get("fleet") else {
         panic!("web fleet count against app sidebar {sidebar:?}");
     };
-    assert_eq!(count.len(), 6, "fleet sends only six aggregate fields");
+    assert_eq!(count.len(), 8);
+
+    let facts = value.get("fleet").expect("fleet");
+    let Some(Value::Arr(dead)) = facts.get("dead") else {
+        panic!("{facts}")
+    };
+    assert_eq!(facts.get("dead_total"), Some(&Value::Num(2)));
+    assert_eq!(dead.len(), 2);
+    for seat in ["deadone", "deadtwo"] {
+        assert!(
+            dead.iter().any(
+                |entry| entry.get_str("session") == Some(rig.session.as_str())
+                    && entry.get_str("seat") == Some(seat)
+            ),
+            "{dead:?}"
+        );
+    }
     for (key, expected) in [
         ("sessions", Value::Num(2)),
         ("agents", Value::Num(3)),
@@ -437,4 +455,37 @@ fn web_fleet_matches_the_live_sidebar_and_polls_during_a_held_read() {
         repeated.head
     );
     assert_eq!(repeated.header("etag"), Some(changed));
+}
+
+#[test]
+fn webneeds166_a_long_dead_list_keeps_the_true_count() {
+    let rig = Rig::new("capdead", "codex", 0);
+    let name = &rig.session;
+    let names = (0..21)
+        .map(|i| (format!("spawned.{i}"), format!("gone{i}")))
+        .collect::<Vec<_>>();
+    let mut roster = vec![("main", "tui")];
+    let mut agents = vec![("tui", "working", rig.pane.as_str(), "")];
+    for (slot, seat) in &names {
+        roster.push((slot.as_str(), seat.as_str()));
+        agents.push((seat.as_str(), "dead", "", ""));
+    }
+    record(&rig, name, 5, &roster, "");
+    live(&rig, name, 5);
+    publish(&rig, name, &agents);
+    write(&rig.scratch.join("config"), "[workspace]\n");
+    let (_child, web) = Web::start(&rig.scratch, &rig.sock, &rig.scratch.join("no-gate"));
+    let facts = await_evidence(WAIT, || {
+        web.state(None)
+            .json()
+            .get("fleet")
+            .filter(|row| !matches!(row, Value::Null))
+            .cloned()
+    })
+    .expect("published fleet");
+    assert_eq!(facts.get("dead_total"), Some(&Value::Num(21)), "{facts}");
+    let Some(Value::Arr(dead)) = facts.get("dead") else {
+        panic!("{facts}")
+    };
+    assert_eq!(dead.len(), 20);
 }

@@ -72,7 +72,7 @@ fn keep_carries_once_and_waits_for_the_orchestrators_memo_and_reply() {
 
     clock.advance(1);
     let waiting = card(&web, "tmux38");
-    assert_eq!(waiting.get_str("group"), Some("needs_you"));
+    assert_eq!(waiting.get_str("group"), Some("quiet"));
     assert_eq!(waiting.get_str("reviewed"), Some(OLD));
     assert_eq!(waiting.get("verdict"), Some(&Value::Null));
     let waits = array(&waiting, "waits");
@@ -84,7 +84,8 @@ fn keep_carries_once_and_waits_for_the_orchestrators_memo_and_reply() {
     clock.advance(1);
     let reviewed = card(&web, "tmux38");
     assert_eq!(reviewed.get_str("reviewed"), Some(KEPT));
-    assert_eq!(reviewed.get_str("group"), Some("needs_you"));
+    assert_eq!(reviewed.get_str("group"), Some("quiet"));
+    assert_eq!(reviewed.get("verdict"), Some(&Value::Null));
     assert_eq!(reviewed.get("fields"), original.get("fields"));
     assert_eq!(revisit(&state(&web)), ["later"]);
 

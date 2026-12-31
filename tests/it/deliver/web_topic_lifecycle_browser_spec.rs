@@ -231,6 +231,10 @@ fn board(rig: &Rig, decision: bool) {
     } else {
         Vec::new()
     };
+    publish_board(rig, items);
+}
+
+fn publish_board(rig: &Rig, items: Vec<ae::desk::Item>) {
     ae::deskstore::set(
         &rig.dir,
         items,
@@ -530,6 +534,189 @@ pub(super) fn check_t2(tab: &mut Tab) -> Checked {
     };
     drop(tab.eval("localStorage.removeItem('ae-web-pins')"));
     let result = super::stage_end(tab, "t2-census", listener.addr(), result);
+    listener.shutdown();
+    result
+}
+
+fn needs_page(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CASE: &str = "webneeds166-count";
+    let badges = r"
+const many = role => [...document.querySelectorAll('[data-role='+role+']')];
+const dead = many('dead-seat')[0];
+const saw = {labels:many('needs-count').map(x=>x.textContent.trim()), entry:dead?.textContent,
+  more:many('dead-more')[0]?.textContent, other:many('untagged-needs')[0]?.textContent};
+return {ok:[...document.querySelectorAll('[data-panel=all] button.row .ln')].some(n=>n.textContent.trim()==='#smoke · waits on you (1)') && saw.labels.length===2 && ['view-topics','view-panel'].every(role=>
+  many(role)[0]?.querySelector('[data-role=needs-count]')?.textContent.trim()==='27') &&
+  dead?.dataset.session==='lab' && dead.dataset.seat==='a<b>' && !dead.querySelector('b') &&
+  saw.entry.includes('a<b> · lab') && dead.querySelector('[data-role=dead-way]')?.textContent.includes('ae @lab relaunch a<b>') &&
+  dead.closest('.sgroup[data-group=needs]') && saw.more?.includes('and 4 more') && many('dead-seat').length===20 &&
+  saw.other?.includes('1 decision without a topic'), saw};";
+    wait(tab, CASE, badges, "")?;
+    tab.click_selector(CASE, "[data-role=untagged-needs]")?;
+    let overview = "return {ok:!!document.querySelector('[data-role=view-panel].on') && !!document.querySelector('[data-panel=all]')}";
+    wait(tab, CASE, overview, "")?;
+    tab.click_selector(CASE, TOPICS_VIEW)?;
+    board(rig, false);
+    memo(rig, "smoke", "state: moving");
+    memo(rig, "now", "state: moving");
+    let panel = r"
+const saw = document.querySelectorAll('[data-role=needs-count], [data-role=dead-seat], [data-role=untagged-needs], .sgroup[data-group=needs]').length;
+return {ok:saw===0,saw};";
+    wait(tab, CASE, panel, "")
+}
+
+fn drafts(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CASE: &str = "webneeds166-phone";
+    const LONG: &str = "abcdefghijklmnopqrstuvwx";
+    let open = |t: &mut Tab, slug: &str, text: &str| {
+        t.click_selector(CASE, TOPICS_VIEW)?;
+        select(t, CASE, slug)?;
+        let chat = "document.querySelector('[data-role=view-chat]').click()";
+        script(t, CASE, chat)?;
+        wait(
+            t,
+            CASE,
+            r"
+const [slug, value] = JSON.parse(want);
+const saw = {box:box166()?.value, tag:document.querySelector('.tag-name')?.textContent||''};
+return {ok:saw.box===value && saw.tag===(slug?'#'+slug:''),saw};",
+            &format!(r#"["{slug}","{text}"]"#),
+        )
+    };
+    open(tab, "smoke", "")?;
+    script(tab, CASE, "type166('first')")?;
+    open(tab, LONG, "")?;
+    script(tab, CASE, "type166('second')")?;
+    open(tab, "", "")?;
+    script(tab, CASE, "type166('general')")?;
+    open(tab, "smoke", "first")?;
+    script(tab, CASE, "window.__aeStale = 1")?;
+    tab.call("Page.reload", Value::Obj(Vec::new()));
+    wait(tab, CASE, READY, "")?;
+    open(tab, "", "general")?;
+    open(tab, LONG, "second")?;
+    let phone = |height| Cell { height, ..NARROW };
+    tab.view(phone(640));
+    script(tab, CASE, "type166('x'.repeat(240))")?;
+    wait(
+        tab,
+        CASE,
+        r"
+const chip=document.querySelector('.tag-name'),send=document.querySelector('.composer button.send');
+const saw={name:send.getAttribute('aria-label'),chip:chip.textContent,width:chip.clientWidth,need:chip.scrollWidth};
+return {ok:matchMedia('(pointer:coarse)').matches && saw.name==='Send to #'+want && saw.width>0 && saw.width>=saw.need && saw.chip==='#'+want &&
+  box166().getBoundingClientRect().bottom<=chip.getBoundingClientRect().top+1,saw};",
+        LONG,
+    )?;
+    script(tab, CASE, "type166('second')")?;
+    open(tab, "smoke", "first")?;
+    script(tab, CASE, "keyboard166()")?;
+    super::web_p2_browser_spec::enter(tab, 0);
+    let newline =
+        r"const saw=[box166().value,sent166];return {ok:saw[0]==='first\n'&&!sent166.length,saw};";
+    tab.holds(CASE, newline, "")?;
+    script(tab, CASE, "type166(box166().value+'next')")?;
+    tab.click_selector(CASE, ".composer .send")?;
+    let delivered = r"return {ok:box166().value===''&&sent166.length===1&&sent166[0]==='#smoke: first\nnext',saw:sent166};";
+    wait(tab, CASE, delivered, "")?;
+    open(tab, LONG, "second")?;
+    script(tab, CASE, "delete visualViewport.height;box166().focus()")?;
+    tab.view(phone(400));
+    super::web_p2_browser_spec::enter(tab, 0);
+    let resized = r"return {ok:box166().value==='second\n'&&sent166.length===1,saw:sent166};";
+    tab.holds(CASE, resized, "")?;
+    tab.view(phone(640));
+    script(tab, CASE, "type166('second')")?;
+    super::web_p2_browser_spec::enter(tab, 0);
+    let key = r"return {ok:box166().value===''&&sent166[1]==='#'+want+': second',saw:sent166};";
+    wait(tab, CASE, key, LONG)?;
+    open(tab, "", "general")?;
+    let off = Value::obj([("enabled", Value::Bool(false))]);
+    tab.call("Emulation.setTouchEmulationEnabled", off);
+    script(tab, CASE, "keyboard166()")?;
+    super::web_p2_browser_spec::enter(tab, 0);
+    let fine = "return {ok:!matchMedia('(pointer:coarse)').matches&&sent166[2]==='general'&&!box166().value,saw:sent166};";
+    wait(tab, CASE, fine, "")?;
+    open(tab, "now", "")?;
+    script(tab, CASE, "type166('preserved')")?;
+    memo(rig, "now", "state: closed | close: done");
+    let moved = r"
+const note=document.querySelector('[data-role=draft-moved]')?.textContent;
+const saw={note,box:box166().value,tag:!!document.querySelector('.tag-name')};
+return {ok:note?.includes('Your draft for #'+want+' moved to All: that topic is closed or gone.') &&
+  saw.box==='preserved' && !saw.tag,saw};";
+    wait(tab, CASE, moved, "now")
+}
+
+const FLEET166: &str = r"
+// Reload a real desk and hold only the fleet sample fixed across polls.
+(() => {
+const original = window.fetch.bind(window); window.sent166 = [];
+window.fetch = async (target, options) => {
+  const answer = await original(target, options);
+  if (String(target).endsWith('/api/send')) sent166.push(JSON.parse(options.body).text);
+  if (!String(target).endsWith('/api/state') || answer.status !== 200) return answer;
+  const state = await answer.json();
+  if (state.desk?.decide?.length) {
+    state.fleet = {...state.fleet, dead:Array.from({length:20},(_,i)=>({session:'lab',seat:i?'peer'+i:'a<b>'}))};
+    state.fleet.dead_total = 24;
+  }
+  return Response.json(state);
+};
+window.keyboard166 = () => {
+  Object.defineProperty(visualViewport,'height',{value:400,configurable:true});
+  box166().focus();
+  box166().setSelectionRange(99,99);
+};
+window.box166 = () => document.querySelector('.composer textarea');
+window.type166 = value => {
+  const field = box166(); field.focus(); field.value = value;
+  field.dispatchEvent(new Event('input',{bubbles:true}));
+};
+})();
+";
+
+pub(super) fn check_webneeds(tab: &mut Tab) -> Checked {
+    let rig = smoke_rig();
+    memo(&rig, "now", "title: Now | state: needs");
+    memo(&rig, "abcdefghijklmnopqrstuvwx", "state: moving");
+    let items = ae::desk::parse_input(
+        b"DECIDE\nD71 | Go? 1) Go 2) Wait #smoke #abcdefghijklmnopqrstuvwx\nD72 | No topic\n",
+    )
+    .expect("fixture decisions");
+    publish_board(&rig, items);
+    turn(&conversation(&rig, CURRENT, None), 1, "Ready", "Starting");
+    let listener = start_listener(&rig.scratch);
+    let injected = tab.call(
+        "Page.addScriptToEvaluateOnNewDocument",
+        Value::obj([("source", Value::str(FLEET166))]),
+    );
+    tab.view(Cell {
+        width: 390,
+        height: 844,
+        ..NARROW
+    });
+    let touch = |on| Value::obj([("enabled", Value::Bool(on))]);
+    tab.call("Emulation.setTouchEmulationEnabled", touch(true));
+    drop(tab.eval("window.__aeStale = 1"));
+    tab.call(
+        "Page.navigate",
+        Value::obj([("url", Value::str(listener.link()))]),
+    );
+    let result = (|| {
+        wait(tab, "webneeds166-ready", READY, "")?;
+        tab.click_selector("webneeds166-count", TOPICS_VIEW)?;
+        needs_page(tab, &rig)?;
+        drafts(tab, &rig)
+    })();
+    tab.call("Emulation.setTouchEmulationEnabled", touch(false));
+    if let Some(id) = injected.get_str("identifier") {
+        tab.call(
+            "Page.removeScriptToEvaluateOnNewDocument",
+            Value::obj([("identifier", Value::str(id))]),
+        );
+    }
+    let result = super::stage_end(tab, "webneeds166-census", listener.addr(), result);
     listener.shutdown();
     result
 }
