@@ -28,6 +28,7 @@ fn file(turn: Turn) -> FileFact {
         prompt: TURN.into(),
         row_at: AT + 1,
         grown_at: AT + 2,
+        class: Class::None,
     }
 }
 
@@ -245,5 +246,26 @@ fn hookstate165_only_the_closed_record_vocabulary_crosses_the_boundary() {
     ] {
         let bad = json.replace(from, to);
         assert!(parse(bad.as_bytes()).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn hookstate165_codex_only_a_failed_file_verdict_carries_its_class() {
+    for class in [Class::Limit, Class::Login, Class::Api] {
+        let mut fact = file(Turn::Failed);
+        fact.class = class;
+        let mut memory = Memory::default();
+        for (screen, state, source, expected) in [
+            (Screen::Idle, State::Failed, Source::File, class),
+            (Screen::Asks, State::Asks, Source::Screen, Class::None),
+            (Screen::Busy, State::Failed, Source::File, class),
+            (Screen::Busy, State::Running, Source::Screen, Class::None),
+        ] {
+            let got = decide(START, None, Some(&fact), screen, AT + 9, &mut memory);
+            assert_eq!(
+                (got.state, got.source, got.class),
+                (state, source, expected)
+            );
+        }
     }
 }

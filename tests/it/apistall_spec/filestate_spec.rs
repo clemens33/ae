@@ -6,7 +6,7 @@
 //! The rows have the shapes of Claude 2.1.358 and Codex 0.180.0 as measured on that day.
 //! A pair of verdicts counts ONCE: when both sides stood for two cycles, and again only after one of
 //! them changed. A summary, a local and a shell command of Claude start no turn, and an interruption
-//! ends one. Codex never writes that a turn failed. Every doubt is `unknown`, which is in no total.
+//! ends one. A failed Codex turn still counts as ended here. Every doubt is `unknown`, which is in no total.
 
 use super::*;
 use crate::cli::helper;
@@ -656,4 +656,85 @@ fn the_store_is_bounded_and_a_damaged_one_starts_again() {
     fs::write(path.join("kept"), "").expect("SETUP: a folder that is not empty");
     settles("user end");
     assert!(path.join("kept").exists(), "nothing of others is removed");
+}
+
+#[test]
+fn hookstate165_codex_rollouts_feed_the_watchdog_without_a_hook() -> std::io::Result<()> {
+    let cases = [
+        ["runs", "busy", "", "a-starts", "running"],
+        ["done", "idle", "", "a-starts a-ends", "ended"],
+        ["failed", "idle", "", "a-starts a-ends", "failed"],
+        ["foreign", "idle", "foreign", "a-starts", "ended"],
+        ["approval", "idle", "", "a-starts", "asks"],
+        ["unseen", "idle", "", "a-starts", "running"],
+    ];
+    let world = World::new("hs-cx", "codex", &cases);
+    let path = &world.seats[2].1.file;
+    let body = fs::read_to_string(path)?;
+    let limit = r#""error":{"codex_error_info":"usage_limit_exceeded","message":"marzipan"}"#;
+    let message = format!(r#""last_agent_message":"{SECRET}""#);
+    fs::write(path, body.replace(&message, limit))?;
+    let question = "  Would you like to run the following command?\n\n  Environment: local\n\n  $ touch test\n\n› 1. Yes, proceed (y)\n\n  Press enter to confirm or esc to cancel";
+    for (i, bottom) in [(4, question), (5, "unclear")] {
+        let seat = &world.seats[i].0;
+        seat.write("bottom", bottom);
+        seat.shows("", "");
+    }
+    world.switch(Some("off\nhookstate = on"));
+    let mut watch = world.watch();
+    watch.steps(2);
+    assert!(!world.path().exists());
+    let path = world.rig.tool.dir.join("hookstate.json");
+    let text = fs::read_to_string(&path)?;
+    assert!(!text.contains(SECRET));
+    let doc = parse(text.trim()).expect("hook state");
+    let seats = doc.get("seats").expect("seats");
+    for (i, case) in cases.iter().enumerate() {
+        let row = seats.get(&format!("worker.{}", i + 1)).expect("seat");
+        let source = if matches!(i, 3 | 4) { "screen" } else { "file" };
+        assert_eq!(row.get_str("source"), Some(source), "{text}");
+        assert_eq!(row.get_str("state"), Some(case[4]), "{text}");
+        assert!(row.get("record").is_none());
+    }
+    let mut list = private(ae(), &world.rig, None);
+    let out = list.arg("list").arg("--json").output()?;
+    let list = parse(String::from_utf8_lossy(&out.stdout).trim()).expect("list");
+    let Some(Value::Arr(sessions)) = list.get("sessions") else {
+        panic!("{list}")
+    };
+    let Some(Value::Arr(agents)) = sessions[0].get("agents") else {
+        panic!("{list}")
+    };
+    for (name, source) in [("failed", "file"), ("foreign", "screen")] {
+        let agent = agents.iter().find(|row| row.get_str("name") == Some(name));
+        assert_eq!(agent.and_then(|a| a.get_str("state_source")), Some(source));
+    }
+    let at = number(doc.get("at"));
+    let since = number(seats.get("worker.6").expect("unseen").get("unseen_since"));
+    assert!(since > 0 && since <= at);
+    for (age, visible) in [(59_000, false), (61_000, true)] {
+        let data = doc.render().replace(
+            &format!(r#""unseen_since":{since}"#),
+            &format!(r#""unseen_since":{}"#, at - age),
+        );
+        fs::write(&path, data)?;
+        if visible {
+            watch.step();
+            assert!(fs::read_to_string(&path)?.contains(&(at - age).to_string()));
+        }
+        let mut check = private(ae(), &world.rig, None);
+        check.arg("doctor").arg("--global");
+        let out = check.arg(world.rig.root.join("config")).output()?;
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("hook state file: agree"), "{said}");
+        assert!(!said.contains("worker.1 has no record"), "{said}");
+        let line = "worker.6 reads running from its file and its screen is unknown";
+        assert_eq!(said.contains(line), visible, "{said}");
+    }
+    let seat = &world.seats[5].0;
+    fs::remove_file(seat.dir.join("bottom"))?;
+    seat.is_well();
+    watch.step();
+    assert!(!fs::read_to_string(path)?.contains("unseen_since"));
+    Ok(())
 }
