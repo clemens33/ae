@@ -781,3 +781,6 @@ fn a_word_the_entry_answers_is_a_reserved_session_name() {
 
 #[path = "o8_panel_spec.rs"]
 mod o8_panel_spec;
+
+#[path = "keptline_spec.rs"]
+mod keptline_spec;
