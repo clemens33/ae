@@ -32,7 +32,8 @@ const IDLE: &str = "[profiles]\nidle = @R/bin/idle\n[roster]\nlead = idle\n[work
 const FAKE: &str = "#!/bin/sh\necho \"$0 $*\" >>@R/started\nexec sleep 600\n";
 
 type Out = (Option<i32>, String, String);
-type State = BTreeMap<PathBuf, Vec<u8>>;
+/// Each path of a fixture: what stands there itself, and its bytes or, for a link, its target.
+type State = BTreeMap<PathBuf, (fs::FileType, Vec<u8>)>;
 
 /// One setup as both reports show it. Without seats it is not available.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,12 +387,19 @@ impl Bench {
     }
 }
 
+/// No link is followed: each helper of a session is one to the whole ae binary.
 fn walk(dir: &Path, files: &mut State) {
     for entry in fs::read_dir(dir).expect("fixture directory") {
-        let path = entry.expect("fixture entry").path();
+        let entry = entry.expect("fixture entry");
+        let (path, kind) = (entry.path(), entry.file_type().expect("entry type"));
+        let bytes = if kind.is_symlink() {
+            fs::read_link(&path).map(|target| target.into_os_string().into_encoded_bytes())
+        } else {
+            fs::read(&path)
+        };
         // A folder or a socket has no bytes; that it is there is state.
-        files.insert(path.clone(), fs::read(&path).unwrap_or_default());
-        if path.is_dir() {
+        files.insert(path.clone(), (kind, bytes.unwrap_or_default()));
+        if kind.is_dir() {
             walk(&path, files);
         }
     }
