@@ -459,4 +459,5 @@ helper tests/it/startreseat_spec.rs::quota = session_launch::startreseat_spec::a
 helper tests/it/startreseat_spec.rs::stop = session_launch::startreseat_spec::restart_does_not_treat_another_account_reading_as_exhausted
 helper tests/it/startreseat_spec.rs::until_stepped = session_launch::startreseat_spec::a_fresh_logo_and_empty_box_without_resume_settlement_do_not_gain_a_quiet_waiver
 helper tests/it/startreseat_spec.rs::watch = session_launch::startreseat_spec::a_fresh_logo_and_empty_box_without_resume_settlement_do_not_gain_a_quiet_waiver
+helper tests/it/stopwork_spec.rs::launch = session_launch::bcrash_start_spec::stopwork_spec::restartback157::the_unfinished_tool_call_is_named_on_resume_and_until_the_seat_continues
 helper tests/it/web_sessions_spec.rs::Listener::start = web_run::web_sessions_spec::a_live_bearer_survives_restart_but_link_codes_do_not

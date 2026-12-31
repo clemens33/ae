@@ -316,6 +316,11 @@ fn a_login_starts_the_crashed_session_and_the_orchestrator_and_a_second_one_chan
     rig.launch_orchestrator();
     let (saved, orch) = (rig.identity("saved"), rig.identity(ORCH));
     rig.crash(&["saved", ORCH]);
+    let dir = rig.session("saved");
+    let own = (Timestamp::now().epoch() - 600).to_string();
+    ae::meta::rewrite(&dir, "started", Some(&own)).expect("session launch");
+    let spawn = Timestamp::now().epoch();
+    fs::write(dir.join(".launch-attempt"), format!("{spawn}\n")).expect("late spawn");
 
     succeeds(&rig.login());
     assert_eq!(rig.result(), (2, 0));

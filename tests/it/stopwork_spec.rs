@@ -1,6 +1,9 @@
 //! A stop in a turn, through the real command and a private tmux. Only the tool, its
 //! store and the earlier declarations are fixtures. The stop writes its own evidence.
 
+#[path = "restartback157_turns.rs"]
+mod restartback157;
+
 use super::{Rig, edit, native, public, recorded, skip, start, stop};
 use crate::board::{plant_transcript, user};
 use crate::relay_chat_spec::events;

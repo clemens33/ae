@@ -54,6 +54,8 @@ result|user|"content":[{"type":"tool_result","tool_use_id":"t1","content":"__S__
 fail|assistant|"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error: 529 __S__"}]},"isApiErrorMessage":true,"error":"server_error"
 summary|user|"content":"The session goes on. __S__"},"isCompactSummary":true
 command|user|"content":"<command-name>/model</command-name>"}
+clear|user|"content":"<command-name>/clear</command-name>"}
+ls|user|"content":"<bash-input>ls</bash-input>"}
 output|user|"content":"<local-command-stdout>__S__</local-command-stdout>"}
 shell|user|"content":"<bash-input>ls __S__</bash-input>"}
 stop|user|"content":[{"type":"text","text":"[Request interrupted by user]"}]}
@@ -69,12 +71,12 @@ aborts|event_msg|"type":"turn_aborted","turn_id":null,"reason":"interrupted"
 "#;
 
 /// The session file of one seat.
-struct Talk {
+pub(crate) struct Talk {
     client: &'static str,
-    id: String,
+    pub(crate) id: String,
     /// The launch id of the seat.
-    launch: String,
-    file: PathBuf,
+    pub(crate) launch: String,
+    pub(crate) file: PathBuf,
 }
 
 /// This time as the tools write it.
@@ -86,7 +88,13 @@ fn stamp(at: SystemTime) -> String {
 
 impl Talk {
     /// The conversation of the seat number `at`. An id of Codex holds the time when it began.
-    fn new(client: &'static str, at: usize, name: &str, home: &Path, root: &Path) -> Self {
+    pub(crate) fn new(
+        client: &'static str,
+        at: usize,
+        name: &str,
+        home: &Path,
+        root: &Path,
+    ) -> Self {
         let mut id = format!("0199c0de-7777-4890-abcd-0000000000{at:02}");
         let mut file = format!("projects/{}/{id}.jsonl", ae::carry::project_key(root));
         if client == "codex" {
@@ -124,7 +132,7 @@ impl Talk {
     }
 
     /// Write the whole file: what every file of the client begins with, and then the rows of `words`.
-    fn write(&self, wrong: &str, words: &str) {
+    pub(crate) fn write(&self, wrong: &str, words: &str) {
         let head = match wrong {
             _ if self.client == "claude" => "",
             "alone" => "meta theirs ",

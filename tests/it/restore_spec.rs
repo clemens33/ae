@@ -15,6 +15,9 @@ mod bcrash_restore_spec;
 #[path = "restoretell_spec.rs"]
 mod restoretell_spec;
 
+#[path = "restartback157_spec.rs"]
+mod restartback157;
+
 use std::io::{BufRead as _, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
