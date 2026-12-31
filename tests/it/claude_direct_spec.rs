@@ -141,6 +141,8 @@ sub tick {
         print "\e[H\e[2J", get("$home/frame") if $say eq 'show';
         change(other()) if $say eq 'clear';
         row($sid, idle('foreign words') =~ s/\b\Q$own\E\b/other/gr) if $say eq 'foreign';
+        print "\e[H\e[2J", get("$home/screen") if $say eq 'screen';
+        draw('') if $say eq 'idle';
         my @held = splice(@waiting);
         for my $one (@held) {
             if ($say eq 'drop') { drops(@$one); }
@@ -157,6 +159,10 @@ sub tick {
         my ($head, $text) = split(/\n/, get("$door/held/$file"), 2);
         add("$home/claims", '[' . join(',', js($id), js($head), js($text)) . "]\n");
         my $was = $sid;
+        if (-e "$home/grace") {
+            Time::HiRes::sleep(0.65);
+            draw('') if $text =~ /DROPS/;
+        }
         if ($text =~ /LATE/) {
             $sid = other();
             put("$door/receipts/$id", "stale\n");
@@ -949,6 +955,248 @@ fn everything_that_is_no_message_of_an_agent_stays_typed() {
         );
     }
     assert_eq!(bench.claims().len(), 1, "only the message of the agent");
+}
+
+// busyqueue154. The mod controls the claim and the transcript independently of
+// the measured turn on the screen. WAITS keeps the text out of the transcript.
+const SPIN: &str = include_str!("../fixtures/harness-state/claude-busy-167x40.txt");
+const WITH_INPUT: &str = include_str!("../fixtures/claude-composer/claude-queued-busy-2.1.330.esc");
+const PERMISSION: &str = include_str!("../fixtures/dialoganswer-false-stuck/permission.txt");
+const HELD: &str = "peer is busy and has the message; it reads it at its next step unless that turn is interrupted. Do not send it again.";
+
+fn screen(bench: &Bench, frame: &str, witness: &str) {
+    let pane = bench.pane(bench.session, PEER);
+    let resized = bench
+        .rig
+        .tmux(&["resize-window", "-t", &pane, "-x", "420", "-y", "80"]);
+    assert!(resized.0, "SETUP: {resized:?}");
+    bench.mark("screen", &frame.replace('\n', "\r\n"));
+    bench.say("screen");
+    visible(bench, &pane, witness);
+}
+
+fn visible(bench: &Bench, pane: &str, witness: &str) {
+    bench.until("the screen is visible", || {
+        bench
+            .rig
+            .tmux(&["capture-pane", "-p", "-t", pane])
+            .1
+            .contains(witness)
+    });
+}
+
+fn queued(bench: &Bench, verb: &str, said: &Said) {
+    said.outcome("queued");
+    let pane = bench.pane(bench.session, PEER);
+    assert_eq!(
+        said.out,
+        format!("{verb} to peer (pane {pane}): {HELD} outcome: queued\n")
+    );
+}
+
+#[test]
+fn busyqueue_two_senders_leave_in_order_before_a_turn_ends() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqsend");
+    bench.through("the working way");
+    screen(&bench, WITH_INPUT, "esc to interrupt");
+    let before = bench.log("bytes");
+    let start = Instant::now();
+    let (first, one) = bench.begin("send", "WAITS: first", "held");
+    let mut second = bench.helper_in(bench.session, "send", &[PEER, "WAITS: second"], "lead");
+    let second = second
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|why| panic!("SETUP: {why}"));
+    let sent = Said::of(first.wait_with_output());
+    let took = start.elapsed();
+    let next = Said::of(second.wait_with_output());
+    assert!(took <= Duration::from_secs(3), "first: {took:?} {sent:?}");
+    queued(&bench, "send", &sent);
+    let both = start.elapsed();
+    assert!(both <= Duration::from_secs(6), "second: {both:?}");
+    queued(&bench, "send", &next);
+    let two = bench.claims().pop().unwrap_or_default().0;
+    let door = bench.door(SLOT);
+    for id in [&one, &two] {
+        assert!(!door.join(id).exists(), "no delivery proof yet: {id}");
+    }
+    let mut watch = Watch::start(&bench);
+    watch.cycles(2);
+    assert_eq!(bench.landed().len(), 1);
+    bench.say("enter");
+    watch.cycles(3);
+    let claims = bench.claims();
+    assert_eq!(claims.len(), 3);
+    assert_eq!([&claims[1].0, &claims[2].0], [&one, &two]);
+    assert_eq!(
+        bench.landed(),
+        claims.into_iter().map(|(_, text)| text).collect::<Vec<_>>()
+    );
+    assert!(
+        door.join(one).is_file() && door.join(two).is_file(),
+        "both settled"
+    );
+    assert!(bench.endings(bench.session, "").is_empty());
+    assert_eq!(bench.log("bytes"), before);
+}
+
+#[test]
+fn busyqueue_a_reply_keeps_its_receipt_and_a_stop_settles_the_claim() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqreply");
+    bench.through("the working way");
+    let owed = bench.run("ask", &["lead", "a question back"], PEER).id();
+    screen(&bench, SPIN, "Enchanting");
+    let start = Instant::now();
+    let sent = bench.run("reply", &[&owed, "WAITS: an answer"], "lead");
+    queued(&bench, "reply", &sent);
+    assert!(start.elapsed() <= Duration::from_secs(3), "{sent:?}");
+    let id = bench.claims().pop().unwrap_or_default().0;
+    bench.stop();
+    bench.start(bench.session);
+    bench.until("the worker is back", || bench.starts(SLOT).len() == 2);
+    bench.until("the claim is settled", || {
+        !bench.endings(bench.session, &id).is_empty()
+    });
+    bench.ended(bench.session, &id, "uncertain");
+    assert!(!bench.turns().join("\n").contains("WAITS"));
+}
+
+#[test]
+fn busyqueue_a_late_drop_retires_each_open_request() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqretire");
+    bench.through("the working way");
+    screen(&bench, SPIN, "Enchanting");
+    let before = bench.log("bytes");
+    let pairs = ["ask", "review"].map(|verb| {
+        let start = Instant::now();
+        let (sender, message) = bench.begin(verb, "WAITS: consider this", "held");
+        let said = Said::of(sender.wait_with_output());
+        let id = said.id();
+        assert_eq!(said.code, Some(0), "{said:?}");
+        assert_eq!(said.out, format!("{id}\n"));
+        assert_eq!(said.err, format!("ae: {verb} {id} queued. {HELD}\n"));
+        assert!(start.elapsed() <= Duration::from_secs(3), "{said:?}");
+        let (open, shown) = bench.request(bench.session, &id);
+        assert!(open && shown.contains("pending"), "{shown}");
+        let text = bench.claims().pop().unwrap_or_default().1;
+        assert!(text.contains("reply --as ") && text.contains(&id), "{text}");
+        (id, message)
+    });
+    bench.say("drop");
+    Watch::start(&bench).cycles(3);
+    for (id, message) in pairs {
+        bench.ended(bench.session, &message, "not delivered");
+        let (open, shown) = bench.request(bench.session, &id);
+        assert!(
+            !open && shown.contains("retired") && shown.contains("not delivered"),
+            "{shown}"
+        );
+    }
+    assert_eq!(bench.log("bytes"), before);
+}
+
+#[test]
+fn busyqueue_a_delivery_or_a_refusal_during_the_first_second_wins() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqgrace");
+    bench.through("the working way");
+    screen(&bench, SPIN, "Enchanting");
+    bench.mark("grace", "");
+    for text in ["BUSY: read before the deadline", "DROPS: removed"] {
+        bench.send(text).outcome("sent");
+    }
+    assert_eq!(bench.landed().len(), 2);
+    assert_eq!(bench.turns().len(), 2);
+}
+
+fn slow(start: Instant, sender: OwnedChild) {
+    let said = Said::of(sender.wait_with_output());
+    said.outcome("queued");
+    assert!(start.elapsed() >= Duration::from_secs(15), "{said:?}");
+    assert!(
+        said.out
+            .contains("The client may still deliver this message. Do not send it again."),
+        "{said:?}"
+    );
+}
+
+#[test]
+fn busyqueue_a_replacement_with_the_same_busy_screen_does_not_inherit_the_claim() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqswap");
+    bench.through("the working way");
+    screen(&bench, SPIN, "Enchanting");
+    let start = Instant::now();
+    let (sender, _) = bench.begin("send", "WAITS: before a restart", "held");
+    let pane = bench.pane(bench.session, PEER);
+    let file = bench.home.join("screen");
+    let client = bench.rig.scratch.join("tools/claude");
+    let other = [
+        "respawn-pane",
+        "-k",
+        "-t",
+        &pane,
+        client.to_str().expect("private client"),
+        "-e",
+        "$|=1; print while <>; sleep 60",
+        file.to_str().expect("frame"),
+    ];
+    assert!(bench.rig.tmux(&other).0, "SETUP: another start");
+    visible(&bench, &pane, "Enchanting");
+    slow(start, sender);
+}
+
+#[test]
+fn busyqueue_a_permission_question_does_not_prove_a_running_turn() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqhuman");
+    bench.through("the working way");
+    screen(&bench, PERMISSION, "proceed?");
+    let before = bench.log("bytes");
+    let start = Instant::now();
+    slow(start, bench.begin("send", "WAITS: a question", "held").0);
+    assert_eq!(bench.log("bytes"), before);
+}
+
+#[test]
+fn busyqueue_one_proof_alone_still_costs_fifteen_seconds() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("bqslow");
+    bench.through("the working way");
+    bench.mark("hold", "");
+    for at in ["inbox", "held"] {
+        screen(&bench, SPIN, "Enchanting");
+        let start = Instant::now();
+        let (sender, id) = bench.begin("send", "WAITS: no shortcut", at);
+        if at == "held" {
+            bench.say("idle");
+        }
+        slow(start, sender);
+        if at == "inbox" {
+            assert!(fs::remove_file(bench.home.join("hold")).is_ok());
+            bench.until("the mod claims the first message", || {
+                bench.files("held").contains(&id)
+            });
+        }
+    }
 }
 
 /// RED on 15e16f134: the first message is typed, so the working way fails.
