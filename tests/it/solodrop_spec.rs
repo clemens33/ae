@@ -22,6 +22,9 @@ use super::relay_chat_spec::{Out, events, words};
 use super::renametell_routing_spec::Rig;
 use super::support::{SETUP_WAIT, edit_once};
 
+#[path = "solopick_spec.rs"]
+mod solopick_spec;
+
 const DISPATCHER: &str = "orchestrator";
 /// The name holds `solo` and `drop` inside one word: neither is said by naming the session.
 const TARGET: &str = "solo-drop-target";

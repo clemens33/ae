@@ -1429,7 +1429,7 @@ mod tests {
                 let path = scratch.0.join("orchestrator.config");
                 let current = std::fs::read_to_string(path).expect("migrated prompt");
                 assert!(current.lines().any(|line| line == sweep), "{current}");
-                assert_eq!(seat_prompt_charter(&current), 15);
+                assert_eq!(seat_prompt_charter(&current), 16);
                 assert_eq!(current.matches(OWNER_SENTENCE).count(), 1);
                 assert!(!current.contains(RETIRED_SENTENCE));
                 let backup = scratch.0.join("orchestrator.config.pre-v9.9");
@@ -1455,7 +1455,7 @@ mod tests {
             let path = scratch.0.join("orchestrator.config");
             let current = std::fs::read_to_string(path).expect("migrated prompt");
             assert!(current.lines().any(|line| line == sweep), "{current}");
-            assert_eq!(seat_prompt_charter(&current), 15);
+            assert_eq!(seat_prompt_charter(&current), 16);
             let backup = scratch.0.join("orchestrator.config.pre-v9.9");
             assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
             assert_eq!(reconcile(&scratch.0, "9.9"), None);
@@ -1505,7 +1505,7 @@ mod tests {
             let path = scratch.0.join("orchestrator.config");
             let current = std::fs::read_to_string(path).expect("migrated file");
             assert_eq!(current, wanted, "{tag}");
-            assert_eq!(seat_prompt_charter(&current), 15, "{tag}");
+            assert_eq!(seat_prompt_charter(&current), 16, "{tag}");
             let backup = scratch.0.join("orchestrator.config.pre-v9.9");
             assert_eq!(std::fs::read_to_string(backup).expect("backup"), before);
             assert_eq!(reconcile(&scratch.0, "9.9"), None, "{tag}");

@@ -10,7 +10,7 @@ const RETIRED: &str = "Never relay a pane attestation for an act that needs proo
 #[test]
 fn the_active_orchestrator_template_teaches_the_owner_instruction_charter() {
     assert!(seat_prompt_is_current(SEAT_TEMPLATE));
-    assert_eq!(seat_prompt_charter(SEAT_TEMPLATE), 15);
+    assert_eq!(seat_prompt_charter(SEAT_TEMPLATE), 16);
     assert!(SEAT_TEMPLATE.contains(SENTENCE));
     assert!(!SEAT_TEMPLATE.contains(RETIRED));
 }

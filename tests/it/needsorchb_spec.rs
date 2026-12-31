@@ -1453,7 +1453,7 @@ fn n5_a_stale_own_socket_retires_no_told_wait_while_the_list_reads_stopped() {
 }
 
 // Test 17a: a running version-12 orchestrator seat gets one CHARTER UPDATE
-// turn, stamps charter 15, and gets no second update turn.
+// turn, stamps charter 16, and gets no second update turn.
 #[test]
 fn t17a_v12_running_orchestrator_gets_one_charter_13_update_turn() {
     let fx = Fixture::new("nsob-t17a");
@@ -1462,7 +1462,7 @@ fn t17a_v12_running_orchestrator_gets_one_charter_13_update_turn() {
         .expect("fixture meta")
         .replace("charter.main=999\n", "charter.main=12\n");
     fs::write(&meta_path, updated).expect("stamp charter 12");
-    fx.own_state(-30, "done", "Idle orchestrator awaiting charter 15");
+    fx.own_state(-30, "done", "Idle orchestrator awaiting charter 16");
 
     let (_wd, mut steps) = fx.start("nsob-t17a");
     steps.step();
@@ -1495,7 +1495,7 @@ fn t17a_v12_running_orchestrator_gets_one_charter_13_update_turn() {
         assert!(normalized.contains(term), "saved charter omits {term:?}");
     }
     let meta = fs::read_to_string(&meta_path).expect("updated meta");
-    assert!(meta.contains("charter.main=15\n"), "{meta}");
+    assert!(meta.contains("charter.main=16\n"), "{meta}");
     assert!(meta.contains("charter_launch.main=tok-rig\n"), "{meta}");
     steps.steps(2);
     assert_eq!(fx.receipt().matches(CHARTER_HEAD).count(), 1);
