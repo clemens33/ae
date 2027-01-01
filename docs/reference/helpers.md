@@ -385,6 +385,10 @@ Every agent pane carries a stable **slot** — `main`, `worker.<n>`, or `spawned
 
 `memo` is the right place for findings, decisions, and handoffs that should survive agent restarts. Don't dump chat transcripts.
 
+For a topic checkpoint, the orchestrator can write `memo add --topic topic-build 'running: compile (engine); review (hp/gate)'`.
+A bare session name means local work. Always qualify a remote session as `host/name`.
+The helper records local session identities automatically. It reserves `running-ids` for that purpose.
+
 ## Board
 
 | Helper | Purpose |

@@ -500,6 +500,40 @@ pub(crate) fn live_sessions(root: &std::path::Path) -> liveness::Snapshot {
     Strict::classify(scan).0
 }
 
+/// One-to-one durable identities for topic checkpoints. Count even the
+/// unknown rows before discarding them: they too can make a name ambiguous.
+pub(crate) fn topic_ids(
+    snapshot: &liveness::Snapshot,
+) -> std::collections::BTreeMap<&str, (&str, &inventory::DurableRecord)> {
+    use std::collections::BTreeMap;
+    let mut names = BTreeMap::new();
+    let mut ids = BTreeMap::new();
+    let mut result = BTreeMap::new();
+    if !snapshot.complete() {
+        return result;
+    }
+    for row in &snapshot.sessions {
+        let name = row.candidate.name.as_str();
+        *names.entry(name).or_insert(0) += 1;
+        let Some(record) = &row.candidate.durable else {
+            continue;
+        };
+        if let Some(id) = record
+            .snapshot
+            .meta
+            .as_ref()
+            .and_then(meta::Meta::session_id)
+        {
+            *ids.entry(id).or_insert(0) += 1;
+            if row.status != digest::Status::Unknown {
+                result.insert(name, (id, record));
+            }
+        }
+    }
+    result.retain(|name, (id, _)| names.get(*name) == Some(&1) && ids.get(*id) == Some(&1));
+    result
+}
+
 struct InventoryTmux<'a>(Option<&'a std::path::Path>);
 
 impl inventory::Discovery for InventoryTmux<'_> {

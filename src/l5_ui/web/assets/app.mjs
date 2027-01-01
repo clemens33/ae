@@ -747,10 +747,15 @@ function Meter({ progress }) {
 
 // What runs for a topic now: each item as text, how many more there are, and
 // the age of the record that said it, muted and marked "stale" like the bar.
-function Running({ running }) {
+function Running({ running, fresh }) {
   const now = useClock();
   const stale = staleAt(running.at, now);
-  return html`<div class=${"running" + (stale ? " stale" : "")} data-role="topic-running">
+  const age = (at) => {
+    const minutes = Math.floor((now - at * 1000) / 60000);
+    if (!at || minutes < 0) return "—";
+    return minutes < 60 ? minutes + "m" : minutes < 1440 ? Math.floor(minutes / 60) + "h" : Math.floor(minutes / 1440) + "d";
+  };
+  return html`<div><div class=${"running" + (stale ? " stale" : "")} data-role="topic-running">
     <ul>
       ${running.items.map((item, at) => html`<li key=${at}>${item}</li>`)}
       ${running.more > 0 ? html`<li class="more">+${running.more} more</li>` : null}
@@ -759,6 +764,17 @@ function Running({ running }) {
       <span data-role="running-age" title=${running.at}>${asOf(running.at, now)}</span>
       ${stale ? html`<span class="stale-mark">stale</span>` : null}
     </p>
+    </div>
+    ${running.sessions?.length ? html`<div data-role="topic-sessions">
+      <h3>Sessions</h3>
+      ${running.sessions.map(({ name, state, at }) => html`
+        <div key=${name} data-role="topic-session" data-session=${name}>
+          <span title=${name}>${name}</span>
+          ${fresh && state ? html`<span data-role="session-state" data-state=${state}>${state}</span>
+            <span data-role="session-age">${age(at)}</span>` : null}
+        </div>`)}
+      ${running.sessions_more ? html`<span data-role="sessions-more">+${running.sessions_more} more</span>` : null}
+    </div>` : null}
   </div>`;
 }
 
@@ -1243,7 +1259,7 @@ const sameOrigin = (one, other) =>
 // header shows the time of the newest record once, its source in the tooltip; a
 // field or an earlier record shows its own only when it differs from that one.
 // The title is the heading and a state the group already says is not repeated.
-function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned, full, pin }) {
+function Card({ card, running, fresh, closeLine, outcome, lines, route, decide, compose, pinned, full, pin }) {
   const fields = card.fields;
   const origin = card.origin || null;
   const own = (record) => (sameOrigin(record, origin) ? null : html`<${Source} origin=${record} />`);
@@ -1303,7 +1319,7 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
       ? html`<div class="fld need"><h3>Unreadable checkpoint</h3><p class="raw">${card.unreadable}</p></div>`
       : null}
     ${fields.progress ? html`<div class="fld"><h3><span>Progress</span></h3><${Meter} progress=${fields.progress} /></div>` : null}
-    ${fields.running ? html`<div class="fld"><h3><span>Running</span></h3><${Running} running=${fields.running} /></div>` : null}
+    ${running ? html`<div class="fld"><h3><span>Running</span></h3><${Running} running=${running} fresh=${fresh} /></div>` : null}
     ${FIELDS.filter(shown).map(
       ([key, name]) => html`<div class="fld" key=${key}>
         <h3><span>${name}</span>${own(fields[key])}</h3>
@@ -3758,6 +3774,7 @@ function App() {
   const [problem, setProblem] = useState("");
   // The polls ae web answered: the kept lines are read again after each.
   const [tick, setTick] = useState(0);
+  const [fresh, setFresh] = useState(false);
   const signedOut = problem === NO_SESSION;
   const tag = useRef("");
   // The selected topic, "" for All; `shut`, its slug while it may stay selected
@@ -3995,10 +4012,12 @@ function App() {
     // a wake, until a code is redeemed in this tab; asking a listener that
     // refuses every request only prints it more links.
     let halted = false;
+    let expiry;
     // Failed polls in a row: one blip shows nothing, the second says why. Any
     // answer from ae web, a 401 too, ends the run.
     let missed = 0;
     const failed = (why) => {
+      setFresh(false);
       missed += 1;
       if (missed >= 2) {
         setProblem(why);
@@ -4059,7 +4078,11 @@ function App() {
         } else {
           failed("ae web answered " + answer.status);
         }
+        clearTimeout(expiry);
+        setFresh(answer.status === 200 || answer.status === 304);
+        expiry = setTimeout(() => setFresh(false), 15000);
       } catch (error) {
+        setFresh(false);
         if (error.name === "TimeoutError") {
           setProblem("no answer from ae since " + heard.toTimeString().slice(0, 5));
         } else {
@@ -4135,6 +4158,7 @@ function App() {
     return () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(expiry);
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("hashchange", open);
     };
@@ -4148,6 +4172,8 @@ function App() {
     panel = html`<${Card}
       key=${shown.slug}
       card=${shown}
+      running=${chosenRow.running}
+      fresh=${fresh && !problem}
       closeLine=${startClose}
       outcome=${closed && closed.slug === shown.slug ? closed.text : ""}
       lines=${lines}

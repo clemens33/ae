@@ -368,7 +368,7 @@ pub fn render(read: Arc<Read>, version: &str, read_at: i64, key: &[u8; 32]) -> S
     }
     let cut = chat.cut.saturating_add(over);
     let _ = write!(out, ",\"cut\":{cut}}},\"desk\":");
-    desk(&mut out, &read.desk, key);
+    desk(&mut out, &read, key);
     out.push_str(",\"route\":");
     match &read.route {
         Some(facts) => {
@@ -641,9 +641,10 @@ fn body(out: &mut String, text: &str) {
 /// The desk column: all six groups in their fixed order, each with its cards,
 /// then the untagged waits, every DECIDE item with its bind and the limits of
 /// what the page may compose, the gaps and the archive counts left out.
-fn desk(out: &mut String, desk: &topics::Column, key: &[u8; 32]) {
+fn desk(out: &mut String, read: &Read, key: &[u8; 32]) {
     use std::fmt::Write as _;
 
+    let desk = &read.desk;
     out.push_str("{\"groups\":[");
     for (at, group) in Group::ALL.iter().enumerate() {
         if at > 0 {
@@ -661,11 +662,7 @@ fn desk(out: &mut String, desk: &topics::Column, key: &[u8; 32]) {
             if at > 0 {
                 out.push(',');
             }
-            row(
-                out,
-                card,
-                desk.waits.get(&card.slug).map_or(&[], Vec::as_slice),
-            );
+            row(out, card, read);
         }
         out.push_str("]}");
     }
@@ -734,7 +731,7 @@ fn revisit(out: &mut String, desk: &topics::Column) {
 }
 
 /// One desk row: the card's slug, title, state word, review time and waits.
-fn row(out: &mut String, card: &Card, joined: &[Wait]) {
+fn row(out: &mut String, card: &Card, read: &Read) {
     out.push_str("{\"slug\":");
     label(out, &card.slug);
     out.push_str(",\"title\":");
@@ -756,9 +753,12 @@ fn row(out: &mut String, card: &Card, joined: &[Wait]) {
     out.push_str(",\"progress\":");
     percent(out, card.progress.as_ref(), false);
     out.push_str(",\"running\":");
-    running(out, card.running.as_ref(), false);
+    running(out, card.running.as_ref(), Some(read));
     out.push_str(",\"waits\":");
-    waits(out, joined);
+    waits(
+        out,
+        read.desk.waits.get(&card.slug).map_or(&[], Vec::as_slice),
+    );
     out.push('}');
 }
 
@@ -777,8 +777,8 @@ fn percent(out: &mut String, shown: Option<&Field<u8>>, whole: bool) {
 }
 
 /// What runs for a card as `{"items":[<labels>],"more":<count>,"at":<time>}`,
-/// or `null`; `whole` is as for [`percent`].
-fn running(out: &mut String, shown: Option<&Field<Running>>, whole: bool) {
+/// or `null`. Only the desk supplies the watch read.
+fn running(out: &mut String, shown: Option<&Field<Running>>, desk: Option<&Read>) {
     use std::fmt::Write as _;
 
     let Some(shown) = shown else {
@@ -793,7 +793,29 @@ fn running(out: &mut String, shown: Option<&Field<Running>>, whole: bool) {
         label(out, item);
     }
     let _ = write!(out, "],\"more\":{}", shown.value.more);
-    origin_of(out, &shown.origin, whole);
+    if let Some(read) = desk {
+        out.push_str(",\"sessions\":[");
+        for (i, (name, id)) in shown.value.sessions.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("{\"name\":");
+            label(out, name);
+            out.push_str(",\"state\":");
+            if let Some((uuid, word, at)) = read.fleet.as_ref().and_then(|f| f.live.get(name))
+                && id.as_ref() == Some(uuid)
+            {
+                string(out, word);
+                let epoch = at.map_or_else(|| "null".to_owned(), |v| v.to_string());
+                let _ = write!(out, ",\"at\":{epoch}");
+            } else {
+                out.push_str("null,\"at\":null");
+            }
+            out.push('}');
+        }
+        let _ = write!(out, "],\"sessions_more\":{}", shown.value.sessions_more);
+    }
+    origin_of(out, &shown.origin, desk.is_none());
     out.push('}');
 }
 
@@ -1032,7 +1054,7 @@ pub fn topic(read: &Read, slug: &str) -> Option<(Arc<[u8]>, String)> {
     out.push_str(",\"progress\":");
     percent(&mut out, card.progress.as_ref(), true);
     out.push_str(",\"running\":");
-    running(&mut out, card.running.as_ref(), true);
+    running(&mut out, card.running.as_ref(), None);
     out.push_str("},\"waits\":");
     waits(
         &mut out,
@@ -1714,7 +1736,11 @@ mod tests {
             .waits
             .insert("alpha".to_owned(), vec![wait("one"), wait("two")]);
         let mut out = String::new();
-        desk(&mut out, &column, &[7; 32]);
+        let read = Read {
+            desk: column,
+            ..Read::default()
+        };
+        desk(&mut out, &read, &[7; 32]);
         let parsed = json::parse(&out).unwrap_or_else(|error| panic!("{error}: {out}"));
         let groups = array(parsed.get("groups"));
         let rows = array(groups.first().and_then(|each| each.get("rows")));
@@ -1755,13 +1781,14 @@ mod tests {
                     .map(str::to_owned)
                     .to_vec(),
                 more: 3,
+                ..Running::default()
             },
             origin: origin("2026-12-06T10:01:00Z"),
         });
         let mut read = Read::default();
         read.desk.groups = vec![(Group::Moving, vec![card, Card::bare("bare")])];
         let mut out = String::new();
-        desk(&mut out, &read.desk, &[7; 32]);
+        desk(&mut out, &read, &[7; 32]);
         let parsed = json::parse(&out).unwrap_or_else(|error| panic!("{error}: {out}"));
         let groups = array(parsed.get("groups"));
         let rows = array(groups.get(1).and_then(|each| each.get("rows")));
@@ -1916,6 +1943,7 @@ mod tests {
                 unread_relays: None,
                 dead: vec![("review".to_owned(), "gate".to_owned())],
                 dead_total: 21,
+                live: std::collections::BTreeMap::new(),
             }),
             ..Read::default()
         };

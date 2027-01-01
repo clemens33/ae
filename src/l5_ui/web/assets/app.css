@@ -264,6 +264,11 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .running li { margin: 3px 0; overflow-wrap: anywhere; }
 .running li.more { list-style: none; margin-left: -18px; color: var(--mute); }
 .running .mm { margin-top: 2px; }
+[data-role="topic-sessions"] { margin-top: 10px; color: var(--ink); }
+[data-role="topic-session"] { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; line-height: 1.6; }
+[data-role="topic-session"] > :first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+[data-role="session-age"] { color: var(--mute); font-variant-numeric: tabular-nums; }
+[data-role="session-state"][data-state="needs you"] { color: var(--need); }
 .side .meter { margin: 0 8px 6px 26px; }
 .hist .src { display: block; text-align: left; font-size: var(--small); }
 /* Earlier records are folded under their heading and count, closed until opened, with the

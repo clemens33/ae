@@ -5840,7 +5840,7 @@ fn run_memo(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
-    let add = match memo::parse(tail) {
+    let mut add = match memo::parse(tail) {
         Err(memo::Usage) => {
             write!(err, "{}", memo::USAGE)?;
             return Ok(state::EXIT_USAGE);
@@ -5877,6 +5877,27 @@ fn run_memo(
     let Some(viewer) = writing_viewer(dir, err)? else {
         return Ok(state::EXIT_FAILED);
     };
+    if topic::slug_of(&add.topic).is_some()
+        && let Some(root) = inventory::Roots::home_of(dir)
+        && let Some(running) = topic::parse_record(&add.text).running
+        && meta::read_bytes(dir).is_ok_and(|bytes| meta::is_seat(&bytes, root))
+    {
+        if add.text.contains("running-ids") && topic::has_ids(&add.text) {
+            // A second field invalidates any supplied bindings, including copied rows.
+            add.text.push_str(" | running-ids: v1");
+        } else if running.sessions.iter().any(|(name, _)| !name.contains('/')) {
+            let fleet = fleet_read::live_sessions(root);
+            let ids = fleet_read::topic_ids(&fleet);
+            let mut separator = " | running-ids: v1 ";
+            for (name, _) in running.sessions {
+                if let Some((id, _)) = ids.get(name.as_str()) {
+                    use std::fmt::Write as _;
+                    let _ = write!(add.text, "{separator}{name}={id}");
+                    separator = ";";
+                }
+            }
+        }
+    }
     match memo::run(dir, &viewer, &add, time::Timestamp::now()) {
         Ok(()) => {
             writeln!(out, "saved under {}", terminal::inert(&add.topic))?;

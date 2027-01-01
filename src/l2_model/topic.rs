@@ -62,6 +62,9 @@ pub const RUNNING_SHOW: usize = 6;
 pub struct Running {
     pub items: Vec<String>,
     pub more: usize,
+    /// First five distinct labels, each with its local identity at checkpoint time.
+    pub sessions: Vec<(String, Option<String>)>,
+    pub sessions_more: usize,
 }
 
 /// The fields one checkpoint record carries, unescaped. `progress` and
@@ -180,19 +183,55 @@ fn parse_progress(value: &str) -> Option<u8> {
 /// The items of a `running` value: separated by `;`, each trimmed, the empty
 /// ones dropped. `None` when no item is left.
 fn parse_running(value: &str) -> Option<Running> {
-    let mut items = value.split(';').map(trim).filter(|item| !item.is_empty());
-    let shown: Vec<String> = items
-        .by_ref()
-        .take(RUNNING_SHOW)
-        .map(str::to_owned)
-        .collect();
-    if shown.is_empty() {
-        return None;
+    use crate::config::is_session_name as legal;
+    let mut running = Running::default();
+    let mut seen = std::collections::BTreeSet::new();
+    for item in value.split(';').map(trim).filter(|item| !item.is_empty()) {
+        if running.items.len() < RUNNING_SHOW {
+            running.items.push(item.to_owned());
+        } else {
+            running.more += 1;
+        }
+        let Some((work, name)) = item.strip_suffix(')').and_then(|s| s.rsplit_once(" (")) else {
+            continue;
+        };
+        let remote = name
+            .split_once('/')
+            .is_some_and(|(host, job)| legal(host) && legal(job));
+        if !work.is_empty() && (legal(name) || remote) && seen.insert(name) && seen.len() <= 5 {
+            running.sessions.push((name.to_owned(), None));
+        }
     }
-    Some(Running {
-        items: shown,
-        more: items.count(),
+    running.sessions_more = seen.len().saturating_sub(5);
+    (!running.items.is_empty()).then_some(running)
+}
+
+pub(crate) fn has_ids(text: &str) -> bool {
+    parts(text).iter().any(|s| {
+        s.split_once(':')
+            .is_some_and(|(key, _)| trim(key) == "running-ids")
     })
+}
+
+/// Validate the entire ordered subset before assigning any identity.
+fn bind(running: &mut Running, ids: &str) -> Option<()> {
+    let mut names = running.sessions.iter();
+    let mut links = std::collections::BTreeMap::new();
+    for pair in ids.strip_prefix("v1 ")?.split(';') {
+        let (name, id) = pair.split_once('=')?;
+        if !crate::archive::is_canonical_uuid(id)
+            || name.contains('/')
+            || links.values().any(|other| *other == id)
+        {
+            return None;
+        }
+        names.find(|(label, _)| label == name)?;
+        links.insert(name, id);
+    }
+    for (name, id) in &mut running.sessions {
+        *id = links.get(name.as_str()).map(|s| (*s).to_owned());
+    }
+    Some(())
 }
 
 /// The fields of one checkpoint record. Each part `name: value` splits at its
@@ -203,11 +242,16 @@ fn parse_running(value: &str) -> Option<Running> {
 #[must_use]
 pub fn parse_record(text: &str) -> Fields {
     let mut fields = Fields::default();
-    for part in parts(text) {
+    let parts = parts(text);
+    let mut ids = None;
+    for part in &parts {
         let Some((name, value)) = part.split_once(':') else {
             continue;
         };
         let (name, value) = (trim(name), trim(value));
+        if name == "running-ids" {
+            ids = Some(if ids.is_none() { value } else { "" });
+        }
         if value.is_empty() {
             continue;
         }
@@ -228,6 +272,9 @@ pub fn parse_record(text: &str) -> Fields {
                 }
             }
         }
+    }
+    if let (Some(running), Some(ids)) = (&mut fields.running, ids) {
+        let _ = bind(running, ids);
     }
     fields
 }

@@ -2755,6 +2755,34 @@ pub fn observe_picker_sessions(server: &ServerId) -> Option<Vec<tmux::PickerSess
     tmux::interpret_picker_sessions(succeeded, &stdout)
 }
 
+/// Read each web roster and its session stamp in the same tmux row.
+pub(crate) fn stamped_picker(
+    server: &ServerId,
+    stamps: &mut std::collections::BTreeMap<String, String>,
+) -> Option<Vec<tmux::PickerSession>> {
+    if !addressable(server) {
+        return None;
+    }
+    let mut args = tmux::picker_sessions_args(server);
+    args.last_mut()?
+        .insert_str(0, "#{s/#{l:[|[:cntrl:]]}//:@ae_session_uuid} | ");
+    let (ok, output) = run(PROGRAM, &args);
+    let mut rows = Vec::new();
+    for line in output.lines() {
+        let Some((id, rest)) = line.split_once(" | ") else {
+            continue;
+        };
+        for row in tmux::interpret_picker_sessions(ok, rest)? {
+            stamps
+                .entry(row.name.clone())
+                .and_modify(String::clear)
+                .or_insert_with(|| id.to_owned());
+            rows.push(row);
+        }
+    }
+    ok.then_some(rows)
+}
+
 /// Every live pane membership as the picker verifies it in one server call.
 #[must_use]
 pub fn observe_picker_panes(server: &ServerId) -> Option<Vec<tmux::PickerPane>> {

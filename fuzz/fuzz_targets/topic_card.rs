@@ -83,6 +83,35 @@ fuzz_target!(|data: &[u8]| {
 /// `RUNNING_SHOW` items, at least one, each trimmed, non-empty and free of the
 /// item separator.
 fn running_holds(running: &topic::Running) -> bool {
+    let legal = |name: &str| {
+        name.len() <= 128
+            && name
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    assert!(running.sessions.len() <= 5);
+    for (name, id) in &running.sessions {
+        assert!(seen.insert(name), "one line per session");
+        assert!(
+            legal(name)
+                || name
+                    .split_once('/')
+                    .is_some_and(|(host, job)| legal(host) && legal(job))
+        );
+        if let Some(uuid) = id {
+            assert!(legal(name), "only local sessions carry identities");
+            assert_eq!(uuid.len(), 36);
+            assert!(uuid.bytes().enumerate().all(|(at, byte)| match at {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase(),
+            }));
+        }
+    }
     !running.items.is_empty()
         && running.items.len() <= topic::RUNNING_SHOW
         && running.items.iter().all(|item| {

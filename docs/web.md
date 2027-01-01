@@ -450,6 +450,13 @@ shows **ae**
   markup. The page draws the age from its own clock and redraws it every 30 s without asking
   ae web for anything; a new value shows with the next poll, as every other field does, with no
   reload.
+- Under **Running**, **Sessions** lists the first five distinct session names and counts the rest.
+  Write `running: build (engine); review (hp/gate)`. A bare name means a local session.
+  Use `host/name` for work on another machine, even if a local session has the same name.
+  When the orchestrator saves the checkpoint, ae records the identity of each local session it can verify.
+  The fleet watch checks that identity before showing **works**, **waits**, **needs you**, **stopped**,
+  **rests** or **unknown**. The age shows the last recorded activity. A dash means the age is unavailable.
+  Remote names, older checkpoints and sessions whose identity changed show text alone.
 - The memos come from the orchestrator seat's session and from every kept archive that the seat
   published, renamed or not. Each field shows the newest record that carries it; later
   incarnations rank above earlier ones and, within one memo, later lines above earlier ones. The

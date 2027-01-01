@@ -63,6 +63,8 @@ pub struct Count {
     pub dead: Vec<(String, String)>,
     /// How many dead seats there are.
     pub dead_total: usize,
+    /// Name to checkpoint identity, sidebar verdict and last activity.
+    pub live: BTreeMap<String, (String, &'static str, Option<i64>)>,
 }
 
 /// The most dead seats one count names.
@@ -138,6 +140,31 @@ pub(crate) fn fold(
         now,
     );
     let sum = crate::app::fleet::summary(&rows);
+    let words: BTreeMap<_, _> = rows
+        .rows
+        .iter()
+        .map(|row| {
+            use crate::app::fleet::Counts;
+            use crate::theme::Mark;
+            let word = match &row.counts {
+                Counts::Stopped => "stopped",
+                _ if row.needy || row.mark == Mark::NeedsYou => "needs you",
+                Counts::Marks(marks) => match marks
+                    .iter()
+                    .map(|m| m.0)
+                    .find(|m| !matches!(m, Mark::Dead | Mark::Stale))
+                {
+                    Some(Mark::NeedsYou) => "needs you",
+                    Some(Mark::Working | Mark::Background) => "works",
+                    Some(Mark::WaitingAgent) => "waits",
+                    Some(Mark::Idle | Mark::Done) => "rests",
+                    _ => "unknown",
+                },
+                Counts::Unknown => "unknown",
+            };
+            (row.name.as_str(), word)
+        })
+        .collect();
     let others = || {
         world
             .sessions
@@ -148,6 +175,15 @@ pub(crate) fn fold(
     let dead_total = dead.len();
     dead.truncate(DEAD_SHOWN);
     Count {
+        live: others()
+            .filter_map(|entry| {
+                let word = *words.get(entry.name.as_str())?;
+                Some((
+                    entry.name.clone(),
+                    (entry.session_uuid.clone()?, word, entry.last_active_epoch),
+                ))
+            })
+            .collect(),
         sessions: others()
             .filter(|entry| entry.status == Status::Running)
             .count(),
@@ -191,7 +227,8 @@ pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
             Some((session.candidate.name.clone(), durable.path.clone()))
         })
         .collect();
-    let picker = server.and_then(crate::transport::observe_picker_sessions);
+    let mut stamps = BTreeMap::new();
+    let picker = server.and_then(|s| crate::transport::stamped_picker(s, &mut stamps));
     // A failed or damaged census proves no holder: nothing is hidden, as in
     // the app's sidebar.
     let holder = crate::settings_menu::role_holder(root).ok().flatten();
@@ -209,14 +246,37 @@ pub fn read(root: &Path, server: Option<&ServerId>) -> Option<Count> {
         console::lead_pair_at(dir)
             .and_then(|lead_pair| console::needs_in(name, dir, snapshot, lead_pair, panes))
     };
-    Some(fold(
+    let mut count = fold(
         &read.world,
         &dirs,
         picker.as_deref(),
         holder.as_deref(),
         now,
         &mut needs,
-    ))
+    );
+    let ids = crate::fleet_read::topic_ids(&read.snapshot);
+    count.live.retain(|name, (id, word, _)| {
+        let Some(&(uuid, record)) = ids.get(name.as_str()) else {
+            return false;
+        };
+        let same_server = |(s, app): (&crate::meta::Selector, _)| {
+            read.sockets.known_same(&ServerId::Selected(s.clone()), app)
+        };
+        uuid == id.as_str()
+            && match stamps.get(name) {
+                None => *word == "stopped",
+                Some(stamp) => {
+                    *word != "stopped"
+                        && stamp == uuid
+                        && record
+                            .server
+                            .entitles()
+                            .zip(server)
+                            .is_some_and(same_server)
+                }
+            }
+    });
+    Some(count)
 }
 
 /// A lost fleet census rules out the ordinary counts. The relay read may
@@ -543,6 +603,7 @@ mod tests {
             unread_relays: None,
             dead: Vec::new(),
             dead_total: 0,
+            live: BTreeMap::new(),
         };
         let watch = Watch {
             slot: Arc::new(Mutex::new(Slot {
