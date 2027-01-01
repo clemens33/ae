@@ -13,7 +13,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::time::{Duration, Instant};
 
 use super::fake_gh::{ALPHA, BETA, GAMMA, MINUTE, NOW, REPO, Rig, peer};
-use super::{Card, board_lines, doctor_line, parse};
+use super::{Bridge, Card, Told, board_lines, doctor_line, parse};
 use crate::json;
 
 const LOGIN: &str = "no access with the active gh login";
@@ -21,6 +21,8 @@ const AWAY: &str = "GitHub is not reachable since 12:05Z";
 const TWICE: &str = "another machine uses the name alpha";
 const TAKEN: &str = "issue 12 holds another text";
 const DAMAGED: &str = "the file cards/state is damaged; cards stop until you move it away";
+const SILENT: &str = "no new card from gamma since 12:00Z";
+const AGAIN: &str = "new card from gamma again";
 
 /// A value with the form of a token, built here so that no file holds one.
 fn token() -> String {
@@ -211,9 +213,9 @@ fn cards_list_one_issue_text_is_replaced_every_five_minutes() {
     assert!(tidy(&rig));
 
     rig.run(1, 1);
-    rig.run(2, 2);
+    rig.pass(Bridge::Teams, 2, &mut |_| Told::Sent);
     assert!(rig.gh.take("").is_empty(), "one turn in five minutes");
-    rig.run(5, 5);
+    rig.pass(Bridge::Teams, 5, &mut |_| Told::Sent);
     let second = own(&rig);
     assert!(second.rev > first.rev && second.at == NOW + 5 * MINUTE);
     rig.run(14_400, 14_400);
@@ -432,10 +434,10 @@ fn cards_list_a_held_lock_stops_the_other_bridge_at_once() {
     rig.gh.take("");
     let held = crate::store::lock(&lock, Duration::ZERO).expect("the lock is free after a pass");
     let began = Instant::now();
-    rig.run(5, 5);
+    rig.pass(Bridge::Teams, 5, &mut |_| Told::Sent);
     assert!(began.elapsed() < Duration::from_secs(5) && rig.gh.take("").is_empty());
     drop(held);
-    rig.run(5, 5);
+    rig.pass(Bridge::Teams, 5, &mut |_| Told::Sent);
     assert!(own(&rig).rev > first, "the other bridge goes on");
 }
 
@@ -500,7 +502,7 @@ fn cards_list_an_older_or_equal_revision_never_looks_newer() {
 /// The real start of the configured program, on a thread without the fake.
 fn started(rig: &Rig) -> Duration {
     let (paths, began) = (rig.paths(), Instant::now());
-    let run = move || super::pass(&paths, NOW);
+    let run = move || super::pass(&paths, Bridge::Telegram, NOW, &mut |_| Told::Sent);
     std::thread::spawn(run).join().expect("the pass ends");
     began.elapsed()
 }
@@ -683,4 +685,147 @@ fn cards_text_a_left_input_file_goes_under_the_lock_alone() {
     fs::copy(cards.join("state"), &leaf).expect("a private plain file");
     rig.run(10, 10);
     assert!(tidy(&rig), "a plain file stays");
+}
+
+/// Exactly one line came, at `minute`, and it says `text`.
+fn once(told: &[(i64, String)], minute: i64, text: &str) -> bool {
+    matches!(told, [(at, line)] if *at == minute && line.contains(text))
+}
+
+#[test]
+fn cards_alert_half_an_hour_makes_one_alert_and_one_return() {
+    let rig = watching();
+    rig.gh.put(BETA, peer(BETA, 5, NOW));
+    assert_eq!(rig.run(0, 25), []);
+    assert!(once(&rig.run(30, 60), 30, SILENT), "one observer each");
+    rig.gh.put(GAMMA, peer(GAMMA, 6, rig.at(65)));
+    assert!(once(&rig.run(65, 90), 65, AGAIN));
+    assert!(once(&rig.run(95, 120), 95, "gamma since 13:05Z"));
+}
+
+/// Kills "higher means alive", "last read wins" and a return by a card of another name.
+#[test]
+fn cards_alert_a_stale_or_damaged_card_is_no_sign_of_life() {
+    let rig = watching();
+    assert!(once(&rig.run(0, 30), 30, SILENT));
+    let cards = [(20, -6), (15, 0), (20, 0), (21, -3), (22, 2)];
+    for (minute, (rev, hours)) in (35..).step_by(5).zip(cards) {
+        let card = peer(GAMMA, rev, rig.at(minute + hours * 60));
+        rig.gh.put(GAMMA, card);
+        assert_eq!(rig.run(minute, minute), [], "revision {rev}");
+    }
+    for (minute, body) in [(60, peer(BETA, 30, rig.at(60))), (65, String::new())] {
+        rig.gh.put(GAMMA, body);
+        assert_eq!(rig.run(minute, minute), [], "minute {minute}");
+    }
+    rig.gh.put(GAMMA, peer(GAMMA, 40, rig.at(70)));
+    assert!(once(&rig.run(70, 95), 70, AGAIN));
+}
+
+/// Kills a silence that counts the sleep or the outage of the observer, and an alert that never
+/// comes after one.
+#[test]
+fn cards_alert_half_an_hour_of_good_reads_stands_before_the_alert() {
+    for (first, last, code, text) in [
+        (200, 0, None, ""),
+        (36, 0, None, ""),
+        (25, 195, None, ""),
+        (25, 195, Some(1), r#"{"status":"404"}"#),
+        (10, 10, None, ""),
+    ] {
+        let rig = watching();
+        let good = if last > 0 { first - 5 } else { 20 };
+        assert_eq!(rig.run(0, good), []);
+        rig.gh.fail(code, text);
+        assert_eq!(rig.run(first, last), [], "{text:?}");
+        rig.gh.heal();
+        let back = if last > 0 { last + 5 } else { first };
+        assert_eq!(rig.run(back, back + 25), [], "the gap does not count");
+        let told = rig.run(back + 30, back + 60);
+        assert!(
+            once(&told, back + 30, SILENT),
+            "{first} to {last}: {told:?}"
+        );
+    }
+    let rig = watching();
+    rig.run(0, 20);
+    let told = rig.run(35, 60);
+    assert!(once(&told, 35, SILENT), "a pause of 15 minutes counts");
+}
+
+#[test]
+fn cards_alert_silence_counts_only_inside_the_awake_hours_of_the_card() {
+    for (awake, written, alert) in [("08:00-20:00", 470, 1230), ("22:00-06:00", 710, 740)] {
+        let rig = Rig::new();
+        let card = peer(GAMMA, 5, rig.at(written));
+        rig.gh.put(GAMMA, card.replace("08:00-20:00", awake));
+        assert_eq!(rig.run(written, alert - 5), [], "{awake}");
+        assert_eq!(rig.run(alert, alert).len(), 1, "{awake}");
+    }
+}
+
+#[test]
+fn cards_alert_each_instance_watches_the_one_before_it() {
+    for (ring, watched) in [
+        ("gamma:14, alpha:12, beta:13", "gamma"),
+        ("beta:13, alpha:12, gamma:14", "beta"),
+        ("alpha:12, gamma:14, beta:13", "beta"),
+        ("alpha:12", "nobody"),
+    ] {
+        let rig = watching();
+        rig.gh.put(BETA, peer(BETA, 5, NOW));
+        rig.edit("alpha:12, beta:13, gamma:14", ring);
+        let told = rig.run(0, 60);
+        let alert = once(&told, 30, &format!("from {watched} since"));
+        assert!(alert || told.is_empty() && watched == "nobody", "{told:?}");
+        assert_eq!(own(&rig).name, "alpha", "{ring}");
+    }
+}
+
+/// Kills "the bridge with the lock tells", a lost line, a doubled one, and one that came too late.
+#[test]
+fn cards_alert_an_owed_line_goes_out_once_by_the_right_bridge() {
+    for (case, offers) in [
+        ("refused", (3, 0)),
+        ("unknown", (1, 0)),
+        ("both", (1, 0)),
+        ("teams", (0, 1)),
+        ("late", (1, 0)),
+        ("outage", (1, 0)),
+    ] {
+        let rig = watching();
+        if case == "teams" {
+            rig.edit("enabled = true", "enabled = false");
+            rig.edit("[features]", "[teams]\nenabled = true\n\n[features]");
+        }
+        let (mut telegram, mut teams) = (0, 0);
+        for minute in (0..=60).step_by(5) {
+            if case == "late" && minute == 35 {
+                rig.gh.put(GAMMA, peer(GAMMA, 6, rig.at(35)));
+            }
+            if case == "outage" && minute == 35 {
+                rig.gh.fail(None, "");
+            }
+            if matches!(case, "both" | "teams") {
+                rig.pass(Bridge::Teams, minute, &mut |_| {
+                    assert_eq!(minute, 30, "{case}");
+                    teams += 1;
+                    Told::Sent
+                });
+            }
+            if case != "teams" {
+                rig.pass(Bridge::Telegram, minute, &mut |_| {
+                    assert_eq!(minute, 30 + 5 * telegram, "{case}");
+                    telegram += 1;
+                    match case {
+                        "unknown" => Told::Unknown,
+                        "refused" if telegram == 3 => Told::Sent,
+                        "refused" | "late" | "outage" => Told::Refused,
+                        _ => Told::Sent,
+                    }
+                });
+            }
+        }
+        assert_eq!((telegram, teams), offers, "{case}");
+    }
 }

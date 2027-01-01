@@ -4,13 +4,14 @@
 
 use std::time::{Duration, Instant};
 
-use super::super::super::tests::plant_settings_files;
+use super::super::super::tests::{SEND_TOOL, plant_settings_files};
 use super::super::Timers;
-use crate::cards::fake_gh::Rig;
+use super::reach_step::Gateway;
+use crate::cards::{Bridge, Told, fake_gh::Rig};
 use crate::teams::{Client, Live, Pumps, Worker, load_settings};
 use crate::telegram::bridge::Machine;
 
-/// Run the loop of the daemon on `rig` until `done` or for 20 seconds. Nobody listens at `endpoint`.
+/// Run the loop of the daemon on `rig` until `done` or for 20 seconds. `endpoint` is its gateway.
 fn serve(rig: &Rig, endpoint: &str, done: impl Fn() -> bool) {
     assert!(
         !crate::doors::no_autostart(),
@@ -59,4 +60,18 @@ fn cards_list_the_running_loop_starts_the_writer() {
     });
     let (sent, calls) = (rig.noted("sent"), rig.noted("calls"));
     assert!(sent.contains("name: alpha"), "{calls}");
+}
+
+/// Teams is the only bridge here, so the line goes out as one post through the gateway.
+#[test]
+fn cards_alert_the_running_loop_posts_the_owed_line_once() {
+    let (rig, gateway) = (Rig::live(), Gateway::new());
+    rig.edit("enabled = true", "enabled = false");
+    rig.edit("[features]", "[teams]\nenabled = true\n\n[features]");
+    for minute in (0..=30).step_by(5) {
+        rig.pass(Bridge::Teams, minute, &mut |_| Told::Refused);
+    }
+    let posts = || gateway.seen().concat().matches(SEND_TOOL).count();
+    serve(&rig, &gateway.endpoint, || posts() > 0);
+    assert_eq!(posts(), 1);
 }

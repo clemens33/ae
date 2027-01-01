@@ -61,8 +61,8 @@ impl Effects for Nobody {
 
 /// A loopback gateway that answers the profile and an empty list, or
 /// 503 to every call while it is down, and records each call's tool.
-struct Gateway {
-    endpoint: String,
+pub(super) struct Gateway {
+    pub(super) endpoint: String,
     seen: Arc<Mutex<Vec<String>>>,
     down: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -70,7 +70,7 @@ struct Gateway {
 }
 
 impl Gateway {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("address").port();
@@ -103,7 +103,7 @@ impl Gateway {
         }
     }
 
-    fn seen(&self) -> Vec<String> {
+    pub(super) fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("seen").clone()
     }
 

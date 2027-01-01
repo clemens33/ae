@@ -9,6 +9,21 @@ mod cards_spec;
 pub(crate) mod fake_gh;
 mod github;
 
+/// The bridge whose loop runs a pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bridge {
+    Telegram,
+    Teams,
+}
+
+/// What became of one line for the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    Sent,
+    Refused,
+    Unknown,
+}
+
 #[derive(Debug)]
 pub struct Card {
     pub name: String,
@@ -451,7 +466,7 @@ impl State {
     }
 }
 
-pub(crate) fn pass(p: &Paths, now: i64) {
+pub(crate) fn pass(p: &Paths, _from: Bridge, now: i64, _tell: &mut dyn FnMut(&str) -> Told) {
     use std::{os::unix::fs::DirBuilderExt as _, time::Duration};
     let Some(Ok(c)) = Setup::load(p) else {
         return;
@@ -573,7 +588,7 @@ impl Pump {
         if !crate::doors::no_autostart() && matches!(Setup::load(p), Some(Ok(_))) {
             let paths = p.clone();
             self.task = std::thread::Builder::new()
-                .spawn(move || pass(&paths, now))
+                .spawn(move || pass(&paths, Bridge::Telegram, now, &mut |_| Told::Refused))
                 .ok();
         }
     }

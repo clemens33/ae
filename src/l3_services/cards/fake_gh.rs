@@ -20,7 +20,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::UNIX_EPOCH;
 
-use super::{Answer, Call, pass};
+use super::{Answer, Bridge, Call, Told, pass};
 use crate::json::{self, Value};
 use crate::telegram::bridge::Paths;
 use crate::time::Timestamp;
@@ -340,11 +340,21 @@ esac"#
         self.zero + minute * MINUTE
     }
 
-    /// A pass every five minutes, both ends included.
-    pub(crate) fn run(&self, first: i64, last: i64) {
+    /// One pass at `minute`.
+    pub(crate) fn pass(&self, from: Bridge, minute: i64, tell: &mut dyn FnMut(&str) -> Told) {
+        pass(&self.paths(), from, self.at(minute), tell);
+    }
+
+    /// A pass every five minutes, both ends included. Each line with its minute.
+    pub(crate) fn run(&self, first: i64, last: i64) -> Vec<(i64, String)> {
+        let mut told = Vec::new();
         for minute in (first..=last).step_by(5) {
-            pass(&self.paths(), self.at(minute));
+            self.pass(Bridge::Telegram, minute, &mut |line| {
+                told.push((minute, line.to_owned()));
+                Told::Sent
+            });
         }
+        told
     }
 }
 

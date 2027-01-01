@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::super::{Relay, pump, spawn_inbound};
 use super::Knobs;
-use crate::cards::fake_gh::Rig;
+use crate::cards::{Bridge, Told, fake_gh::Rig};
 use crate::telegram::inbound::Policy;
 use crate::telegram::scope::Scope;
 use crate::telegram::tests::{CHAT, Fake, Reply};
@@ -94,4 +94,15 @@ fn cards_list_board_shows_the_cards_to_the_owner_without_a_local_board() {
     let same = old.contains(gone);
     assert!(same, "{old}");
     assert!(!old.contains("beta") && old.lines().count() == 1, "{old}");
+}
+
+#[test]
+fn cards_alert_the_running_pump_brings_the_line_that_the_other_bridge_found() {
+    let rig = Rig::live();
+    for minute in (0..=30).step_by(5) {
+        rig.pass(Bridge::Teams, minute, &mut |_| Told::Sent);
+    }
+    let got = bridge(&rig, &[], false, &|got| got.contains("no new card"));
+    let count = got.matches("no new card from gamma since").count();
+    assert_eq!(count, 1, "{got}");
 }
