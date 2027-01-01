@@ -20,6 +20,7 @@ const SECRET: &str = "marzipan";
 const HOUR: Duration = Duration::from_hours(1);
 const CLAUDE: &str = "2.1.358";
 const CODEX: &str = "0.180.0";
+const GROK: &str = "1.0.122";
 /// The name of a second turn, as Claude and its module write one.
 const SECOND_PROMPT: &str = "00000000-0000-4000-8000-0000000000b2";
 /// The most bytes that the store may have.
@@ -190,7 +191,11 @@ fn number(value: Option<&Value>) -> usize {
 }
 
 fn version(client: &str) -> &'static str {
-    if client == "codex" { CODEX } else { CLAUDE }
+    match client {
+        "codex" => CODEX,
+        "grok" => GROK,
+        _ => CLAUDE,
+    }
 }
 
 /// A session with one seat of `client` for each case, on the slots `worker.1` and up.
@@ -1263,3 +1268,6 @@ fn paircount179_an_older_or_damaged_state_starts_at_zero() {
     let file = "hook state file: agree 901, disagree 50";
     assert!(world.hs_doctor().iter().any(|line| line == file));
 }
+
+#[path = "grokstate_spec.rs"]
+mod grok;

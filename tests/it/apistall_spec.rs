@@ -14,7 +14,7 @@
 )]
 
 use super::app_writer_spec::Rig;
-use super::cli::{OwnedChild, ae};
+use super::cli::{OwnedChild, Runner, ae};
 use super::peerrestart_spec::{ROLE, executable, install_claude, private, role_dir, row, started};
 use super::relay_chat_spec::wait_for;
 use super::watchdog_step::Stepper;
@@ -816,6 +816,11 @@ impl Watchdog {
 /// Each of its cycles is `awake` more seconds of an awake machine. The first one has
 /// run when this returns.
 fn watchdog(rig: &Rig, dir: &Path, awake: &str) -> Watchdog {
+    watchdog_with(rig, dir, awake, |_| {})
+}
+
+/// [`watchdog`] whose command `edit` can still change, as for its environment.
+fn watchdog_with(rig: &Rig, dir: &Path, awake: &str, edit: impl FnOnce(&mut Runner)) -> Watchdog {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let channel = format!("api-step-{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let session = dir.file_name().expect("a name").to_string_lossy();
@@ -833,6 +838,7 @@ fn watchdog(rig: &Rig, dir: &Path, awake: &str) -> Watchdog {
         .args(["--awake-step-secs", awake])
         .stdout(Stdio::null())
         .stderr(err);
+    edit(&mut cmd);
     let before = Timestamp::now().epoch();
     let daemon = cmd.spawn().expect("the watchdog");
     let mut stepper = Stepper::new(&rig.socket, &channel);
