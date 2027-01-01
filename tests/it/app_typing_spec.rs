@@ -344,7 +344,12 @@ fn quick_key_by_key_keeps_ck_as_the_draft() {
 }
 
 fn word_on_a_stopped_selection(word: &str) {
-    let (rig, pane) = open(&format!("typero{word}"));
+    let rig = Rig::new(&format!("typero{word}"));
+    // A launch leaves this mark on its session. Without it no read takes the session as running,
+    // and the sidebar can then say that it is on another server.
+    rig.tmux(&["set-environment", "-t", &rig.name, "AE_SESSION", "1"]);
+    let (pane, _) = rig.direct(300, 60, &rig.root.join("config"));
+    rig.ready(&pane);
     selected_stopped(&rig, &pane);
     let before = journal(&rig);
     let seat = rig.screen(&rig.tool.pane);
