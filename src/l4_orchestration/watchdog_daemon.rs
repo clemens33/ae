@@ -3665,6 +3665,10 @@ impl Cycle<'_> {
                     shown.push((slot.clone(), module, screen, elsewhere, tool, pair));
                 }
                 frames.push((slot.clone(), start.clone(), tool, screen));
+            } else if measure && tool.titles_its_turn() {
+                let title = transport::observe_pane_title(self.server, &pane.pane_id);
+                let screen = crate::board::filestate::grok::screen(title.as_deref());
+                frames.push((slot.clone(), start.clone(), tool, screen));
             }
             self.helper
                 .holds
@@ -4393,6 +4397,7 @@ impl Cycle<'_> {
                     frames,
                     &meta,
                     measure,
+                    self.local_config.as_deref(),
                 );
             } else {
                 carry.files.clear();

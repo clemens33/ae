@@ -2201,6 +2201,9 @@ Each command reads the global config again.
   Composed Claude seats stay typed.
   Run `ae features direct on` to enable it. See [delivery receipts](helpers.md#how-send-delivers).
 - `filestate` lets the watchdog compare the newest Claude or Codex turn with the pane each cycle.
+  For Grok it compares the newest turn of the live process with the pane title.
+  A spinner means busy. A resting title agrees with a completed, cancelled or failed turn.
+  An open permission prompt or question contributes no pair.
   Run `ae features filestate on` to enable it globally. The watchdog counts a pair once after
   two consecutive matching readings. Each session keeps counters and the last 50 disagreements
   in `filestate.json`. Only `ae doctor` displays the counts. Delivery and recovery use the screen.

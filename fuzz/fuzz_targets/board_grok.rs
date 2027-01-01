@@ -17,6 +17,7 @@ fuzz_target!(|data: &[u8]| {
         Some((_, rest)) => (ae::board::Replies::Off, rest),
         None => (ae::board::Replies::Off, rest),
     };
+    ae::board::filestate::grok::fuzz(bytes);
     let mut splitter = ae::board::Splitter::new();
     for piece in bytes.chunks(chunk) {
         splitter.feed(piece);

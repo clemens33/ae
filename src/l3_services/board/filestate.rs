@@ -9,6 +9,9 @@ use std::fmt::Write as _;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
+#[doc(hidden)]
+pub mod grok;
+
 type Word = &'static str;
 #[derive(Default, PartialEq, Eq)]
 enum Header {
@@ -44,8 +47,8 @@ pub(crate) struct Seen {
     history: Option<bool>,
     /// The last row of a Claude conversation is a local command or a harness note.
     local_last: bool,
-    /// The class of the last end that this reading proved for a Codex turn, also of one whose
-    /// start it did not see. The hook state reads it; filestate's own word does not change.
+    /// Codex supplies the hook state with a class even for ends without a start.
+    /// A Grok failure stays with the measurement.
     end: Option<Class>,
 }
 
@@ -529,7 +532,7 @@ fn load(dir: &Path) -> Option<V> {
 fn decode(bytes: &[u8]) -> Option<V> {
     let book = crate::json::parse(std::str::from_utf8(bytes).ok()?).ok()?;
     for (client, versions) in members(book.get("clients")?)? {
-        if !matches!(client.as_str(), "codex" | "claude") {
+        if !matches!(client.as_str(), "codex" | "claude" | "grok") {
             return None;
         }
         for (version, counts) in members(versions)? {
@@ -601,6 +604,7 @@ fn count(
         (_, "failed") if client == "codex" => return add(totals, "blind"),
         ("running", "idle") => 0,
         ("ended", "busy") => 1,
+        ("failed", "idle") if client == "grok" => return add(totals, "agree"),
         ("failed", "idle" | "busy") => 2,
         (_, "failed") if file != "failed" => 3,
         _ => return add(totals, "agree"),
@@ -625,6 +629,7 @@ pub(crate) fn observe(
     frames: Vec<Frame>,
     raw: &[u8],
     measure: bool,
+    local: Option<&Path>,
 ) -> Option<()> {
     let meta = Meta::parse(std::str::from_utf8(raw).ok()?);
     let mut next = Carry::new();
@@ -634,8 +639,17 @@ pub(crate) fn observe(
             continue;
         };
         let mut seen = prior.remove(&slot).unwrap_or_default();
-        seen.renew(entry, &start.unwrap_or_default());
-        let file = seen.read(dir, &meta, entry, tool).unwrap_or(seen.why);
+        let start = start.unwrap_or_default();
+        let file = if tool.titles_its_turn() {
+            if seen.start != start {
+                seen.start = start;
+                seen.pair = None;
+            }
+            grok::read(dir, local, &meta, entry, &mut seen).unwrap_or("binding")
+        } else {
+            seen.renew(entry, &start);
+            seen.read(dir, &meta, entry, tool).unwrap_or(seen.why)
+        };
         let pair = (file, screen);
         if Some(pair) != seen.pair {
             seen.pair = Some(pair);

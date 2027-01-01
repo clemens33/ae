@@ -1525,6 +1525,18 @@ fn command_environment(
     })
 }
 
+pub(crate) fn grok_home(
+    cmd: &ResolvedCommand,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let env = command_environment(cmd, lookup).ok()?;
+    let path = match env.value("GROK_HOME", lookup) {
+        Some(value) => PathBuf::from(value),
+        None => PathBuf::from(env.value("HOME", lookup)?).join(".grok"),
+    };
+    path.is_absolute().then_some(path)
+}
+
 fn effective_home(
     environment: &CommandEnvironment,
     lookup: &dyn Fn(&str) -> Option<String>,

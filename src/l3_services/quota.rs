@@ -6034,7 +6034,7 @@ fn bounded_whole_file(
     Ok(Bounded::Ready(Some(bytes)))
 }
 
-fn bounded_tail(
+pub(crate) fn bounded_tail(
     path: &Path,
     cap: u64,
     budget: &mut Budget,

@@ -3016,6 +3016,11 @@ impl ToolKind {
     pub(crate) const fn names_its_conversation(self) -> bool {
         matches!(self, Self::Claude)
     }
+
+    /// Whether a spinner in the pane title measures the turn for filestate.
+    pub(crate) const fn titles_its_turn(self) -> bool {
+        matches!(self, Self::Grok)
+    }
 }
 
 #[cfg(test)]
