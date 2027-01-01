@@ -547,7 +547,9 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
   start's launch baseline (`launched{,_model,_effort}.<slot>`; a failed write is journaled
   `launch-baseline-failed` and never blocks the start), so a pane still drawing what this start
   launched — a refused resume, a profile edited mid-run, an ae-owned effort — is never recorded or
-  re-pinned. Damaged rows are ignored, kept and named by `ae list` and `ae doctor`. Named residuals:
+  re-pinned. A pane that left the baseline loses only its model and effort (`-`): the start row
+  stays, because delivery and the file state prove the start with it. Damaged rows are ignored, kept
+  and named by `ae list` and `ae doctor`. Named residuals:
   reselecting the launched pair while its baseline stands is invisible, and a tool started outside
   `_run` leaves the previous baseline. A quota-driven effort change that ae proved and recorded is replayed on the same retained seat until recovery (the watchdog makes it live under `auto_effort = on`, see the invariant row); a newer profile/model/client change or manual live effort change yields ownership. Vendor auto-fallback model following is unchanged. `model_drift::decide_pair` the watchdog table, `meta::{observed_pair,launched}` the readers, `meta::rewrite_observed` the one writer, `run::resume_pair` the resume decision, `launch_cmd::followed_pin_in`; the replay is `effort::on_resume`, written by `run::effort_on_resume`.
 - `policy.<slot>` proves which instructions the conversation of a Claude Code or Codex seat holds,

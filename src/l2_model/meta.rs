@@ -1120,17 +1120,18 @@ pub struct ProvenStart {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ObservedEdit {
     Keep,
-    /// All four observed rows go; `drop_launched` also removes the baseline.
+    /// All four observed rows go; `drop_launched` also drops the baseline: its
+    /// model and effort, never the row of the start.
     Retire {
         drop_launched: bool,
     },
     /// The observed record is rewritten whole (a legacy pair drops the effort
-    /// rows); `drop_launched` also removes the current baseline.
+    /// rows); `drop_launched` also drops the current baseline.
     Record {
         pair: ObservedPair,
         drop_launched: bool,
     },
-    /// The pane left the launch baseline: only it goes.
+    /// The pane left the launch baseline: only its model and effort go.
     DropLaunched,
     /// A tool start's own baseline replaces whatever stood.
     Launch(Launched),

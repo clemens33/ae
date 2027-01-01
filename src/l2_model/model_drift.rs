@@ -197,7 +197,8 @@ pub(crate) struct Pins {
 ///    record — new evidence, not cleanup.
 ///
 /// A baseline that pins no model never proves equality, so effort alone never
-/// holds a choice back.
+/// holds a choice back. A baseline that goes takes its model and effort only:
+/// the start stays in its row, and a start that pinned neither has none.
 pub(crate) fn decide_pair(
     (model, effort): (&str, Option<Level>),
     pins: &Pins,
@@ -208,7 +209,7 @@ pub(crate) fn decide_pair(
     let model_at = |pin: Option<&str>| pin.is_some_and(|pin| satisfies(pin, model, pin_match));
     let effort_at = |pin: Option<Level>| pin.is_none() || effort.is_none() || effort == pin;
     let baseline = match launched {
-        Rows::Valid(baseline) => Some(baseline),
+        Rows::Valid(base) if base.model.is_some() || base.effort.is_some() => Some(base),
         _ => None,
     };
     if baseline.is_some_and(|base| model_at(base.model.as_deref()) && effort_at(base.effort)) {

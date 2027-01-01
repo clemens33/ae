@@ -1926,7 +1926,9 @@ fn edit_rows(slot: &str, edit: ObservedEdit) -> Option<Vec<(String, Option<Strin
         }
     };
     if drop_launched {
-        rows.extend(set(&launched_keys, vec![None; 3]));
+        // The start stays, for delivery and the file state; what it pinned goes, as a start
+        // without a pin writes it.
+        rows.extend(set(&launched_keys[1..], vec![Some("-".to_owned()); 2]));
     }
     Some(rows)
 }
