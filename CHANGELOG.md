@@ -2,6 +2,38 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.8] - 2027-01-01
+Release proof: hp whole receipt of c61637cd508fa28d7d1b7c51e36fd591ebd01295
+- Add the acceptance tests for the instance cards and their list
+- Require the local board answer before the instance cards
+- Publish instance cards to private GitHub issues and show cached counts on the board
+- Derive Debug for instance cards so that their tests compile
+- Add the acceptance tests for the decision texts and the age of the instance cards
+- Require a real decision in full on the board and a quoted path to stay private
+- Share screened decision texts on instance cards and warn on stale publication
+- Plant the orchestrator of the card tests below their own state root
+- Keep the first GitHub outage time readable across card retries
+- Pin the answered card, decision links, owner words and an unreadable tmux server
+- Show decision links and chosen words, explain what blocks closing and qualify missing seat facts
+- Write the cached server lookup the way clippy asks
+- Add the acceptance tests for the alert about a silent instance
+- Require the mark of ae on the alert that goes to Teams
+- Notify the owner when a watched card goes quiet or returns
+- Keep the site's diagrams readable and stop its calls to GitHub
+- List the instance cards in the layer map
+- List the page about several machines in the site menu
+- Say on the page about several machines what it gives you
+- Add the acceptance tests for the first hour: unread seats, the orchestrator and a missing tool
+- Count two unread seats of one session and pin the empty document for machines
+- Report unchecked seats and explain the first session from setup to removal
+- Add the acceptance tests for a permission question in bypass mode
+- Wait three minutes before calling a person for a Claude bypass check
+- Say how to recover the cards after a wrong repository name
+- Say to back up the card state before you change its identity
+- Include both instance card parsers in the fuzz target lists
+- Add the acceptance tests for a changed card identity
+- Keep the saved card revision and peers when the writer identity changes
+
 ## [v2027.1.7] - 2027-01-01
 Release proof: hp whole receipt of 8e8a19da0a80eca154a6e672c678d3a328905a53
 - Freeze the acceptance tests of topic cards with session state
