@@ -834,12 +834,12 @@ const SIDE_GROUPS = [
 const groupOf = (row, pins, owed) => SIDE_GROUPS.find((group) => group.has(row, pins, owed));
 
 // Whether a topic has a row of its own, neither folded nor hidden; `keepsUnpinned`
-// asks the same as if the topic were not pinned.
-const keeps = (row, pins) => {
-  const group = groupOf(row, pins);
+// asks the same as if the topic were not pinned. An open decision of `owed` keeps a closed one.
+const keeps = (row, pins, owed) => {
+  const group = groupOf(row, pins, owed);
   return !group.fold && !group.hidden;
 };
-const keepsUnpinned = (row) => keeps(row, []);
+const keepsUnpinned = (row, owed) => keeps(row, [], owed);
 
 function deskRow(desk, slug) {
   for (const group of desk ? desk.groups : []) {
@@ -854,8 +854,8 @@ function deskRow(desk, slug) {
 // Whether a topic may stay selected. One that is not closed may, wherever its
 // row is. A closed one needs a row of its own, unless it is `shut`: the one that
 // was closed with no row of its own when the owner opened or unpinned it.
-const selectable = (row, pins, shut) =>
-  row.state !== "closed" || keeps(row, pins) || row.slug === shut;
+const selectable = (row, pins, shut, owed) =>
+  row.state !== "closed" || keeps(row, pins, owed) || row.slug === shut;
 
 // The desk's topics in the side panel's groups, each newest activity first: the
 // later of the last review and the newest chat turn that names the topic. The
@@ -3813,11 +3813,11 @@ function App() {
   const desk = state && state.desk ? state.desk : null;
   const chosenRow = chosen ? deskRow(desk, chosen) : null;
   // A selected topic that lost its place shows All at once.
-  const active = chosenRow && selectable(chosenRow, pins, shut) ? chosen : "";
+  const owed = owedItems(desk);
+  const active = chosenRow && selectable(chosenRow, pins, shut, owed) ? chosen : "";
   const lists = desk ? sideGroups(desk, pins, state.chat.rows) : [];
   // What still needs the person: each decision to answer, each topic in state
   // `needs` that has none, and each dead seat.
-  const owed = owedItems(desk);
   const asking = desk ? desk.decide.filter((row) => row.needs_you) : [];
   const untagged = asking.filter((row) => row.tags.length === 0).length;
   const stated = desk
@@ -3899,7 +3899,7 @@ function App() {
       setChosen(slug);
     }
     const row = deskRow(desk, slug);
-    setShut(row && row.state === "closed" && !keeps(row, pins) ? slug : "");
+    setShut(row && row.state === "closed" && !keeps(row, pins, owed) ? slug : "");
     setView(shows);
   };
   const selectTab = (slug) => open(slug, "chat");
@@ -3912,7 +3912,7 @@ function App() {
     const row = deskRow(desk, slug);
     if (next.includes(slug)) {
       setShut((before) => (before === slug ? "" : before));
-    } else if (slug === active && row && row.state === "closed" && !keepsUnpinned(row)) {
+    } else if (slug === active && row && row.state === "closed" && !keepsUnpinned(row, owed)) {
       setShut(slug);
     }
   };
@@ -3930,7 +3930,7 @@ function App() {
       return;
     }
     const row = shut ? deskRow(desk, shut) : null;
-    if (row && (keeps(row, pins) || row.state !== "closed")) {
+    if (row && (keeps(row, pins, owed) || row.state !== "closed")) {
       setShut("");
     }
   }, [state, pins]);
