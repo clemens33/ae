@@ -681,6 +681,12 @@ impl Api {
     /// The production client: `api.telegram.org` over TLS.
     #[must_use]
     pub fn production(credentials: Credentials) -> Self {
+        #[cfg(test)]
+        {
+            if let Some(base) = test_seam::base(&credentials.token) {
+                return Self::loopback(base, credentials);
+            }
+        }
         Self::with_egress(Egress::Production, credentials)
     }
 
@@ -2036,6 +2042,36 @@ fn as_bytes_count(value: usize) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
 }
 
+/// What a test of the whole `say` command puts in place of the network, the installation and
+/// the calling pane.
+#[cfg(test)]
+pub(crate) mod test_seam {
+    use crate::inventory::ServerId;
+    use crate::tmux::ObservedViewer;
+    use std::cell::RefCell;
+
+    /// The bot token of such a test, and the start of every other token it plants.
+    pub(crate) const TOKEN: &str = "123456780:AAtgfileTOKENnotarealoneKKKKKKKKKKK7";
+
+    /// The loopback server of this thread. Without one, a planted token still finds a closed port,
+    /// so a product that sends from another thread never reaches the real address with it.
+    pub(super) fn base(token: &super::Token) -> Option<String> {
+        let closed = || "http://127.0.0.1:1".to_owned();
+        let own = BASE.with_borrow(Clone::clone);
+        own.or_else(|| token.expose().starts_with(TOKEN).then(closed))
+    }
+
+    thread_local! {
+        /// The loopback server that [`super::Api::production`] talks to.
+        pub(crate) static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
+        /// The state root of the installation.
+        pub(crate) static ROOT: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
+        /// What tmux says of the calling pane, and the server that says it.
+        pub(crate) static PANE: RefCell<Option<(ObservedViewer, ServerId)>> =
+            const { RefCell::new(None) };
+    }
+}
+
 #[cfg(test)]
 #[path = "telegram/relay_o3_spec.rs"]
 mod relay_o3_spec;
@@ -2064,6 +2100,7 @@ mod tests {
 
     mod desk_telegram_spec;
     mod orch_s1a_spec;
+    mod tgfile_spec;
 
     /// A token that is obviously fake and obviously searchable.
     pub(super) const FAKE_TOKEN: &str = "123456789:AAqRSTUVwxyzTOKENnotarealoneKKKK7";

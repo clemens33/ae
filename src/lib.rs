@@ -5997,6 +5997,12 @@ fn teams_caller() -> std::result::Result<String, &'static str> {
 
 /// Observe only the caller's own server/pane pair, with #285's one re-ask.
 pub(crate) fn observe_calling_pane() -> CallerRead<(tmux::ObservedViewer, inventory::ServerId)> {
+    #[cfg(test)]
+    {
+        if let Some(pane) = telegram::test_seam::PANE.with_borrow(Clone::clone) {
+            return CallerRead::Read(pane);
+        }
+    }
     let pane = doors::calling_pane_id();
     let server = doors::caller_server();
     CallerRead::observe(server.as_ref(), pane.as_deref(), |server, pane| {
@@ -6630,6 +6636,12 @@ fn run_usage_helper(
 /// Where this invocation's state lives — [`doors::state_root`] for this
 /// process's [`shape`], which is the one derivation.
 fn state_root() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        if let Some(root) = telegram::test_seam::ROOT.with_borrow(Clone::clone) {
+            return Some(root);
+        }
+    }
     doors::state_root(shape::current())
 }
 
