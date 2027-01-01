@@ -697,6 +697,23 @@ fn codexrewind171_an_edit_with_no_count_yet_keeps_the_numbers() {
     assert_eq!(hours(&report), complete([0, 0, 0, 0, 4_290, 0]));
 }
 
+/// The edited message is long, as with a picture in it: the first count of the edit lies past 256 KiB.
+///
+/// Kills: a start value that is read from a short first part of a large file.
+#[test]
+fn codexrewind171_the_start_value_is_found_behind_a_long_first_message() {
+    let rig = Rig::new("longedit");
+    rig.write(&first(), &billed_first());
+    let long = "x".repeat(400 * 1024);
+    let mut edited = vec![edited_head(E0), said(E1, &long)];
+    edited.extend(billed_edit(E1, E1).into_iter().skip(1));
+    rig.write(&edit("2026-09-08", "09-30-00", SAME_DAY), &edited);
+    let (seen, _) = rig.usage(SINCE + 3_600);
+    let seat = &seen.sessions[0].seats[0];
+    assert_eq!(seat.coverage, crate::usage::Coverage::Read, "{seen:?}");
+    assert_eq!(billed(&seen), [1_900, 4_800, 225]);
+}
+
 /// Without its first last call a file of an edit has no start value: ae does not guess one.
 #[test]
 fn codexrewind171_an_edit_without_a_start_value_is_unreadable() {

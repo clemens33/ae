@@ -296,3 +296,7 @@ fn only_a_row_about_this_notice_reserves_the_conversation() {
         assert_eq!(sent, sends, "{case}");
     }
 }
+
+#[cfg(test)]
+#[path = "codexrewind171_slim_spec.rs"]
+mod rewind171_spec;
