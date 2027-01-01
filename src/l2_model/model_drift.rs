@@ -474,20 +474,6 @@ mod tests {
             ),
             // ...but a baseline with no model never proves equality.
             (opus, Rows::Absent, launched(None, Some(High)), record(true)),
-            // ...and a start that pinned neither has no baseline to drop: its row stays.
-            (opus, Rows::Absent, launched(None, None), record(false)),
-            (
-                opus,
-                Rows::Valid(opus_high.clone()),
-                launched(None, None),
-                ObservedEdit::Keep,
-            ),
-            (
-                fable,
-                Rows::Valid(opus_high.clone()),
-                launched(None, None),
-                retire(false),
-            ),
             // 2. damaged baseline, frame at the pins: undecidable.
             (
                 fable,
@@ -554,6 +540,45 @@ mod tests {
         assert!(matches!(edit, ObservedEdit::Record { .. }), "{edit:?}");
     }
 
+    #[test]
+    fn launched169_a_start_that_pinned_nothing_has_no_baseline() {
+        use super::{Pins, decide_pair};
+        use crate::effort::Level::{High, Xhigh};
+        use crate::meta::{Launched, ObservedEdit, ObservedPair, Rows};
+        let pins = Pins {
+            model: Some("fable".to_owned()),
+            effort: Some(Xhigh),
+        };
+        let blank = Rows::Valid(Launched {
+            start: "main:L1:7".to_owned(),
+            model: None,
+            effort: None,
+        });
+        let pair = ObservedPair {
+            model: "Opus 5.5".to_owned(),
+            model_pin: Some("fable".to_owned()),
+            effort: Some((High, Xhigh)),
+        };
+        let saved = Rows::Valid(pair.clone());
+        let opus = ("Opus 5.5", Some(High));
+        let record = ObservedEdit::Record {
+            pair,
+            drop_launched: false,
+        };
+        let retire = ObservedEdit::Retire {
+            drop_launched: false,
+        };
+        // No row of the start may go: there is no baseline to drop.
+        for (frame, observed, want) in [
+            (opus, Rows::Absent, record),
+            (opus, saved.clone(), ObservedEdit::Keep),
+            (("Fable 5.1", Some(Xhigh)), saved, retire),
+        ] {
+            let got = decide_pair(frame, &pins, PinMatch::FamilyVersion, &observed, &blank);
+            assert_eq!(got, want, "{frame:?} {observed:?}");
+        }
+    }
+
     /// The start of `main` once its model baseline is gone.
     const LEFT: &str = "launched.main=main:L1:7\nlaunched_model.main=-\nlaunched_effort.main=-\n";
 
@@ -571,8 +596,7 @@ mod tests {
             ("pinned", "claude-opus-5-5", pinned),
             ("unpinned", "-", super::Pins::default()),
         ] {
-            let dir =
-                std::env::temp_dir().join(format!("ae-drift-{tag}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("ae-drift-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).expect("scratch");
             let meta = format!(

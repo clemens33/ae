@@ -373,7 +373,9 @@ impl Bench {
     fn watch(&self) -> OwnedChild {
         let mut command = self.outside(ae(), &["_watchdog-run"]);
         let dir = self.rig.dir(self.session);
-        command.arg(dir).args(["--interval", "1", "--stale-secs", "999999"]);
+        command
+            .arg(dir)
+            .args(["--interval", "1", "--stale-secs", "999999"]);
         command.args(["--tg-supervise-secs", "0", "--idle-nudge-secs", "0"]);
         command.stdout(std::process::Stdio::null());
         command.stderr(std::process::Stdio::null());

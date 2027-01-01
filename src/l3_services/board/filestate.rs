@@ -702,7 +702,10 @@ mod tests {
         assert!(matches!(seen.header, Header::Mine));
     }
     #[test]
-    #[allow(clippy::disallowed_methods, reason = "a fixture reads the meta it wrote")]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a fixture reads the meta it wrote"
+    )]
     fn launched169_the_rollout_is_still_read_after_the_drift_check() {
         // The time inside this conversation id names its day folder, 2027-01-01.
         const ID: &str = "01a2ce8b-d400-7000-8000-000000000169";
