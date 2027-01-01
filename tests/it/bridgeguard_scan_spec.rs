@@ -2,18 +2,17 @@
 //! of 26 Dec 2026). It is written at the close of a cycle that read the LIVE main pane, and it is
 //! bound to the session uuid and the launch that the cycle judged. Nothing else renews it.
 //!
-//! The real cycle over a private tmux server. The seat runs a copy of the test binary named
+//! The real cycle over a private tmux server. The seat runs the test binary under the name
 //! `claude` that sleeps in `reachseat_spec`'s ignored `fixture_sleeper`, so the process table
 //! shows a live tool.
 
 #![allow(
     clippy::disallowed_methods,
-    reason = "acceptance fixtures copy one binary into, and write one record under, their own private directory"
+    reason = "acceptance fixtures link one binary into, and write one record under, their own private directory"
 )]
 
 use super::{Carry, Cycle, Knobs, SeatLaunch, SendHelper};
 use crate::watchdog::{CycleClock, SweepKnobs};
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -30,11 +29,7 @@ struct Seat {
 impl Seat {
     fn new(tag: &str) -> Self {
         let rig = crate::transport::quietwd_spec::Rig::new(tag);
-        let claude = rig.path("claude");
-        let test_binary = crate::shape::resolved_exe().expect("the test binary itself");
-        std::fs::copy(&test_binary, &claude).expect("the fixture alias");
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755))
-            .expect("an executable fixture binary");
+        let claude = rig.test_binary_as("claude");
         rig.must(&[
             "respawn-pane",
             "-k",

@@ -75,6 +75,34 @@ impl Rig {
         self.root.join(name)
     }
 
+    /// This test binary as `name` in the rig: a hard link, or else a link to
+    /// the one copy per build that the lane keeps beside the rigs, because one
+    /// copy per test filled a small temporary filesystem. Never a symlink: the
+    /// process takes the name of the link.
+    pub(crate) fn test_binary_as(&self, name: &str) -> PathBuf {
+        let binary = crate::shape::resolved_exe().expect("the test binary itself");
+        let alias = self.path(name);
+        if std::fs::hard_link(&binary, &alias).is_ok() {
+            return alias;
+        }
+        let lane = self.root.parent().expect("the lane directory");
+        let found = std::fs::metadata(&binary).expect("the test binary");
+        let built = found.modified().expect("its build time");
+        let built = built.duration_since(std::time::UNIX_EPOCH).expect("a time");
+        let shared = lane.join(format!("testbin-{}-{}", found.len(), built.as_nanos()));
+        // One copier at a time: tests that start together would fill it too.
+        let lock = std::fs::File::create(lane.join("testbin.lock")).expect("the copy lock");
+        lock.lock().expect("the copy lock is held");
+        if std::fs::hard_link(&shared, &alias).is_err() {
+            // Copied under another name, so the shared name is always whole.
+            let part = self.path("testbin.part");
+            std::fs::copy(&binary, &part).expect("the shared copy");
+            std::fs::rename(&part, &shared).expect("the copy takes its name");
+            std::fs::hard_link(&shared, &alias).expect("the fixture alias");
+        }
+        alias
+    }
+
     pub(crate) fn must(&self, words: &[&str]) -> String {
         let (ok, output) = self.raw(words);
         assert!(ok, "fixture command failed: {words:?}: {output}");

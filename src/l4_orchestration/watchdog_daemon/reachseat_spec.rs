@@ -19,7 +19,6 @@ use crate::session::{DEFAULT_UNANSWERED_SECS, SessionRuntime, entry_for};
 use crate::time::Timestamp;
 use crate::tmux::{WindowActivity, interpret_watch_panes};
 use crate::watchdog::{CycleClock, ReachRefusal, Throttle, reach_refusals, throttle_class};
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -150,18 +149,11 @@ impl Fixture {
 
     fn build(tag: &str, meta_launch: &str, journal_launch: &str, shared: bool) -> Self {
         let rig = crate::transport::quietwd_spec::Rig::new(tag);
-        let claude = rig.path("claude");
         // The test binary is the one portable sleeper: a copy of the host's
         // /bin/sleep is killed on macOS (arm64e platform binary) and is a
-        // uutils multicall on the hp. The copied test binary runs one ignored,
-        // bounded sleeper test under the renamed basename claude.
-        let test_binary = crate::shape::resolved_exe().expect("the test binary itself");
-        std::fs::copy(&test_binary, &claude).expect("the fixture alias");
-        let mut mode = std::fs::metadata(&claude)
-            .expect("the fixture binary")
-            .permissions();
-        mode.set_mode(0o755);
-        std::fs::set_permissions(&claude, mode).expect("an executable fixture binary");
+        // uutils multicall on the hp. It runs one ignored, bounded sleeper
+        // test under the basename claude.
+        let claude = rig.test_binary_as("claude");
         rig.must(&[
             "respawn-pane",
             "-k",

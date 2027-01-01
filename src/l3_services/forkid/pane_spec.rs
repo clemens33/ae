@@ -9,7 +9,6 @@ use super::{
     HEAD, Opened, Pane, RECORD_CAP, Verdict, World, differs, in_pane, observed, opened_in,
     settle_pane,
 };
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -29,14 +28,11 @@ pub(crate) struct Seat {
 }
 
 impl Seat {
-    /// A pane that runs a copy of this test binary under the name claude, in a
-    /// session whose record names `OLD`.
+    /// A pane that runs this test binary under the name claude, in a session
+    /// whose record names `OLD`.
     pub(crate) fn new(tag: &str) -> Self {
         let tmux = Tmux::new(tag);
-        let claude = tmux.path("claude");
-        let own = crate::shape::resolved_exe().expect("the test binary itself");
-        std::fs::copy(own, &claude).expect("the fixture tool");
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).expect("a mode");
+        let claude = tmux.test_binary_as("claude");
         let run = format!(
             "exec '{}' --ignored fixture_sleeper >/dev/null 2>&1",
             claude.display()
