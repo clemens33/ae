@@ -7981,6 +7981,28 @@ fn wait_for_direct_menu_geometry(
     Err(last)
 }
 
+/// The direct terminal record once the `title` dialog is drawn: its titled top
+/// edge and its `Close` row. tmux writes a dialog row by row with `Close` last,
+/// so the top edge alone is no picture of it. The bottom edge is no witness:
+/// the Activity dialog's record ends at `Close`.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the direct terminal record must be repeatedly read before its client detaches"
+)]
+fn wait_for_drawn_dialog(record: &Path, title: &str) -> Option<Vec<u8>> {
+    let deadline = Instant::now() + PATIENCE;
+    while Instant::now() < deadline {
+        let seen = fs::read(record).unwrap_or_default();
+        if direct_menu_geometry(&seen, title).is_some()
+            && String::from_utf8_lossy(&seen).contains("Close")
+        {
+            return Some(seen);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    None
+}
+
 /// The direct terminal-byte oracle for the delegated draw: `show` is invoked
 /// as the binding invokes it (not through a mouse event), and the invoking
 /// client's own ANSI record shows the declared state inside BOTH menu edges
@@ -8402,8 +8424,8 @@ fn dialog_text(
     );
     let facts = gather_show_facts(&socket, &scratch, tag, &client);
     let mut child = show_child(&socket, &scratch, &root, &config, &facts, Some(view));
-    let (_, raw) = wait_for_direct_menu_geometry(&record, title)
-        .unwrap_or_else(|_| panic!("{tag} drew no {title} dialog"));
+    let raw = wait_for_drawn_dialog(&record, title)
+        .unwrap_or_else(|| panic!("{tag} drew no {title} dialog"));
     let _ = child.kill();
     let _ = child.wait();
     // util-linux `script` echoes its COMMAND, socket path included, into the
@@ -8556,8 +8578,8 @@ fn board_dialog_text(
     );
     let facts = gather_show_facts(&socket, &scratch, tag, &client);
     let mut child = show_child(&socket, &scratch, &root, &config, &facts, Some("--board"));
-    let (_, raw) = wait_for_direct_menu_geometry(&record, "Board")
-        .unwrap_or_else(|_| panic!("{tag} drew no Board dialog"));
+    let raw = wait_for_drawn_dialog(&record, "Board")
+        .unwrap_or_else(|| panic!("{tag} drew no Board dialog"));
     let _ = child.kill();
     let _ = child.wait();
     let after = fs::read_to_string(dir.join("events.jsonl"))

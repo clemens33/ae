@@ -327,21 +327,32 @@ if ($owned && $mode eq 'reserve-fail' && grep { $_ eq 'capture-pane' } @ARGV) {
 if ($owned && $mode eq 'second-no' && grep { $_ eq 'capture-pane' } @ARGV) {
     if (get("$root/actions") =~ /Down/) {
         my $count = 1 + (get("$root/nav-captures") || 0); put("$root/nav-captures", $count);
-        if ($count == 2) {
-            unlink "$root/repainted"; put("$root/repaint", get("$root/frame"));
-            for (1..200) { last if -e "$root/repainted"; select undef,undef,undef,0.01; }
-            die 'redraw failed' unless -e "$root/repainted";
-        }
+        paint("$root/frame") if $count == 2;
     }
 }
 sub locked {
     open(my $f, '<', get("$root/guard-lock")) or return 0;
     return !flock($f, LOCK_SH | LOCK_NB);
 }
+# The fake takes the frame as soon as it sees the file, so it gets it whole, by
+# a rename. Its report then says that it printed, not that tmux read the bytes.
 sub paint {
-    unlink "$root/repainted"; put("$root/repaint", get($_[0]));
-    for (1..200) { last if -e "$root/repainted"; select undef,undef,undef,0.01; }
+    unlink "$root/repainted"; put("$root/repaint.$$", get($_[0]));
+    rename "$root/repaint.$$", "$root/repaint" or die 'frame fixture';
+    for (1..3000) { last if -e "$root/repainted"; select undef,undef,undef,0.01; }
     die 'redraw failed' unless -e "$root/repainted";
+}
+# Wait for tmux's own grid to hold a whole modal that names the foreign folder
+# ($_[0] = 1) or the seat's own ($_[0] = 0).
+sub shown {
+    for (1..3000) {
+        open(my $grid, '-|', $real, '-S', "$root/sock", 'capture-pane', '-p', '-t', get("$root/pane")) or die 'grid';
+        my @rows = <$grid>; close $grid;
+        my $foreign = grep { m{/other\s*$} } @rows;
+        return if (grep { /Enter to confirm/ } @rows) && ($foreign ? 1 : 0) == $_[0];
+        select undef,undef,undef,0.01;
+    }
+    die 'tmux never showed the frame';
 }
 if ($owned && get("$root/tool") eq 'codex' && locked()) {
     if (grep { $_ eq 'capture-pane' } @ARGV) {
@@ -362,9 +373,12 @@ if ($owned && get("$root/tool") eq 'codex' && locked()) {
     }
 }
 if ($owned && $mode eq 'decline' && locked()) {
-    paint("$root/declined-frame") if grep { $_ eq 'capture-pane' } @ARGV;
+    # Each frame must be in the grid before the answerer's next read: a first
+    # read of the old one ends the attempt, and no later attempt then puts the
+    # seat's own folder back, which only the proof below does.
+    if (grep { $_ eq 'capture-pane' } @ARGV) { paint("$root/declined-frame"); shown(1); }
     if ($ARGV[-1] eq '#{@ae_slot} | #{session_name} | #{@ae_agent} | #{@ae_session_uuid} | #{socket_path}') {
-        paint("$root/frame");
+        paint("$root/frame"); shown(0);
         open(my $log, '>>', "$root/decline-proofs") or die; print $log "proof\n"; close $log;
     }
 }
@@ -409,6 +423,17 @@ fn text(path: impl AsRef<Path>) -> String {
 }
 fn write(path: impl AsRef<Path>, body: impl AsRef<[u8]>) {
     assert!(fs::write(path, body).is_ok(), "setup: fixture write");
+}
+/// Hand `frame` to the fake that reads `dir`, whole, by a rename: it takes the
+/// file as soon as it sees one, and a half written one is a blank pane that
+/// nothing draws again.
+fn hand_frame(dir: &Path, frame: impl AsRef<[u8]>) {
+    let next = dir.join("repaint.next");
+    write(&next, frame);
+    assert!(
+        fs::rename(next, dir.join("repaint")).is_ok(),
+        "setup: the frame"
+    );
 }
 /// The bound of every wait on evidence: a witness standing where a fixed sleep
 /// stood and an ordinary wait alike. A passing run spends none of it, and a
@@ -797,7 +822,7 @@ impl Rig {
     }
     fn repaint(&self, frame: &str) {
         let _ = fs::remove_file(self.root.join("repainted"));
-        write(self.root.join("repaint"), frame);
+        hand_frame(&self.root, frame);
         wait_for("repaint", || self.root.join("repainted").is_file());
     }
     fn replace_meta(&self, key: &str, value: &str) {
@@ -1369,7 +1394,7 @@ fn launch_answers_its_turnless_seat(tag: &str, stalled: bool) {
         assert!(handed.is_ok(), "setup: the question");
     } else {
         let _ = fs::remove_file(root.join("repainted"));
-        write(root.join("repaint"), &modal);
+        hand_frame(&root, &modal);
         wait_for("modal painted", || root.join("repainted").is_file());
     }
     // The requirement: the watch ends at the answered modal, not at its
@@ -5108,7 +5133,7 @@ fn consent2354_a_deferred_notice_is_booked_and_not_retried_in_the_same_episode()
     let (lead, orchestrator, _) = consent_notice_recipients(&rig);
     let draft = CLAUDE_IDLE.replace("❯\u{a0}", "❯\u{a0}human draft");
     assert_ne!(draft, CLAUDE_IDLE);
-    write(lead.join("repaint"), draft);
+    hand_frame(&lead, draft);
     wait_for("lead draft drawn", || lead.join("repainted").is_file());
     let command = rig.watchdog("0").env("AE_SEND_DEFER_SEC", "0");
     rig.spawn_stepped(command);
@@ -5126,7 +5151,7 @@ fn consent2354_a_deferred_notice_is_booked_and_not_retried_in_the_same_episode()
         "the refused recipient and reason are durable: {rows:?}"
     );
     let _ = fs::remove_file(lead.join("repainted"));
-    write(lead.join("repaint"), CLAUDE_IDLE);
+    hand_frame(&lead, CLAUDE_IDLE);
     wait_for("lead now ready", || lead.join("repainted").is_file());
     rig.stop();
     rig.start_stepped();
