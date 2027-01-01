@@ -7,7 +7,7 @@ site_url: https://clemens33.github.io/ae/
 repo_url: https://github.com/clemens33/ae
 repo_name: clemens33/ae
 edit_uri: edit/main/docs/
-copyright: MIT licence
+copyright: MIT licence. <a href="/ae/assets/site-licences.txt">Licences of the theme and icons</a>
 exclude_docs: |
   history.md
   gatekeeping.md

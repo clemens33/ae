@@ -47,7 +47,12 @@ overrides/          — the start page of the site
 2. Draw each `<pre class="mermaid">` block in `site/` once with Mermaid 12.4.1, and replace the block with that SVG.
    The sources in `docs/` stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.
 3. Remove `site/assets/images/favicon.png`. No page uses it. `site/` must hold no binary file and no file above 2 MiB.
-4. Add an empty `site/.nojekyll` and commit the content of `site/` to the branch `gh-pages`.
+4. When the Zensical version changes, update `docs/assets/site-licences.txt`: the versions and the licence texts. The list in
+   `site/assets/javascripts/LICENSE` is not complete. Find the version of `zensical-ui` that Zensical installs and read two places at
+   that tag of https://github.com/zensical/ui: `package.json` with `package-lock.json`, build packages too, and the ready-built
+   search client `src/assets/javascripts/components/search/client/index.js`, whose packages stand in no list.
+   The footer of each page links `site-licences.txt`.
+5. Add an empty `site/.nojekyll` and commit the content of `site/` to the branch `gh-pages`.
 
 ### Pinned versions
 
