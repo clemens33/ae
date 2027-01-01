@@ -21,6 +21,7 @@ const NEXT_MONTH: &str = "01a0fc0e-7100-7000-8000-000000000001"; // 2026-10-02 1
 const SINCE: i64 = 1_788_858_000; // 2026-09-08 09:00 UTC
 const START: &str = "main:tok:4242";
 const CLIENT: &str = "11111111-2222-4333-8444-555555555555";
+const LOOK: i64 = 1_789_293_660; // 2026-09-13 10:01 UTC
 
 const T0: &str = "2026-09-08T09:00:00.000Z";
 const T1: &str = "2026-09-08T09:00:01.000Z";
@@ -119,6 +120,23 @@ fn counted(at: &str, total: u64, last: u64) -> String {
         at,
         "event_msg",
         &format!(r#"{{"type":"token_count","info":{info}}}"#),
+    )
+}
+
+/// A token count that states the account's limit windows: five hours and seven days.
+fn limits(at: &str, short: u64, weekly: u64) -> String {
+    let window = |used: u64, minutes: u64, resets: i64| {
+        format!(r#"{{"used_percent":{used},"window_minutes":{minutes},"resets_at":{resets}}}"#)
+    };
+    let both = format!(
+        r#"{{"limit_id":"codex","plan_type":"pro","primary":{},"secondary":{}}}"#,
+        window(short, 300, LOOK + 7_200),
+        window(weekly, 10_080, LOOK + 259_200)
+    );
+    row(
+        at,
+        "event_msg",
+        &format!(r#"{{"type":"token_count","rate_limits":{both}}}"#),
     )
 }
 
@@ -229,6 +247,43 @@ impl Rig {
         seen
     }
 
+    /// The percentages of the limit windows of a seat whose profile names a client with its
+    /// default home, as `ae quota` and the app read them from these rollouts.
+    fn windows(&self, rollouts: &[(String, Vec<String>)]) -> Vec<String> {
+        for (name, rows) in rollouts {
+            let path = self.root.join(".codex/sessions").join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a day folder");
+            std::fs::write(path, rows.join("\n") + "\n").expect("a rollout");
+        }
+        let config = self.root.join("config");
+        std::fs::write(
+            &config,
+            "[clients]\ncx = codex\n[profiles]\np = cx --model sol\n",
+        )
+        .expect("a config");
+        let sessions = self.root.join("sessions");
+        std::fs::create_dir_all(sessions.join("spec")).expect("a session folder");
+        let meta = format!(
+            "schema=2\nseat.main=lead\nprofile.main=p\nharness_session.main={ID}\nagent_bin.main=codex\n"
+        );
+        std::fs::write(sessions.join("spec/meta"), meta).expect("a session record");
+        let mut cache = crate::quota::AgyCache::new(|_| panic!("no paid ask in a spec"));
+        let inputs = crate::quota::Inputs {
+            home: Some(&self.root),
+            global: Some(&config),
+            local: None,
+            sessions: Some(&sessions),
+            now: LOOK,
+        };
+        let mut used: Vec<String> = crate::quota::view_cached(&inputs, &mut cache)
+            .into_iter()
+            .flat_map(|scope| scope.windows)
+            .filter_map(|window| window.raw)
+            .collect();
+        used.sort();
+        used
+    }
+
     fn usage(&self, now: i64) -> (crate::usage::Observation, String) {
         let sessions = self.sessions();
         let prices = crate::usage::prices::Book::default();
@@ -267,7 +322,11 @@ fn codexrewind171_a_fresh_reading_takes_the_file_of_the_latest_edit() {
     let rig = Rig::new("fresh");
     rig.write(&first(), &first_rows());
     let newest = edit("2026-10-02", "10-00-00", NEXT_MONTH);
-    rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
+    let edited = [
+        edited_head("2026-10-02T10:00:00.000Z"),
+        started("2026-10-02T10:00:01.000Z", "b"),
+    ];
+    rig.write(&newest, &edited);
     assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running));
 }
 
@@ -309,17 +368,37 @@ fn codexrewind171_the_marker_of_an_edit_of_the_first_message_proves_the_launch()
 }
 
 #[test]
+fn codexrewind171_an_edit_does_not_prove_another_launch() {
+    // The first file names another start than the seat's, and the file of the edit names none.
+    let rig = Rig::new("foreign");
+    let mut rows = first_rows();
+    rows[1] = marker(T0, "other");
+    rig.write(&first(), &rows);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
+    assert_eq!(rig.turn(&mut Carry::new()), None);
+    let meta = rig.meta();
+    let entry = &meta.roster()[0];
+    assert!(launch_cursor(entry, "tok").is_none());
+    let dir = rig.root.join("session");
+    let world = (dir.as_path(), &meta, None);
+    assert!(!ends_mid_turn(world, entry, ToolKind::Codex, SINCE));
+}
+
+#[test]
 fn codexrewind171_a_clock_set_back_does_not_bring_an_older_file_back() {
     let rig = Rig::new("clock");
     rig.write(&first(), &first_rows());
-    // The second edit has the later segment id and the earlier local time in its name.
-    let older = edit("2026-09-13", "10-00-00", LATER);
-    rig.write(
-        &older,
-        &[edited_head(L0), started(L1, "b"), completed(L1, "b")],
-    );
+    // The second edit has the later segment id and the earlier local time in its name. Its file is
+    // written first here, so the file time does not decide either.
     let newer = edit("2026-09-13", "09-30-00", LATEST);
     rig.write(&newer, &[edited_head(L0), started(L1, "c")]);
+    let older = edit("2026-09-13", "10-00-00", LATER);
+    let nine = "2026-09-13T09:00:00.000Z";
+    rig.write(
+        &older,
+        &[edited_head(nine), started(nine, "b"), completed(nine, "b")],
+    );
     assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running));
 }
 
@@ -410,6 +489,17 @@ fn codexrewind171_the_one_conversation_file_is_the_newest_one() {
     let copy = format!("2026/09/09/rollout-2026-09-09T09-00-00-{ID}.jsonl");
     rig.write(&copy, &first_rows());
     assert!(find().is_err(), "two files without a segment stay two");
+}
+
+#[test]
+fn codexrewind171_the_limit_windows_come_from_the_newest_file() {
+    let rig = Rig::new("limits");
+    let mut rows = first_rows();
+    rows.push(limits(T3, 10, 5));
+    let edited = vec![edited_head(L0), limits(L1, 70, 40)];
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    let used = rig.windows(&[(first(), rows), (newest, edited)]);
+    assert_eq!(used, ["40%", "70%"]);
 }
 
 /// C1 moves no number. The files of edits are counted from C1b on, which changes this cell.
