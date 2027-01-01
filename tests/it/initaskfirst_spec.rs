@@ -482,7 +482,9 @@ fn askfirst_the_flag_answers_no_and_leaves_the_other_rules_alone() {
             assert!(!run.out.contains("without asking"), "{by}: {}", run.out);
             assert_asks_first(by, yes, &place.read("config"));
         } else {
+            // With --yes alone the person would get the opposite of the choice.
             assert!(run.err.contains("rerun with --yes"), "{by}: {}", run.err);
+            assert!(run.err.contains("--ask-first"), "{by}: {}", run.err);
             assert!(place.files().is_empty(), "{by}: {:?}", place.files());
             assert!(!run.says_where(&place.config()), "{by}: {}", run.out);
             let (_, proposal) = run
@@ -496,6 +498,14 @@ fn askfirst_the_flag_answers_no_and_leaves_the_other_rules_alone() {
         }
     }
     assert!(USAGE.contains("[--ask-first]"), "{USAGE}");
+
+    let place = Place::new("hint");
+    let plain = init(&place, &ALL, &[], None);
+    assert!(!plain.err.contains("--ask-first"), "{}", plain.err);
+    // Like every other flag of ae init, it counts once.
+    let twice = init(&place, &ALL, &["--yes", "--ask-first", "--ask-first"], None);
+    assert_eq!(twice.code, EXIT_USAGE, "{}", twice.err);
+    assert!(place.files().is_empty(), "{:?}", place.files());
 }
 
 /// Enter alone or a word that is no answer asks again, three times in all. Then,
