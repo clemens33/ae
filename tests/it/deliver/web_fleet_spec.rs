@@ -257,8 +257,10 @@ impl Web {
             let path = command
                 .get_envs()
                 .find_map(|(name, value)| (name == "PATH").then_some(value?))
-                .map(|path| format!("{}:{}", front.display(), path.to_string_lossy()))
-                .unwrap_or_else(|| panic!("the runner sets a PATH"));
+                .map_or_else(
+                    || panic!("the runner sets a PATH"),
+                    |path| format!("{}:{}", front.display(), path.to_string_lossy()),
+                );
             command.env("PATH", path);
         }
         let mut child = command

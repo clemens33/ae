@@ -1138,9 +1138,8 @@ fn topiclive_a_card_names_five_sessions_and_counts_the_rest() {
         ("long", format!("state: moving | running: one ({long})")),
         ("idle", "state: moving | what: one (a-1)".to_owned()),
     ]
-    .iter()
     .map(|(slug, text)| format!("2026-12-31T08:00:00Z\tlead\ttopic-{slug}\t{text}\n"))
-    .collect::<String>();
+    .concat();
     let cards = topic::cards(&[Source {
         session: ORCH.to_owned(),
         uuid: uuid(3),
