@@ -1578,6 +1578,23 @@ impl App {
         self.fold_side(Side::Detail)
     }
 
+    /// Show All in the detail, as the row of untagged decisions asks: unfold it,
+    /// give it the slot of a narrow frame, and the keys unless a draft has them.
+    fn open_decisions(&mut self) -> bool {
+        let before = self.topic_sides();
+        let kept = &mut self.orch.topics;
+        kept.select(None);
+        (kept.folded.detail, kept.slot) = (false, Side::Detail);
+        if self.topic_sides() != before {
+            self.model.reshaped();
+        }
+        self.sync_filter();
+        if !self.composing() && self.reachable(Side::Detail) {
+            self.focus_topic(Some(Side::Detail));
+        }
+        true
+    }
+
     /// Fold the topic column `side` away or show it again; folding the one
     /// that holds the panel's keys gives them to the chat.
     fn fold_side(&mut self, side: Side) -> bool {
@@ -1717,6 +1734,7 @@ impl App {
                     Some(draw::Hit::TopicsAll) => {
                         kept.select(None);
                     }
+                    Some(draw::Hit::TopicsUntagged) => return Some(self.open_decisions()),
                     Some(draw::Hit::Topic(slug)) => {
                         kept.select(Some(slug));
                     }

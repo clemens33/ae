@@ -23,7 +23,9 @@ use crate::console::lane::{Item, Lane};
 use crate::time::Timestamp;
 use crate::topic::{Card, Entry, Group};
 use crate::web::chat::row_tags;
-use crate::web::topics::{Column, Sticky, Wait, WaitKind, decide_tags, without_legacy_marker};
+use crate::web::topics::{
+    Column, DecideItem, Sticky, Wait, WaitKind, decide_tags, without_legacy_marker,
+};
 
 use super::REFRESH;
 use super::model::Side;
@@ -332,13 +334,16 @@ pub(crate) enum Row {
     /// A group's heading.
     Group(Group),
     /// One topic: its group, its slug, its title (the slug when it has none)
-    /// and the DECIDE items that tag it.
+    /// and the DECIDE items that tag it and still need the person.
     Topic {
         group: Group,
         slug: String,
         title: String,
         decisions: usize,
     },
+    /// Under Needs you, how many DECIDE items that need the person tag no
+    /// topic.
+    Untagged(usize),
     /// The `Quiet, parked (N)` fold row, open or not.
     Fold { count: usize, open: bool },
     /// The blank row between two groups.
@@ -534,13 +539,17 @@ pub(crate) fn count(column: &Column) -> usize {
         .sum()
 }
 
-/// The DECIDE items that tag `slug` in `column`.
-fn decisions(column: &Column, slug: &str) -> usize {
-    (column.waits.get(slug)).map_or(0, |waits| {
-        (waits.iter())
-            .filter(|wait| wait.kind == WaitKind::Decide)
-            .count()
-    })
+/// The DECIDE items of `column` that still need the person and tag `slug`, or
+/// with `None` no topic at all.
+fn owed(column: &Column, slug: Option<&str>) -> usize {
+    (column.decide.iter())
+        .filter(|item| {
+            item.needs_you
+                && slug.map_or(item.tags.is_empty(), |slug| {
+                    item.tags.iter().any(|tag| tag == slug)
+                })
+        })
+        .count()
 }
 
 /// A card's row in `group`.
@@ -551,19 +560,24 @@ fn topic(column: &Column, group: Group, card: &Card) -> Row {
         group,
         slug: card.slug.clone(),
         title,
-        decisions: decisions(column, &card.slug),
+        decisions: owed(column, Some(&card.slug)),
     }
 }
 
 /// The body rows of `column`: each open group that holds a card, its heading
-/// then its cards, a blank row between two groups; then the fold row of the
-/// quiet and parked cards, with them under it while it is `open`. Closed
-/// cards are never listed.
+/// then its cards, a blank row between two groups, and under Needs you the
+/// decisions that tag no topic; then the fold row of the quiet and parked
+/// cards, with them under it while it is `open`. Closed cards are never listed.
 pub(crate) fn rows(column: &Column, open: bool) -> Vec<Row> {
     let mut rows = Vec::new();
     for group in OPEN {
         let cards = cards(column, group);
-        if cards.is_empty() {
+        let untagged = if group == Group::NeedsYou {
+            owed(column, None)
+        } else {
+            0
+        };
+        if cards.is_empty() && untagged == 0 {
             continue;
         }
         if !rows.is_empty() {
@@ -571,6 +585,9 @@ pub(crate) fn rows(column: &Column, open: bool) -> Vec<Row> {
         }
         rows.push(Row::Group(group));
         rows.extend(cards.iter().map(|card| topic(column, group, card)));
+        if untagged > 0 {
+            rows.push(Row::Untagged(untagged));
+        }
     }
     let folded: Vec<Row> = FOLDED
         .iter()
@@ -635,21 +652,29 @@ pub(crate) fn detail_rows(
 }
 
 /// All: every DECIDE item of the board once, in board order, also those that
-/// tag no topic.
+/// tag no topic; its heading counts the ones that still need the person.
 fn all(rows: &mut Rows, column: &Column) {
-    let count = column.decide.len();
-    let title = match count {
+    let title = match column.decide.iter().filter(|item| item.needs_you).count() {
         0 => "Decisions".to_owned(),
         count => format!("Decisions {count}"),
     };
     rows.wrap((0, 0), &[(Ink::Title, title.as_str())]);
-    if count == 0 {
+    if column.decide.is_empty() {
         rows.gap();
         rows.wrap((0, 0), &[(Ink::Dim, "No decisions")]);
     }
     for item in &column.decide {
         rows.gap();
         decision(rows, Some(item.item.to_string().as_str()), &item.text);
+        answered(rows, item);
+    }
+}
+
+/// The choice the journal proves, under an item that needs nothing more.
+fn answered(rows: &mut Rows, item: &DecideItem) {
+    if let Some((n, label)) = item.answered.as_ref().filter(|_| !item.needs_you) {
+        let line = format!("Answered: {n}) {label}");
+        rows.wrap((0, 0), &[(Ink::Dim, line.as_str())]);
     }
 }
 
@@ -715,8 +740,8 @@ fn topic_detail(rows: &mut Rows, column: &Column, (group, card): (Group, &Card),
         rows.wrap((0, 0), &[(Ink::Dim, "reviewed"), (Ink::Dim, age.as_str())]);
     }
     let waits = (column.waits.get(&card.slug)).map_or(&[][..], Vec::as_slice);
-    waited(rows, waits, WaitKind::Decide);
-    waited(rows, waits, WaitKind::Ask);
+    waited(rows, column, waits, WaitKind::Decide);
+    waited(rows, column, waits, WaitKind::Ask);
     if let Some(raw) = &card.unreadable {
         rows.gap();
         rows.wrap((0, 0), &[(Ink::Need, "Unreadable checkpoint")]);
@@ -762,24 +787,40 @@ fn topic_detail(rows: &mut Rows, column: &Column, (group, card): (Group, &Card),
 }
 
 /// The waits of one `kind` that tag the topic, under their heading: its
-/// decisions, or the asks still open with their request ids.
-fn waited(rows: &mut Rows, waits: &[Wait], kind: WaitKind) {
+/// decisions, or the asks still open with their request ids. The decisions'
+/// heading counts the ones that still need the person, and says `Answered` when
+/// none does.
+fn waited(rows: &mut Rows, column: &Column, waits: &[Wait], kind: WaitKind) {
     let kept: Vec<&Wait> = waits.iter().filter(|wait| wait.kind == kind).collect();
     if kept.is_empty() {
         return;
     }
-    let name = match kind {
-        WaitKind::Decide => "Decisions",
-        WaitKind::Ask => "Asks",
+    let item_of = |wait: &Wait| {
+        column
+            .decide
+            .iter()
+            .find(|item| Some(item.item) == wait.item)
+    };
+    let title = match kind {
+        WaitKind::Ask => format!("Asks {}", kept.len()),
+        WaitKind::Decide => match (kept.iter())
+            .filter(|wait| item_of(wait).is_some_and(|item| item.needs_you))
+            .count()
+        {
+            0 => "Answered".to_owned(),
+            count => format!("Decisions {count}"),
+        },
     };
     rows.gap();
-    let title = format!("{name} {}", kept.len());
     rows.wrap((0, 0), &[(Ink::Heading, title.as_str())]);
     for wait in kept {
         match kind {
             WaitKind::Decide => {
                 let id = wait.item.as_ref().map(ToString::to_string);
                 decision(rows, id.as_deref(), &wait.text);
+                if let Some(item) = item_of(wait) {
+                    answered(rows, item);
+                }
             }
             WaitKind::Ask => {
                 rows.wrap((0, 0), &[(Ink::Text, wait.text.as_str())]);
@@ -1039,15 +1080,6 @@ mod tests {
             .collect()
     }
 
-    fn decide(slug: &str) -> Wait {
-        Wait {
-            kind: WaitKind::Decide,
-            text: format!("#{slug} pick one"),
-            id: None,
-            item: None,
-        }
-    }
-
     #[test]
     fn the_open_groups_list_first_and_the_quiet_ones_fold_under_one_row() {
         let column = column(&[
@@ -1093,24 +1125,102 @@ mod tests {
         assert_eq!(pick(&open, None), Pick::All);
     }
 
+    /// The DECIDE item `D<number>` of the board: its topics and the choice the
+    /// journal proves, and whether it still needs the person.
+    fn item(number: u32, tags: &[&str], answered: Option<usize>, needs_you: bool) -> DecideItem {
+        DecideItem {
+            item: crate::desk::Id {
+                section: crate::desk::Section::Decide,
+                number,
+            },
+            text: format!("Ship {number}? 1) Yes 2) No"),
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            answered: answered.map(|n| (n, ["Yes", "No"][n - 1].to_owned())),
+            needs_you,
+        }
+    }
+
+    /// The wait an item joins to each topic it tags.
+    fn waiting(item: &DecideItem) -> Wait {
+        Wait {
+            kind: WaitKind::Decide,
+            text: item.text.clone(),
+            id: None,
+            item: Some(item.item),
+        }
+    }
+
     #[test]
-    fn a_row_counts_only_the_decide_items_that_tag_its_topic() {
+    fn a_row_counts_the_decide_items_that_tag_its_topic_and_still_need_the_person() {
         let mut column = column(&[(Group::NeedsYou, &["a", "b"])]);
-        let ask = Wait {
-            kind: WaitKind::Ask,
-            ..decide("b")
-        };
-        column
-            .waits
-            .insert("a".to_owned(), vec![decide("a"), decide("a")]);
-        column.waits.insert("b".to_owned(), vec![ask]);
+        column.decide = vec![
+            item(1, &["a"], None, true),
+            item(2, &["a"], Some(1), false),
+            item(3, &["a"], Some(2), true),
+        ];
         let counts: Vec<usize> = (rows(&column, false).iter())
             .filter_map(|row| match row {
                 Row::Topic { decisions, .. } => Some(*decisions),
                 _ => None,
             })
             .collect();
-        assert_eq!(counts, [2, 0]);
+        assert_eq!(
+            counts,
+            [2, 0],
+            "an answer that reached the seat counts no more"
+        );
+    }
+
+    #[test]
+    fn needs_you_lists_the_decisions_without_a_topic_also_with_no_topic_there() {
+        let mut column = column(&[(Group::Moving, &["m"])]);
+        let moving = rows(&column, false);
+        column.decide = vec![
+            item(1, &[], None, true),
+            item(2, &[], None, true),
+            item(3, &[], Some(1), false),
+            item(4, &["m"], Some(1), false),
+        ];
+        let listed = rows(&column, false);
+        assert_eq!(
+            listed[..3],
+            [Row::Group(Group::NeedsYou), Row::Untagged(2), Row::Gap]
+        );
+        assert_eq!(listed[3..], moving[..]);
+        assert_eq!(count(&column), 1, "the row is no topic");
+        column.decide.retain(|each| !each.needs_you);
+        assert_eq!(rows(&column, false), moving, "nothing owed, no heading");
+    }
+
+    #[test]
+    fn the_detail_counts_what_needs_the_person_and_marks_the_answer_that_reached_the_seat() {
+        let mut column = column(&[(Group::NeedsYou, &["a"]), (Group::Moving, &["b"])]);
+        column.decide = vec![
+            item(1, &["a"], None, true),
+            item(2, &["a", "b"], Some(1), false),
+            item(3, &[], Some(2), true),
+        ];
+        let joined = [waiting(&column.decide[0]), waiting(&column.decide[1])];
+        column.waits.insert("a".to_owned(), joined.to_vec());
+        column.waits.insert("b".to_owned(), vec![joined[1].clone()]);
+        let detail = |slug| text(&detail_rows(&column, slug, 60, 0));
+
+        let all = detail(None);
+        assert_eq!(all[0], "Decisions 2", "{all:?}");
+        let answers: Vec<&String> = all.iter().filter(|row| row.contains("Answered")).collect();
+        assert_eq!(
+            answers,
+            ["Answered: 1) Yes"],
+            "a held answer still asks: {all:?}"
+        );
+
+        let a = detail(Some("a"));
+        assert!(a.iter().any(|row| row == "Decisions 1"), "{a:?}");
+        assert!(a.iter().any(|row| row == "Answered: 1) Yes"), "{a:?}");
+
+        let b = detail(Some("b"));
+        assert!(b.iter().any(|row| row == "Answered"), "{b:?}");
+        assert!(!b.iter().any(|row| row.starts_with("Decisions")), "{b:?}");
     }
 
     #[test]

@@ -123,9 +123,10 @@ struct Seat {
     uuid: String,
 }
 
-/// The desk column of state root `root`, grouped as the page shows it.
+/// The desk column of state root `root`, grouped as the page and the app show
+/// it.
 pub fn collect(root: &Path, sticky: &mut Sticky) -> Column {
-    gather(root, sticky, live_seat, true).0
+    gather(root, sticky, live_seat).0
 }
 
 /// [`collect`] and the `session_id` of the live seat it read: the incarnation
@@ -145,7 +146,7 @@ fn seated(
     sticky: &mut Sticky,
     mut seat_of: impl FnMut(&Path, &mut Vec<String>) -> Option<Seat>,
 ) -> (Column, Option<String>) {
-    let (column, seat) = gather(root, sticky, &mut seat_of, false);
+    let (column, seat) = gather(root, sticky, &mut seat_of);
     let still = seat_of(root, &mut Vec::new());
     let uuid = seat
         .filter(|first| {
@@ -158,13 +159,11 @@ fn seated(
     (column, uuid)
 }
 
-/// The column of `root` and the seat `seat_of` proved before its reads; `page`
-/// groups it as the page does ([`arrange`]).
+/// The column of `root` and the seat `seat_of` proved before its reads.
 fn gather(
     root: &Path,
     sticky: &mut Sticky,
     seat_of: impl FnOnce(&Path, &mut Vec<String>) -> Option<Seat>,
-    page: bool,
 ) -> (Column, Option<Seat>) {
     let mut column = Column::default();
     let seat = seat_of(root, &mut column.gaps);
@@ -195,8 +194,7 @@ fn gather(
         decide_waits(seat, &events, &mut column);
         ask_waits(seat, (&records, &events), &mut column);
     }
-    let decide = page.then_some(column.decide.as_slice());
-    column.groups = arrange(topic::cards(&memos), &column.waits, decide);
+    column.groups = arrange(topic::cards(&memos), &column.waits, &column.decide);
     (column, seat)
 }
 
@@ -254,14 +252,14 @@ fn newest(sources: &[topic::Source]) -> BTreeMap<String, topic::Origin> {
 /// bare card for each slug a wait tags that no memo files, inserted at its
 /// place so the order the search needs holds for the next slug.
 ///
-/// A tagged wait puts its card in Needs You. The page passes the board's
-/// decisions and asks the person only what is theirs: a decision still open for
-/// them, never their own unanswered line. A bare card it leaves out of Needs You
-/// is Quiet, as no record makes it unreadable.
+/// Needs You holds what is the person's: a card in the `needs` state, or one a
+/// decision still open for them tags; never their own unanswered line, nor an
+/// answer that reached the seat. A bare card it leaves out is Quiet, as no
+/// record makes it unreadable.
 fn arrange(
     mut cards: Vec<Card>,
     waits: &BTreeMap<String, Vec<Wait>>,
-    decide: Option<&[DecideItem]>,
+    decide: &[DecideItem],
 ) -> Vec<(Group, Vec<Card>)> {
     for slug in waits.keys() {
         if let Err(at) = cards.binary_search_by(|card| card.slug.as_str().cmp(slug)) {
@@ -273,12 +271,9 @@ fn arrange(
         .map(|group| (*group, Vec::new()))
         .collect();
     for card in cards {
-        let owed = match decide {
-            Some(decide) => decide
-                .iter()
-                .any(|item| item.needs_you && item.tags.contains(&card.slug)),
-            None => waits.contains_key(&card.slug),
-        };
+        let owed = decide
+            .iter()
+            .any(|item| item.needs_you && item.tags.contains(&card.slug));
         let group = match topic::group(&card, owed) {
             Group::Unreadable if card == Card::bare(&card.slug) => Group::Quiet,
             group => group,
@@ -597,7 +592,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Column, Sticky, Wait, WaitKind, arrange, collect, decide_tags, without_legacy_marker,
+        Column, DecideItem, Sticky, Wait, WaitKind, arrange, collect, decide_tags,
+        without_legacy_marker,
     };
     use crate::json::Value;
     use crate::topic::{self, Group};
@@ -892,7 +888,20 @@ mod tests {
                 (slug.to_owned(), vec![wait])
             })
             .collect();
-        let groups = arrange(cards, &waits, None);
+        let decide: Vec<DecideItem> = ["a", "b", "z"]
+            .into_iter()
+            .map(|slug| DecideItem {
+                item: crate::desk::Id {
+                    section: crate::desk::Section::Decide,
+                    number: 1,
+                },
+                text: format!("decide #{slug}"),
+                tags: vec![slug.to_owned()],
+                answered: None,
+                needs_you: true,
+            })
+            .collect();
+        let groups = arrange(cards, &waits, &decide);
         let words: Vec<(Group, Vec<&str>)> = groups
             .iter()
             .map(|(group, cards)| {

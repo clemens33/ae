@@ -64,6 +64,8 @@ pub(crate) enum Hit {
     TopicsQuiet,
     /// The topic list's heading row: selects All.
     TopicsAll,
+    /// The list's row of decisions that tag no topic: shows All in the detail.
+    TopicsUntagged,
     /// A topic's row in the list, with the slug the frame drew there: selects
     /// that topic.
     Topic(String),

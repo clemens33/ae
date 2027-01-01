@@ -929,9 +929,14 @@ same read the [web page](web.md) shows (`web::topics::collect`), never a
 second reader of the memo or the board. Its heading is `Topics N · All`;
 below it the groups Needs you, Moving and Unreadable, each topic on one row with its
 dot (`●` `◐` `?`, `!` `>` `?` with `icons = off`), its title (the slug when it
-has none) and, right-aligned, the DECIDE items that tag it (`2 decisions`).
-Unlike the page, the app still lists a topic under Needs you for your own open
-ask and for a decision whose answer was delivered.
+has none) and, right-aligned, the DECIDE items that tag it and still need you
+(`2 decisions`). A topic stands under Needs you as on the page: its state is
+`needs`, or such a decision tags it. Your own open ask and a delivered answer
+leave a topic in the group of its state. Under Needs you, a row
+`1 decision without a topic` counts the ones that tag none; a click on it
+shows All in the detail, also when the detail was folded. One difference from
+the page stays: dead seats do not stand in this list, the [sidebar](#layout)
+marks their session.
 Quiet and parked topics stand folded under `▸ Quiet, parked (N)` (`+` with
 `icons = off`); a click opens or closes that fold. Closed topics are not
 listed. The wheel over the list scrolls it, and no click or wheel there
@@ -957,11 +962,14 @@ while the heading row `Topics N · All` is selected, which it is at first.
 All is headed `Decisions N` and lists every DECIDE item of the board once, in
 board order, also those that tag no topic: its id (`D4`), its question, its
 numbered options with `recommended` beside the recommended one, the topics it
-tags (a legacy `#reserved` that is the last word is not shown); with none it says `No decisions`. A
+tags (a legacy `#reserved` that is the last word is not shown); with none it
+says `No decisions`. N counts the ones that still need you, and an item whose
+answer was delivered says so (`Answered: 1) Yes`). A
 topic shows its title, `#slug · group` and `reviewed <age>`, then its
-Decisions and its open Asks with their request ids, an unreadable
-checkpoint's raw text, its fields (State, What, Last, Next, Sources, Closed
-because) and its earlier records, the newest 20 with their session and age.
+Decisions (`Answered` when none needs you) and its open Asks with their request
+ids, an unreadable checkpoint's raw text, its fields (State, What, Last, Next,
+Sources, Closed because) and its earlier records, the newest 20 with their
+session and age.
 Every control and bidirectional character draws as a blank. One body stops
 after 200 rows or its first 8 KiB with `… more not shown`, and nothing after
 that is read. The detail stands while the read lists

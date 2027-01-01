@@ -350,6 +350,7 @@ impl App {
             | draw::Hit::TopicsFold
             | draw::Hit::TopicsQuiet
             | draw::Hit::TopicsAll
+            | draw::Hit::TopicsUntagged
             | draw::Hit::Topic(_)
             | draw::Hit::DetailFold => {
                 return held;

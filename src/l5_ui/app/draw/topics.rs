@@ -168,6 +168,15 @@ pub(super) fn topic_list(
                 }
                 layout.record(buf, row_cells, Hit::Topic(slug.clone()));
             }
+            Row::Untagged(count) => {
+                put(buf, left, y, dot(Group::NeedsYou, ctx.icons), 1, need);
+                let words = (decisions(*count))
+                    .map(|count| format!("{count} without a topic"))
+                    .unwrap_or_default();
+                let words = fit(&words, "", room.saturating_sub(2));
+                put(buf, left + 2, y, &words, room.saturating_sub(2), text);
+                layout.record(buf, row_cells, Hit::TopicsUntagged);
+            }
             Row::Fold { count, open } => {
                 let mark = match (*open, ctx.icons) {
                     (true, true) => "▾",
