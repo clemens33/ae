@@ -25,8 +25,9 @@ const FIT: &str = "session-lines-fit-a-phone";
 const ROW: &str = "button[data-role=side-row][data-slug=live]";
 
 /// The page's own requests, with an answer of ae web that the stage chooses:
-/// `old` repeats the first topic document, `down` and `slow` fail the state
-/// poll, `out` ends the session.
+/// `old` repeats the first topic document, `down` fails the state poll, `hung`
+/// gives it no end, not even at the page's own deadline, until the stage lets
+/// it go, and `out` ends the session.
 const WIRE: &str = r"
 (() => {
   const real = window.fetch.bind(window);
@@ -45,7 +46,7 @@ const WIRE: &str = r"
     }
     if (to === '/api/state') {
       if (window.__aeMode === 'down') { throw new TypeError('no answer'); }
-      if (window.__aeMode === 'slow') { throw new DOMException('no answer', 'TimeoutError'); }
+      if (window.__aeMode === 'hung') { await new Promise(free => { window.__aeFree = free; }); }
       if (window.__aeMode === 'out') { return new Response('', {status: 401}); }
     }
     return real(path, init);
@@ -199,11 +200,11 @@ fn stage(tab: &mut Tab, rig: &Rig, long: &str) -> Checked {
 
     for (mode, name) in [
         ("down", "a-lost-answer-tells-no-state"),
-        ("slow", "a-late-answer-tells-no-state"),
+        ("hung", "an-answer-that-never-ends-tells-no-state"),
     ] {
         wire(tab, &format!("window.__aeMode = '{mode}'"))?;
         check(tab, name, SILENT, "5")?;
-        wire(tab, "window.__aeMode = ''")?;
+        wire(tab, "window.__aeMode = ''; window.__aeFree?.()")?;
         check(tab, name, SAYS, &first)?;
         ok(name, PHONE);
     }
@@ -211,6 +212,12 @@ fn stage(tab: &mut Tab, rig: &Rig, long: &str) -> Checked {
     // The topic document stays the first one; the new checkpoint is in the
     // state answer alone, and the card shows it whole.
     let held = "a-held-topic-answer-lends-no-state";
+    check(
+        tab,
+        held,
+        "const kept = window.__aeTopic || ''; return {ok: kept.includes('host/remote'), saw: kept.slice(0, 400)};",
+        "",
+    )?;
     wire(tab, "window.__aeMode = 'old'")?;
     checkpoint(
         rig,

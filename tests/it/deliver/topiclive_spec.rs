@@ -30,6 +30,8 @@ const EXPIRY: Duration = Duration::from_secs(40);
 /// The state answer is rendered at most once per second.
 const RENDER: Duration = Duration::from_millis(1_100);
 const SCHEMA: &str = "schema=2\n";
+/// A checkpoint with one local name, as its writer types it.
+const WORK: &str = "state: moving | running: a (one)";
 
 /// One line of a card: the name, its word and its last activity.
 type Line = (String, Option<String>, Option<i64>);
@@ -90,14 +92,64 @@ impl Desk {
         self.active(name, ago);
     }
 
+    /// Where a second record of `name` stands, in the worktree layout.
+    fn second(&self, name: &str) -> PathBuf {
+        self.rig.scratch.join("worktrees/tree/.ae").join(name)
+    }
+
+    fn claimed_twice(&self, name: &str) {
+        let second = self.second(name);
+        fs::create_dir_all(&second)
+            .and_then(|()| fs::copy(self.dir(name).join("meta"), second.join("meta")))
+            .unwrap_or_else(|error| panic!("second record of {name}: {error}"));
+    }
+
+    /// An earlier seat of this desk, ended and archived with the memo `rows`.
+    fn archived(&self, rows: &[(&str, &str)]) {
+        let dir = self.dir("old-seat");
+        fs::create_dir_all(dir.join("messages"))
+            .and_then(|()| fs::create_dir_all(self.rig.scratch.join("archive")))
+            .unwrap_or_else(|error| panic!("earlier seat: {error}"));
+        let root = &self.rig.scratch;
+        let meta = format!(
+            "schema=2\nsession=old-seat\nsession_id={}\nsession_id_origin=session\n\
+             mode=worktree\nlayout=lead-pair\nseat.main=lead\nseat.worker.0=colead\n\
+             tmux_server_kind=socket\ntmux_server={}\nmeta_agent=true\nlocal_config={}\n",
+            id(4),
+            root.join("no-server").display(),
+            root.join("orchestrator.config").display(),
+        );
+        write(&dir.join("meta"), &meta);
+        write(&dir.join("events.jsonl"), "");
+        let rows: Vec<String> = rows
+            .iter()
+            .map(|(slug, text)| format!("2026-12-01T12:00:00Z\tlead\ttopic-{slug}\t{text}\n"))
+            .collect();
+        write(&dir.join("memo.tsv"), &rows.concat());
+        let out = cli::ae()
+            .env("AE_HOME", root)
+            .arg("_archive-publish")
+            .arg(&dir)
+            .args(["not-managed", "-", "-", "-", "2026-12-02T12:00:00Z"])
+            .output()
+            .unwrap_or_else(|error| panic!("archive the earlier seat: {error}"));
+        assert!(
+            out.status.success(),
+            "archive the earlier seat: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fs::remove_dir_all(&dir).unwrap_or_else(|error| panic!("earlier seat: {error}"));
+    }
+
     fn active(&self, name: &str, ago: Option<i64>) {
         if let Some(ago) = ago {
             activity(&self.rig, name, self.now - ago);
         }
     }
 
-    /// `ae memo add` in the session at `dir`, from `pane`.
-    fn add(&self, (dir, pane): (&Path, &str), key: &str, text: &str) {
+    /// `ae memo add` in the session at `dir`, from `pane`: whether it
+    /// succeeded and what it printed.
+    fn tried(&self, (dir, pane): (&Path, &str), key: &str, text: &str) -> (bool, String) {
         let out = cli::ae()
             .env("TMUX", format!("{},0,0", self.rig.sock.display()))
             .env("TMUX_PANE", pane)
@@ -107,11 +159,19 @@ impl Desk {
             .args(["add", "--topic", key, text])
             .output()
             .unwrap_or_else(|error| panic!("memo add: {error}"));
-        let said = String::from_utf8_lossy(&out.stdout).into_owned();
-        assert!(
-            out.status.success() && said == format!("saved under {key}\n"),
-            "the checkpoint is saved: {said:?} {}",
-            String::from_utf8_lossy(&out.stderr)
+        let said = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&said).into_owned(),
+        )
+    }
+
+    /// An `ae memo add` that saves its text and says so.
+    fn add(&self, from: (&Path, &str), key: &str, text: &str) {
+        assert_eq!(
+            self.tried(from, key, text),
+            (true, format!("saved under {key}\n")),
+            "the checkpoint is saved"
         );
     }
 
@@ -301,10 +361,7 @@ fn topiclive_a_checkpoint_binds_each_session_it_can_prove() {
         &text.replace(&format!("session_id={}\n", id(12)), ""),
     );
     desk.stopped("double", 13, Some(60));
-    let second = desk.rig.scratch.join("worktrees/tree/.ae/double");
-    fs::create_dir_all(&second).unwrap_or_else(|error| panic!("second record: {error}"));
-    fs::copy(desk.dir("double").join("meta"), second.join("meta"))
-        .unwrap_or_else(|error| panic!("second record: {error}"));
+    desk.claimed_twice("double");
     desk.stopped("twin-a", 14, Some(60));
     desk.stopped("twin-b", 14, Some(60));
     desk.stopped("lost", 15, Some(60));
@@ -316,25 +373,39 @@ fn topiclive_a_checkpoint_binds_each_session_it_can_prove() {
         .fold(String::new(), |kept, row| kept + row + "\n");
     write(&unread, &text);
 
-    let said = r"title: Bind | state: moving | running: build \| test (good-one); again (good-one); rest (asleep); a (noid); b (double); c (twin-a); d (twin-b); e (lost); f (good-on); g (GOOD-ONE); h (host/good-one); i (nothere) | next: read the log (lost)";
-    desk.checkpoint("bind", said);
+    // A card keeps five names, so each one here stands within the first five,
+    // and a good name last proves that the ones before it were read.
+    let (good, rest) = (id(10), id(11));
+    let said = [
+        (
+            r"title: Bind | state: moving | running: build \| test (good-one); again (good-one); a (noid); b (double); c (twin-a); d (asleep) | next: read the log (lost)",
+            format!("good-one={good};asleep={rest}"),
+        ),
+        (
+            "state: moving | running: a (twin-b); b (lost); c (nothere); d (host/asleep); e (good-one)",
+            format!("good-one={good}"),
+        ),
+        (
+            "state: moving | running: a (good-on); b (GOOD-ONE); c (host/good-one); d (asleep)",
+            format!("asleep={rest}"),
+        ),
+    ];
+    for (at, (words, _)) in said.iter().enumerate() {
+        desk.checkpoint(&format!("bind-{at}"), words);
+    }
     assert_eq!(
         texts(&desk.seat),
-        [format!(
-            "{said} | running-ids: v1 good-one={};asleep={}",
-            id(10),
-            id(11)
-        )],
-        "the writer's words, then one field with the two proven sessions"
+        said.map(|(words, ids)| format!("{words} | running-ids: v1 {ids}")),
+        "the writer's words, then one field with the proven sessions"
     );
 
     // Nothing proven: the words alone carry no id.
     let plain = "state: moving | running: a (nothere); b (host/good-one); read everything";
     desk.checkpoint("plain", plain);
     let saved = texts(&desk.seat);
-    assert_eq!(saved.len(), 2, "{saved:?}");
+    assert_eq!(saved.len(), 4, "{saved:?}");
     assert!(
-        saved[1].starts_with(plain) && !names_an_id(&saved[1]),
+        saved[3].starts_with(plain) && !names_an_id(&saved[3]),
         "{saved:?}"
     );
 }
@@ -374,6 +445,28 @@ fn topiclive_every_other_memo_keeps_its_bytes() {
     );
 }
 
+/// A checkpoint whose journal record fails is one row, bound like any other,
+/// and the command says what failed, as for every memo.
+#[test]
+fn topiclive_a_failed_journal_record_leaves_one_bound_checkpoint() {
+    let desk = Desk::new("tli");
+    desk.worker("good-one", 10, "working", Some(60));
+    let journal = desk.seat.join("events.jsonl");
+    fs::remove_file(&journal)
+        .and_then(|()| fs::create_dir(&journal))
+        .unwrap_or_else(|error| panic!("a journal no record reaches: {error}"));
+    let words = "state: moving | running: build (good-one)";
+    let (saved, said) = desk.tried((&desk.seat, &desk.pane), "topic-cut", words);
+    assert!(
+        !saved && said.contains("memo recorded in memo.tsv but its event was not emitted"),
+        "{said}"
+    );
+    assert_eq!(
+        texts(&desk.seat),
+        [format!("{words} | running-ids: v1 good-one={}", id(10))]
+    );
+}
+
 /// A fleet read that lost one of its sources proves no name: a second session
 /// of that name may sit in the part it could not read. The checkpoint is saved
 /// all the same. With the source back, the same words are bound.
@@ -410,10 +503,10 @@ fn topiclive_a_lost_part_of_the_fleet_binds_nothing_and_loses_no_checkpoint() {
 fn topiclive_a_card_tells_each_session_in_the_words_of_the_owner() {
     let desk = Desk::new("tld");
     let now = desk.now;
-    desk.worker("s-works", 10, "working", Some(60));
+    let works = desk.worker("s-works", 10, "working", Some(60));
     let back = desk.worker("s-back", 11, "", Some(120));
     publish(&desk.rig, "s-back", &[("lead", "idle", &back, "1")]);
-    desk.worker("s-waits", 12, "waiting-agent", Some(180));
+    let waits = desk.worker("s-waits", 12, "waiting-agent", Some(180));
     let main = pane(&desk.rig, true, "s-asks", "main");
     let peer = pane(&desk.rig, false, "s-asks", "worker.0");
     record(
@@ -481,6 +574,32 @@ fn topiclive_a_card_tells_each_session_in_the_words_of_the_owner() {
     }
     assert!(!whole.contains("s-unnamed"), "an unnamed session: {whole}");
 
+    // Two sessions change places: the fleet counts as before, so only the
+    // cards can give the answer its new tag.
+    let (tag, totals) = (
+        web.state(None).header("etag").map(str::to_owned),
+        document.get("fleet"),
+    );
+    desk.says("s-works", &works, "waiting-agent");
+    desk.says("s-waits", &waits, "working");
+    let swapped = shows(
+        &web,
+        WAIT,
+        &[(
+            "one",
+            vec![
+                told("s-works", "waits", Some(now - 60)),
+                told("s-back", "works", Some(now - 120)),
+                told("s-waits", "works", Some(now - 180)),
+                told("s-asks", "needs you", Some(now - 240)),
+                told("s-done", "rests", Some(now - 300)),
+            ],
+        )],
+    );
+    assert_eq!(swapped.get("fleet"), totals, "setup: the same totals");
+    let after = web.state(None).header("etag").map(str::to_owned);
+    assert!(tag.is_some() && after != tag, "{tag:?} and {after:?}");
+
     for slug in ["one", "two"] {
         let topic = web.authenticated(&format!("/api/topic/{slug}"), None);
         let fields = topic.json();
@@ -499,9 +618,11 @@ fn topiclive_a_card_tells_each_session_in_the_words_of_the_owner() {
 /// The ids decide, never the name. Each session below was proven first and
 /// then changed: another session took its name, another stamp or none stands
 /// on its tmux session, it was renamed, its record is gone, its record names
-/// another tmux server that does not hold it, it lost the ae marker, or a stopped one came back as
-/// another. All of them fall back to their text. A session that only stopped
-/// is stopped, and a stamp that is right again is believed again.
+/// another tmux server that does not hold it, it lost the ae marker, a stopped
+/// one came back as another, or a second record claims its name or its id. All
+/// of them fall back to their text. A session that only stopped is stopped. A
+/// stamp that is right again is believed again, and so is a session whose
+/// second claim is gone.
 #[test]
 fn topiclive_a_name_used_again_never_shows_the_other_session() {
     let desk = Desk::new("tle");
@@ -510,7 +631,8 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
         ["r-reborn", "r-stamp", "r-bare", "r-renamed", "r-gone"],
         ["r-away", "r-unowned", "r-ended", "r-cold", "r-same"],
     );
-    for (index, name) in (20..).zip(first.iter().chain(&second)) {
+    let third = ["r-twice", "r-shared"];
+    for (index, name) in (20..).zip(first.iter().chain(&second).chain(&third)) {
         if *name == "r-cold" {
             desk.stopped(name, index, Some(60));
         } else {
@@ -524,6 +646,7 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
     };
     desk.checkpoint("first", &items(&first));
     desk.checkpoint("second", &items(&second));
+    desk.checkpoint("third", &items(&third));
     desk.checkpoint("canary", &items(&["r-canary"]));
 
     let (_child, web) = desk.web();
@@ -543,7 +666,11 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
     shows(
         &web,
         WAIT,
-        &[("first", all(&first)), ("second", all(&second))],
+        &[
+            ("first", all(&first)),
+            ("second", all(&second)),
+            ("third", all(&third)),
+        ],
     );
 
     let _away = change_each(&desk);
@@ -552,20 +679,11 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
     // started after every change above.
     for (state, word) in [("waiting-agent", "waits"), ("working", "works")] {
         desk.says("r-canary", &canary, state);
-        let before = web.state(None);
-        let tag = before.header("etag").map(str::to_owned);
-        let after = shows(
+        shows(
             &web,
             WAIT,
             &[("canary", vec![told("r-canary", word, Some(now - 60))])],
         );
-        if lines(&before.json(), "canary") != lines(&after, "canary") {
-            assert_ne!(
-                web.state(None).header("etag").map(str::to_owned),
-                tag,
-                "a changed state has a new entity tag"
-            );
-        }
     }
     let document = web.state(None).json();
     assert_eq!(
@@ -586,7 +704,15 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
             0
         )
     );
+    assert_eq!(
+        lines(&document, "third"),
+        (third.map(text_only).to_vec(), 0),
+        "two records claim the name, or the id"
+    );
 
+    for claim in [desk.second("r-twice"), desk.dir("r-other")] {
+        fs::remove_dir_all(&claim).unwrap_or_else(|error| panic!("second claim: {error}"));
+    }
     let right = id(21);
     tmux(
         &desk.rig,
@@ -594,7 +720,7 @@ fn topiclive_a_name_used_again_never_shows_the_other_session() {
     );
     let mut back = first.map(text_only).to_vec();
     back[1] = told("r-stamp", "works", Some(now - 60));
-    shows(&web, WAIT, &[("first", back)]);
+    shows(&web, WAIT, &[("first", back), ("third", all(&third))]);
 }
 
 /// Change every session of the cell but `r-same`, each in its own way, and
@@ -632,6 +758,8 @@ fn change_each(desk: &Desk) -> Away {
     );
     tmux(rig, &["kill-session", "-t", "r-ended"]);
     swap(&desk.dir("r-cold"), &id(28), &id(52));
+    desk.claimed_twice("r-twice");
+    desk.stopped("r-other", 31, None);
     away
 }
 
@@ -687,7 +815,6 @@ type Case = (&'static str, Vec<String>, Vec<Line>);
 fn damaged(at: Option<i64>) -> Vec<Case> {
     let (one, two) = (id(10), id(11));
     let loud = one.to_ascii_uppercase();
-    let work = "state: moving | running: a (one)";
     let both = "state: moving | running: a (one); b (two)";
     let bound = || vec![told("one", "works", at)];
     let bare = || vec![text_only("one")];
@@ -702,10 +829,10 @@ fn damaged(at: Option<i64>) -> Vec<Case> {
             vec![format!("{both} | running-ids: v1 two={two}")],
             vec![text_only("one"), told("two", "waits", at)],
         ),
-        ("old", vec![work.to_owned()], bare()),
+        ("old", vec![WORK.to_owned()], bare()),
         (
             "doubled",
-            vec![format!("{work} | running-ids: v1 one={one};one={two}")],
+            vec![format!("{WORK} | running-ids: v1 one={one};one={two}")],
             bare(),
         ),
         (
@@ -715,42 +842,42 @@ fn damaged(at: Option<i64>) -> Vec<Case> {
         ),
         (
             "foreign",
-            vec![format!("{work} | running-ids: v1 one={two}")],
+            vec![format!("{WORK} | running-ids: v1 one={two}")],
             bare(),
         ),
         (
             "loud",
-            vec![format!("{work} | running-ids: v1 one={loud}")],
+            vec![format!("{WORK} | running-ids: v1 one={loud}")],
             bare(),
         ),
         (
             "later-version",
-            vec![format!("{work} | running-ids: v2 one={one}")],
+            vec![format!("{WORK} | running-ids: v2 one={one}")],
             bare(),
         ),
         (
             "no-version",
-            vec![format!("{work} | running-ids: one={one}")],
+            vec![format!("{WORK} | running-ids: one={one}")],
             bare(),
         ),
         (
             "emptied",
             vec![format!(
-                "{work} | running-ids: v1 one={one} | running-ids: v1"
+                "{WORK} | running-ids: v1 one={one} | running-ids: v1"
             )],
             bare(),
         ),
         (
             "elsewhere",
             vec![format!(
-                "{work} | running-ids: v1 one={one} | running: b (two)"
+                "{WORK} | running-ids: v1 one={one} | running: b (two)"
             )],
             vec![text_only("two")],
         ),
         (
             "inherited",
             vec![
-                format!("{work} | running-ids: v1 one={one}"),
+                format!("{WORK} | running-ids: v1 one={one}"),
                 "last: a later note".to_owned(),
             ],
             bound(),
@@ -758,14 +885,14 @@ fn damaged(at: Option<i64>) -> Vec<Case> {
         (
             "replaced",
             vec![
-                format!("{work} | running-ids: v1 one={one}"),
-                work.to_owned(),
+                format!("{WORK} | running-ids: v1 one={one}"),
+                WORK.to_owned(),
             ],
             bare(),
         ),
         (
             "orphan",
-            vec![work.to_owned(), format!("running-ids: v1 one={one}")],
+            vec![WORK.to_owned(), format!("running-ids: v1 one={one}")],
             bare(),
         ),
         (
@@ -784,7 +911,9 @@ fn damaged(at: Option<i64>) -> Vec<Case> {
 /// another version or none, and a mapping that a later one in the same record
 /// replaces bind nothing. A later record inherits the running list whole or
 /// replaces it whole: an id never moves to a list of another record. A record
-/// copied with its id field is a new claim and binds nothing.
+/// copied with its id field is a new claim and binds nothing. The records of an
+/// archived seat follow the same rules: a binding outlives the seat that wrote
+/// it, and an old name alone stays a name.
 #[test]
 fn topiclive_a_damaged_or_borrowed_id_field_binds_nothing() {
     let desk = Desk::new("tlf");
@@ -797,12 +926,17 @@ fn topiclive_a_damaged_or_borrowed_id_field_binds_nothing() {
             desk.row(slug, text);
         }
     }
-    desk.checkpoint("copied", &format!("{work} | running-ids: v1 one={one}"));
+    let bound = format!("{WORK} | running-ids: v1 one={}", id(10));
+    desk.archived(&[("kept-ids", &bound), ("kept-name", WORK)]);
+    desk.checkpoint("copied", &bound);
     let mut wanted: Vec<(&str, Vec<Line>)> = rows
         .iter()
         .map(|(slug, _, lines)| (*slug, lines.clone()))
         .collect();
+    let bare = || vec![text_only("one")];
     wanted.push(("copied", bare()));
+    wanted.push(("kept-ids", vec![told("one", "works", at)]));
+    wanted.push(("kept-name", bare()));
     let (_child, web) = desk.web();
     shows(&web, WAIT, &wanted);
 }
@@ -846,17 +980,29 @@ fn counted_tmux(desk: &Desk) -> (PathBuf, PathBuf) {
     (bin, log)
 }
 
-/// The calls in `log` after the first `seen` of them, counted by tmux command.
-fn calls(log: &Path, seen: usize) -> (usize, BTreeMap<String, usize>, usize) {
+/// The calls of one stretch of the log.
+#[derive(Debug, Default)]
+struct Spent {
+    /// By tmux command.
+    verbs: BTreeMap<String, usize>,
+    /// Reads of a session's id stamp.
+    stamps: usize,
+    /// Session listings of the desk's own server.
+    listings: usize,
+}
+
+/// How many calls `log` holds, and those after the first `seen` of them.
+fn calls(log: &Path, seen: usize) -> (usize, Spent) {
     let text = fs::read_to_string(log).unwrap_or_else(|error| panic!("calls: {error}"));
     let all: Vec<&str> = text.lines().collect();
-    let mut counts = BTreeMap::new();
-    let mut stamps = 0;
+    let mut spent = Spent::default();
     for line in all.iter().skip(seen) {
         let mut words = line.split(' ');
+        let mut socket = "";
         let verb = loop {
             match words.next() {
-                Some("-S" | "-L" | "-f") => {
+                Some("-S") => socket = words.next().unwrap_or_default(),
+                Some("-L" | "-f") => {
                     let _ = words.next();
                 }
                 Some("-u") => {}
@@ -864,15 +1010,18 @@ fn calls(log: &Path, seen: usize) -> (usize, BTreeMap<String, usize>, usize) {
                 None => break "",
             }
         };
-        *counts.entry(verb.to_owned()).or_insert(0) += 1;
-        stamps += usize::from(line.contains("@ae_session_uuid"));
+        *spent.verbs.entry(verb.to_owned()).or_insert(0) += 1;
+        spent.stamps += usize::from(line.contains("@ae_session_uuid"));
+        spent.listings += usize::from(verb == "list-sessions" && socket.ends_with("/sock"));
     }
-    (all.len(), counts, stamps)
+    (all.len(), spent)
 }
 
 /// Thirty sessions on six cards cost no tmux call more than the same thirty
 /// without a card: neither the fleet read nor the answer to a page asks tmux
-/// about a session by itself, and the fleet line counts as before.
+/// about a session by itself, one fleet read still lists the sessions of a
+/// server twice, for the census and for the picker, and the fleet line counts
+/// as before.
 #[test]
 fn topiclive_thirty_sessions_cost_no_tmux_call_of_their_own() {
     let desk = Desk::new("tlh");
@@ -902,10 +1051,10 @@ fn topiclive_thirty_sessions_cost_no_tmux_call_of_their_own() {
     };
     let answered = || {
         std::thread::sleep(RENDER);
-        let (before, _, _) = calls(&log, 0);
-        web.state(None);
-        let (after, spent, _) = calls(&log, before);
-        (after, spent)
+        let (before, _) = calls(&log, 0);
+        let document = web.state(None).json();
+        let (after, spent) = calls(&log, before);
+        (after, spent.verbs, document)
     };
     // Let the held read go and hold the next one: what lies between is one read.
     let one_read = |before: usize, reads: usize| {
@@ -914,12 +1063,11 @@ fn topiclive_thirty_sessions_cost_no_tmux_call_of_their_own() {
             .unwrap_or_else(|| panic!("the released read asked tmux nothing"));
         write(&hold, "");
         reached(reads);
-        let (_, spent, stamps) = calls(&log, before);
-        (spent, stamps)
+        calls(&log, before).1
     };
     reached(1);
-    let (mark, page_without) = answered();
-    let (without, _) = one_read(mark, 2);
+    let (mark, page_without, _) = answered();
+    let without = one_read(mark, 2);
 
     for (card, names) in names.chunks(5).enumerate() {
         let items: Vec<String> = names.iter().map(|name| format!("work ({name})")).collect();
@@ -928,15 +1076,24 @@ fn topiclive_thirty_sessions_cost_no_tmux_call_of_their_own() {
             &format!("state: moving | running: {}", items.join("; ")),
         );
     }
-    let (mark, page_with) = answered();
-    let (with, stamps) = one_read(mark, 3);
-    assert!(without.contains_key("list-sessions"), "setup: {without:?}");
-    assert_eq!(with, without, "one fleet read with six cards and without");
-    assert_eq!(page_with, page_without, "one page answer");
-    assert!(
-        stamps <= 1,
-        "one call reads every session's stamp, not {stamps}"
+    let (mark, page_with, document) = answered();
+    for card in 0..6 {
+        let more = running(&document, &format!("card-{card}"));
+        assert!(
+            matches!(more.get("items"), Some(Value::Arr(items)) if items.len() == 5),
+            "setup: the measured page has card {card}: {more}"
+        );
+    }
+    let with = one_read(mark, 3);
+    assert_eq!(
+        with.verbs, without.verbs,
+        "one fleet read with six cards and without"
     );
+    assert_eq!(page_with, page_without, "one page answer");
+    for spent in [&without, &with] {
+        assert_eq!(spent.listings, 2, "the census and the picker: {spent:?}");
+        assert!(spent.stamps <= 1, "one call reads every stamp: {spent:?}");
+    }
 
     fs::remove_file(&hold).unwrap_or_else(|error| panic!("release the read: {error}"));
     let slugs: Vec<String> = (0..6).map(|card| format!("card-{card}")).collect();
