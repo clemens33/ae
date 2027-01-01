@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.7] - 2027-01-01
+Release proof: hp whole receipt of 8e8a19da0a80eca154a6e672c678d3a328905a53
+- Freeze the acceptance tests of topic cards with session state
+- Pin the fleet budget, later claims, a hung poll and old seats of topic cards
+- Move the swap of two sessions into its own helper
+- Ask for both entity tags of a swapped card
+- Show verified session activity on topic cards
+- Distinguish the session label from the fleet world in fold
+- Add the acceptance tests for the file state of Grok
+- Repair the Grok file state cells after the cross-read
+- Name the outcome of the due send apart from its helper
+- Build the Grok seats of the cells from the record of a real start
+- Compare Grok turns with the pane title when file state measurement is on
+- Skip unrelated Grok updates when classifying a failed turn and document the measurement limits
+- Write two strings of the topic card tests the way clippy asks
+- Test the question of ae init whether agents may act without asking
+- Test that the answer no of ae init promises no more than each tool keeps
+- Use the final words on Codex and on folder trust in the tests of ae init
+- Ask before letting agents run commands without approval in ae init
+- Explain each installed tool’s approval rules and show the config hint after success
+- Test the rerun hint and the repeated flag of ae init --ask-first
+- Add the frozen tests of the licence notices
+- Embed platform notices for ae licenses and verify them against locked Cargo sources
+- Add the licences of the theme and icons to the site
+- Admit the own events file of Grok in the live session file guard
+- Nest the licence patterns the way clippy asks
+- Keep the init question tests in the one scratch folder of the init unit tests
+
 ## [v2027.1.6] - 2027-01-01
 Release proof: hp whole receipt of 8aecaa265d835484cac31bf075716f81b3e834c0
 - Pin early wakes for relay replies and honest old alerts

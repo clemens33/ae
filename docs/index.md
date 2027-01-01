@@ -12,7 +12,7 @@ hide:
 
 **Run several coding agents. See at once who needs you.**
 
-[![Release: 2027.1.6](https://img.shields.io/badge/release-2027.1.6-blue.svg)](https://github.com/clemens33/ae/releases)
+[![Release: 2027.1.7](https://img.shields.io/badge/release-2027.1.7-blue.svg)](https://github.com/clemens33/ae/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/clemens33/ae/blob/main/LICENSE)
 
 ae runs Claude Code, Codex and other agent CLIs side by side in [tmux](https://github.com/tmux/tmux).
