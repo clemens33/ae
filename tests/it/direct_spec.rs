@@ -278,6 +278,8 @@ impl Said {
 struct Bench {
     rig: Rig,
     session: &'static str,
+    /// The launch carries the rig's home and config, see [`Bench::carried`].
+    carried: bool,
     home: PathBuf,
     thread: String,
     rollout: PathBuf,
@@ -290,6 +292,17 @@ impl Bench {
     }
 
     fn profile(session: &'static str, mode: &str) -> Self {
+        Self::build(session, mode, false)
+    }
+
+    /// [`Bench::profile`] for a case that judges how a pane starts the worker. `_run` reads its
+    /// global config from its environment, so the launch carries the home and the config of the
+    /// rig there, as `ae` does: flags alone leave every switch off in a pane.
+    fn carried(session: &'static str, mode: &str) -> Self {
+        Self::build(session, mode, true)
+    }
+
+    fn build(session: &'static str, mode: &str, carried: bool) -> Self {
         let rig = Rig::new(session, &["claude", "codex"], None);
         let home = rig.scratch.join(".codex-work");
         let tools = rig.scratch.join("tools");
@@ -330,6 +343,7 @@ impl Bench {
         let bench = Self {
             rig,
             session,
+            carried,
             home,
             thread: String::new(),
             rollout: PathBuf::new(),
@@ -436,8 +450,16 @@ impl Bench {
     /// Start the session, or resume it after a stop.
     #[track_caller]
     fn start(&self) -> Said {
-        let (code, out, err) = self.rig.launch(&["--local", self.session]);
-        let said = Said { code, out, err };
+        let server = self.rig.sock.display().to_string();
+        let words = ["--local", self.session];
+        let mut launch = self
+            .rig
+            .launch_command_with_server("socket", &server, &words);
+        if self.carried {
+            launch.env("AE_HOME", &self.rig.home);
+            launch.env("CONFIG_FILE", &self.rig.config);
+        }
+        let said = Said::of(&mut launch);
         assert_eq!(said.code, Some(0), "the session starts: {said:?}");
         said
     }
@@ -710,7 +732,7 @@ fn codexnew167_a_worker_gets_the_pin_unless_the_person_chose_a_title() {
         ("cxown", "own", "model sol"),
         ("cxother", "on", other.as_str()),
     ] {
-        let mut bench = Bench::profile(name, mode);
+        let mut bench = Bench::carried(name, mode);
         bench.bind();
         bench.title(title);
         bench.mark("window", "open");
