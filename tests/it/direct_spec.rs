@@ -339,7 +339,7 @@ impl Bench {
             assert!(fs::write(bench.home.join("config.toml"), tui).is_ok());
         }
         bench.start();
-        let words = [PEER, "--using", "peerp", "--", "first task"];
+        let words = [PEER, "--using", "peerp", "--", "explain terminal_title"];
         let spawn = helper(&bench.rig.dir(session).join("spawn"));
         let spawned = Said::of(&mut bench.outside(spawn, &words));
         assert_eq!(spawned.code, Some(0), "SETUP: the worker: {spawned:?}");
@@ -719,6 +719,7 @@ fn codexnew167_a_worker_gets_the_pin_unless_the_person_chose_a_title() {
         assert!(bench.typed("for the box"));
         let pin = r#"tui.terminal_title=["session-id"]"#;
         let argv = bench.log("argv").join(" ");
+        assert!(argv.contains("explain terminal_title"), "{argv}");
         assert_eq!(argv.contains("tui.terminal_title"), mode == "on", "{argv}");
         if name == "cxold" {
             bench.stop();
