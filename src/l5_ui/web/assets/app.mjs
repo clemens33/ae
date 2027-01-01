@@ -192,9 +192,9 @@ function keepSeen(book, rows, active, write) {
     return;
   }
   const { seen } = book;
-  const stored = readSeen();
-  seen.base = Math.max(seen.base, stored?.base || 0);
-  for (const [slug, at] of stored?.topics || []) {
+  const told = readSeen();
+  seen.base = Math.max(seen.base, told?.base || 0);
+  for (const [slug, at] of told?.topics || []) {
     if (at > seenOf(seen, slug)) {
       seen.topics.set(slug, at);
       // The other tab may have read a turn that this one has yet to poll.
@@ -3915,13 +3915,13 @@ function App() {
   const unread = state ? unreadCounts(book.current, state.chat.rows) : new Map();
   // Stored after a change here; a store event of another tab is only read.
   const [, reread] = useState(0);
-  const keep = useRef(null);
-  keep.current = (write) => state && keepSeen(book.current, state.chat.rows, active, write);
-  useEffect(() => void keep.current(true), [state, active]);
+  const keepRead = useRef(null);
+  keepRead.current = (write) => state && keepSeen(book.current, state.chat.rows, active, write);
+  useEffect(() => void keepRead.current(true), [state, active]);
   useEffect(() => {
     const changed = (event) => {
       if (event.key === SEEN_KEY) {
-        keep.current(false);
+        keepRead.current(false);
         reread((count) => count + 1);
       }
     };
