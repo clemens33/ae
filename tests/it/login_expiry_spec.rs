@@ -1848,7 +1848,6 @@ fn asklimit165_l4_one_login_until_a_later_ended_turn() {
     seat.draw(FRAME);
     step.steps(3);
     seat.counts(1, 0, 1);
-    seat.draw(&move_frame(DONE));
     let onset = seat.seat_events(SUSPECTED)[0].ts.epoch();
     until("a later turn", || Timestamp::now().epoch() > onset);
     // SessionStart also writes ended, but no prompt ran.
@@ -1858,6 +1857,16 @@ fn asklimit165_l4_one_login_until_a_later_ended_turn() {
     report_turn(&seat, 4, "44444444-4444-4444-8444-444444444444", "");
     step.steps(2);
     seat.counts(1, 1, 1);
+    // The very same styled login row is still on the screen.
+    step.steps(4);
+    seat.counts(1, 1, 1);
+    let ended = Timestamp::now().epoch();
+    until("a newer failure", || Timestamp::now().epoch() > ended);
+    report_turn(&seat, 5, "55555555-5555-4555-8555-555555555555", "login");
+    step.step();
+    seat.counts(1, 1, 1);
+    step.step();
+    seat.counts(2, 1, 2);
 }
 
 #[test]
