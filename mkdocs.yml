@@ -67,6 +67,7 @@ nav:
       - Everyday commands: reference/everyday-commands.md
       - All commands: reference/commands.md
       - Session helpers: reference/helpers.md
+      - Several machines: reference/cards.md
       - Upgrades: upgrade.md
       - Troubleshooting: troubleshooting.md
   - How it works:
