@@ -349,8 +349,12 @@ impl Cycle<'_> {
     }
 
     /// A move, a return from death or a new session allows a new limit row.
-    fn recorded_limit(&self, on: &Acting<'_>, events: &[Event]) -> Option<i64> {
-        let (session, slot, agent) = (self.session, on.slot, on.agent);
+    pub(super) fn recorded_limit(
+        &self,
+        (slot, agent): (&str, &str),
+        events: &[Event],
+    ) -> Option<i64> {
+        let session = self.session;
         let mut after = events.rsplit(|event| {
             event.actor == ACTOR
                 && (matches!(
@@ -422,7 +426,7 @@ impl Cycle<'_> {
                 state.limit_menu,
                 || crate::state::summary_for("limit", summary),
             );
-            if !fresh && let Some(since) = self.recorded_limit(on, &events) {
+            if !fresh && let Some(since) = self.recorded_limit((on.slot, agent), &events) {
                 state.limit_since = Some(since);
                 if summary.starts_with(crate::events::LIMIT_USAGE) {
                     return Err(None);

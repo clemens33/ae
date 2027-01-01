@@ -3661,7 +3661,11 @@ impl Cycle<'_> {
             // A limit that the record or the file names latches like the screen's line, after two
             // cycles and for Claude only with a spent quota of its own, and stands until a newer
             // turn. A process table that no one could read clears nothing.
-            let latched = carried.limit_since.is_some();
+            // The journal's open limit row counts as latched: a restarted watchdog holds it before
+            // it can see the class twice.
+            let latched = carried.limit_since.is_some()
+                || (hooked && (failed == Some(Class::Limit) || table.is_none()))
+                    && self.recorded_limit((&slot, agent), &events).is_some();
             let named = failed == Some(Class::Limit)
                 && (latched
                     || (twice
