@@ -36,6 +36,9 @@ use super::{Rig, ae, helper, pane_command, skip};
 use crate::cli::{OwnedChild, Runner};
 use crate::support::is_shell;
 
+#[path = "codexchild171_spec.rs"]
+mod codexchild171_spec;
+
 const PEER: &str = "peer";
 const SLOT: &str = "spawned.0";
 const LIST: &str = "thread/queue/list";
