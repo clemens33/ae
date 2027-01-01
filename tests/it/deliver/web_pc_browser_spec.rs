@@ -61,7 +61,7 @@ return {ok: innerWidth === 1588 && innerHeight === 671 && panel.scrollTop === 0 
 
 const CHOICE: &str = r"
 const item = document.querySelector('[data-panel=all] [data-item=D81]');
-const text = item?.innerText.trim().replace(/\s+/g, ' ');
+const text = item?.innerText.replace(/^waits \d+ (?:min|h|days?)$/m, '').trim().replace(/\s+/g, ' ');
 return {ok: text === 'D81 Which window fits? #pc-choice' &&
   !!item.querySelector('button[data-action=open-tab][data-slug=pc-choice]'), saw: text};
 ";
@@ -74,7 +74,7 @@ return {ok: id === 'D83', saw: id};
 
 const PLAIN_TEXT: &str = r"
 const item = document.querySelector('[data-panel=all] [data-item=D83]');
-const text = item?.innerText.trim().replace(/\s+/g, ' ');
+const text = item?.innerText.replace(/^waits \d+ (?:min|h|days?)$/m, '').trim().replace(/\s+/g, ' ');
 return {ok: text === 'D83 Should we review #pc-plain this week? #pc-plain' &&
   !!item.querySelector('button[data-action=open-tab][data-slug=pc-plain]'), saw: text};
 ";
@@ -199,7 +199,7 @@ const unboxed = borderless && (fill[3] === 0 || same(fill, behind));
 const saw = {state, text: count.innerText.trim(), rowHeight, centers, unboxed, contrast,
   foreground, behind};
 return {ok: state === want && (!selected || !hovered) && !row.querySelector('[data-role=unread]') &&
-  saw.text === '1 decision' && rowHeight > 0 && rowHeight <= 38 &&
+  saw.text === '1 decision' && rowHeight > 0 && rowHeight <= (row.querySelector('[data-role=waits]') ? 56 : 38) &&
   centers.every(value => value !== null) && Math.abs(centers[0] - centers[1]) <= 4 &&
   unboxed && contrast >= 4.5 && same(foreground, token(want === 'normal' ? 'need' : 'ink')),
   saw};

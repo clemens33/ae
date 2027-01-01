@@ -570,6 +570,7 @@ return {ok:saw===0,saw};";
 fn drafts(tab: &mut Tab, rig: &Rig) -> Checked {
     const CASE: &str = "webneeds166-phone";
     const LONG: &str = "abcdefghijklmnopqrstuvwx";
+    const PARKED: &str = "parked166";
     let open = |t: &mut Tab, slug: &str, text: &str| {
         t.click_selector(CASE, TOPICS_VIEW)?;
         select(t, CASE, slug)?;
@@ -649,11 +650,19 @@ return {ok:note?.includes('Your draft for #'+want+' moved to All: that topic is 
   saw.box==='preserved' && !saw.tag,saw};";
     wait(tab, CASE, moved, "now")?;
 
+    // LONG still waits for a reply to "second", so closing it would keep its row.
+    memo(rig, PARKED, "title: Parked | state: moving");
+    wait(
+        tab,
+        CASE,
+        "return {ok:!!document.querySelector('[data-role=side-row][data-slug='+want+']')};",
+        PARKED,
+    )?;
     // Close a parked topic while All still awaits its own receipt.
-    open(tab, LONG, "")?;
+    open(tab, PARKED, "")?;
     script(tab, CASE, "type166('parked')")?;
     open(tab, "", "preserved")?;
-    delayed_receipt(tab, rig, LONG)
+    delayed_receipt(tab, rig, PARKED)
 }
 
 fn delayed_receipt(tab: &mut Tab, rig: &Rig, parked: &str) -> Checked {

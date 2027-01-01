@@ -151,7 +151,7 @@ const owner = rect([...document.querySelectorAll('.msg.you .bub')].at(-1));
 const ratio = parseFloat(getComputedStyle(chip).fontSize) / parseFloat(getComputedStyle(input).fontSize);
 const chatLayout = visible(bar) && !hint && visible(chipBox) && visible(agent) && visible(owner) &&
   near(bar.left, 12) && near(bar.right, width - 12) &&
-  near(chipBox.height, 32) && Math.abs(ratio - 0.86) <= 0.01 &&
+  near(chipBox.height, width < 760 ? 44 : 32) && Math.abs(ratio - 0.86) <= 0.01 &&
   near(agent.left, bar.left) && near(owner.right, bar.right) &&
   near(agent.width, bar.width * 0.94) && near(owner.width, bar.width * 0.94);
 return {ok: frame && oneView && chatLayout, saw: {width: innerWidth, view, views, panels,
