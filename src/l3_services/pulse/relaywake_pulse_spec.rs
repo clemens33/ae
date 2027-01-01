@@ -145,6 +145,33 @@ fn rw_u2_a_closure_enters_like_a_reply() {
     assert!(block.contains(&format!("relay --status {ID}")), "{block}");
 }
 
+/// Ruling A1 and A4 of fastback. Only the nonce of a reply that was not told yet makes a turn early.
+///
+/// Kills: a closed relay that wakes early, a told reply that wakes again, and a closure or a told
+/// reply that hides a new one.
+#[test]
+fn fastback_only_a_reply_that_was_not_told_is_fresh() {
+    // The closed relay sorts before the one with the reply.
+    const CLOSED: &str = "ae-20261218T153421Z-33cf5abc";
+    let [reply, next] = [NONCE, NONCE_2].map(|nonce| key(ID, nonce));
+    for closed in ["cancelled", "retired"].map(|mark| key(CLOSED, mark)) {
+        assert!(closed < reply, "SETUP: the order of the relays");
+        let only = sight(&[], fresh(&[&closed], &[CLOSED]));
+        assert!(only.pending(), "{closed:?} is news for the next sweep");
+        assert!(!only.fresh_reply(), "{closed:?} waits for the sweep");
+        let both = sight(&[], fresh(&[&closed, &reply], &[CLOSED, ID]));
+        assert!(both.fresh_reply(), "{closed:?} hides no reply");
+    }
+    let told = sight(&[&reply], fresh(&[&reply], &[ID]));
+    assert!(!told.fresh_reply(), "a told reply is not fresh again");
+    let more = sight(&[&reply], fresh(&[&reply, &next], &[ID]));
+    assert!(more.fresh_reply(), "a second answer of the same relay is");
+    let never = Sighting::read_with(None, &BTreeMap::new(), true, fresh(&[&reply], &[ID]));
+    assert!(never.fresh_reply(), "nothing was ever told");
+    let lost = sight(&[&reply], OwnRelays::Carry);
+    assert!(!lost.fresh_reply(), "a lost journal proves no new reply");
+}
+
 #[test]
 fn rw_u2_a_relay_whose_claim_left_the_own_journal_leaves_without_a_line() {
     let k = key(ID, NONCE);
