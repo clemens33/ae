@@ -20,8 +20,11 @@ use super::*;
 const QUESTION: &str = "May agents run commands and change files without asking you?";
 const YES: &str = "  1) yes  fewer stops. Use it in a project that is in git.";
 const NO: &str = "  2) no   each tool uses its own safety rules. You answer in the agent's pane.";
+/// The same line when no covered tool is installed.
+const TRUST: &str =
+    "  2) no   You decide whether to trust the folder. Each tool keeps its own settings.";
 /// What "no" means for each covered tool, and no more than is known: Codex
-/// still works inside the project folder, and Muse Code was not measured.
+/// still works inside its workspace, and Muse Code was not measured.
 const MEANS: [(&str, &str); 3] = [
     (
         "claude",
@@ -29,7 +32,7 @@ const MEANS: [(&str, &str); 3] = [
     ),
     (
         "codex",
-        "          Codex works freely in the project folder. It asks before it leaves the folder or uses the network.",
+        "          Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.",
     ),
     ("muse", "          Muse Code uses its own prompts."),
 ];
@@ -401,10 +404,10 @@ fn askfirst_the_question_names_only_the_installed_tools_it_covers() {
             .filter(|(tool, _)| tools.contains(tool))
             .map(|(_, line)| *line)
             .collect();
-        let told: Vec<&str> = asked.lines().skip(3).take(lines.len()).collect();
-        assert_eq!(told, lines, "{tools:?}: {asked}");
-        assert_eq!(asked.contains(NO), !named.is_empty(), "{tools:?}: {asked}");
-        assert_eq!(asked.contains("trust"), named.is_empty(), "{asked}");
+        let no = if named.is_empty() { TRUST } else { NO };
+        let wanted = [&["", YES, no][..], &lines].concat();
+        let told: Vec<&str> = asked.lines().take(wanted.len()).collect();
+        assert_eq!(told, wanted, "{tools:?}: {asked}");
     }
 }
 

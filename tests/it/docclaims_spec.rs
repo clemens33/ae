@@ -206,8 +206,8 @@ fn the_help_of_a_start_says_what_happens_without_a_terminal() {
 
 /// README, "Before you start" and the question of `ae init` use the same words,
 /// for what "yes" asks of the project and for what "no" means per tool, and both
-/// pages name `ae init --ask-first`. "No" does not stop Codex inside the project
-/// folder, so no page says that every tool asks first. The other three entry
+/// pages name `ae init --ask-first`. "No" does not stop Codex inside its
+/// workspace, so no page says that every tool asks first. The other three entry
 /// pages say that `ae init` asks, and none sends the reader into the file for it.
 #[allow(
     clippy::disallowed_methods,
@@ -233,7 +233,7 @@ fn askfirst_the_first_pages_use_the_words_of_the_question() {
             "1) yes fewer stops. Use it in a project that is in git.",
             "2) no each tool uses its own safety rules. You answer in the agent's pane.",
             "Claude Code asks before commands and file changes.",
-            "Codex works freely in the project folder. It asks before it leaves the folder or uses the network.",
+            "Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.",
             "Muse Code uses its own prompts.",
             "ae init --ask-first",
         ] {
