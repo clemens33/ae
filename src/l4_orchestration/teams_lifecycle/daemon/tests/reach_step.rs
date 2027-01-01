@@ -61,10 +61,11 @@ impl Effects for Nobody {
 
 /// A loopback gateway that answers the profile and an empty list, or
 /// 503 to every call while it is down, and records each call's tool
-/// and the content of a post.
+/// and the content of a post. `posts` keeps the arguments of each answered post.
 pub(super) struct Gateway {
     pub(super) endpoint: String,
     seen: Arc<Mutex<Vec<String>>>,
+    posts: Arc<Mutex<Vec<String>>>,
     down: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     handle: Option<JoinHandle<()>>,
@@ -78,6 +79,8 @@ impl Gateway {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let down = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
+        let posts = Arc::new(Mutex::new(Vec::new()));
+        let posts_bg = Arc::clone(&posts);
         let (seen_bg, down_bg, stop_bg) = (Arc::clone(&seen), Arc::clone(&down), Arc::clone(&stop));
         let handle = std::thread::spawn(move || {
             while !stop_bg.load(Ordering::Relaxed) {
@@ -85,7 +88,8 @@ impl Gateway {
                     Ok((stream, _)) => {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-                        answer(stream, &seen_bg, down_bg.load(Ordering::Relaxed));
+                        let calls = [&*seen_bg, &*posts_bg];
+                        answer(stream, calls, down_bg.load(Ordering::Relaxed));
                     }
                     Err(why) if why.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(Duration::from_millis(2));
@@ -98,6 +102,7 @@ impl Gateway {
         Self {
             endpoint: format!("http://127.0.0.1:{port}/mcp"),
             seen,
+            posts,
             down,
             stop,
             handle: Some(handle),
@@ -106,6 +111,10 @@ impl Gateway {
 
     pub(super) fn seen(&self) -> Vec<String> {
         self.seen.lock().expect("seen").clone()
+    }
+
+    pub(super) fn posts(&self) -> Vec<String> {
+        self.posts.lock().expect("posts").clone()
     }
 
     fn set_down(&self, down: bool) {
@@ -122,7 +131,7 @@ impl Drop for Gateway {
     }
 }
 
-fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>, down: bool) {
+fn answer(mut stream: TcpStream, [seen, posts]: [&Mutex<Vec<String>>; 2], down: bool) {
     let Ok(cloned) = stream.try_clone() else {
         return;
     };
@@ -156,7 +165,8 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>, down: bool) {
         .and_then(|v| v.get_str("tool"))
         .unwrap_or("")
         .to_owned();
-    let content = call.and_then(|v| v.get("args")?.get_str("content"));
+    let args = call.and_then(|v| v.get("args"));
+    let content = args.and_then(|v| v.get_str("content"));
     let id = match request.as_ref().and_then(|v| v.get("id")) {
         Some(Value::Num(id)) => *id,
         _ => 1,
@@ -207,7 +217,9 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>, down: bool) {
     .render();
     let reply = format!("event: message\ndata: {payload}\n\n");
     let _ = stream.write_all(head("200 OK", "text/event-stream", reply.len()).as_bytes());
-    let _ = stream.write_all(reply.as_bytes());
+    if stream.write_all(reply.as_bytes()).is_ok() && content.is_some() {
+        posts.lock().expect("posts").extend(args.map(Value::render));
+    }
 }
 
 #[test]
