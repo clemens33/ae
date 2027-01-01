@@ -44,12 +44,8 @@ continues outside the window. If you omit `gh`, ae looks for
 `/opt/homebrew/bin/gh`, then `/usr/bin/gh`. For another installation, give the
 absolute path to a trusted executable. Do not select a program from a checkout.
 
-Stop both bridges and back up `cards/state` before you edit `repo`, `name` or your
-own issue number. A turn with a wrong value discards the saved state, and after the
-correction ae can refuse your own old card with
-`another machine uses the name alpha`. To undo a wrong edit, stop both bridges,
-correct the value and restore the backup. Without a backup,
-[recover the state](#recover-the-state).
+If you edit `repo`, `name` or your own issue number after setup, see
+[Changing the identity](#changing-the-identity).
 
 ## What other readers can see
 
@@ -92,20 +88,38 @@ same installation, stop both bridges and preserve its state and permissions.
 A higher revision on your own issue stops writes. Check for a second writer.
 Keep the state when you edit the roster. A peer keeps its age and highest
 revision while its name and issue number stay together in the same repository.
-For a new writer name, issue number or repository, reserve a new blank issue.
-
-### Recover the state
-
-Use these steps if the state is damaged, or if ae refuses your own old card after
-you correct `repo`, `name` or your own issue number.
-Stop both bridges and move `cards/state` aside only after you exclude other
-writers. Check the issue history and clear your own dedicated issue before you
-restart. A fresh state cannot take over a populated issue.
-The first revision starts at the UTC second. A backward clock can leave old
-peer revisions ahead. Correct the clock before you enrol again.
 
 To stop sharing, set `cards = off` under `[features]`. The setting defaults
 to off. Existing issue bodies and their history remain on GitHub.
+
+## Changing the identity
+
+After ae confirms your own card, both bridges check the repository, installation
+name and own issue number in `[cards]` against `cards/state`. If any value differs,
+the bridges pause card updates before contacting GitHub. `ae doctor` and `/board`
+report the mismatch. Restore the original values to resume with the saved
+revision and peer cards. Before the first confirmation, correct a typo directly
+in `[cards]`.
+
+For an intended change, stop both bridges on each installation that changes
+identity. Move its `cards/state` to a private backup. Reserve a new blank issue
+for it. Update `repo`, `name` and `instances` as needed across the group.
+Restart the bridges you use.
+
+## Recover the state
+
+If your own issue already holds a card under your name, you may have lost
+`cards/state`, or a second machine may use the same name. A fresh state
+cannot take over a populated issue.
+
+1. Stop both bridges. Check the issue history and rule out another writer.
+2. Move any damaged `cards/state` aside. Restore your saved state if you have it.
+   ae refuses a backup whose revision is older than the card on the issue.
+   To start fresh, clear only your own dedicated issue.
+3. Restart the bridges you use.
+
+The first revision starts at the UTC second. A backward clock can leave old
+peer revisions ahead. Correct the clock before you enrol again.
 
 ## When a card goes quiet
 

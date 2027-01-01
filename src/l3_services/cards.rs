@@ -207,6 +207,9 @@ struct Setup {
     text: bool,
 }
 const SINCE: &str = "GitHub is not reachable since ";
+fn occupied(issue: u64, name: &str) -> String {
+    format!("issue {issue} already holds a card of {name}; see Several machines, Recover the state")
+}
 impl Setup {
     fn load(p: &Paths) -> Option<Result<Self, &'static str>> {
         if p.config != p.ae_home.join("config") {
@@ -286,6 +289,7 @@ impl Setup {
                 | "revision exhausted"
         ) || self.ring.iter().any(|(name, n)| {
             note == format!("another machine uses the name {name}")
+                || (name == &self.name && note == occupied(*n, name))
                 || note == format!("issue {n} holds another text")
                 || note == format!("cannot read the card from {name}")
         }) || note
@@ -370,16 +374,16 @@ impl State {
         }
         store::publish_private_in(&c.dir, "state", s.as_bytes()).ok()
     }
-    fn load(c: &Setup) -> Option<Self> {
-        match store::read_capped_in(&c.dir, "state", 262_144).ok()? {
-            store::SourceRead::Absent => Some(Self::default()),
-            store::SourceRead::Ready(bytes) => read_state(&bytes, Some(c)),
-            _ => None,
+    fn load(c: &Setup) -> Result<Self, &'static str> {
+        match store::read_capped_in(&c.dir, "state", 262_144) {
+            Ok(store::SourceRead::Absent) => Ok(Self::default()),
+            Ok(store::SourceRead::Ready(bytes)) => read_state(&bytes, Some(c)).ok_or(DAMAGE)?,
+            _ => Err(DAMAGE),
         }
     }
 }
 
-fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
+fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<Result<State, &'static str>> {
     if raw.len() > 262_144 {
         return None;
     }
@@ -393,16 +397,22 @@ fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
     };
     let repo = *keys.get("repo")?;
     let (name, number) = keys.get("name")?.split_once(':')?;
-    if let Some(c) = setup
-        && (repo != c.repo || name != c.name || c.number(name)? != number.parse::<u64>().ok()?)
-    {
-        return Some(State::default());
-    }
+    let number = number.parse::<u64>().ok()?;
+    let changed =
+        setup.is_some_and(|c| repo != c.repo || name != c.name || c.number(name) != Some(number));
     for group in groups {
         let (seen, body) = group.split_once('\n')?;
         let card = cached(body)?;
         let (age, id) = seen.strip_prefix("seen: ")?.split_once(' ')?;
         let issue = id.parse().ok()?;
+        if changed {
+            // A reservation can precede a failed first write. Only a confirmed
+            // card of the saved writer pins the identity, even after roster edits.
+            if card.name == name && issue == number {
+                return Some(Err(IDENTITY_CHANGED));
+            }
+            continue;
+        }
         if setup.is_some_and(|c| c.number(&card.name) != Some(issue)) {
             continue;
         }
@@ -410,6 +420,9 @@ fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
         if s.seen.insert(card.name.clone(), (at, card)).is_some() {
             return None;
         }
+    }
+    if changed {
+        return Some(Ok(State::default()));
     }
     if setup.is_some_and(|c| !c.known(&s.note)) {
         if let Some(peer) = s.note.strip_prefix("cannot read the card from ") {
@@ -433,7 +446,7 @@ fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
                 .find(|p| *p == phase)?;
         }
     }
-    Some(s)
+    Some(Ok(s))
 }
 
 /// The state reader shared with the hostile-input fuzz target.
@@ -496,6 +509,9 @@ impl State {
             let read = cached(&body).filter(|v| &v.name == name);
             if name == &c.name {
                 if read.as_ref().is_some_and(|v| v.rev > self.rev) {
+                    if self.rev == 0 {
+                        return Err(occupied(*n, name));
+                    }
                     return Err(format!("another machine uses the name {name}"));
                 }
                 if read.is_none() && (!body.trim().is_empty() || self.seen.contains_key(name)) {
@@ -540,7 +556,7 @@ pub(crate) fn pass(p: &Paths, from: Bridge, now: i64, tell: &mut dyn FnMut(&str)
     };
     // A killed writer can leave its private PATCH body. Unlink only this leaf.
     let _ = std::fs::remove_file(c.dir.join("input"));
-    let Some(mut state) = State::load(&c) else {
+    let Ok(mut state) = State::load(&c) else {
         return;
     };
     let gap = now.saturating_sub(state.last);
@@ -578,8 +594,9 @@ pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
     let Some(Ok(c)) = Setup::load(p) else {
         return Vec::new();
     };
-    let Some(s) = State::load(&c) else {
-        return vec![DAMAGE.into()];
+    let s = match State::load(&c) {
+        Ok(s) => s,
+        Err(why) => return vec![why.into()],
     };
     let mut lines: Vec<_> = s.note.lines().map(str::to_owned).collect();
     for (name, _) in c.ring {
@@ -609,14 +626,16 @@ pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
 }
 
 const DAMAGE: &str = "the file cards/state is damaged; cards stop until you move it away";
+const IDENTITY_CHANGED: &str = "The repository, name or own issue in [cards] differs from cards/state. \
+                                See Several machines, Changing the identity.";
 pub(crate) fn doctor_line(p: &Paths, now: i64) -> Option<String> {
     let c = match Setup::load(p)? {
         Ok(c) => c,
         Err(why) => return Some(why.into()),
     };
     Some(match State::load(&c) {
-        None => DAMAGE.into(),
-        Some(s) => {
+        Err(why) => why.into(),
+        Ok(s) => {
             let note = if s.note.is_empty() {
                 String::new()
             } else {
