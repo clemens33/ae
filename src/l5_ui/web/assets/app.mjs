@@ -223,7 +223,7 @@ function keepSeen(book, rows, active, write) {
 }
 
 // What each topic has not shown yet. A turn is known by whether it is the owner's,
-// its time, its speaker and its text. For each one the book holds an entry per copy:
+// its time, its speaker and its text. For each one the book holds an entry per copy with
 // the round that first showed it and the tags it carried then. It follows the turns of
 // the newest snapshot, and those that went missing but could still come back as new. For
 // each topic it holds the round the topic was last open in, and how far another tab read.
