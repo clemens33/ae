@@ -65,9 +65,12 @@ fn failed(rig: &Rig, (name, slot): (&str, &str), tool: &str, (code, out, err): &
         panic!("{name}: the reason {reason:?} does not begin with {ended:?}");
     };
     let pane = format!("ae: SPAWN INCOMPLETE — {name} exists in pane %");
-    let retire = format!("ae:   {}/retire {name}", rig.dir.display());
+    let retire = format!("ae:   {}/retire {name} --drop-owed ", rig.dir.display());
     assert!(
-        err.lines().any(|line| line.starts_with(&pane)) && err.lines().any(|line| line == retire),
+        err.lines().any(|line| line.starts_with(&pane))
+            && err.lines().any(|line| line
+                .strip_prefix(&retire)
+                .is_some_and(|reason| !reason.trim().is_empty())),
         "{name}: {err}"
     );
     let kept = std::fs::read_to_string(rig.dir.join(format!("undelivered.{name}.txt")));
