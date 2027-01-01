@@ -2192,7 +2192,12 @@ newest chat turn that tags it. The last group starts folded. Its heading opens o
 reload folds it again; while folded, it still shows the selected topic. A row shows the state dot,
 the title in at most two lines (the row's tooltip has the whole title, the slug, the state and the
 counts), the unread number and the number of DECIDE items that tag the topic and still need you
-("1 decision").
+("1 decision"). Under the title it says how long the oldest of them waits: <code>waits 12 min</code>,
+<code>waits 3 h</code>, <code>waits 2 days</code>. The row for decisions without a topic says the same, and so does each
+open question on a card and under <strong>Decisions</strong>. The time runs from the moment the orchestrator put
+the question on the board; a later change of its words does not restart it. Nothing shows in the
+first minute, for a question you have answered, or when the orchestrator's event log does not prove
+the time, for example for an old question whose record is gone or with a damaged log.
 The count is at the right of the title's first line, under the unread number when the row shows
 both. It is in the need colour, and in the text colour on a selected or hovered row. Opening the
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.</p>
@@ -2233,9 +2238,13 @@ shows <strong>ae</strong>
   topic selected in this page; selecting it clears the number. Your own turns do not count. A tag
   that a turn gets after it arrived does not count either: a new topic can tag older turns. A turn
   that first shows up more than 120 s older than the newest one already seen is taken for an old
-  one that came back and does not count, even when it is new. The counts live in the page: after a
-  reload every topic starts at zero, and the turns the page reads first are not unread. The folded
-  group shows no total.</li>
+  one that came back and does not count, even when it is new. Your browser remembers what you have
+  seen (see <a href="#security">Security</a>), so the numbers come back after a reload, and turns that arrived
+  while the page was closed count too. On the first visit nothing is unread. Selecting a topic in one
+  tab clears its number in the others. Limits after a reload: a turn that is not newer than the last
+  one you saw in its topic, by the second, loses its mark; an old turn that got its tag later can
+  count; and past 200 topics the one whose last seen turn is the oldest can show its number again.
+  The folded group shows no total.</li>
 <li><strong>Scrolling.</strong> The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, <strong>All topics</strong> and its search reach
@@ -2650,7 +2659,7 @@ outcome, and does not resend automatically. An older charter may still read the 
   asker nothing to sign in with. A printed link is only as private as the terminal that runs
   <code>ae web</code>: a process that can read that terminal, as a tmux client can read a pane, reads the
   link. An <code>ae web</code> that the app started prints no link, so its tmux pane holds none.</li>
-<li>The page keeps four things in the browser. The session secret is in the tab's <code>sessionStorage</code>,
+<li>The page keeps five things in the browser. The session secret is in the tab's <code>sessionStorage</code>,
   as above. A composer draft that <code>ae web</code> does not hold, or an attempt with no answer, is there
   too, under <code>ae-web-draft</code>, until the listener has it or the tab closes. The listener keeps a line
   it accepted and has not proven sent on disk, readable by you only
@@ -2664,7 +2673,10 @@ outcome, and does not resend automatically. An older charter may still read the 
   can read it, and a slug can give away what a topic is about. Clearing the site's data in the
   browser removes it. The page reads the list as untrusted: it takes only valid slugs, each once,
   at most 32. When the browser refuses to store the list, the pins live in that page only until
-  it is reloaded, and the page stops reading and writing the stored list.</li>
+  it is reloaded, and the page stops reading and writing the stored list. What you have seen is in
+  <code>localStorage</code> under the key <code>ae-web-seen</code>: one time, and for at most 200 topics the slug and the
+  time of the newest turn you saw, as the host recorded it, and no text. The page reads it as
+  untrusted: a value of another shape counts as none, and then nothing is unread.</li>
 <li>The kept sign-ins (<a href="#kept-sign-ins">Kept sign-ins</a>) have these limits:</li>
 <li>Another process of this machine that binds the port while <code>ae web</code> is down receives the session
     secret of an open tab that polls, and it can use that secret against the next <code>ae web</code> for up to
@@ -2798,8 +2810,8 @@ when <code>AE_WEB_SMOKE=1</code>, which only the recipe sets.</p>
   orchestrator. Every cell's console check counts a <code>/favicon.ico</code> error like any other, and each
   wide cell checks the page's icon (<code>favicon</code>).</li>
 <li>The layout fit cases follow on a listener of their own (<code>p7-*</code>). At 360 and 759 px the three
-  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip stays
-  32 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
+  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip is
+  44 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
   window, the agent's bubble shares both edges with the composer bar and the owner's its right
   edge, and under a long draft a 16-character tag shows whole with its <strong>×</strong> inside the chip. The
   chip has the draft's font and sits under the draft at the left, <strong>Send</strong> sits under the draft
@@ -2827,8 +2839,10 @@ when <code>AE_WEB_SMOKE=1</code>, which only the recipe sets.</p>
   then the Revisit line. A tagged decision shows its question or its text without the trailing
   tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
   up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
-  Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
-  high, its count in the need colour at rest and in the text colour when hovered or selected.</li>
+  Answer have no fill and muted text at 4.5:1. The title and the
+  count of a Needs-you row with one decision share one line, with the count in the need colour at
+  rest and in the text colour when hovered or selected. When the event log proves since when the
+  decision waits, the row has a second line with that time.</li>
 <li>The plain label cases follow on a listener of their own (<code>pe-*</code>). At 1588 x 671 the side
   panel starts with the <strong>ae</strong> row, which is selected and shows the whole chat, then the
   <strong>Topics</strong> heading above the groups. The rows below the heading keep their size and sit at most
