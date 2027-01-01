@@ -253,6 +253,22 @@ fn selects_elsewhere(argv: &[String], composed: bool) -> bool {
 /// reloads its config there, never at the directory the conversation
 /// recorded last (`effective_resume_cwd_mode`, `ConfigBuilder::build`).
 pub(super) fn pin(argv: &mut Vec<String>, tool: crate::tool::ToolKind, resume_dir: Option<&str>) {
+    let moved = resume_dir.into_iter().flat_map(|dir| ["-C", dir]);
+    let pins = moved.chain(["-c", SUBMIT_PIN, "-c", TITLE_PIN]);
+    splice(argv, tool, pins);
+}
+
+/// The title pin alone, at the same place: the pane title names the thread the Codex queue
+/// writes to.
+pub(super) fn pin_title(argv: &mut Vec<String>, tool: crate::tool::ToolKind) {
+    splice(argv, tool, ["-c", TITLE_PIN]);
+}
+
+fn splice<'a>(
+    argv: &mut Vec<String>,
+    tool: crate::tool::ToolKind,
+    pins: impl IntoIterator<Item = &'a str>,
+) {
     let end = argv
         .iter()
         .skip(1)
@@ -270,9 +286,7 @@ pub(super) fn pin(argv: &mut Vec<String>, tool: crate::tool::ToolKind, resume_di
         })
         .map_or(0, |words| words.len());
     let at = end - tier;
-    let moved = resume_dir.into_iter().flat_map(|dir| ["-C", dir]);
-    let pins = moved.chain(["-c", SUBMIT_PIN, "-c", TITLE_PIN]);
-    argv.splice(at..at, pins.map(str::to_owned));
+    argv.splice(at..at, pins.into_iter().map(str::to_owned));
 }
 
 /// How a start reads one variable of the tool's own environment.
@@ -297,13 +311,27 @@ impl Layers<'_> {
     /// the filesystem root ([`project_dirs`]), and the argv overrides. A layer
     /// that is there but cannot be read whole is [`Conflict::Config`].
     fn conflict(&self) -> Option<Conflict> {
+        self.judge().0
+    }
+
+    /// Whether the terminal title may be the person's: an override or a layer sets it, or ae
+    /// cannot read a layer whole.
+    pub(super) fn titled(&self) -> bool {
+        let (worst, title) = self.judge();
+        let argued = self.argv.iter().any(|word| word.contains("terminal_title"));
+        title || argued || worst == Some(Conflict::Config)
+    }
+
+    /// [`Self::conflict`], and whether a layer file sets the title under a worse conflict too.
+    fn judge(&self) -> (Option<Conflict>, bool) {
         let mut worst = codex_config::argv(self.argv);
+        let mut title = false;
         let mut profiles = match codex_config::argv_profiles(self.argv) {
             Ok(names) => names,
-            Err(conflict) => return Some(conflict),
+            Err(conflict) => return (Some(conflict), title),
         };
         let (Some(home), Some(cwd)) = (self.home(), self.cwd.as_deref()) else {
-            return Some(Conflict::Config);
+            return (Some(Conflict::Config), title);
         };
         let mut files: Vec<PathBuf> = SYSTEM_LAYERS.iter().map(PathBuf::from).collect();
         files.push(home.join("config.toml"));
@@ -312,16 +340,19 @@ impl Layers<'_> {
         files.extend(project_dirs(cwd).map(|dir| dir.join(".codex/config.toml")));
         for file in &files {
             let layer = read_layer(file);
+            title |= layer.title;
             worst = worst.max(layer.conflict);
             profiles.extend(layer.profiles);
         }
         for name in profiles {
             if !plain_name(&name) {
-                return Some(Conflict::Config);
+                return (Some(Conflict::Config), title);
             }
-            worst = worst.max(read_layer(&home.join(format!("{name}.config.toml"))).conflict);
+            let layer = read_layer(&home.join(format!("{name}.config.toml")));
+            title |= layer.title;
+            worst = worst.max(layer.conflict);
         }
-        worst
+        (worst, title)
     }
 
     /// `$CODEX_HOME`, else `$HOME/.codex`, as the tool's environment names
@@ -355,7 +386,7 @@ pub(super) fn plain_name(name: &str) -> bool {
 fn read_layer(path: &Path) -> codex_config::Layer {
     let unread = codex_config::Layer {
         conflict: Some(Conflict::Config),
-        profiles: Vec::new(),
+        ..codex_config::Layer::default()
     };
     match layer_bytes(path) {
         Ok(Some(bytes)) => codex_config::layer(&bytes),

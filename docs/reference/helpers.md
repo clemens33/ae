@@ -254,6 +254,11 @@ ae then reports `uncertain` because it checks the original conversation. Linux a
 
 **Codex queue.** With `ae features direct on`, agent `send`, `ask`, `review` and `reply` can reach a busy Codex window without touching its draft.
 ae checks the live process, launch marker and conversation.
+Codex keeps the old conversation open after `/new`, so ae queues only while the pane title names the recorded one.
+A Codex seat that starts with the switch on pins its title (`tui.terminal_title`), unless your Codex config sets one.
+A seat without that title types, for example one that started before the pin. Typing reaches the conversation on the screen.
+If the title leaves the recorded conversation after the add, ae removes its message from the queue and refuses.
+If Codex took the message already, the result is `uncertain`.
 If one screen shows both a running turn and an empty input box, ae checks the same live process again.
 If the check passes, ae uses the ordinary pane safeguards to type the message.
 If the second check fails, ae refuses with exit 1. It pastes and queues nothing.

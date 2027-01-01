@@ -492,13 +492,12 @@ fn proven(seat: &Seat, at: &At<'_>, facts: &Facts) -> Result<(), String> {
     if !started {
         return Err("the seat's start changed under the look".to_owned());
     }
-    let titled = recorded
+    let bound = recorded
         .entry
         .harness_session
         .as_deref()
-        .and_then(|thread| thread.get(..29))
-        .is_some_and(|head| facts.title.as_deref() == Some(format!("{head}...").as_str()));
-    if !titled {
+        .unwrap_or_default();
+    if !super::direct::names(facts.title.as_deref(), bound) {
         return Err("the pane's title is not the bound conversation's".to_owned());
     }
     if facts.mode != Some(false) {

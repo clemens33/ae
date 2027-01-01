@@ -192,6 +192,37 @@ impl Target {
         let rows = queue.list(&self.thread)?;
         Some((queue, rows))
     }
+
+    /// Whether the seat's pane title names the recorded thread. A start pins the title
+    /// ([`crate::run`]). Without it nothing proves which conversation the person sees.
+    fn shows(&self, seat: receipt::Seat<'_>) -> bool {
+        let title = crate::transport::observe_pane_title(seat.server, seat.pane);
+        names(title.as_deref(), &self.thread)
+    }
+
+    /// The seat left the thread: take the item back while Codex can. An item it took already
+    /// may run out of sight, so ae does not know.
+    fn withdraw(&self, client: &str) -> Result<DeliveryVerification, &'static str> {
+        let removed = self.queue().is_some_and(|(mut queue, mut rows)| {
+            let id = rows.remove(client).flatten();
+            id.is_some_and(|id| queue.delete(&self.thread, &id))
+        });
+        if removed {
+            Err("the Codex conversation changed; ae withdrew the message")
+        } else {
+            Ok(DeliveryVerification::Unverifiable(
+                Unverifiable::Unconfirmed,
+            ))
+        }
+    }
+}
+
+/// Whether the pane title `title` names `thread`, as Codex draws a session id there: cut to 29
+/// characters and `...`.
+pub(super) fn names(title: Option<&str>, thread: &str) -> bool {
+    thread
+        .get(..29)
+        .is_some_and(|head| title == Some(format!("{head}...").as_str()))
 }
 
 impl Target {
@@ -294,7 +325,7 @@ pub(super) fn attempt(
         }
         return None;
     }
-    codex(seat, &target, request, framed, &start, &cursor).map(|proof| (Ok(proof), start))
+    codex(seat, &target, request, framed, &start, &cursor).map(|result| (result, start))
 }
 
 fn codex(
@@ -304,12 +335,17 @@ fn codex(
     framed: &str,
     start: &receipt::SeatStart,
     cursor: &board::RolloutCursor,
-) -> Option<DeliveryVerification> {
+) -> Option<Result<DeliveryVerification, &'static str>> {
     let dir = seat.dir;
+    // A seat whose title names no recorded thread is typed to: no server, no record.
+    if !target.shows(seat) {
+        return None;
+    }
     let (mut queue, _) = target.queue()?;
     let client = crate::launch::generate_uuid();
     remember(dir, request, target, &client, ("", ""))?;
-    if &target.live(seat)? != start {
+    // The proof stands directly before the add: `/new` can come at any moment.
+    if &target.live(seat)? != start || !target.shows(seat) {
         return None;
     }
     queue.until = Instant::now() + Duration::from_secs(5);
@@ -317,22 +353,26 @@ fn codex(
     let until = Instant::now() + Duration::from_secs(15);
     drop(queue);
     if !accepted {
-        return Some(DeliveryVerification::Unverifiable(
+        return Some(Ok(DeliveryVerification::Unverifiable(
             Unverifiable::Unconfirmed,
-        ));
+        )));
     }
     while Instant::now() < until {
-        if board::rollout_clients(&target.entry, &target.thread, Some(cursor))
-            .is_some_and(|ids| ids.contains(&client))
-            && target.live(seat).as_ref() == Some(start)
-        {
-            return Some(DeliveryVerification::Verified);
+        let landed = board::rollout_clients(&target.entry, &target.thread, Some(cursor))
+            .is_some_and(|ids| ids.contains(&client));
+        // Read after the receipt: the same living seat on another thread is never told "sent".
+        // A replaced client keeps the answer it had without this look.
+        if !target.shows(seat) && target.live(seat).as_ref() == Some(start) {
+            return Some(target.withdraw(&client));
+        }
+        if landed && target.live(seat).as_ref() == Some(start) {
+            return Some(Ok(DeliveryVerification::Verified));
         }
         std::thread::sleep(
             Duration::from_millis(200).min(until.saturating_duration_since(Instant::now())),
         );
     }
-    Some(DeliveryVerification::Unverifiable(Unverifiable::Queued))
+    Some(Ok(DeliveryVerification::Unverifiable(Unverifiable::Queued)))
 }
 
 fn resolve(

@@ -54,6 +54,8 @@ pub struct Layer {
     /// The profiles it selects with a top-level `profile` string, whose
     /// `<name>.config.toml` codex then reads from its home.
     pub profiles: Vec<String>,
+    /// It sets `tui.terminal_title`, whatever else it holds.
+    pub title: bool,
 }
 
 /// What one whole TOML document holds.
@@ -61,7 +63,7 @@ pub struct Layer {
 pub fn layer(bytes: &[u8]) -> Layer {
     let unread = Layer {
         conflict: Some(Conflict::Config),
-        profiles: Vec::new(),
+        ..Layer::default()
     };
     let Ok(text) = std::str::from_utf8(bytes) else {
         return unread;
@@ -69,7 +71,9 @@ pub fn layer(bytes: &[u8]) -> Layer {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut read = Layer::default();
     let scanned = Scan::new(text).document(&mut |path, value| {
-        read.conflict = read.conflict.max(leaf(path, value));
+        let found = leaf(path, value);
+        read.title |= found == Some(Conflict::Title);
+        read.conflict = read.conflict.max(found);
         match (path, value) {
             ([key], Value::Str(name)) if key == "profile" => read.profiles.push(name.clone()),
             ([key], _) if key == "profile" => read.conflict = Some(Conflict::Config),
