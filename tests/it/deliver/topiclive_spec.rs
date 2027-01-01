@@ -492,6 +492,37 @@ fn topiclive_a_lost_part_of_the_fleet_binds_nothing_and_loses_no_checkpoint() {
     );
 }
 
+/// The working and the waiting session of card `one` change places. The fleet
+/// counts as before, so only the cards can give the answer its new tag.
+fn trade_places(desk: &Desk, web: &Web, (works, waits): (&str, &str)) {
+    let now = desk.now;
+    let answer = web.state(None);
+    let (tag, document) = (answer.header("etag").map(str::to_owned), answer.json());
+    desk.says("s-works", works, "waiting-agent");
+    desk.says("s-waits", waits, "working");
+    let swapped = shows(
+        web,
+        WAIT,
+        &[(
+            "one",
+            vec![
+                told("s-works", "waits", Some(now - 60)),
+                told("s-back", "works", Some(now - 120)),
+                told("s-waits", "works", Some(now - 180)),
+                told("s-asks", "needs you", Some(now - 240)),
+                told("s-done", "rests", Some(now - 300)),
+            ],
+        )],
+    );
+    assert_eq!(
+        swapped.get("fleet"),
+        document.get("fleet"),
+        "setup: the same totals"
+    );
+    let after = web.state(None).header("etag").map(str::to_owned);
+    assert!(tag.is_some() && after != tag, "{tag:?} and {after:?}");
+}
+
 /// Each proven session shows one word of the owner's and the moment of its
 /// last ae activity: a working or background seat works, a seat that waits for
 /// an agent waits, a person's turn wins over work, a seat that is done or idle
@@ -574,31 +605,7 @@ fn topiclive_a_card_tells_each_session_in_the_words_of_the_owner() {
     }
     assert!(!whole.contains("s-unnamed"), "an unnamed session: {whole}");
 
-    // Two sessions change places: the fleet counts as before, so only the
-    // cards can give the answer its new tag.
-    let (tag, totals) = (
-        web.state(None).header("etag").map(str::to_owned),
-        document.get("fleet"),
-    );
-    desk.says("s-works", &works, "waiting-agent");
-    desk.says("s-waits", &waits, "working");
-    let swapped = shows(
-        &web,
-        WAIT,
-        &[(
-            "one",
-            vec![
-                told("s-works", "waits", Some(now - 60)),
-                told("s-back", "works", Some(now - 120)),
-                told("s-waits", "works", Some(now - 180)),
-                told("s-asks", "needs you", Some(now - 240)),
-                told("s-done", "rests", Some(now - 300)),
-            ],
-        )],
-    );
-    assert_eq!(swapped.get("fleet"), totals, "setup: the same totals");
-    let after = web.state(None).header("etag").map(str::to_owned);
-    assert!(tag.is_some() && after != tag, "{tag:?} and {after:?}");
+    trade_places(&desk, &web, (&works, &waits));
 
     for slug in ["one", "two"] {
         let topic = web.authenticated(&format!("/api/topic/{slug}"), None);
