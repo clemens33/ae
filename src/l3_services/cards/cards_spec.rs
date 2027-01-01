@@ -237,7 +237,7 @@ fn cards_list_numbers_by_default_and_short_decisions_on_request() {
         let meta = format!(
             "schema=2\nsession_id=0199c0de-{digit}111-4890-abcd-ef0123456789\nlayout=lead-pair\n\
              seat.main=lead\nseat.worker.0=colead\ntmux_server_kind=socket\ntmux_server={base}/s\n\
-             local_config={base}/orchestrator.config\n{role}"
+             local_config={base}/ae/orchestrator.config\n{role}"
         );
         fs::write(dir.join("meta"), meta).expect("its meta");
         let rows = ["waiting-user", state].map(|state| {
@@ -569,7 +569,7 @@ fn decide(rig: &Rig, texts: &str) {
     let meta = format!(
         "schema=2\nsession_id=0199c0de-1111-4890-abcd-ef0123456789\nlayout=lead-pair\n\
          seat.main=lead\nseat.worker.0=colead\ntmux_server_kind=socket\ntmux_server={base}/s\n\
-         local_config={base}/orchestrator.config\nmeta_agent=true\n"
+         local_config={base}/ae/orchestrator.config\nmeta_agent=true\n"
     );
     fs::write(dir.join("meta"), meta).expect("its meta");
     let rows = (1..).zip(texts.lines());
