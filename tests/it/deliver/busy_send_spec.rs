@@ -18,6 +18,9 @@ use super::{
 use crate::app_writer_spec::Rig as Writer;
 use ae::json::{self, Value};
 
+#[path = "codexchild171_steer_spec.rs"]
+mod codexchild171_steer_spec;
+
 const BUSY: &str = include_str!("../../fixtures/codex-composer/codex-working-0.177.4-80x30.esc");
 const IDLE: &str =
     include_str!("../../fixtures/codex-composer/codex-idle-draft-framed-0.177.4-80x30.esc");
