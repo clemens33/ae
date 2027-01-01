@@ -1672,8 +1672,10 @@ If you already ran <code>ae init</code>, skip that line. This example assumes yo
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>ae<span class="w"> </span>my-app
 </code></pre></div>
 <p>Select <code>my-app</code> in the app. Press <strong>Enter</strong> to write to the lead. Paste this request, then press <strong>Enter</strong> to send it.</p>
+<div class="request">
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Start a second agent named reader. Ask it to read only greeting.txt and tell me the first line. Neither of you should change any files.
 </code></pre></div>
+</div>
 <p>Watch for <code>reader</code> under <code>my-app</code>. Compare the answer with <code>Hello from my-app.</code>
 In another terminal, check whether an agent needs you:</p>
 <div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ae<span class="w"> </span>list<span class="w"> </span>--needs-attn
@@ -1688,8 +1690,10 @@ In another terminal, check whether an agent needs you:</p>
 <p>Helpers and <code>workspace.md</code> regenerate from the currently-installed ae on every start, so upgrades propagate for free.</p>
 <h2 id="ask-agents-to-collaborate">Ask agents to collaborate<a class="headerlink" href="#ask-agents-to-collaborate" title="Permanent link">&para;</a></h2>
 <p>Give the lead a second task in the same chat:</p>
+<div class="request">
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>Ask a new agent named checker to count the words in greeting.txt. Have it read only that file. Tell me the count, then retire checker. Change nothing.
 </code></pre></div>
+</div>
 <p>The answer should be <strong>three</strong>. The lead chooses a profile and runs the commands for you.</p>
 <details>
 <summary>How the lead and the worker exchange a message</summary>

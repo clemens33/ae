@@ -1656,7 +1656,8 @@ card. The issue number identifies that installation. Readers treat the body as d
    Keep cards off if the CLI cannot reach its stored credentials securely.</li>
 <li>Put both sections below in the global ae config. Choose the same repository
    and ordered list everywhere. Give each installation its own name.
-   Restart the enabled Telegram or Teams bridge after setup.</li>
+   A running bridge or session watchdog reads the change within five minutes.
+   Without either, start a bridge or run <code>ae watchdog start</code> for a session.</li>
 </ol>
 <div class="language-ini highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">[features]</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="na">cards</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">on</span>
@@ -1690,10 +1691,18 @@ enable text.
 A scan can miss private details. Everyone with repository access can read
 the card. GitHub retains issue edit history even after you turn text off.</p>
 <h2 id="read-the-list">Read the list<a class="headerlink" href="#read-the-list" title="Permanent link">&para;</a></h2>
-<p>Either bridge can publish. A shared lock and a saved time admit one turn
-per installation every five minutes. Each call to <code>gh api</code> has 15 seconds.
-A failed turn waits for the next turn. With both bridges stopped, the local
-card stays at its last revision. On Telegram, <code>/board</code> reads the local cache.
+<p>Either bridge can publish, and so can the watchdog of any running session. A
+machine without a bridge therefore needs a running session whose watchdog runs.
+The watchdog runs by default. It does not run after <code>ae watchdog stop</code> or with
+<code>watchdog = false</code>. A shared lock and a saved time admit one turn per
+installation every five minutes. Each call to <code>gh api</code> has 15 seconds. A failed
+turn waits for the next turn.</p>
+<p>The watchdog starts each turn as a process of its own. If you stop the session
+or upgrade ae, that process finishes its turn. With <code>AE_NO_AUTOSTART=1</code> nothing
+publishes. Without a running watchdog and without a bridge, the card stays at
+its last revision, and the other machines see this one as quiet. <code>ae doctor</code>
+says whether a watchdog publishes when it finds no running bridge.</p>
+<p>On Telegram, <code>/board</code> reads the local cache.
 The list shows up to three decisions per peer, each with at most 160 characters.
 If the text fails the same checks or contains <code>@</code> or <code>://</code>, ae shows only the ID.
 Telegram can still link a domain name or make a hashtag searchable.
@@ -1701,42 +1710,44 @@ Readers still count older cards without a code block and hide their text.
 Upgrade all readers before you enable text. Older readers can reject the block.
 When you stop sharing text, a higher revision replaces it in each reader's cache.
 The age measures time since this reader first observed a higher revision.
-An old card can reflect a sleeping reader, a stopped bridge or a network gap.
+An old card can reflect a sleeping reader, a stopped publisher or a network gap.
 Run <code>ae doctor</code> to check the last confirmed publication of your own card.
 It warns before the first confirmation and after 15 minutes without a new one.
 Neither command contacts GitHub.</p>
 <p>If the active login lacks access, check the account and repository permissions.
 For an unreachable service, the reported time marks the first failed turn.
-ae keeps the private upload in <code>cards/input</code> during the update. If the bridge
-dies, the next enabled turn removes that file under the lock.
+ae keeps the private upload in <code>cards/input</code> during the update. If the
+publisher dies, the next enabled turn removes that file under the lock.
 The local <code>cards/state</code> records reserved revisions and the cache. To move the
-same installation, stop both bridges and preserve its state and permissions.
+same installation, stop both bridges and all sessions of ae on it. Preserve its
+state and permissions.
 A higher revision on your own issue stops writes. Check for a second writer.
 Keep the state when you edit the roster. A peer keeps its age and highest
 revision while its name and issue number stay together in the same repository.</p>
 <p>To stop sharing, set <code>cards = off</code> under <code>[features]</code>. The setting defaults
 to off. Existing issue bodies and their history remain on GitHub.</p>
 <h2 id="changing-the-identity">Changing the identity<a class="headerlink" href="#changing-the-identity" title="Permanent link">&para;</a></h2>
-<p>After ae confirms your own card, both bridges check the repository, installation
-name and own issue number in <code>[cards]</code> against <code>cards/state</code>. If any value differs,
-the bridges pause card updates before contacting GitHub. <code>ae doctor</code> and <code>/board</code>
-report the mismatch. Restore the original values to resume with the saved
-revision and peer cards. Before the first confirmation, correct a typo directly
-in <code>[cards]</code>.</p>
-<p>For an intended change, stop both bridges on each installation that changes
-identity. Move its <code>cards/state</code> to a private backup. Reserve a new blank issue
-for it. Update <code>repo</code>, <code>name</code> and <code>instances</code> as needed across the group.
-Restart the bridges you use.</p>
+<p>After ae confirms your own card, both bridges check the repository,
+installation name and own issue number in <code>[cards]</code> against <code>cards/state</code>, and
+so does the watchdog. If any value differs, card updates pause before ae
+contacts GitHub. <code>ae doctor</code> and <code>/board</code> report the mismatch. Restore the
+original values to resume with the saved revision and peer cards. Before the
+first confirmation, correct a typo directly in <code>[cards]</code>.</p>
+<p>For an intended change, set <code>cards = off</code> on each installation that changes
+identity, and wait four minutes for a turn that still runs. Move its
+<code>cards/state</code> to a private backup. Reserve a new blank issue for it. Update
+<code>repo</code>, <code>name</code> and <code>instances</code> as needed across the group. Then set <code>cards = on</code>.</p>
 <h2 id="recover-the-state">Recover the state<a class="headerlink" href="#recover-the-state" title="Permanent link">&para;</a></h2>
 <p>If your own issue already holds a card under your name, you may have lost
 <code>cards/state</code>, or a second machine may use the same name. A fresh state
 cannot take over a populated issue.</p>
 <ol>
-<li>Stop both bridges. Check the issue history and rule out another writer.</li>
+<li>Set <code>cards = off</code> and wait four minutes. Check the issue history and rule out
+   another writer.</li>
 <li>Move any damaged <code>cards/state</code> aside. Restore your saved state if you have it.
    ae refuses a backup whose revision is older than the card on the issue.
    To start fresh, clear only your own dedicated issue.</li>
-<li>Restart the bridges you use.</li>
+<li>Set <code>cards = on</code>.</li>
 </ol>
 <p>The first revision starts at the UTC second. A backward clock can leave old
 peer revisions ahead. Correct the clock before you enrol again.</p>
@@ -1759,11 +1770,16 @@ revision outside that range still raises the revision mark. An equal or lower
 revision cannot signal a return. Keep both clocks accurate.</p>
 <p>Telegram sends to the configured chat when enabled. Otherwise Teams posts to
 the configured channel. Teams adds <code>[ae cards]</code> so the bridge recognizes its
-own posts. Keep the selected bridge running. Both bridges share
-the pending line in <code>cards/state</code>. A failed turn defers delivery. A fresh card
-cancels a pending silence alert. ae can retry a definite refusal.
-It records the attempt before sending and skips retries when the result is
-uncertain. A crash or a lost reply can therefore cost you a notice.</p>
+own posts. Keep the selected bridge running. The watchdog sends no alert. It
+keeps an owed line for the selected bridge, which then sends it within about
+five minutes. Without a bridge a machine cannot report the quiet machine before
+it. Put a machine without a bridge where you need no alert for the machine
+before it in <code>instances</code>. The machine after it needs a bridge to report this
+one. Bridges and watchdog share the pending line in <code>cards/state</code>. A failed
+turn defers delivery. A fresh card cancels a pending silence alert. ae can
+retry a definite refusal. It records the attempt before sending and skips
+retries when the result is uncertain. A crash or a lost reply can therefore
+cost you a notice.</p>
 
 
 
