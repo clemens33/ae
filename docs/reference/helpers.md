@@ -427,8 +427,12 @@ The board is one replaced record per orchestrator session ([Orchestrator board](
 
 If the tool exits during startup and the shell regains the pane, `spawn` exits 1.
 Read the cause after `ae: reason:` in the `SPAWN INCOMPLETE` report.
-The seat stays in the roster. Fix the command, retire the seat and spawn again
-with the preserved brief.
+The seat stays in the roster. Fix the command, retire the seat with the printed
+command and spawn again with your task text. Do not pass the preserved brief file
+on: it can end with the reply command of the assignment that the retire closes.
+
+If the client shows a question, `spawn` also says what to do when nobody can answer
+it: retire this seat, then spawn on another profile. The retire cancels the retry.
 
 With `ae features compose on` in the global config, a worker can request
 `spawn scout --using CLIENT:MODEL[:EFFORT]`. The global client selects the

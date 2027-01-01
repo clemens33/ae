@@ -2709,7 +2709,11 @@ fn report_undelivered(
                 err,
                 "ae: the agent is GONE (its pane is a shell) — a send would be refused; retire the seat and spawn again:"
             )?;
-            writeln!(err, "ae:   {}/retire {name}", dir.display())?;
+            writeln!(
+                err,
+                "ae:   {}/retire {name} {DROP_OWED_FLAG} 'its agent ended before the brief arrived'",
+                dir.display()
+            )?;
             return Ok(());
         }
         // The pane was not proven either way. Ordinary delivery FAILS OPEN on
@@ -2760,7 +2764,7 @@ fn report_undelivered(
                 )?;
             }
         }
-        return Ok(());
+        return offer_other_profile(undelivered, refusal, err);
     }
     writeln!(
         err,
@@ -2777,6 +2781,24 @@ fn report_undelivered(
     writeln!(
         err,
         "ae: a brief-gave-up event is the signal to hand it over yourself; retiring the seat cancels the retry."
+    )?;
+    offer_other_profile(undelivered, refusal, err)
+}
+
+/// The way on for a live seat whose question no person can answer. The kept
+/// brief ends with the reply id this retire closes, so a new task is asked for.
+fn offer_other_profile(
+    undelivered: &Undelivered<'_>,
+    refusal: &BriefRefusal,
+    err: &mut impl Write,
+) -> io::Result<()> {
+    if refusal.recovery != BriefRecovery::Resend || refusal.blocker.is_none() {
+        return Ok(());
+    }
+    let (dir, name) = (undelivered.dir.display(), undelivered.name);
+    writeln!(
+        err,
+        "ae: if nobody can answer in the pane, end this seat first, then start the task again on another profile:\nae:   {dir}/retire {name} {DROP_OWED_FLAG} 'nobody can answer its client'\nae:   {dir}/spawn {name} --using <another profile> '<your task>'"
     )
 }
 
