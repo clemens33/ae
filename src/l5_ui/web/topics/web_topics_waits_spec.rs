@@ -558,9 +558,9 @@ fn phonewait201_only_a_proven_open_question_has_a_since_on_the_wire() {
     };
     let journal = fixture.dir.join(crate::store::EVENTS);
     publish("DECIDE\nD1 | Ship? 1) Yes 2) Wait\n", OPENED - 900);
-    let first = std::fs::read(&journal).expect("the opening");
+    let first = fixture.store().complete_records();
     publish("DECIDE\nD1 | Ship now? 1) Yes 2) Wait\n", OPENED - 10);
-    let both = std::fs::read(&journal).expect("the edit");
+    let both = fixture.store().complete_records();
     assert_eq!(since(), Some(Value::Num(OPENED - 900)));
     write(&journal, &first);
     assert_eq!(since(), None, "unexplained board");
