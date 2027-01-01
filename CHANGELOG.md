@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.11] - 2027-01-01
+Release proof: hp whole receipt of f9ba420b24338eb216841932343e188775a79f7e
+- Pin recovery for an unanswered spawn question and run the dead seat advice through retire
+- Say how to end a seat whose question nobody can answer and print a retire that works
+- Pin the reason needed to retire a seat whose client died at launch
+- Give the topiclive browser the startup URL without the CLI prefix
+- Specify the browser stage report, reset and planted stop before wiring Chrome
+- Run the browser stages in order after failures and fail once with the complete list
+- Wait for the last transcript row and reject even partial restore offers
+- Match the unit tab explicitly in the smoke collector tests
+- Account for the forced revocation and one state poll per restart gap
+
 ## [v2027.1.10] - 2027-01-01
 Release proof: hp whole receipt of 159935612b1626063ae63ae783cd1fc4758cbe75
 - Pin question ages, unread marks and phone controls
