@@ -20,6 +20,8 @@ const SECRET: &str = "marzipan";
 const HOUR: Duration = Duration::from_hours(1);
 const CLAUDE: &str = "2.1.358";
 const CODEX: &str = "0.180.0";
+/// The name of a second turn, as Claude and its module write one.
+const SECOND_PROMPT: &str = "00000000-0000-4000-8000-0000000000b2";
 /// The most bytes that the store may have.
 const CAP: usize = 64 * 1024;
 
@@ -50,6 +52,7 @@ user|user|"content":"read the plan __S__"},"promptSource":"typed"
 end|assistant|"stop_reason":"end_turn","content":[{"type":"text","text":"__S__"}]}
 text|assistant|"stop_reason":"tool_use","content":[{"type":"text","text":"__S__"}]}
 call|assistant|"stop_reason":"tool_use","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"__S__"}}]}
+named|user|"content":"go on __S__"},"promptId":"__NAMED__"
 result|user|"content":[{"type":"tool_result","tool_use_id":"t1","content":"__S__"}]}
 fail|assistant|"model":"<synthetic>","stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error: 529 __S__"}]},"isApiErrorMessage":true,"error":"server_error"
 summary|user|"content":"The session goes on. __S__"},"isCompactSummary":true
@@ -130,7 +133,16 @@ impl Talk {
             )
         };
         let row = row.replace("__S__", SECRET).replace("__ID__", &self.id);
+        let row = row.replace("__NAMED__", SECOND_PROMPT);
         row.replace("__LAUNCH__", &self.launch)
+    }
+
+    /// One more row of the kind `word`, written now.
+    pub(crate) fn append(&self, word: &str) {
+        let row = self.line(word, &stamp(SystemTime::now()));
+        let mut file = fs::File::options().append(true).open(&self.file);
+        let file = file.as_mut().expect("SETUP: the session file");
+        writeln!(file, "{row}").expect("SETUP: one more row");
     }
 
     /// Write the whole file: what every file of the client begins with, and then the rows of `words`.
@@ -949,7 +961,7 @@ impl World {
 
     /// The activity clock of the session in `ae list --json`, and whether it wants a person.
     #[track_caller]
-    fn hs_listed(&self) -> (usize, bool) {
+    fn hs_listed(&self) -> (Option<usize>, bool) {
         let mut list = private(ae(), &self.rig, None);
         let out = list.args(["list", "--json"]).output().expect("list runs");
         let list = parse(String::from_utf8_lossy(&out.stdout).trim()).expect("list");
@@ -957,7 +969,8 @@ impl World {
             panic!("{}", list.render())
         };
         let own = &sessions[0];
-        let clock = number(own.get("last_active_epoch"));
+        let clock = own.get("last_active_epoch");
+        let clock = clock.and_then(|clock| clock.render().parse().ok());
         let wanted = own.get("needs_attention") == Some(&Value::Bool(true));
         (clock, wanted)
     }
@@ -975,8 +988,9 @@ impl World {
         folder.join("state")
     }
 
-    /// What the module of the seat number `at` records now, with the `phase` of its turn.
-    fn hs_record(&self, at: usize, phase: &str) -> String {
+    /// What the module of the seat number `at` records now: the phase of its turn `prompt`, and
+    /// the class of a failed one.
+    fn hs_record(&self, at: usize, phase: &str, class: &str, prompt: &str) -> String {
         let (seat, talk) = &self.seats[at];
         let pid = fs::read_to_string(seat.dir.join("ready")).expect("SETUP: the tool");
         let (pid, id) = (pid.trim(), &talk.id);
@@ -985,7 +999,7 @@ impl World {
             .expect("a time")
             .as_millis();
         format!(
-            r#"{{"v":1,"n":1,"pid":{pid},"session":"{id}","prompt":"","phase":"{phase}","class":"","at":{now}}}"#
+            r#"{{"v":1,"n":1,"pid":{pid},"session":"{id}","prompt":"{prompt}","phase":"{phase}","class":"{class}","at":{now}}}"#
         )
     }
 }
@@ -1015,69 +1029,50 @@ fn paircount179_a_turn_that_a_delivery_starts_is_no_difference() {
     let meta = fs::read_to_string(&path).expect("SETUP: the meta");
     fs::write(&path, meta + "idle_nudge_secs=1\n").expect("SETUP: an early nudge");
     let record = world.hs_module(1);
-    fs::write(&record, world.hs_record(1, "ended")).expect("SETUP: a record");
-    // At the delivery each client starts a turn, before the cycle reads again.
+    fs::write(&record, world.hs_record(1, "ended", "", "")).expect("SETUP: a record");
+    // The first look counts one agreement. The nudge comes with the second look.
+    let mut watch = world.watch();
     let talk = &world.seats[0].1;
+    // A whole turn of another name ran since then, so that the second look has its own pair.
+    talk.append("named");
+    talk.append("end");
+    let fresh = world.hs_record(1, "ended", "", SECOND_PROMPT);
+    fs::write(&record, fresh).expect("SETUP: a record");
+    // At the delivery each client starts a turn, before the cycle reads again.
     let row = talk.line("user", &stamp(SystemTime::now()));
     let moves = format!("row\t{}\t{row}", talk.file.display());
-    let next = world.hs_record(1, "running");
+    let next = world.hs_record(1, "running", "", "");
     let second = format!("file\t{}\t{next}", record.display());
     for (at, moves) in [(0, moves), (1, second)] {
         world.seats[at].0.write("at_submit", &moves);
         world.seats[at].0.write("answer", DONE);
     }
-
-    let mut watch = world.watch();
-    let mut over = [false; 2];
-    for cycle in 0..12 {
-        if cycle > 0 {
-            watch.step();
-        }
-        for at in [0, 1] {
-            if over[at] || world.seats[at].0.turns().is_empty() {
-                continue;
-            }
-            let doc = world.hs_read();
-            let slot = format!("worker.{}", at + 1);
-            let seat = doc.get("seats").and_then(|seats| seats.get(&slot));
-            let state = seat.and_then(|seat| seat.get_str("state"));
-            assert_eq!(
-                state,
-                Some("running"),
-                "the later read shows: {}",
-                doc.render()
-            );
-            // The turn ends before the next look.
-            if at == 0 {
-                let end = world.seats[0].1.line("end", &stamp(SystemTime::now()));
-                let mut file = fs::File::options()
-                    .append(true)
-                    .open(&world.seats[0].1.file);
-                let file = file.as_mut().expect("SETUP: the session file");
-                writeln!(file, "{end}").expect("SETUP: the end of the turn");
-            } else {
-                fs::write(&record, world.hs_record(1, "ended")).expect("SETUP: a record");
-            }
-            over[at] = true;
-        }
-        if over == [true; 2] {
-            break;
-        }
+    watch.step();
+    let doc = world.hs_read();
+    for (at, (seat, _)) in world.seats.iter().enumerate() {
+        assert!(
+            !seat.turns().is_empty(),
+            "SETUP: the nudge of {}",
+            seat.name
+        );
+        let slot = format!("worker.{}", at + 1);
+        let published = doc.get("seats").and_then(|seats| seats.get(&slot));
+        let state = published.and_then(|seat| seat.get_str("state"));
+        assert_eq!(state, Some("running"), "the later read: {}", doc.render());
     }
-    assert_eq!(
-        over, [true; 2],
-        "SETUP: the watchdog sent a turn to each seat"
-    );
-    watch.steps(2);
+    // Both turns end before the third look.
+    talk.append("end");
+    fs::write(&record, world.hs_record(1, "ended", "", "")).expect("SETUP: a record");
+    watch.step();
     for source in ["hook", "file"] {
-        let (agree, disagree) = world.hs_count(source);
-        assert!(agree > 0 && disagree == 0, "{source}: {agree} {disagree}");
+        assert_eq!(world.hs_count(source), (3, 0), "{source}: three looks");
     }
     assert!(world.hs_rows().is_empty(), "{:?}", world.hs_rows());
 }
 
 /// Kills: a difference that counts again at the next look, a row that is missing, doubled or holds
-/// more than the names, a difference that reaches a person, and a doctor line of a pair.
+/// more than the names, a failed turn over an idle screen taken for a difference, a difference that
+/// reaches a person, a chat or a brief, and a doctor line of a pair.
 #[test]
 fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
     let cases = [
@@ -1085,11 +1080,17 @@ fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
         ["works", "busy", "", "user end", ""],
         ["rests", "idle", "", "user end", ""],
         ["module", "busy", "old", "user end", ""],
+        ["both", "idle", "", "user", ""],
+        ["broke", "idle", "", "user fail", ""],
+        ["limited", "idle", "old", "user end", ""],
     ];
     let world = World::new("pc-lasting", "claude", &cases);
     world.hooked();
-    let record = world.hs_module(3);
-    fs::write(&record, world.hs_record(3, "ended")).expect("SETUP: a record");
+    for (at, phase, class) in [(3, "ended", ""), (4, "ended", ""), (6, "failed", "api")] {
+        let record = world.hs_module(at);
+        let row = world.hs_record(at, phase, class, "");
+        fs::write(&record, row).expect("SETUP: a record");
+    }
     let mut watch = world.watch();
     watch.steps(4);
     let rows = [
@@ -1098,24 +1099,30 @@ fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
         "worker.4 claude hook ended screen busy",
     ];
     assert_eq!(world.hs_rows(), rows);
-    assert_eq!(world.hs_count("file"), (1, 2));
-    assert_eq!(world.hs_count("hook"), (0, 1));
+    assert_eq!(world.hs_count("file"), (2, 2), "failed over idle agrees");
+    assert_eq!(world.hs_count("hook"), (2, 1), "a record outranks the file");
+    // The rows of the differences are all that was written: no alert, chat or brief.
     let written = journal(&world.rig.tool.dir);
-    let told = |row: &Event| ["alert", "human-prompt"].contains(&row.action.as_str());
-    assert!(!written.iter().any(told), "{written:?}");
+    let quiet = |row: &Event| row.action == HS_DIFFERENCE;
+    assert!(written.iter().all(quiet), "{written:?}");
     assert!(!world.hs_listed().1, "no person is wanted");
     let said = world.hs_doctor();
     hs_only_counts(&said);
-    let file = "hook state file: agree 1, disagree 2";
+    let file = "hook state file: agree 2, disagree 2";
     assert!(said.iter().any(|line| line == file), "{said:?}");
 }
 
 /// Kills: a row for a difference of one look, one row for two times, a row that is activity of the
-/// session, and a count that does not come back after an agreement.
+/// session, a look without a pair that starts the difference again, and a count that does not come
+/// back after an agreement.
 #[test]
 fn paircount179_each_time_the_difference_comes_back_is_one_row() {
     let world = World::new("pc-again", "codex", &[["runs", "idle", "", "a-starts", ""]]);
     world.hooked();
+    let hour_ago = Timestamp::from_epoch(Timestamp::now().epoch() - 3600);
+    let seed =
+        format!(r#"{{"ts":"{hour_ago}","actor":"lead","action":"memo","summary":"a note"}}"#);
+    writes(&world.rig.tool.dir, &seed);
     let mut watch = world.watch();
     let talk = &world.seats[0].1;
     // One look only: the turn ends before the next one.
@@ -1126,7 +1133,7 @@ fn paircount179_each_time_the_difference_comes_back_is_one_row() {
 
     let row = "worker.1 codex file running screen idle";
     let (clock, _) = world.hs_listed();
-    assert!(clock > 0, "SETUP: the session has an activity clock");
+    assert!(clock.is_some(), "SETUP: the session has an activity clock");
     std::thread::sleep(Duration::from_millis(1100));
     talk.write("", "a-starts a-ends c-starts");
     watch.step();
@@ -1134,6 +1141,13 @@ fn paircount179_each_time_the_difference_comes_back_is_one_row() {
     watch.steps(3);
     assert_eq!(world.hs_rows(), [row]);
     assert_eq!(world.hs_listed().0, clock, "the row is no activity");
+    // One look at a screen without its box: the difference is the same one after it.
+    world.seats[0].0.is_unreadable_once(&mut watch, false);
+    let seen = world.hs_read().render();
+    assert!(seen.contains("unseen_since"), "SETUP: no screen: {seen}");
+    watch.steps(3);
+    assert_eq!(world.hs_rows(), [row]);
+    assert_eq!(world.hs_count("file"), (1, 2));
 
     talk.write("", "a-starts a-ends c-starts c-ends");
     watch.steps(2);
@@ -1155,7 +1169,8 @@ fn paircount179_an_answer_that_nobody_corroborates_is_no_agreement() {
     let world = World::new("pc-alone", "claude", &cases);
     world.hooked();
     let record = world.hs_module(2);
-    fs::write(&record, world.hs_record(2, "ended")).expect("SETUP: a record");
+    let row = world.hs_record(2, "ended", "", "");
+    fs::write(&record, row).expect("SETUP: a record");
     for at in [0, 2] {
         let seat = &world.seats[at].0;
         seat.write("bottom", "unclear");
