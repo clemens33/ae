@@ -5,7 +5,7 @@
 //! ORACLE: `.local/brief-grokstate187.md`, rulings 1 to 9, and the word of lead that an open
 //! question leaves the count by the file, whatever the title says. The rows and the titles are those
 //! of Grok 1.0.122, measured on 1 January 2027 against a stand-in of the model API; every text is
-//! replaced.
+//! replaced. The record of each seat holds the rows of a real one (`tests/fixtures/grok-seat`).
 
 use super::*;
 
@@ -16,6 +16,9 @@ const BOX: &str = "  ╭──────────────────�
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
+
+/// The record that one real start and one spawn of Grok wrote.
+const REAL: &str = include_str!("../../fixtures/grok-seat/meta");
 
 /// The rows of `events.jsonl`: a word and the rest of the row.
 const EVENTS: &str = r#"
@@ -67,6 +70,11 @@ fn folder(cwd: &Path) -> String {
     name
 }
 
+/// The id of the conversation number `number`.
+fn chat_id(number: usize) -> String {
+    format!("01a2d0b5-0000-7000-8000-{number:012}")
+}
+
 /// One conversation of a Grok process, as files below a home.
 struct Chat {
     id: String,
@@ -75,7 +83,7 @@ struct Chat {
 
 impl Chat {
     fn new(home: &Path, cwd: &Path, number: usize) -> Self {
-        let id = format!("01a2d0b5-0000-7000-8000-{number:012}");
+        let id = chat_id(number);
         let dir = home.join("sessions").join(folder(cwd)).join(&id);
         fs::create_dir_all(&dir).expect("SETUP: a conversation");
         Self { id, dir }
@@ -168,8 +176,8 @@ fn born(pid: u32) -> i64 {
     born.expect("SETUP: a time").epoch()
 }
 
-/// A session with one seat of Grok for each name, on the slots `worker.1` and up, each with the
-/// record of its launch and an empty box on its screen.
+/// A session with one seat of Grok for each name, on the slots `worker.1` and up, each with an empty
+/// box on its screen and the rows that ae wrote for a real spawned seat of Grok.
 struct Grok {
     world: World,
     /// The folder that every seat works in.
@@ -191,17 +199,28 @@ impl Grok {
         let path = rig.tool.dir.join("meta");
         let mut meta = fs::read_to_string(&path).expect("SETUP: the meta");
         writeln!(meta, "work_dir={}", cwd.display()).expect("SETUP: a row");
+        let config = rig.root.join("config");
+        let text = fs::read_to_string(&config).expect("SETUP: the config");
+        fs::write(&config, text + "[profiles]\ngrokp = grok\n").expect("SETUP: the profile");
         let (mut seats, mut births) = (Vec::new(), Vec::new());
         for (at, (seat, &name)) in made.into_iter().zip(names).enumerate() {
             let slot = &slots[at];
             let pid = fs::read_to_string(seat.dir.join("ready")).expect("SETUP: the tool");
             let pid: u32 = pid.trim().parse().expect("SETUP: a process");
-            writeln!(
-                meta,
-                "launched.{slot}={slot}:tok-{name}:{pid}\nlaunched_model.{slot}=grok-4.6\n\
-                 launched_effort.{slot}=-\nversion.{slot}={GROK}"
-            )
-            .expect("SETUP: the rows of a seat");
+            // `session` writes the seat, its client and its launch id. The instructions row is the
+            // watchdog's own and names the launch of the recorded seat.
+            let chat = chat_id(at);
+            for row in REAL.lines() {
+                let Some((key, value)) = row.split_once(".spawned.0=") else {
+                    continue;
+                };
+                let value = match key {
+                    "seat" | "agent_bin" | "launch_id" | "instructions" => continue,
+                    "harness_session" => chat.as_str(),
+                    _ => value,
+                };
+                writeln!(meta, "{key}.{slot}={value}").expect("SETUP: a row of a seat");
+            }
             seat.write("bottom", BOX);
             seat.shows("", "");
             rig.tmux(&["clear-history", "-t", &seat.pane]);
@@ -220,6 +239,20 @@ impl Grok {
             cwd,
             born: births,
         }
+    }
+
+    /// The record of the seat on `slot` now says `value` for `key`, which it held before.
+    fn record(&self, key: &str, slot: &str, value: &str) {
+        let path = self.world.rig.tool.dir.join("meta");
+        let meta = fs::read_to_string(&path).expect("SETUP: the meta");
+        let head = format!("{key}.{slot}=");
+        assert!(meta.contains(&head), "SETUP: {head}: {meta}");
+        let mut rows = String::new();
+        for row in meta.lines() {
+            let changed = row.starts_with(&head).then(|| format!("{head}{value}"));
+            writeln!(rows, "{}", changed.as_deref().unwrap_or(row)).expect("a row");
+        }
+        fs::write(&path, rows).expect("SETUP: the meta of the seats");
     }
 
     /// The home of Grok that a seat has when nothing else names one.
@@ -434,23 +467,13 @@ const OPEN: &str = "start stream";
 /// Kills: the first or the last entry of a process taken for its chat, the chat that wrote last taken
 /// for the one that began last, a tie that counts, a process
 /// that is not the one of the seat by its start or its pid, the recorded conversation taken when the
-/// process has no entry, a launch that the record no longer names, a process that is gone and left a
-/// turn open, and a file that is not a plain file of the chat.
+/// process has no entry, an entry that an earlier process with the same pid left, a process that is
+/// gone and left a turn open, and a file that is not a plain file of the chat.
 #[test]
 fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
     let names = [
-        "newer",
-        "older",
-        "renewed",
-        "tie",
-        "born",
-        "other",
-        "none",
-        "relaunched",
-        "gone",
-        "link",
-        "folder",
-        "missing",
+        "newer", "older", "renewed", "tie", "born", "other", "none", "reused", "gone", "link",
+        "folder", "missing",
     ];
     let grok = Grok::new("gk-bind", &names);
     grok.world.switch(Some("on"));
@@ -471,7 +494,7 @@ fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
     let wrong_birth = chat(8, OPEN, now);
     let other = chat(9, OPEN, now);
     let recorded = chat(10, OPEN, now);
-    let relaunched = chat(11, OPEN, now);
+    let (reused_old, reused_new) = (chat(11, OPEN, now), chat(16, ENDED, before));
     let gone = chat(12, OPEN, now);
     let link = chat(13, OPEN, now);
     let kept = link.dir.join("kept.jsonl");
@@ -495,25 +518,19 @@ fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
         grok.entry(3, &tie_two),
         (&wrong_birth, pid, birth - 7),
         (&other, mine, born(mine)),
-        grok.entry(7, &relaunched),
+        (&reused_old, grok.born[7].0, grok.born[7].1 - 3600),
+        grok.entry(7, &reused_new),
         grok.entry(8, &gone),
         grok.entry(9, &link),
         grok.entry(10, &folder),
         grok.entry(11, &missing),
     ];
     active(&home, &grok.cwd, &entries);
-    let path = grok.world.rig.tool.dir.join("meta");
-    let meta = fs::read_to_string(&path).expect("SETUP: the meta");
-    let (live, stale) = (grok.born[7].0, grok.born[0].0);
-    let row = |pid: u32| format!("launched.worker.8=worker.8:tok-relaunched:{pid}");
-    assert!(meta.contains(&row(live)), "SETUP: the launch: {meta}");
-    let meta = meta.replace(&row(live), &row(stale));
-    let more = format!("harness_session.worker.7={}\n", recorded.id);
-    fs::write(&path, meta + &more).expect("SETUP: the meta of the seats");
+    grok.record("harness_session", "worker.7", &recorded.id);
     let resting = format!("{SECRET} - grok");
     let spinning = format!("{} - Responding - {resting}", SPIN[0]);
     for (at, name) in names.iter().enumerate() {
-        let resting_seat = matches!(*name, "older" | "renewed" | "gone");
+        let resting_seat = matches!(*name, "older" | "renewed" | "reused" | "gone");
         grok.titles(at, if resting_seat { &resting } else { &spinning });
     }
     let dead = &grok.world.seats[8].0;
@@ -527,7 +544,7 @@ fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
     });
     let mut watch = grok.watch(None);
     watch.steps(5);
-    assert_eq!(grok.world.counts(), (3, String::new(), 0), "{names:?}");
+    assert_eq!(grok.world.counts(), (4, String::new(), 0), "{names:?}");
     assert!(grok.rows().is_empty(), "{:?}", grok.rows());
 }
 
@@ -631,14 +648,11 @@ fn grokstate187_the_home_is_of_the_profile_then_of_the_watchdog_then_of_the_user
     let config = root.join("config");
     let text = fs::read_to_string(&config).expect("SETUP: the config");
     let rows = format!(
-        "[profiles]\ng1 = GROK_HOME={} grok\ng2 = grok\n",
+        "[profiles]\ng1 = env GROK_HOME={} grok\n",
         profile.display()
     );
-    fs::write(&config, text + &rows).expect("SETUP: the profiles");
-    let path = grok.world.rig.tool.dir.join("meta");
-    let meta = fs::read_to_string(&path).expect("SETUP: the meta");
-    let rows = "profile.worker.1=g1\nprofile.worker.2=g2\n";
-    fs::write(&path, meta + rows).expect("SETUP: the profile of each seat");
+    fs::write(&config, text.replace("[profiles]\n", &rows)).expect("SETUP: the profiles");
+    grok.record("profile", "worker.1", "g1");
     grok.world.switch(Some("on"));
     let now = SystemTime::now();
     // What the watchdog must read holds an ended turn, and every other home an open one.
