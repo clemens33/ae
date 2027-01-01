@@ -205,23 +205,51 @@ fn the_help_of_a_start_says_what_happens_without_a_terminal() {
 }
 
 /// README, "Before you start" and the question of `ae init` use the same words,
-/// for what "yes" asks of the project and for what "no" does, and each of the
-/// two pages names `ae init --ask-first`, the way to say no.
+/// for what "yes" asks of the project and for what "no" means per tool, and both
+/// pages name `ae init --ask-first`. "No" does not stop Codex inside the project
+/// folder, so no page says that every tool asks first. The other three entry
+/// pages say that `ae init` asks, and none sends the reader into the file for it.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "reads tracked pages at run time, because one of them can be missing on a base"
+)]
 #[test]
 fn askfirst_the_first_pages_use_the_words_of_the_question() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    for page in ["README.md", "docs/getting-started/before-you-start.md"] {
-        let text = std::fs::read_to_string(root.join(page)).unwrap_or_default();
-        let text = text.replace("**", "");
-        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let page = |name: &str| {
+        let text = std::fs::read_to_string(root.join(name)).unwrap_or_default();
+        // A tag goes, its words stay.
+        let (first, rest) = text.split_once('<').unwrap_or((&text, ""));
+        let rest = rest
+            .split('<')
+            .map(|part| part.split_once('>').map_or(part, |(_, words)| words));
+        let text: String = std::iter::once(first).chain(rest).collect();
+        flat(&text.replace("**", ""))
+    };
+    for name in ["README.md", "docs/getting-started/before-you-start.md"] {
+        let text = page(name);
         for words in [
-            "run commands and change files without asking you",
-            "project that is in git",
-            "ask you first",
+            "May agents run commands and change files without asking you?",
+            "1) yes fewer stops. Use it in a project that is in git.",
+            "2) no each tool uses its own safety rules. You answer in the agent's pane.",
+            "Claude Code asks before commands and file changes.",
+            "Codex works freely in the project folder. It asks before it leaves the folder or uses the network.",
+            "Muse Code uses its own prompts.",
             "ae init --ask-first",
         ] {
-            assert!(text.contains(words), "{page}: {words}");
+            assert!(text.contains(words), "{name}: {words}");
         }
+        assert!(!text.contains("ask you first"), "{name}");
+    }
+    for name in [
+        "docs/getting-started/quick-start.md",
+        "docs/index.md",
+        "overrides/home.html",
+    ] {
+        let text = page(name);
+        assert!(text.contains("ae init asks"), "{name}: the question");
+        assert!(!text.contains("Change it after ae init"), "{name}");
+        assert!(!text.contains("Change that first"), "{name}");
     }
     assert!(
         COMMANDS.contains("[--ask-first]"),

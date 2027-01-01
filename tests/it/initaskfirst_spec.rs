@@ -19,8 +19,20 @@ use super::*;
 
 const QUESTION: &str = "May agents run commands and change files without asking you?";
 const YES: &str = "  1) yes  fewer stops. Use it in a project that is in git.";
-const NO: &str =
-    "  2) no   Claude Code, Codex and Muse Code ask you first. You answer in the agent's pane.";
+const NO: &str = "  2) no   each tool uses its own safety rules. You answer in the agent's pane.";
+/// What "no" means for each covered tool, and no more than is known: Codex
+/// still works inside the project folder, and Muse Code was not measured.
+const MEANS: [(&str, &str); 3] = [
+    (
+        "claude",
+        "          Claude Code asks before commands and file changes.",
+    ),
+    (
+        "codex",
+        "          Codex works freely in the project folder. It asks before it leaves the folder or uses the network.",
+    ),
+    ("muse", "          Muse Code uses its own prompts."),
+];
 /// The documented skip flag of each covered tool, as a seed or a pick writes it.
 const SKIPS: [(&str, &str); 4] = [
     ("claude", " --permission-mode bypassPermissions"),
@@ -166,6 +178,17 @@ struct Run {
     err: String,
     asked: Vec<String>,
     prompts: Vec<String>,
+}
+
+impl Run {
+    /// Whether one line says that `config` is the file to change or edit later.
+    fn says_where(&self, config: &Path) -> bool {
+        self.out.lines().any(|row| {
+            let told = row.to_lowercase();
+            row.contains(&config.display().to_string())
+                && (told.contains("change") || told.contains("edit"))
+        })
+    }
 }
 
 /// `ae init <tail>` with `tools` installed, at the terminal of a person with
@@ -326,9 +349,11 @@ fn askfirst_the_question_stands_between_the_roles_and_the_palette() {
     let rows: Vec<&str> = run.asked[0]
         .lines()
         .skip_while(|row| *row != QUESTION)
-        .take(3)
+        .take(6)
         .collect();
-    assert_eq!(rows, [QUESTION, YES, NO], "{}", run.asked[0]);
+    let means = MEANS.map(|(_, line)| line);
+    let wanted = [&[QUESTION, YES, NO][..], &means].concat();
+    assert_eq!(rows, wanted, "{}", run.asked[0]);
 
     let settled = Place::new("settled");
     let run = init(&settled, &ALL, &SETTLED, Some(&["yes"]));
@@ -340,8 +365,8 @@ fn askfirst_the_question_stands_between_the_roles_and_the_palette() {
     assert!(text.contains("bypassPermissions"), "{text}");
 }
 
-/// The question names the installed tools it covers and no other. With none of
-/// them it says that the answer is about folder trust.
+/// The question has one line for each installed tool it covers and names no
+/// other. With none of them it says that the answer is about folder trust.
 #[test]
 fn askfirst_the_question_names_only_the_installed_tools_it_covers() {
     for (tools, named) in [
@@ -371,6 +396,14 @@ fn askfirst_the_question_names_only_the_installed_tools_it_covers() {
                 "{tools:?}, {tool}: {asked}"
             );
         }
+        let lines: Vec<&str> = MEANS
+            .iter()
+            .filter(|(tool, _)| tools.contains(tool))
+            .map(|(_, line)| *line)
+            .collect();
+        let told: Vec<&str> = asked.lines().skip(3).take(lines.len()).collect();
+        assert_eq!(told, lines, "{tools:?}: {asked}");
+        assert_eq!(asked.contains(NO), !named.is_empty(), "{tools:?}: {asked}");
         assert_eq!(asked.contains("trust"), named.is_empty(), "{asked}");
     }
 }
@@ -408,12 +441,7 @@ fn askfirst_no_takes_every_skip_flag_and_switches_trust_and_autostart_off() {
             assert!(line.contains("approval"), "{name}: {line}");
             assert_eq!(said(&line), 1, "{name}: {line}\n{}", run.out);
         }
-        let later = run.out.lines().any(|row| {
-            let told = row.to_lowercase();
-            row.contains(&config.display().to_string())
-                && (told.contains("change") || told.contains("edit"))
-        });
-        assert!(later, "{name}: where to change it later\n{}", run.out);
+        assert!(run.says_where(&config), "{name}: {}", run.out);
     }
 }
 
@@ -453,6 +481,7 @@ fn askfirst_the_flag_answers_no_and_leaves_the_other_rules_alone() {
         } else {
             assert!(run.err.contains("rerun with --yes"), "{by}: {}", run.err);
             assert!(place.files().is_empty(), "{by}: {:?}", place.files());
+            assert!(!run.says_where(&place.config()), "{by}: {}", run.out);
             let (_, proposal) = run
                 .out
                 .split_once("\nProposed config for ")
@@ -520,6 +549,12 @@ fn askfirst_an_existing_config_keeps_its_bytes_and_sees_the_flags_go_or_come() {
         assert_eq!(run.code, 0, "{tag}: {}", run.err);
         assert_eq!(place.read("config"), old, "{tag}");
         assert_eq!(place.files(), ["config", "config.proposed"], "{tag}");
+        assert_eq!(
+            run.says_where(&place.config()),
+            after == "no",
+            "{tag}: {}",
+            run.out
+        );
         let rows: Vec<&str> = run.out.lines().collect();
         assert!(rows.contains(&format!("-{gone}").as_str()), "{}", run.out);
         assert!(rows.contains(&format!("+{come}").as_str()), "{}", run.out);
