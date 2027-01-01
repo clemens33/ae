@@ -567,22 +567,29 @@ mod seam {
             });
             moves.collect::<Vec<_>>()
         };
-        let request = |age: i64, action: &str| {
+        let passes = |age: i64,
+                      action: &str,
+                      (from, slot): (&str, &str),
+                      (to, seat): (&str, &str)| {
             line(
                 age,
                 &format!(
-                    r#","actor":"hand","actor_slot":"spawned.0","actor_session":"mac","action":"{action}","target":"colead","target_slot":"worker.0","target_session":"mac","ref":"{UUID}","summary":"the next part""#
+                    r#","actor":"{from}","actor_slot":"{slot}","actor_session":"mac","action":"{action}","target":"{to}","target_slot":"{seat}","target_session":"mac","ref":"{UUID}","summary":"the next part""#
                 ),
             )
         };
+        let (hand, colead) = (("hand", "spawned.0"), ("colead", "worker.0"));
+        let request = |age: i64, action: &str| passes(age, action, hand, colead);
         let wait = || waiter(900, "colead");
         let (done, works) = (|| bee(600, "done"), || bee(300, "working"));
         for action in ["review", "ask"] {
-            let skipped = told(&[wait(), done(), request(400, action), works()]);
-            assert!(
-                skipped.is_empty(),
-                "{action}: it works on a newer one: {skipped:?}"
-            );
+            for moved in ["done", "blocked"] {
+                let skipped = told(&[wait(), bee(600, moved), request(400, action), works()]);
+                assert!(
+                    skipped.is_empty(),
+                    "{moved}, {action}: it works on a newer one: {skipped:?}"
+                );
+            }
         }
         let once = [(Class::Done, at(600))];
         for (case, events) in [
@@ -591,6 +598,19 @@ mod seam {
             (
                 "a message asks for nothing",
                 vec![wait(), done(), request(400, "send"), works()],
+            ),
+            (
+                "the request went to another seat",
+                vec![
+                    wait(),
+                    done(),
+                    passes(400, "ask", ("lead", "main"), hand),
+                    works(),
+                ],
+            ),
+            (
+                "the request came from the target",
+                vec![wait(), done(), passes(400, "ask", colead, hand), works()],
             ),
             (
                 "the request came before the move",

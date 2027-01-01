@@ -426,7 +426,7 @@ mod ownerreach_box {
         }
     }
 
-    /// An alert about a box stood when the watchdog ended five days ago, and nobody was told. The next
+    /// An alert about a box stood when the watchdog ended days ago, and nobody was told. The next
     /// watchdog looks at the box before it speaks. `reach`: a seat that no message reaches, because of
     /// that text. `box`: the text alone.
     fn stood_untold(world: &World, case: &str, since: i64) {
@@ -445,10 +445,10 @@ mod ownerreach_box {
     /// alert that the look at the box drops although the text still stands there.
     #[test]
     fn fastback_an_old_alert_that_is_still_true_says_how_old_it_is() {
-        for case in ["reach", "box"] {
+        for (case, hours, age) in [("reach", 122, "5d ago"), ("box", 50, "2d ago")] {
             let world = World::new(&format!("fb-age-{case}"));
             let role = with_a_role(&world);
-            let since = now() - 122 * 3_600;
+            let since = now() - hours * 3_600;
             stood_untold(&world, case, since);
             world.types(DRAFT);
             let mut watch = Watch::start(&world, &format!("fb-age-{case}"));
@@ -457,7 +457,7 @@ mod ownerreach_box {
             let told = phone_gets(&role, "");
             assert_eq!(told.len(), 1, "{case}: {told:?}\n{}", world.journal());
             world.is_named_in(&told[0], since);
-            assert!(told[0].contains("5d ago"), "{case}: {}", told[0]);
+            assert!(told[0].contains(age), "{case}: {}", told[0]);
             world.is_untouched(DRAFT);
         }
     }

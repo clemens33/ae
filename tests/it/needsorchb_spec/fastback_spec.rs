@@ -19,8 +19,9 @@
 use super::*;
 
 const SEAT: &str = "peer-r:lead";
-/// The ruling: at most one early turn in this time. One second more is past it.
-const PAST_HOLD: i64 = 61;
+/// The ruling: at most one early turn in this time.
+const HOLD: i64 = 60;
+const PAST_HOLD: i64 = HOLD + 1;
 
 struct Desk {
     fx: Fixture,
@@ -73,8 +74,20 @@ impl Desk {
         assert_eq!(out.0, Some(0), "SETUP: state: {}", words(&out));
     }
 
-    /// Each recent second of the checkpoint becomes `age` seconds old. No watchdog runs now.
-    fn moves_clock(&self, age: i64) {
+    /// Each recent second of the checkpoint becomes `age` seconds old. No watchdog runs now. Returns
+    /// the new second.
+    fn moves_clock(&self, age: i64) -> i64 {
+        let second = Timestamp::now().epoch() - age;
+        self.edits_clock(|_| second);
+        second
+    }
+
+    /// Each recent second of the checkpoint goes `by` seconds back, so their distances stay.
+    fn shifts_clock(&self, by: i64) {
+        self.edits_clock(|at| at - by);
+    }
+
+    fn edits_clock(&self, edit: impl Fn(i64) -> i64) {
         let Value::Obj(mut fields) = self.fx.checkpoint() else {
             panic!("SETUP: the checkpoint is an object");
         };
@@ -84,13 +97,19 @@ impl Desk {
             if let Value::Num(at) = value
                 && at.abs_diff(now) < 600
             {
-                *at = now - age;
+                *at = edit(*at);
                 moved += 1;
             }
         }
         assert!(moved >= 2, "SETUP: the seconds of a delivery: {fields:?}");
         let path = self.fx.rig.tool.dir.join(ae::monitor::STATE_NAME);
         fs::write(path, Value::Obj(fields).render()).expect("SETUP: the moved checkpoint");
+    }
+
+    fn refusals(&self) -> usize {
+        let rows = Self::rows(&self.fx.rig.tool.dir);
+        let refused = |row: &&Event| row.actor == "watchdog" && row.action == "delivery-abandoned";
+        rows.iter().filter(refused).count()
     }
 
     fn enters(&self) -> usize {
@@ -101,6 +120,17 @@ impl Desk {
     #[track_caller]
     fn silent(&self, before: &str, why: &str) {
         assert_eq!(self.fx.receipt(), before, "{why}");
+    }
+
+    /// No turn came in the hold of an early turn that was not before the second `early`.
+    #[track_caller]
+    fn held(&self, early: i64, before: &str, why: &str) {
+        let spent = Timestamp::now().epoch() - early;
+        assert!(
+            spent < HOLD,
+            "SETUP: this host was too slow for the hold: {spent} s"
+        );
+        self.silent(before, why);
     }
 
     /// Exactly one turn came after `before`. It names each of `ids` as an unread reply, and no other.
@@ -165,26 +195,32 @@ fn fastback_a_reply_wakes_the_idle_orchestrator_once_at_the_next_look() {
 
 /// RED on 34211a87b at the first `woke`.
 ///
-/// Kills: one turn for each reply, no hold or a hold that a restart forgets, and a reply that is lost
-/// when it came in the hold. The first overview is never acknowledged here: that holds nothing.
+/// Kills: one turn for each reply, no hold, a hold of 40 seconds or less, a hold that a restart
+/// forgets, and a reply that is lost when it came in the hold. The first overview is never
+/// acknowledged here: that holds nothing.
 #[test]
 fn fastback_replies_share_one_turn_and_the_next_early_turn_waits_sixty_seconds() {
     let desk = Desk::new("fb-batch");
     let (wd, mut steps) = desk.fx.start("fb-batch-a");
     let first = desk.fx.receipt();
     let [one, two] = [desk.answered(), desk.answered()];
+    let early = Timestamp::now().epoch();
     steps.step();
     let batch = desk.woke(&first, &[&one, &two]);
 
     let late = desk.answered();
     steps.step();
-    desk.silent(&batch, "the second early turn comes too soon");
+    desk.held(early, &batch, "the second early turn comes too soon");
     drop(wd);
     drop(steps);
 
-    desk.moves_clock(0);
+    let early = desk.moves_clock(40);
     let (wd, steps) = desk.fx.start("fb-batch-b");
-    desk.silent(&batch, "a restart does not end the hold");
+    desk.held(
+        early,
+        &batch,
+        "neither 40 seconds nor a restart end the hold",
+    );
     drop(wd);
     drop(steps);
 
@@ -198,7 +234,7 @@ fn fastback_replies_share_one_turn_and_the_next_early_turn_waits_sixty_seconds()
 /// RED on 34211a87b at the first `woke`.
 ///
 /// Kills: a hold that also stops a turn that is due for its own reason, a reply of the hold that is
-/// told with that turn and then again, and a hold that ends with that turn.
+/// told with that turn and then again, and a hold that ends or starts again with that turn.
 #[test]
 fn fastback_a_reply_in_the_hold_rides_the_next_turn_that_is_due() {
     let desk = Desk::new("fb-ride");
@@ -207,29 +243,30 @@ fn fastback_a_reply_in_the_hold_rides_the_next_turn_that_is_due() {
     let first = desk.fx.receipt();
     let one = desk.answered();
     steps.step();
-    let early = desk.woke(&first, &[&one]);
+    let woken = desk.woke(&first, &[&one]);
+    drop(wd);
+    drop(steps);
 
+    let early = desk.moves_clock(20);
+    let (wd, mut steps) = desk.fx.start("fb-ride-b");
     let two = desk.answered();
     let question = ("waiting-user", None, "Which window?");
     desk.fx
         .state_row(&need, ("peer-n", "main", "lead"), -5, question);
     steps.step();
-    let ridden = desk.woke(&early, &[&two]);
+    let ridden = desk.woke(&woken, &[&two]);
     assert!(
-        added_turn(&early, &ridden).contains("peer-n:lead entered waiting-user"),
+        added_turn(&woken, &ridden).contains("peer-n:lead entered waiting-user"),
         "SETUP: the need made this turn due: {ridden}"
     );
-    drop(wd);
-    drop(steps);
-
-    desk.moves_clock(0);
     let three = desk.answered();
-    let (wd, steps) = desk.fx.start("fb-ride-b");
-    desk.silent(&ridden, "the turn of the need ends no hold");
+    steps.step();
+    desk.held(early, &ridden, "the turn of the need ends no hold");
     drop(wd);
     drop(steps);
 
-    desk.moves_clock(PAST_HOLD);
+    // The early turn is now past its hold. The turn of the need came at least 20 seconds later.
+    desk.shifts_clock(PAST_HOLD - 20);
     let (_wd, _steps) = desk.fx.start("fb-ride-c");
     desk.woke(&ridden, &[&three]);
 }
@@ -252,6 +289,33 @@ fn fastback_an_ordinary_turn_with_a_reply_starts_no_hold() {
     let two = desk.answered();
     steps.step();
     desk.woke(&plain, &[&two]);
+}
+
+/// RED on 34211a87b at `woke`.
+///
+/// Kills: a hold that starts with the continuation after a reseat. That turn names no change, so the
+/// reply has not been told and gets its own turn at the next look.
+#[test]
+fn fastback_a_reseat_continuation_takes_no_early_turn_from_the_reply() {
+    let desk = Desk::new("fb-seat");
+    let (wd, steps) = desk.fx.start("fb-seat-a");
+    let first = desk.fx.receipt();
+    let id = desk.answered();
+    drop(wd);
+    drop(steps);
+
+    desk.fx
+        .owe_reseat_continuation("44444444-4444-4444-8444-444444444444");
+    let (_wd, mut steps) = desk.fx.start("fb-seat-b");
+    let moved = desk.fx.receipt();
+    let turn = added_turn(&first, &moved);
+    assert!(turn.contains(CONTINUATION_MARKER), "SETUP: {turn}");
+    assert!(
+        !turn.contains(PULSE_TAG),
+        "SETUP: it names no change: {turn}"
+    );
+    steps.steps(2);
+    desk.woke(&moved, &[&id]);
 }
 
 /// RED on 34211a87b at `woke`: everything before it is the present behaviour and has to stay.
@@ -394,10 +458,11 @@ fn fastback_an_open_question_holds_the_reply_until_it_is_answered() {
     names(&turn, &[&id]);
 }
 
-/// GREEN on 34211a87b, a guard on the change: the early turn must not press into typed text.
+/// RED on 34211a87b at the count of the refusals: no early turn is tried there.
 ///
-/// Kills: a submitted draft, an attempt at each look while the text stands, and a reply that counts
-/// as told although its turn was refused. When the box is free again, the sweep tells it once.
+/// Kills: a submitted draft, an attempt at each look while the text stands, an early turn while the
+/// refused one is open, also after the box is free, and a reply that counts as told although its turn
+/// was refused. The sweep tells it once.
 #[test]
 fn fastback_text_in_the_box_stays_and_the_sweep_tells_the_reply_later() {
     const DRAFT: &str = "owner draft stays";
@@ -417,18 +482,18 @@ fn fastback_text_in_the_box_stays_and_the_sweep_tells_the_reply_later() {
         rig.screen(&rig.tool.pane).contains(DRAFT),
         "the draft stays"
     );
-    let refused = Desk::rows(&rig.tool.dir)
-        .iter()
-        .filter(|row| row.actor == "watchdog" && row.action == "delivery-abandoned")
-        .count();
-    assert!(refused <= 1, "one attempt and then the sweep: {refused}");
-    drop(wd);
-    drop(steps);
+    assert_eq!(desk.refusals(), 1, "one attempt and then the sweep");
 
     rig.key(&rig.tool.pane, "C-u");
     rig.wait(&rig.tool.pane, "the empty box", |screen| {
         screen.contains("Ask Codex to do anything")
     });
+    steps.step();
+    desk.silent(&first, "the refused turn keeps the ordinary spacing");
+    assert_eq!(desk.refusals(), 1, "no second attempt before the sweep");
+    drop(wd);
+    drop(steps);
+
     fx.age_overview_spacing();
     let (_wd, mut steps) = fx.start("fb-draft-b");
     let told = desk.woke(&first, &[&id]);
