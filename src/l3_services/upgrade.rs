@@ -25,8 +25,11 @@ const TIMEOUT_CONNECT: Duration = Duration::from_secs(15);
 const TIMEOUT_RECV_RESPONSE: Duration = Duration::from_mins(1);
 const TIMEOUT_GLOBAL: Duration = Duration::from_mins(5);
 /// A frequent background check must never inherit the archive download's
-/// five-minute budget merely to discover that nothing changed.
-pub const TIMEOUT_LATEST_MANIFEST: Duration = Duration::from_secs(2);
+/// five-minute budget merely to discover that nothing changed. The budget has
+/// two bounds: a slow network, where this one request takes several seconds,
+/// and a manual upgrade, which waits `MANUAL_LOCK_WAIT` for the lock that the
+/// check holds, so the check must end well before that.
+pub const TIMEOUT_LATEST_MANIFEST: Duration = Duration::from_secs(20);
 const MAX_MANIFEST_BYTES: u64 = 1 << 20;
 const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
 
@@ -894,6 +897,13 @@ mod tests {
                 TIMEOUT_LATEST_MANIFEST
             )]
         );
+    }
+
+    #[test]
+    fn the_latest_manifest_budget_covers_a_slow_network_and_ends_inside_the_manual_wait() {
+        let budget = TIMEOUT_LATEST_MANIFEST;
+        assert!(budget >= Duration::from_secs(10), "{budget:?}");
+        assert!(budget < crate::autoupgrade::MANUAL_LOCK_WAIT, "{budget:?}");
     }
 
     #[test]

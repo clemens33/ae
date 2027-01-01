@@ -293,8 +293,9 @@ checks wait 900 seconds; failed or interrupted attempts back off 3600 seconds. B
 `upgrade.check` and `upgrade.log` are the diagnostic surface.
 
 Manual `ae upgrade` shares the outer lock for its whole operation and waits for it. The
-automatic latest manifest request has a two-second global deadline; manual latest and exact
-pins retain the normal transfer budget. Latest is only discovery: archives are fetched from
+automatic latest manifest request has a 20-second global deadline, under the one minute that
+a manual upgrade waits for that lock; manual latest and exact pins retain the normal transfer
+budget. Latest is only discovery: archives are fetched from
 their immutable `releases/download/v<V>/...` route and verified before delegation. An unpinned
 manual upgrade whose latest resolves not-newer than the installed version stops after the
 manifest: it prints provenance and installs nothing.
