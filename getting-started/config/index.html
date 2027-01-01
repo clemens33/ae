@@ -1324,6 +1324,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../upgrade/" class="md-nav__link">
         
   
@@ -2906,7 +2933,8 @@ create a file yourself, for example using GitHub CLI (replace <code>&lt;account&
 <div class="language-toml highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">[workspace]</span>
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">copilot_token_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">~/.credentials/copilot</span>
 </code></pre></div>
-<p>ae never runs <code>gh</code> or reads another tool's authentication store. The file must be regular,
+<p>For quota, ae never runs <code>gh</code> or reads another tool's authentication store.
+The optional instance cards (<a href="../../reference/cards/">Several machines</a>) use the active <code>gh</code> login. The quota file must be regular,
 private (no group/other permissions), nonempty printable ASCII, at most 4 KiB. Its contents
 go only into the authorization header, never argv, output or the shared cache's key identity.</p>
 <p><code>ae quota</code> asks <code>GET https://api.github.com/copilot_internal/user</code>. This is GitHub's internal,

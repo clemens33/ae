@@ -1155,6 +1155,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#ae-licenses" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae licenses</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#ae-upgrade" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -1995,6 +2006,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../upgrade/" class="md-nav__link">
         
   
@@ -2653,6 +2691,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae-licenses" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae licenses</code>
+      </span>
+    </span>
+  </a>
   
 </li>
       
@@ -3590,7 +3639,7 @@
 <a id="__codelineno-0-105" name="__codelineno-0-105" href="#__codelineno-0-105"></a>ae doctor              Check local environment and ae config
 <a id="__codelineno-0-106" name="__codelineno-0-106" href="#__codelineno-0-106"></a>ae doctor --refresh [name|all]
 <a id="__codelineno-0-107" name="__codelineno-0-107" href="#__codelineno-0-107"></a>                       Regenerate helper scripts and workspace.md in existing sessions
-<a id="__codelineno-0-108" name="__codelineno-0-108" href="#__codelineno-0-108"></a>ae init [--yes] [--lead &lt;profile&gt;|--lead-harness &lt;h&gt; --lead-model &lt;m&gt; --lead-effort &lt;e&gt;]
+<a id="__codelineno-0-108" name="__codelineno-0-108" href="#__codelineno-0-108"></a>ae init [--yes] [--ask-first] [--lead &lt;profile&gt;|--lead-harness &lt;h&gt; --lead-model &lt;m&gt; --lead-effort &lt;e&gt;]
 <a id="__codelineno-0-109" name="__codelineno-0-109" href="#__codelineno-0-109"></a>        [--colead &lt;profile&gt;|--colead-harness &lt;h&gt; --colead-model &lt;m&gt; --colead-effort &lt;e&gt;|--solo]
 <a id="__codelineno-0-110" name="__codelineno-0-110" href="#__codelineno-0-110"></a>        [--orchestrator &lt;profile&gt;|--no-orchestrator] [--palette &lt;p&gt;] [--force]
 <a id="__codelineno-0-111" name="__codelineno-0-111" href="#__codelineno-0-111"></a>                       Discover harnesses and propose or write the global config
@@ -3635,8 +3684,9 @@
 <a id="__codelineno-0-150" name="__codelineno-0-150" href="#__codelineno-0-150"></a>ae end &lt;name&gt; --keep-history --expect-uuid &lt;uuid&gt;
 <a id="__codelineno-0-151" name="__codelineno-0-151" href="#__codelineno-0-151"></a>                       Bound end: keep the history and end only the session with this uuid;
 <a id="__codelineno-0-152" name="__codelineno-0-152" href="#__codelineno-0-152"></a>                       the one end the orchestrator seat may run
-<a id="__codelineno-0-153" name="__codelineno-0-153" href="#__codelineno-0-153"></a>ae version             Show version, tmux floor, auto-upgrade policy, and last check
-<a id="__codelineno-0-154" name="__codelineno-0-154" href="#__codelineno-0-154"></a>ae help                Show short help
+<a id="__codelineno-0-153" name="__codelineno-0-153" href="#__codelineno-0-153"></a>ae licenses            Print the licenses and notices for this platform offline
+<a id="__codelineno-0-154" name="__codelineno-0-154" href="#__codelineno-0-154"></a>ae version             Show version, tmux floor, auto-upgrade policy, and last check
+<a id="__codelineno-0-155" name="__codelineno-0-155" href="#__codelineno-0-155"></a>ae help                Show short help
 </code></pre></div>
 <p>For command help, use <code>ae stop --help</code> or <code>ae stop -h</code>. The help flag must come last.
 If an earlier word after the command starts with <code>-</code>, the command parses the arguments as usual.
@@ -3784,7 +3834,7 @@ PATH resolver as <code>ae doctor</code>. It runs no child process, performs no n
 check, and reports those limits, with the tool's sign-in command, beside each found executable.
 Shell aliases are not executable
 files and are therefore invisible. Its proposal includes one <code>[clients]</code> no-op alias per found
-tool (<code>claude = claude</code>, for example), followed by the unchanged profiles available for those
+tool (<code>claude = claude</code>, for example), followed by the profiles available for those
 clients. Add <code>config_home</code> only to a second Claude or Codex client; see the
 <a href="../../getting-started/config/#multiple-identities-of-one-cli">second-account recipe</a>.</p>
 <p>The lead, the orchestrator and, when you opt in, the colead each choose a harness, a model of that
@@ -3864,7 +3914,22 @@ unknown or unsupported harness, model or effort, or a pair neither the table nor
 (a Codex model on Claude, <code>ultra</code> on Claude or <code>gpt-6-luna</code>), exits 2 and writes nothing. On a terminal
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
 answer a harness at the colead's question to seat one, or <code>none</code> at the orchestrator's to drop it), skipping any
-step a flag settled. The palette question names its choices: <code>darcula</code>, <code>a</code> (neutral dark) and
+step a flag settled.</p>
+<p>After the roles, choose whether agents may run commands and change files without asking you.
+Enter or an invalid answer repeats the question. After three unsuccessful attempts, init exits
+without writing. EOF ends the prompt immediately.</p>
+<ul>
+<li><strong>1 or yes</strong> keeps the default profiles. Agents can run commands and change files without asking.</li>
+<li><strong>2 or no</strong> removes <code>--permission-mode bypassPermissions</code> from Claude Code, <code>--yolo</code> and <code>-a never</code>
+  from Codex, and <code>--yolo</code> from Muse Code. Other tools keep their flags.
+  Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+  Under <code>[workspace]</code>, ae sets <code>auto_trust = off</code> and <code>orchestrator_autostart = off</code>.
+  Start the configured orchestrator with <code>ae orchestrator</code> so you can approve its commands.</li>
+</ul>
+<p><code>--ask-first</code> selects <strong>no</strong> and leaves the other questions in place. For scripts, use
+<code>ae init --yes --ask-first</code> to select <strong>no</strong> or <code>ae init --yes</code> to select <strong>yes</strong>.
+You can change the profiles and workspace settings later in <code>~/.ae/config</code>.</p>
+<p>The palette question names its choices: <code>darcula</code>, <code>a</code> (neutral dark) and
 <code>b</code> (warmer neutrals).</p>
 <p>On a terminal init then offers further account homes, one question each, in name order. A home is
 <code>~/.claude-&lt;s&gt;</code> or <code>~/.codex-&lt;s&gt;</code> where <code>&lt;s&gt;</code> is letters, digits, <code>_</code> or <code>-</code> and the client
@@ -4242,6 +4307,8 @@ blocked declaration and no live time bound on <code>working</code> reads the wat
 screen, as <code>ae app</code> does: <code>no current status</code> for an empty input box, <code>working</code> for a
 running turn. Where that word is not the declared one, the words follow as
 <code>said &lt;state&gt;:</code> (<code>no current status · said working: review · 12m</code>).</p>
+<p>If <code>ae list --needs-attn</code> finds no confirmed requests, it counts the seats marked <code>observed:unknown</code> in plain <code>ae list</code>.
+When that count is positive, ae tells you how many seats it could not check.</p>
 <p>For each damaged <code>meta</code> or <code>events.jsonl</code>, ae prints one warning on stderr.
 ae checks every session in the selected group, even when a filter such as <code>--needs-attn</code>
 hides a session. If the warning says that states are unknown, ae cannot show the seat states
@@ -4912,6 +4979,11 @@ no value, may stand beside <code>--all</code>, a name or <code>--since</code>, a
 rather than a failure: <code>ae brief --all</code> says so on stderr and exits <strong>0</strong>.</p>
 <p><code>ae brief</code> writes nothing — no tmux option, no event, no meta — so it is safe to run against
 a session you do not own.</p>
+<h2 id="ae-licenses"><code>ae licenses</code><a class="headerlink" href="#ae-licenses" title="Permanent link">&para;</a></h2>
+<p><code>ae licenses</code> prints the licence of ae and the notices for the packages in this build.
+It works offline without configuration or tmux. Select your release tag in the repository to see the matching notices
+for <a href="https://github.com/clemens33/ae/blob/main/THIRD-PARTY-LICENSES-darwin-arm64.txt">macOS</a>
+and <a href="https://github.com/clemens33/ae/blob/main/THIRD-PARTY-LICENSES-linux-x86_64-musl.txt">Linux</a>.</p>
 <h2 id="ae-upgrade"><code>ae upgrade</code><a class="headerlink" href="#ae-upgrade" title="Permanent link">&para;</a></h2>
 <p><code>ae upgrade</code> has no arguments: any extra argument is a usage error (exit 2).
 To request a specific release, set a CalVer pin in the environment:</p>
@@ -4942,6 +5014,7 @@ that reads the exit code gets 0 for such a line, where it got non-zero before.</
 owes an answer to an ask from before the session's last start:
 <code>&lt;session&gt;  attn:ask  rank:0  &lt;seat&gt;</code>, also with exit code 0. The app shows the asker under
 that seat in the sidebar.</p>
+<p>If ae has no session to name, it reports any seats it could not check, just as <a href="#ae-list"><code>ae list --needs-attn</code></a> does.</p>
 <p>A damaged journal can hide a session that needs attention. Check stderr for warnings about
 <code>meta</code> and <code>events.jsonl</code> in running sessions and sessions whose status is unknown.</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>$ ae next
@@ -5643,6 +5716,10 @@ Each command reads the global config again.</p>
   Composed Claude seats stay typed.
   Run <code>ae features direct on</code> to enable it. See <a href="../helpers/#how-send-delivers">delivery receipts</a>.</li>
 <li><code>filestate</code> lets the watchdog compare the newest Claude or Codex turn with the pane each cycle.
+  For Grok it compares the newest turn of the live process with the pane title.
+  ae skips a symbolic link at <code>GROK_HOME</code>, and we verified the process start time match only on macOS.
+  A spinner means busy. A resting title agrees with a completed, cancelled or failed turn.
+  An open permission prompt or question contributes no pair.
   Run <code>ae features filestate on</code> to enable it globally. The watchdog counts a pair once after
   two consecutive matching readings. Each session keeps counters and the last 50 disagreements
   in <code>filestate.json</code>. Only <code>ae doctor</code> displays the counts. Delivery and recovery use the screen.</li>
@@ -5669,6 +5746,10 @@ Each command reads the global config again.</p>
   question or permission that no screen reader knows, holds back its pastes while a seat runs or
   asks, and takes a limit or an expired login that the record or the file names (a Claude limit only
   with a spent quota). For everything else the screen decides.
+  When Claude reports a permission request in <code>bypassPermissions</code> mode, ae holds pastes as usual.
+  Claude can refuse the request itself after two minutes. ae calls you only if the request stays
+  open for three minutes from the hook event. A dialog that ae recognizes on the screen, a model
+  question and a request without a known mode keep the usual two reads.
   A composed seat that clears variables gets no mod.</li>
 <li><code>lean</code> lets seats <a href="../delegation/#with-the-flag-lean">choose when to delegate</a>. A lead can work alone.</li>
 <li><code>slim</code> admits <a href="../helpers/#start-a-slim-worker">slim Claude or Codex workers</a> with <code>spawn --slim</code> or <code>--slim=bare</code>.</li>

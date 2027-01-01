@@ -938,6 +938,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../reference/cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrade/" class="md-nav__link">
         
   
@@ -2328,6 +2355,10 @@ resolves to an opted-in main checkout, so a whole <code>just test</code> on the 
 <tr>
 <td><code>just rust-fuzz target=&lt;name&gt; secs=60</code> / <code>rust-fuzz-all secs=60</code></td>
 <td>human-run cargo-fuzz over the hostile parsers, on an exact nightly. Refuses on an unpinned tool or a stale <code>fuzz/Cargo.lock</code>, ends on the cutover evidence line, and REPORTS — CI carries no nightly and never runs it (<code>fuzz/README.md</code>)</td>
+</tr>
+<tr>
+<td><code>just licenses [check]</code></td>
+<td>Refresh or verify the two platform notices after dependency or vendor changes. At each Rust bump verify the musl version and its COPYRIGHT against the pinned target.</td>
 </tr>
 <tr>
 <td><code>just rust-build-release</code> / <code>bundles</code></td>

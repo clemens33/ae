@@ -1174,6 +1174,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../reference/cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../upgrade/" class="md-nav__link">
         
   
@@ -2263,6 +2290,13 @@ shows <strong>ae</strong>
   markup. The page draws the age from its own clock and redraws it every 30 s without asking
   ae web for anything; a new value shows with the next poll, as every other field does, with no
   reload.</li>
+<li>Under <strong>Running</strong>, <strong>Sessions</strong> lists the first five distinct session names and counts the rest.
+  Write <code>running: build (engine); review (hp/gate)</code>. A bare name means a local session.
+  Use <code>host/name</code> for work on another machine, even if a local session has the same name.
+  When the orchestrator saves the checkpoint, ae records the identity of each local session it can verify.
+  The fleet watch checks that identity before showing <strong>works</strong>, <strong>waits</strong>, <strong>needs you</strong>, <strong>stopped</strong>,
+  <strong>rests</strong> or <strong>unknown</strong>. The age shows the last recorded activity. A dash means the age is unavailable.
+  Remote names, older checkpoints and sessions whose identity changed show text alone.</li>
 <li>The memos come from the orchestrator seat's session and from every kept archive that the seat
   published, renamed or not. Each field shows the newest record that carries it; later
   incarnations rank above earlier ones and, within one memo, later lines above earlier ones. The
@@ -2283,7 +2317,8 @@ shows <strong>ae</strong>
   that tags it with <code>#&lt;slug&gt;</code> has no answer, or an answer that did not reach the orchestrator. Your
   own open ask from <code>ae chat</code> that tags it makes it wait for a reply.
   The card of a tagged topic shows each DECIDE item that tags it with its answer (see
-  <a href="#owner-lines-from-the-desk">Owner lines</a>).</li>
+  <a href="#owner-lines-from-the-desk">Owner lines</a>). Before you can close a topic with an answered
+  decision, the orchestrator must remove that item from the board.</li>
 <li>A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.</li>
 <li>A memo over 8 MiB shows none of its topics, and the column names it until <code>ae web</code> restarts.
   Archives that are being written, damaged or not proven to come from the seat are not read.
@@ -2537,13 +2572,17 @@ the same admission as the composer, so the cap of ten open asks not yet accepted
 it waits <code>cap-full</code>.</p>
 <ul>
 <li><strong>Answer a decision.</strong> A DECIDE item is answered on the card of each topic it tags, or in the
-  <strong>ae</strong> row's panel when it tags none. The page sends one chat line, <code>D&lt;n&gt; &lt;answer&gt;</code>: for
-  example the item <code>D67</code> and the answer <code>1</code> send <code>D67 1</code>.</li>
-<li>A text <code>Question? 1) a 2) b (recommend 2) #slug</code> offers the options as one choice. The options
+  <strong>ae</strong> row's panel when it tags none. Each decision shows its board links (up to three).
+  Web links open in a new tab. Absolute paths appear as text. The page sends one chat line,
+  <code>D&lt;n&gt; &lt;answer&gt;</code>. For example, item <code>D67</code> and answer <code>1</code> send <code>D67 1</code>.</li>
+<li>A text <code>Provider? 1) Stripe 2) Wait (recommend 2) #slug</code> offers the options as one choice. The options
     are numbered <code>1)</code> to at most <code>9)</code> in order, each at the start of a word, and <code>(recommend N)</code> or
     <code>(Empfehlung N)</code> may follow the last one. Trailing <code>#slug</code> words belong to no option. The
     answer is the chosen number. Each option is a button: one click on it sends it, and the
-    recommended one is filled. There is no second step.</li>
+    recommended one is filled. There is no second step.
+    The receipt and the matching chat line show the option in words, such as <code>D67: Stripe</code>.
+    The chat shows the sent line <code>D67 1</code> again when the board no longer proves the choice,
+    for example after a later choice on that item or after the orchestrator changes or removes it.</li>
 <li>Any other text takes a typed answer of 1 to 120 Unicode scalar values, with no control
     character, line break or paragraph break, and no space at either end (the page trims it as
     Rust's <code>str::trim</code> does). Enter or <strong>Answer</strong> sends it; <strong>Answer</strong> stays off while nothing

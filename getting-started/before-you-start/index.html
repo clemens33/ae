@@ -1036,6 +1036,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../reference/cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../upgrade/" class="md-nav__link">
         
   
@@ -1578,30 +1605,25 @@
 <p>ae brings no model and no account. Your agents use your own subscriptions or API keys, and they use them up.
 More agents use more.</p>
 <h2 id="agents-can-act-without-asking">Agents can act without asking<a class="headerlink" href="#agents-can-act-without-asking" title="Permanent link">&para;</a></h2>
-<p>The Claude Code and Codex profiles that <code>ae init</code> writes turn permission prompts off. For Claude Code the flag is
-<code>--permission-mode bypassPermissions</code>. For Codex it is <code>--yolo</code>, which also turns the Codex sandbox off.
-Such an agent can run commands and change files without asking you first. ae does not put agents in a sandbox.</p>
-<p>To keep the prompts, open <code>~/.ae/config</code> after <code>ae init</code> and before the first session.
-Add a profile without the flag. Then replace the <code>lead</code> line and add two lines under <code>[workspace]</code>.
-This example uses Claude Code. If you have only Codex, write <code>careful = "codex"</code>:</p>
-<div class="language-toml highlight"><span class="filename">~/.ae/config</span><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">[profiles]</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">careful</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"claude --model claude-opus-5-6 --effort high"</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="k">[roster]</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">lead</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">careful</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="k">[workspace]</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">auto_trust</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">off</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">orchestrator_autostart</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">off</span>
+<p><code>ae init</code> lists the installed tools that this choice covers. With all three installed, it asks</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>May agents run commands and change files without asking you?
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  1) yes  fewer stops. Use it in a project that is in git.
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  2) no   each tool uses its own safety rules. You answer in the agent's pane.
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>          Claude Code asks before commands and file changes.
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>          Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>          Muse Code uses its own prompts.
 </code></pre></div>
+<p>Choose <strong>2</strong> or run <code>ae init --ask-first</code> to use each tool’s own safety rules.</p>
+<p>With <strong>2</strong>, you decide whether to trust the folder (<code>auto_trust = off</code>).
+ae also sets <code>orchestrator_autostart = off</code>. Run <code>ae orchestrator</code> yourself so you can approve its commands.
+Other tools keep their own permission settings.</p>
 <p>Codex without the flag asks less than you may expect. In a git project that you trust, it still edits files and runs commands in its workspace without asking: the project folder and temporary folders such as <code>/tmp</code>.
 It asks before it edits files outside that workspace or runs a command that needs the network. This is the default of Codex; your own Codex settings can change it. See <a href="https://learn.chatgpt.com/docs/agent-approvals-security">the Codex page on approvals</a>.</p>
-<ul>
-<li><code>auto_trust = off</code>: you answer the question "Do you trust this folder?" yourself. By default ae says yes for you.</li>
-<li><code>orchestrator_autostart = off</code>: no second agent starts with your first session. By default the orchestrator does, and its profile does not ask either.</li>
-<li>An agent that your lead starts uses its own profile. Remove the flag there too.</li>
-<li>Check the project too. If it has a file <code>.ae/config</code>, its <code>[roster]</code> and <code>[profiles]</code> entries replace yours. Read that file before you start ae in a project from somebody else.</li>
-</ul>
+<p>With <strong>1</strong>, the default Claude Code profiles use <code>--permission-mode bypassPermissions</code>. Codex and Muse Code use <code>--yolo</code>.
+In Codex, this also turns the sandbox off. The default Codex orchestrator uses <code>-a never</code> to skip approvals.
+For scripts, <code>ae init --yes</code> selects <strong>1</strong> and <code>ae init --yes --ask-first</code> selects <strong>2</strong>.</p>
+<p>To change your choice later, edit <code>~/.ae/config</code>. Check each profile under <code>[profiles]</code> and both switches under <code>[workspace]</code>.
+Check the project's <code>.ae/config</code> too. Its <code>[roster]</code> and <code>[profiles]</code> entries can replace yours.</p>
 <p>Answer the prompts in the agent's own pane: open it with <code>ae my-app --tmux</code>.
 Start with a project that is in git and that you can restore.</p>
 <h2 id="what-ae-sends-over-the-network">What ae sends over the network<a class="headerlink" href="#what-ae-sends-over-the-network" title="Permanent link">&para;</a></h2>

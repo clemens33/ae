@@ -592,34 +592,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Ask agents to collaborate">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#human-terminal" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Human terminal
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#lead-and-worker-panes" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Lead and worker panes
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
         <li class="md-nav__item">
@@ -1078,6 +1050,33 @@
     
   
   Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/cards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Several machines
 
     
   </span>
@@ -1584,34 +1583,6 @@
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Ask agents to collaborate">
-      <ul class="md-nav__list">
-        
-          <li class="md-nav__item">
-  <a href="#human-terminal" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Human terminal
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#lead-and-worker-panes" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        Lead and worker panes
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-      </ul>
-    </nav>
-  
 </li>
       
         <li class="md-nav__item">
@@ -1687,101 +1658,78 @@
 
 
 <h1 id="quick-start">Quick start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h1>
-<p>By default, agents run commands without asking you, and ae answers the folder-trust question of Claude Code, Codex and agy. <a href="../before-you-start/#agents-can-act-without-asking">Before you start</a> shows how to change that, and what Codex still does without asking.
-Change it after <code>ae init</code> and before <code>ae my-app</code>.</p>
+<p><code>ae init</code> asks “May agents run commands and change files without asking you?”
+Choose <strong>2</strong> or run <code>ae init --ask-first</code> to use each tool’s own safety rules.
+Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+With <strong>1</strong>, ae also confirms folder trust for you.
+<a href="../before-you-start/#agents-can-act-without-asking">Before you start</a> explains both choices.</p>
 <h2 id="start-a-session">Start a session<a class="headerlink" href="#start-a-session" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">cd</span><span class="w"> </span>~/projects/my-app
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>ae<span class="w"> </span>init
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>ae<span class="w"> </span>my-app
+<p>Use a fresh folder for this example. First <a href="../install/">install ae</a> and sign in to a supported agent CLI.
+If you already ran <code>ae init</code>, skip that line. This example assumes you have no session called <code>my-app</code> yet.</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nb">cd</span><span class="w"> </span><span class="s2">"</span><span class="k">$(</span>mktemp<span class="w"> </span>-d<span class="w"> </span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/ae-demo.XXXXXX"</span><span class="k">)</span><span class="s2">"</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">printf</span><span class="w"> </span><span class="s1">'%s\n'</span><span class="w"> </span><span class="s1">'Hello from my-app.'</span><span class="w"> </span>&gt;<span class="w"> </span>greeting.txt
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>ae<span class="w"> </span>init
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>ae<span class="w"> </span>my-app
 </code></pre></div>
-<p>By default, <code>ae init</code> proposes one lead and no standing workers (<code>layout = lead-solo</code>).
-If you skip it, the first launch still creates the broad default config. Session names are
-explicit, so the same directory can host distinct sessions. Outside tmux, redirecting input
-starts the session and prints the attach command, just like <code>--no-attach</code>.</p>
-<p>To choose both standing leads, use <code>--colead</code> on first launch with no configured workers:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>ae<span class="w"> </span>my-app<span class="w"> </span>--lead<span class="w"> </span>opus56x<span class="w"> </span>--colead<span class="w"> </span>sol62x
+<p>Select <code>my-app</code> in the app. Press <strong>Enter</strong> to write to the lead. Paste this request, then press <strong>Enter</strong> to send it.</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Start a second agent named reader. Ask it to read only greeting.txt and tell me the first line. Neither of you should change any files.
 </code></pre></div>
-<p><code>opus56x</code> and <code>sol62x</code> are seeded rows under <code>[profiles]</code>, and you can add your own. The same general form is
-<code>--seat &lt;agent&gt;=&lt;profile&gt;</code> and may be repeated. The selection persists when you stop and resume
-the session. For a single review, the lead can <a href="../../reference/delegation/">spawn a critic</a>.</p>
-<p>On first launch, a client may still ask for something else. Run <code>ae my-app --tmux</code> and answer in that agent's pane.</p>
+<p>Watch for <code>reader</code> under <code>my-app</code>. Compare the answer with <code>Hello from my-app.</code>
+In another terminal, check whether an agent needs you:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ae<span class="w"> </span>list<span class="w"> </span>--needs-attn
+</code></pre></div>
+<p>This list shows requests for you. To see all running agents, including any that ae could not check, run <code>ae list</code>.</p>
+<p>On its first launch, a client may ask you a question. Run <code>ae my-app --tmux</code> and answer in that agent's pane.</p>
 <p>Leave the app with <code>qq</code> (or <code>^C</code>); with <code>--tmux</code>, detach with <code>Ctrl+b d</code>. Agents keep running.</p>
 <h2 id="reattach">Reattach<a class="headerlink" href="#reattach" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ae<span class="w">                </span><span class="c1"># open the app on your fleet</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>ae<span class="w"> </span>my-app<span class="w">         </span><span class="c1"># reattach this named session</span>
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>ae<span class="w"> </span>my-feature<span class="w">     </span><span class="c1"># start or reattach another named session</span>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>ae<span class="w">                </span><span class="c1"># open the app on all sessions</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>ae<span class="w"> </span>my-app<span class="w">         </span><span class="c1"># return to the same folder and chat</span>
 </code></pre></div>
 <p>Helpers and <code>workspace.md</code> regenerate from the currently-installed ae on every start, so upgrades propagate for free.</p>
 <h2 id="ask-agents-to-collaborate">Ask agents to collaborate<a class="headerlink" href="#ask-agents-to-collaborate" title="Permanent link">&para;</a></h2>
-<p>Just talk to your main agent. It already knows how to spawn others and coordinate. Examples that work as-is:</p>
-<ul>
-<li><em>"Get a second agent to review the changes in <code>src/</code>."</em></li>
-<li><em>"Spin up a pair programmer to help refactor auth."</em></li>
-<li><em>"Ask codex to verify my test plan."</em></li>
-</ul>
-<p>Agents pick descriptive names, show up in own tmux windows, and talk to each other through generated shell helpers — no manual wiring.</p>
-<p>Under the hood, a complete first round trip looks like this:</p>
-<h3 id="human-terminal">Human terminal<a class="headerlink" href="#human-terminal" title="Permanent link">&para;</a></h3>
-<p>You need installed <code>ae</code>, tmux, git, and at least one logged-in agent CLI on <code>PATH</code>. Run <code>ae init</code> and accept or edit its proposed <code>[profiles]</code> and <code>[roster]</code>; those profile names are local configuration, not universal names. <code>ae init</code> discovers executables but does not authenticate or check model access.</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nb">cd</span><span class="w"> </span>~/projects/my-app
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>ae<span class="w"> </span>init
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>ae<span class="w"> </span>doctor
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>ae<span class="w"> </span>my-app
+<p>Give the lead a second task in the same chat:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>Ask a new agent named checker to count the words in greeting.txt. Have it read only that file. Tell me the count, then retire checker. Change nothing.
 </code></pre></div>
-<p><code>ae my-app</code> starts, resumes or reattaches the named session and opens the app on it. Leave with <code>qq</code>; run it again later to return. The default launch mode is local; a <code>--worktree</code> launch additionally needs a Git repository.</p>
-<h3 id="lead-and-worker-panes">Lead and worker panes<a class="headerlink" href="#lead-and-worker-panes" title="Permanent link">&para;</a></h3>
-<p>These panes run AI TUIs, not shell prompts. Ask the lead agent to execute the commands below; the worker executes its generated reply footer. You need only run the Human terminal block. Seeing the result arrive in the lead session is proof of life.</p>
-<p>Ask the lead agent to execute a harmless read-only spawn. Replace the quoted <code>PROFILE</code> placeholder with a bare profile listed in this session's <code>workspace.md</code> before pasting:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>~/.ae/sessions/my-app/spawn<span class="w"> </span>fact-check<span class="w"> </span>--using<span class="w"> </span><span class="s2">"PROFILE"</span><span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="s1">'Read README.md; report its first heading; edit nothing.'</span>
+<p>The answer should be <strong>three</strong>. The lead chooses a profile and runs the commands for you.</p>
+<details>
+<summary>How the lead and the worker exchange a message</summary>
+<p>This example uses a session whose lead has the Claude Code profile <code>opus56-high</code>.
+These are the commands the lead runs to start the worker and check the request:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>ae<span class="w"> </span>@my-app<span class="w"> </span>spawn<span class="w"> </span>checker<span class="w"> </span>--using<span class="w"> </span>opus56-high<span class="w"> </span>--<span class="w"> </span><span class="s2">"Read only greeting.txt. Count its words. Change nothing."</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>ae<span class="w"> </span>@my-app<span class="w"> </span>requests
 </code></pre></div>
-<p><code>spawn --using</code> also takes <code>profile@client</code> (a profile on another account) once the human approved the pair under <code>[client_pairs]</code>. By default, <code>spawn</code> uses the session's work directory. To choose another directory, use <code>spawn fact-check --using PROFILE --dir &lt;absolute path&gt;</code>.</p>
-<p>Use the full helper paths shown here, or the short form <code>ae @my-app &lt;helper&gt; ...</code>. If you type <code>ae state</code> alone, ae opens an existing session named <code>state</code> or exits 2 and shows how to run the helper. To create that session, run <code>ae state --local</code>.</p>
-<p>Ask the lead agent to execute this tracked request:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>~/.ae/sessions/my-app/ask<span class="w"> </span>fact-check<span class="w"> </span><span class="s2">"What heading did you find? Reply in one line."</span>
+<p>The worker uses the reply command at the end of its task. ae supplies the request ID.
+Once the lead receives the answer, it can close the worker’s pane:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>ae<span class="w"> </span>@my-app<span class="w"> </span>retire<span class="w"> </span>checker
 </code></pre></div>
-<p>The worker receives a generated request id and exact reply footer. The live footer already contains the real request id: copy it verbatim and replace only its message text. The illustrative form below uses <code>REQUEST_ID</code> for that already-filled id; replace <code>REPLACE_WITH_OBSERVED_HEADING</code> with the exact heading observed, never a canned heading:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>~/.ae/sessions/my-app/reply<span class="w"> </span>--as<span class="w"> </span><span class="s2">"fact-check"</span><span class="w"> </span><span class="s2">"REQUEST_ID"</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="s1">'Observed first heading: REPLACE_WITH_OBSERVED_HEADING'</span>
-</code></pre></div>
-<p>The example uses a single-quoted message body so observed text stays one argument. If it contains a single quote, have the agent serialize or escape the helper argument rather than hand-edit shell quotes.</p>
-<p><code>reply</code> validates the request id against the replying slot and session, then routes the answer to the asker. <code>--as</code> is advisory for the name, is recorded as the replier in the durable reply event, and is the identity fallback when pane detection fails; it cannot override slot or session checks.</p>
-<p>The worker declares its pane finished:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>~/.ae/sessions/my-app/state<span class="w"> </span><span class="k">done</span><span class="w"> </span><span class="s2">"Read-only check complete; no files changed."</span>
-</code></pre></div>
-<p>After the lead accepts the answer, ask the lead agent to preserve the accepted observed result before cleanup:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>~/.ae/sessions/my-app/memo<span class="w"> </span>add<span class="w"> </span>--topic<span class="w"> </span>fact-check<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="s1">'Accepted observed result: REPLACE_WITH_OBSERVED_HEADING; no files changed.'</span>
-</code></pre></div>
-<p>Replace the memo placeholder with the same observed heading before running it; use the same safe quoting rule. Then ask the lead agent to retire the worker only after acceptance and memo preservation:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>~/.ae/sessions/my-app/retire<span class="w"> </span>fact-check
-</code></pre></div>
-<p>Retiring removes the spawned pane and seat metadata. Workers do not self-retire; the lead owns cleanup. Retiring also closes requests involving that worker, so preserve the accepted result first. In this walkthrough's local mode, <code>ae end my-app</code> archives memory and removes ae state but does not commit, push, or own a worktree. Commit/push and managed copy/worktree cleanup belong to <code>--copy</code> and <code>--worktree</code> sessions. <code>ae stop my-app</code> preserves state for resume.</p>
+<p>The <a href="../../reference/helpers/">spawn helper</a> uses the session folder unless you choose another with <code>--dir &lt;absolute path&gt;</code>.
+Outside a session, a helper needs a session name. If no session has the name <code>state</code>, the bare helper <code>ae state</code> exits with code 2.</p>
+</details>
 <h2 id="check-on-agents-without-attaching">Check on agents without attaching<a class="headerlink" href="#check-on-agents-without-attaching" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>ae<span class="w"> </span>list<span class="w">                 </span><span class="c1"># running sessions with per-agent health</span>
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>ae<span class="w"> </span>list<span class="w"> </span>--needs-attn<span class="w">    </span><span class="c1"># only the ones needing you</span>
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>ae<span class="w"> </span>next<span class="w">                 </span><span class="c1"># name the top session needing attention</span>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>ae<span class="w"> </span>list<span class="w">                 </span><span class="c1"># running sessions with per-agent health</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>ae<span class="w"> </span>list<span class="w"> </span>--needs-attn<span class="w">    </span><span class="c1"># only the ones needing you</span>
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>ae<span class="w"> </span>next<span class="w">                 </span><span class="c1"># name the top session needing attention</span>
 </code></pre></div>
 <p>Inside a session, <code>peek &lt;agent&gt;</code> shows one agent's recent output.</p>
 <h2 id="finish-up">Finish up<a class="headerlink" href="#finish-up" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>ae<span class="w"> </span>end<span class="w"> </span>my-feature<span class="w">       </span><span class="c1"># archive its memory, then clean up (a --copy/--worktree session commits and pushes to ae/my-feature first)</span>
-<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>ae<span class="w"> </span>rm<span class="w"> </span>my-experiment<span class="w">     </span><span class="c1"># same as ae end</span>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>ae<span class="w"> </span>end<span class="w"> </span>my-feature<span class="w">       </span><span class="c1"># archive its memory, then clean up (a --copy/--worktree session commits and pushes to ae/my-feature first)</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>ae<span class="w"> </span>rm<span class="w"> </span>my-experiment<span class="w">     </span><span class="c1"># same as ae end</span>
 </code></pre></div>
 <p>Both forms leave the working directory clean — session state was always in <code>~/.ae/sessions/</code>, not in your repo.</p>
 <p>Before it removes that state, <code>ae end</code> <strong>archives the session's memory</strong> — goal, memo,
 event log, request payloads — to <code>~/.ae/archive/&lt;session-uuid&gt;/</code>, and prints the id and
 path. The archive is mandatory: if it cannot be written, the end fails and nothing is
 deleted. See what it would contain first, without ending anything:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>ae<span class="w"> </span>archive<span class="w"> </span>preview<span class="w"> </span>my-feature<span class="w">      </span><span class="c1"># stdout is the digest; writes nothing</span>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>ae<span class="w"> </span>archive<span class="w"> </span>preview<span class="w"> </span>my-feature<span class="w">      </span><span class="c1"># stdout is the digest; writes nothing</span>
 </code></pre></div>
 <p>Pick it up later in a fresh session — the new lead is told to read the digest before it
 starts:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>ae<span class="w"> </span>my-feature-2<span class="w"> </span>--from<span class="w"> </span>&lt;archive-uuid&gt;
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>ae<span class="w"> </span>my-feature-2<span class="w"> </span>--from<span class="w"> </span>&lt;archive-uuid&gt;
 </code></pre></div>
 <p>When the agent is out of context but the <em>work</em> isn't, do both in one move — archive, end,
 and relaunch the same name continuing from that archive:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>ae<span class="w"> </span>reboot<span class="w"> </span>my-feature<span class="w">              </span><span class="c1"># asks the main agent for a handover first</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>ae<span class="w"> </span>reboot<span class="w"> </span>--digest-only<span class="w"> </span>my-feature<span class="w">  </span><span class="c1"># skip the ask; the digest is the handover</span>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>ae<span class="w"> </span>reboot<span class="w"> </span>my-feature<span class="w">              </span><span class="c1"># asks the main agent for a handover first</span>
+<a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>ae<span class="w"> </span>reboot<span class="w"> </span>--digest-only<span class="w"> </span>my-feature<span class="w">  </span><span class="c1"># skip the ask; the digest is the handover</span>
 </code></pre></div>
 <p>(<code>ae compact</code> is the in-place seat compaction; the destructive handover above is
 <code>ae reboot</code>.)</p>
@@ -1799,14 +1747,14 @@ one for that session is deleted along with the agent conversation files.</p>
 <p>The optional <a href="../../internals/watchdog/">watchdog</a> shares that window — when enabled it adds a <code>_watchdog</code> pane with per-cycle decisions.</p>
 <h2 id="multi-agent-at-start">Multi-agent at start<a class="headerlink" href="#multi-agent-at-start" title="Permanent link">&para;</a></h2>
 <p>If you want more than one agent up immediately, list workers in config:</p>
-<div class="language-toml highlight"><span class="filename">~/.ae/config</span><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">[roster]</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">lead</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">fable</span><span class="mi">52</span><span class="n">h</span>
-<a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="n">reviewer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">astra</span><span class="mi">63</span><span class="n">h</span>
-<a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="n">tester</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">opencode</span>
-<a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="k">[workspace]</span>
-<a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">main</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">lead</span>
-<a id="__codelineno-15-8" name="__codelineno-15-8" href="#__codelineno-15-8"></a><span class="n">workers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">reviewer, tester</span>
+<div class="language-toml highlight"><span class="filename">~/.ae/config</span><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">[roster]</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">lead</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">fable</span><span class="mi">52</span><span class="n">h</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="n">reviewer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">astra</span><span class="mi">63</span><span class="n">h</span>
+<a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="n">tester</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">opencode</span>
+<a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a>
+<a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="k">[workspace]</span>
+<a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="n">main</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">lead</span>
+<a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="n">workers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="err">reviewer, tester</span>
 </code></pre></div>
 <p>Or just tell your main agent to spawn them once you're attached. Either way, every agent gets the session's workspace context through its harness's supported launch channel.</p>
 
