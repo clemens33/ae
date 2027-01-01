@@ -386,7 +386,9 @@ fn acknowledged(daemon: &mut Daemon<'_>, context: &str) {
 fn a_step_inside_a_held_move_retries_and_only_the_original_session_resumes() {
     let rig = fixture("stepmove");
     let mut daemon = Daemon::start(&rig, "p3b-move-1");
-    Stepper::new(&rig.sock, "p3b-move-1").ready();
+    // Keep the stepper until the daemon exits. Drop sends a cleanup step.
+    let mut stepper = Stepper::new(&rig.sock, "p3b-move-1");
+    stepper.ready();
     let sessions = rig.dir.parent().expect("the sessions directory");
     let parked = sessions.join("parked");
     for (original, cycles) in [(true, 1), (false, 2)] {
