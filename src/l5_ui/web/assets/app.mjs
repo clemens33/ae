@@ -170,13 +170,14 @@ try {
   // A browser that refuses its store keeps the entry, and the page does not read it.
 }
 
-// The stored reading times, or null for a store that is refused, empty or of another shape.
+// The stored reading times, or null when the store is refused, empty or wrong in any part.
 const isMicros = (value) => Number.isSafeInteger(value) && value > 0;
 function readSeen() {
   try {
     const { base, topics } = JSON.parse(localStorage.getItem(SEEN_KEY));
-    const known = Object.entries(topics).filter(([slug, at]) => slugOk(slug, 48) && isMicros(at));
-    return isMicros(base) ? { base, topics: new Map(known.slice(0, SEEN_MAX)) } : null;
+    const known = Object.entries(topics);
+    const whole = typeof topics === "object" && !Array.isArray(topics) && known.every(([slug, at]) => slugOk(slug, 48) && isMicros(at));
+    return whole && isMicros(base) ? { base, topics: new Map(known) } : null;
   } catch (_) {
     return null;
   }
@@ -184,27 +185,33 @@ function readSeen() {
 const seenOf = (seen, slug) => Math.max(seen.base, seen.topics.get(slug) || 0);
 const newestOf = (rows, slug) => rows.reduce((at, row) => (row.tags?.includes(slug) ? Math.max(at, row.micros) : at), 0);
 
-// Notes that the open topic was seen up to its newest turn, takes what another tab stored, and
-// stores the sum. Times only grow and the order is fixed, so two tabs come to rest. Past SEEN_MAX
-// the topics the desk no longer lists go first, then those seen longest ago.
-function keepSeen(book, rows, active, desk) {
+// Takes what another tab stored and, after a change of this tab, stores the sum with the open
+// topic. Every tab keeps the same SEEN_MAX newest times, so two tabs come to rest.
+function keepSeen(book, rows, active, write) {
   if (!book.started) {
     return;
   }
   const { seen } = book;
   const stored = readSeen();
   seen.base = Math.max(seen.base, stored?.base || 0);
-  for (const [slug, at] of [...(stored?.topics || []), [active, newestOf(rows, active)]]) {
+  for (const [slug, at] of stored?.topics || []) {
     if (at > seenOf(seen, slug)) {
       seen.topics.set(slug, at);
-      if (at >= newestOf(rows, slug)) {
+      // The other tab may have read a turn that this one has yet to poll.
+      if (at === newestOf(rows, slug)) {
         book.opened.set(slug, book.round);
+      } else {
+        book.ahead.set(slug, at);
       }
     }
   }
-  const rank = ([slug, at]) => at + (deskRow(desk, slug) ? Number.MAX_SAFE_INTEGER / 2 : 0);
-  const kept = [...seen.topics].sort((one, other) => rank(other) - rank(one)).slice(0, SEEN_MAX).sort();
-  seen.topics = new Map(kept);
+  if (!write) {
+    return;
+  }
+  if (newestOf(rows, active) > seenOf(seen, active)) {
+    seen.topics.set(active, newestOf(rows, active));
+  }
+  const kept = [...seen.topics].sort().sort((one, other) => other[1] - one[1]).slice(0, SEEN_MAX);
   const text = JSON.stringify({ base: seen.base, topics: Object.fromEntries(kept) });
   try {
     if (localStorage.getItem(SEEN_KEY) !== text) {
@@ -215,20 +222,19 @@ function keepSeen(book, rows, active, desk) {
   }
 }
 
-// What each topic has not shown yet. A turn is known by
-// whether it is the owner's, its time, its speaker and its text. For each one the
-// book holds an entry per copy: the round that first showed it and the tags it
-// carried then. It follows the turns of the newest snapshot, and those that went
-// missing but could still come back as new. For each topic it holds the round the
-// topic was last open in.
+// What each topic has not shown yet. A turn is known by whether it is the owner's,
+// its time, its speaker and its text. For each one the book holds an entry per copy:
+// the round that first showed it and the tags it carried then. It follows the turns of
+// the newest snapshot, and those that went missing but could still come back as new. For
+// each topic it holds the round the topic was last open in, and how far another tab read.
 function newBook() {
-  return { state: null, started: false, round: 0, high: 0, turns: new Map(), shown: [], opened: new Map(), seen: null };
+  return { state: null, started: false, round: 0, high: 0, turns: new Map(), shown: [], opened: new Map(), ahead: new Map(), seen: null };
 }
 
 // Takes a new snapshot into the book. The first one with a turn is the start: what
-// the browser has stored says which of its turns are unread, and without a store none is. A copy more than there were before is new, unless it is
-// far older than the newest turn seen. Then an old turn came back, as one does
-// when a full window loses a newer turn.
+// the browser has stored says which of its turns are unread, and without a store none
+// is. A copy more than there were before is new, unless it is far older than the newest
+// turn seen. Then an old turn came back, as one does when a full window loses a newer turn.
 function admit(book, state) {
   book.state = state;
   const rows = state.chat.rows;
@@ -266,12 +272,15 @@ function admit(book, state) {
     }
   }
   book.turns = turns;
-  book.seen = book.seen || readSeen() || { base: newest, topics: new Map() };
+  // A turn stamped in the future counts as seen for its own topics only.
+  const future = rows.filter((row) => row.micros > book.high).flatMap((row) => (row.tags || []).map((tag) => [tag, row.micros]));
+  book.seen = book.seen || readSeen() || { base: book.high, topics: new Map(future) };
   book.started = true;
 }
 
-// How many turns of each tag arrived since its topic was last open, here or before a reload. The owner's own
-// lines never count, and neither does a tag a turn got after it arrived.
+// How many turns of each tag arrived since its topic was last open, here, in another tab or
+// before a reload. The owner's own lines never count, and neither does a tag a turn got after
+// it arrived.
 function unreadCounts(book, rows) {
   const counts = new Map();
   book.shown.forEach((copy, at) => {
@@ -281,7 +290,7 @@ function unreadCounts(book, rows) {
     }
     for (const tag of row.tags || []) {
       const before = copy.first && !book.opened.has(tag) && copy.micros > seenOf(book.seen, tag);
-      if (copy.tags.includes(tag) && (before || copy.at > (book.opened.get(tag) || 0))) {
+      if (copy.tags.includes(tag) && copy.micros > (book.ahead.get(tag) || 0) && (before || copy.at > (book.opened.get(tag) || 0))) {
         counts.set(tag, (counts.get(tag) || 0) + 1);
       }
     }
@@ -3904,15 +3913,15 @@ function App() {
     book.current.opened.set(active, book.current.round);
   }
   const unread = state ? unreadCounts(book.current, state.chat.rows) : new Map();
-  // Stored after each draw, and read back when another tab stored more.
+  // Stored after a change here; a store event of another tab is only read.
   const [, reread] = useState(0);
   const keep = useRef(null);
-  keep.current = () => state && keepSeen(book.current, state.chat.rows, active, desk);
-  useEffect(() => void keep.current(), [state, active]);
+  keep.current = (write) => state && keepSeen(book.current, state.chat.rows, active, write);
+  useEffect(() => void keep.current(true), [state, active]);
   useEffect(() => {
     const changed = (event) => {
       if (event.key === SEEN_KEY) {
-        keep.current();
+        keep.current(false);
         reread((count) => count + 1);
       }
     };
