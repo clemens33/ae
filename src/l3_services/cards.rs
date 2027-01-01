@@ -9,6 +9,7 @@ mod cards_spec;
 pub(crate) mod fake_gh;
 mod github;
 
+#[derive(Debug)]
 pub struct Card {
     pub name: String,
     pub rev: u64,
