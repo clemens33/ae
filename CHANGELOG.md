@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.1] - 2027-01-01
+Release proof: hp whole receipt of 99954ff6213ef9c20af0ea49f5d97600a3de37e7; repeated 3 times after one failure: Linux ae l4_orchestration::watchdog_daemon::reachseat_spec::rows_appended_after_the_listing_never_join_that_cycles_triple and macOS ae::it autotrust_spec::v14_repeated_declines_name_once_without_keys_or_reservation, ae::it menu::the_activity_dialog_keeps_newest_rows_on_tall_short_and_narrow_clients
+- Record the state of a Claude seat through a second mod, off by default
+- Ask the client behind a profile's env for its release, and pass the mod after it
+- Keep every layer of the state module's record, and read the switches once
+- Show which source gives each Claude seat's state, from the hook record, file and screen
+- Count a hook state verdict for a source it heard, and forget what is gone
+- Name a hook state source only while its switch is on
+- Pin immediate hookstate switch-off and refuse a launch seed at a late Claude question
+- Hold a pasted first turn when the composer changed after the readiness check
+- Look once more before a first turn is refused for a box that is not empty
+- List the hook file module in the layer map
+- Freeze web decision replay, line custody and response deadline tests
+- Keep accepted web lines on disk and refuse a second answer to a decided item
+- Show kept lines, answered decisions and silent polls on the web page
+- Pin web delivery and line custody under races and damaged records
+- Recheck a web decision before input and keep unproven lines
+- Pin web line admission at 512, damaged nonces and linked prune safety
+- Bound kept lines at 512 and trust no damaged nonce or linked folder
+- Preserve the timeout reason in the stalled web queue response
+- Pass the hook state fixture config to doctor with --global
+
 ## [v2026.12.157] - 2026-12-31
 Release proof: hp whole receipt of 1041c36851e8a36d7a505809d02d07b9813ff006
 - Pin resume identity and stopped rename delivery through the watchdog

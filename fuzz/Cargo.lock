@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "ae"
-version = "2026.12.157"
+version = "2027.1.1"
 dependencies = [
  "pulldown-cmark",
  "ratatui-core",
