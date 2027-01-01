@@ -371,6 +371,49 @@ pub fn decide(
     }
 }
 
+/// What the watchdog must not paste into a seat now: nothing, no turn of work, or anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Held {
+    #[default]
+    Free,
+    Work,
+    All,
+}
+
+/// The longest hold of an ended turn under a busy screen, which is a background job.
+const JOB_HOLD_MS: u64 = 3_600_000;
+
+/// What the verdict `state` holds at `now`. Running holds while the record or the file moved within
+/// [`HOLD_MS`], a busy screen or not: a hung API looks busy too.
+#[must_use]
+pub fn held(
+    state: State,
+    hook: Option<&Record>,
+    file: Option<&FileFact>,
+    screen: Screen,
+    now: u64,
+) -> Held {
+    if state == State::Asks {
+        return Held::All;
+    }
+    let within = |at: u64, span: u64| now.saturating_sub(at) <= span;
+    let moved = hook.map(|r| r.at).max(file.map(|r| r.grown_at));
+    let running = state == State::Running && moved.is_some_and(|at| within(at, HOLD_MS));
+    // The end of the last turn: as the record says, unless the file holds a newer turn.
+    let row = of_turn(file, hook);
+    let record = hook.filter(|record| row.is_none_or(|row| row.prompt == record.prompt));
+    let ended = match record {
+        Some(r) => (state_of(r, screen, now) == Some(State::Ended)).then_some(r.at),
+        None => row.filter(|r| r.turn == Turn::Ended).map(|r| r.row_at),
+    };
+    let job = screen == Screen::Busy && ended.is_some_and(|at| within(at, JOB_HOLD_MS));
+    if running || job {
+        Held::Work
+    } else {
+        Held::Free
+    }
+}
+
 #[cfg(test)]
 #[path = "hookstate_spec.rs"]
 mod spec;

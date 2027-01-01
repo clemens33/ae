@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::digest::Status;
 use crate::events::Event;
 use crate::harness_state::HarnessState;
+use crate::hookstate::Held;
 use crate::meta::{Meta, RecordedClient, RosterEntry, ServerSelector};
 use crate::procs::{self, Descendancy};
 use crate::quota::QuotaLevel;
@@ -1255,6 +1256,15 @@ pub enum Effect {
 }
 
 impl Effect {
+    /// Whether the hold of its seat keeps this effect from it.
+    fn held_by(&self, held: Held) -> bool {
+        match self {
+            Self::AnswerTrust { .. } | Self::SelfReseatClaim => false,
+            Self::SelfReseatNotice { .. } => held == Held::All,
+            _ => held != Held::Free && self.held_while_settling(),
+        }
+    }
+
     /// Whether the wake settle (#238) holds this effect: every paste, key
     /// answer or journal credit that stands for one, which the next free cycle
     /// books again. Records, notices and notes pass.
@@ -1402,17 +1412,34 @@ fn quota_delivery(delivery: &transport::Delivery) -> QuotaDelivery {
 }
 
 /// The session's own send helper, at the FIXED path `<meta-dir>/send`.
-struct SendHelper(std::path::PathBuf);
+struct SendHelper {
+    path: PathBuf,
+    /// What is held from each seat, by slot, until a cycle judges the seat again.
+    holds: std::cell::RefCell<std::collections::BTreeMap<String, Held>>,
+}
 
 impl SendHelper {
     /// `<meta-dir>/send`, and nothing else.
     fn for_session(meta_dir: &Path) -> Self {
-        Self(meta_dir.join(HELPER_NAME))
+        Self {
+            path: meta_dir.join(HELPER_NAME),
+            holds: std::cell::RefCell::default(),
+        }
     }
 
     /// The path to spawn.
     fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    /// Whether every paste into the seat `slot` is held.
+    fn asks(&self, slot: &str) -> bool {
+        self.holds.borrow().get(slot) == Some(&Held::All)
+    }
+
+    /// Whether a turn that asks the seat `slot` for work is held.
+    fn holds_work(&self, slot: &str) -> bool {
+        !matches!(self.holds.borrow().get(slot), None | Some(Held::Free))
     }
 }
 
@@ -3355,6 +3382,11 @@ impl Cycle<'_> {
         let measure = switches.value(crate::features::Feature::Filestate).0;
         let hooked = switches.value(crate::features::Feature::Hookstate).0;
         let (mut frames, mut shown) = (Vec::new(), Vec::new());
+        // A hold lives while the switch is on and the seat has its pane.
+        let panes: Vec<_> = observed.iter().filter_map(|p| p.slot.as_deref()).collect();
+        let mut holds = self.helper.holds.borrow_mut();
+        holds.retain(|slot, _| hooked && panes.contains(&slot.as_str()));
+        drop(holds);
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
@@ -3599,6 +3631,8 @@ impl Cycle<'_> {
             let codex = tool == crate::tool::ToolKind::steered();
             let readable = tool.names_its_conversation() || codex;
             let (judged, read_file) = (hooked && readable, measure && readable);
+            // A seat without a live process holds nothing.
+            let mut hold = Held::Free;
             if judged || read_file {
                 let screen = match harness.frame {
                     state if state.is_busy() => "busy",
@@ -3617,9 +3651,19 @@ impl Cycle<'_> {
                     let screen = crate::hookfile::screen(asks, screen);
                     let module = start.clone().filter(|_| tool.names_its_conversation());
                     shown.push((slot.clone(), module, screen));
+                    if let Some(start) = start.as_deref() {
+                        hold = crate::hookfile::held(
+                            self.meta_dir,
+                            &meta,
+                            (&slot, start, tool),
+                            (self.server, &pane.pane_id),
+                            (screen, &mut carry.files, carry.hooks.as_ref()),
+                        );
+                    }
                 }
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }
+            self.helper.holds.borrow_mut().insert(slot.clone(), hold);
             let witness = frozen_witness(
                 &pane.pane_id,
                 frozen.as_ref().filter(|_| decayed),
@@ -3906,7 +3950,7 @@ impl Cycle<'_> {
                     booked.next.undelivered_streak = 0;
                 }
             }
-            if complete && in_lead_pair(&slot, self.lead_pair) {
+            if complete && in_lead_pair(&slot, self.lead_pair) && hold != Held::All {
                 let recent =
                     input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
                 let typing = recent || clients.is_none();
@@ -3991,6 +4035,7 @@ impl Cycle<'_> {
             // when the quiet wake took this cycle.
             if let Some(plan) = plan.as_ref()
                 && slot == crate::watchdog::MAIN_SLOT
+                && hold == Held::Free
             {
                 let step = (now, quiet.hold, settling, quiet_turn);
                 if self.schedule_step(plan, (&events, agent), step, &mut carry.sched, err)? {
@@ -4007,7 +4052,13 @@ impl Cycle<'_> {
             if login {
                 quietwake::withhold_nudge(&mut booked.effects);
             }
+            // A held turn is dropped before anything books it; the next cycle looks again.
+            booked.effects.retain(|effect| !effect.held_by(hold));
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
+            // A consent notice that a hold kept back is tried again while the dialog stands.
+            if hooked && carried.human_prompt_streak >= self.knobs.human_prompt_cycles {
+                self.tell_consent(&acting, err);
+            }
             let reach = reach::Sight {
                 seat: reach::Seat {
                     key,

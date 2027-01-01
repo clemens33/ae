@@ -137,7 +137,8 @@ impl Cycle<'_> {
                 QuotaAction::Deliver(pending) => {
                     let text = pending.advisory.render(self.meta_dir, now);
                     let receipt = pending.receipt();
-                    if !carry.book_try(&pending.recipient.slot, &receipt) {
+                    let slot = &pending.recipient.slot;
+                    if self.helper.asks(slot) || !carry.book_try(slot, &receipt) {
                         continue;
                     }
                     let result = self.pay_notice(
@@ -165,7 +166,8 @@ impl Cycle<'_> {
                     // receipt rides the event the helper writes on delivery.
                     let text = ask.advisory.checkpoint_ask(self.meta_dir, now);
                     let receipt = ask.receipt();
-                    if !carry.book_try(&ask.recipient.slot, &receipt) {
+                    let slot = &ask.recipient.slot;
+                    if self.helper.asks(slot) || !carry.book_try(slot, &receipt) {
                         continue;
                     }
                     let result = self.pay_notice(

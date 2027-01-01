@@ -189,6 +189,10 @@ impl Cycle<'_> {
         ) else {
             return Ok(());
         };
+        // A held retry is not booked; the next cycle looks again.
+        if action == TRY && self.helper.holds_work(on.slot) {
+            return Ok(());
+        }
         let at = Timestamp::from_epoch(now);
         let line = journal.referring_line_at(at, action, seat, &reference, &text, &[]);
         if let Err(why) = held.append_event(&line) {

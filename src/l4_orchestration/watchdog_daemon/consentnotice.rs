@@ -97,6 +97,15 @@ impl Cycle<'_> {
         {
             return;
         }
+        // While a lead that hears of it asks, nothing is reserved: a later cycle tries again.
+        let asking = |e: &crate::meta::RosterEntry| {
+            e.slot != on.slot
+                && super::in_lead_pair(&e.slot, self.lead_pair)
+                && self.helper.asks(&e.slot)
+        };
+        if !(self.meta_agent && on.slot == "main") && self.roster.iter().any(asking) {
+            return;
+        }
         let Some((text, reference)) = self.reserve_consent(on, err) else {
             return;
         };
@@ -164,6 +173,11 @@ impl Cycle<'_> {
                 None => super::in_lead_pair(&entry.slot, self.lead_pair),
             })
         {
+            if self.helper.asks(&entry.slot) {
+                let seat = (entry.name.as_str(), entry.slot.as_str());
+                self.untold(action, seat, "it waits at a question", err);
+                continue;
+            }
             // The send helper books its own refusal; a helper that never ran
             // is booked here.
             let delivered = self.deliver(&entry.name, text, action, text, None, Some(&entry.slot));
@@ -293,6 +307,9 @@ impl Cycle<'_> {
     ) {
         let recipient = format!("{session}:{agent}");
         let untold = |why: &str, err: &mut W| self.untold(action, (&recipient, "main"), why, err);
+        if crate::hookfile::asks(dir, "main") {
+            return untold("it waits at a question", err);
+        }
         let Some(panes) = crate::transport::observe_watch_panes(self.server, session) else {
             return untold("its panes could not be observed", err);
         };

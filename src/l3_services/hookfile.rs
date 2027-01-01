@@ -5,11 +5,13 @@
 use crate::board::filestate;
 use crate::digest::AgentEntry;
 use crate::hookstate::{
-    ASK_AFTER_MS, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide, heard,
+    ASK_AFTER_MS, Held, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide, heard,
 };
+use crate::inventory::ServerId;
 use crate::json::Value as V;
 use crate::meta::{Meta, RecordedConfigHome, RosterEntry};
 use crate::store::SourceRead;
+use crate::tool::ToolKind;
 use crate::watchdog::HumanPrompt;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -127,6 +129,45 @@ pub(crate) fn asking(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Hum
     let age = millis(SystemTime::now())?.saturating_sub(record.at);
     (record.phase == Phase::Asks && age >= ASK_AFTER_MS)
         .then(|| HumanPrompt::held_ask(record.class))
+}
+
+/// What is held from the seat now, read fresh and decided on a copy of the memory of [`publish`].
+pub(crate) fn held(
+    dir: &Path,
+    raw: &[u8],
+    (slot, start, tool): (&str, &str, ToolKind),
+    (server, pane): (&ServerId, &str),
+    (screen, files, memories): (Screen, &mut filestate::Carry, Option<&Memories>),
+) -> Held {
+    let meta = Meta::parse(&String::from_utf8_lossy(raw));
+    let Some(entry) = meta.roster().iter().find(|entry| entry.slot == slot) else {
+        return Held::Free;
+    };
+    // A Codex file counts only while the title names its thread: ae does not see `/new`.
+    let shows = || {
+        let title = crate::transport::observe_pane_title(server, pane);
+        let thread = entry.harness_session.as_deref();
+        thread.is_some_and(|thread| crate::deliver::direct::names(title.as_deref(), thread))
+    };
+    let file = filestate::fact_now(files, dir, &meta, entry, tool, start)
+        .filter(|_| tool != ToolKind::steered() || shows());
+    let record = bound(dir, entry, start);
+    let (record, file) = (record.as_ref(), file.as_ref());
+    let mut memory = memories
+        .and_then(|m| m.get(slot).cloned())
+        .unwrap_or_default();
+    let now = millis(SystemTime::now()).unwrap_or_default();
+    let launch = meta.launch_id(slot).unwrap_or_default();
+    let verdict = decide(launch, record, file, screen, now, &mut memory);
+    crate::hookstate::held(verdict.state, record, file, screen, now)
+}
+
+/// Whether the watchdog of the session at `dir` last published that the seat `slot` asks.
+pub(crate) fn asks(dir: &Path, slot: &str) -> bool {
+    published(dir).is_some_and(|document| {
+        let seat = document.get("seats").and_then(|seats| seats.get(slot));
+        seat.and_then(|seat| seat.get_str("state")) == Some("asks")
+    })
 }
 
 /// Decide the state of each judged seat of a cycle and publish it with the counts of each source.

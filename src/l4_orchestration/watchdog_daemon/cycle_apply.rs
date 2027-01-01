@@ -1866,7 +1866,8 @@ impl Cycle<'_> {
     ) -> crate::error::Result<()> {
         let mut ready: Vec<(i64, String, String)> = Vec::new();
         let record = crate::meta::read_bytes(self.meta_dir).ok();
-        for entry in &self.roster {
+        let free = |e: &&crate::meta::RosterEntry| !self.helper.holds_work(&e.slot);
+        for entry in self.roster.iter().filter(free) {
             if entry.profile.as_deref().is_some_and(|p| p.contains(':'))
                 && record
                     .as_deref()
@@ -1950,7 +1951,7 @@ impl Cycle<'_> {
         for entry in &self.roster {
             let live = verdicts.iter().any(|(slot, seat)| {
                 *slot == entry.slot && !matches!(seat.verdict, Verdict::Dead | Verdict::HumanPrompt)
-            });
+            }) && !self.helper.asks(&entry.slot);
             let seat = crate::session_notice::Seat::read(&meta, &bytes, &entry.slot, self.session);
             let dir = Some(self.meta_dir);
             if live && crate::session_notice::due_in(dir, events, &seat, now, bound).is_some() {

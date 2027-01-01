@@ -39,6 +39,9 @@ impl Cycle<'_> {
         err: &mut impl Write,
     ) -> crate::error::Result<QuotaDelivery> {
         let (agent, slot) = recipient;
+        if self.helper.asks(slot) {
+            return Ok(QuotaDelivery::Retryable);
+        }
         let refused = |rows: &[Event]| {
             crate::watchdog::refusal_recorded(rows, action, agent, reference, |_| true)
         };

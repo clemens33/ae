@@ -338,9 +338,31 @@ impl Seen {
 
 /// The last turn of the seat's file, as the last reading found it.
 pub(crate) fn fact(carry: &Carry, slot: &str) -> Option<crate::hookstate::FileFact> {
-    use crate::hookstate::{FileFact, Turn};
     let seen = carry.get(slot)?;
-    let (turn, class) = match (seen.pair?.0, seen.end) {
+    fact_of(seen.pair?.0, seen)
+}
+
+/// The same, read now for the start `start`; [`observe`] binds the entry and reads it again.
+pub(crate) fn fact_now(
+    carry: &mut Carry,
+    dir: &Path,
+    meta: &Meta,
+    entry: &Seat,
+    tool: ToolKind,
+    start: &str,
+) -> Option<crate::hookstate::FileFact> {
+    let seen = carry.get_mut(&entry.slot)?;
+    let same = seen.start == start && entry.harness_session.as_deref() == Some(seen.id.as_str());
+    if !same || seen.path.as_os_str().is_empty() {
+        return None;
+    }
+    let word = seen.read(dir, meta, entry, tool).unwrap_or(seen.why);
+    fact_of(word, seen)
+}
+
+fn fact_of(word: Word, seen: &Seen) -> Option<crate::hookstate::FileFact> {
+    use crate::hookstate::{FileFact, Turn};
+    let (turn, class) = match (word, seen.end) {
         ("running", _) => (Turn::Running, Class::None),
         ("failed", _) => (Turn::Failed, Class::None),
         ("ended", None) | ("ended" | "no start", Some(Class::None)) => (Turn::Ended, Class::None),

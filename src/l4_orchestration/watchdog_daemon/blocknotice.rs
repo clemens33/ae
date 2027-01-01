@@ -165,6 +165,9 @@ impl Cycle<'_> {
         (entry, observed): (&'a crate::meta::RosterEntry, &'a [crate::tmux::WatchPane]),
         (action, reference, body): (&'a str, &'a str, &'a str),
     ) -> Option<(crate::deliver::Request<'a>, &'a str)> {
+        if self.helper.asks(&entry.slot) {
+            return None;
+        }
         let mut panes = observed
             .iter()
             .filter(|pane| pane.slot.as_deref() == Some(entry.slot.as_str()));

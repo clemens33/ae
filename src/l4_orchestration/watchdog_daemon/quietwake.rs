@@ -167,6 +167,10 @@ impl Cycle<'_> {
         (settling, owed): (bool, &mut Vec<Owed>),
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
+        // A held seat keeps its wake: nothing is released, and no bound is spent.
+        if self.helper.holds_work(sight.slot) {
+            return Ok(false);
+        }
         let mut took = false;
         if !settling
             && let Some(at) = owed

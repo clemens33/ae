@@ -445,6 +445,9 @@ impl Cycle<'_> {
         if staged(on.events, on.agent, &owed.launch, summary)
             && !told(on.events, &unknown_reference(owed))
         {
+            if self.helper.holds_work(on.slot) {
+                return Ok(());
+            }
             let delivery = self.deliver(
                 on.agent,
                 RECOVER_PLACEHOLDER,

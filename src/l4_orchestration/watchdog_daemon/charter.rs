@@ -136,7 +136,7 @@ impl Cycle<'_> {
         if orchestrator.claimed {
             return Ok(Charter::Unresolved);
         }
-        if settling {
+        if settling || self.helper.asks(SLOT) {
             return Ok(Charter::Idle);
         }
         let seat = &orchestrator.seat;

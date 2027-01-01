@@ -219,7 +219,7 @@ impl Target {
 
 /// Whether the pane title `title` names `thread`, as Codex draws a session id there: cut to 29
 /// characters and `...`.
-pub(super) fn names(title: Option<&str>, thread: &str) -> bool {
+pub(crate) fn names(title: Option<&str>, thread: &str) -> bool {
     thread
         .get(..29)
         .is_some_and(|head| title == Some(format!("{head}...").as_str()))

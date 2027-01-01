@@ -145,7 +145,7 @@ impl Cycle<'_> {
         let Some(lead) = self
             .roster
             .iter()
-            .find(|row| row.slot == crate::watchdog::MAIN_SLOT)
+            .find(|row| row.slot == crate::watchdog::MAIN_SLOT && !self.helper.asks(&row.slot))
         else {
             return Ok(());
         };
