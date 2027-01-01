@@ -1,0 +1,16 @@
+repo: sample/board
+name: alpha:12
+rev: 42
+last: 1798799400
+note: unsafe card
+watch: beta 0 sent
+
+seen: 1798797600 13
+card v1
+name: beta
+rev: 42
+at: 2027-01-01T10:00:00Z
+version: 2027.1.8
+awake: 08:00-20:00
+decisions: 2
+needs: 1

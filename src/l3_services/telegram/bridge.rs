@@ -711,6 +711,11 @@ fn spawn_inbound(
     })
 }
 
+/// The owner route follows the same global switch as the running relay.
+pub(crate) fn telegram_on(file: &Path, data: &str) -> Option<bool> {
+    super::parse_settings(file, data).ok().map(|s| s.enabled)
+}
+
 /// The outbound pump, on the calling thread: forward `say`'s chat events, and
 /// send whatever the inbound thread asked for.
 fn pump(
@@ -722,6 +727,8 @@ fn pump(
     stop: &AtomicBool,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    use super::SendFailure::Status;
+    use crate::cards::{Bridge, Told};
     std::thread::scope(|scope| {
         let (wake, done) = std::sync::mpsc::channel::<()>();
         let machine = Machine::under(paths.roots()).with_census(relay.census);
@@ -732,7 +739,14 @@ fn pump(
                 let start = std::time::Instant::now();
                 guard.tick(paths, &machine, api, super::guard::clock());
                 if !knobs.once {
-                    cards.tick(paths);
+                    cards.tick(paths, Bridge::Telegram, || {
+                        let api = Api::with_egress(api.egress.clone(), api.credentials.clone());
+                        move |line: &str| match api.send_message(line) {
+                            Ok(()) => Told::Sent,
+                            Err(Status(_, 400..=499)) => Told::Refused,
+                            Err(_) => Told::Unknown,
+                        }
+                    });
                 }
                 let wait = knobs.guard_interval.saturating_sub(start.elapsed());
                 if knobs.once

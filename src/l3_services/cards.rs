@@ -36,6 +36,11 @@ pub struct Card {
     pub text: Notes,
 }
 
+fn clock(at: i64) -> String {
+    let minutes = at.rem_euclid(86_400) / 60;
+    format!("{:02}:{:02}Z", minutes / 60, minutes % 60)
+}
+
 fn seconds(s: &str) -> Option<i64> {
     Timestamp::parse(&format!("1970-01-01T{s}:00Z")).map(Timestamp::epoch)
 }
@@ -196,6 +201,8 @@ struct Setup {
     repo: String,
     gh: PathBuf,
     awake: String,
+    telegram: bool,
+    peer: String,
     ring: Vec<(String, u64)>,
     text: bool,
 }
@@ -252,15 +259,17 @@ impl Setup {
             || !repo
                 .split('/')
                 .all(|s| s.split('.').all(config::is_agent_name))
-            || !ring.iter().any(|(n, _)| n == &name)
         {
             return None;
         }
+        let i = ring.iter().position(|(n, _)| n == &name)?;
         Some(Self {
+            peer: ring[..i].last().or_else(|| ring.last())?.0.clone(),
             name,
             repo,
             gh,
             awake,
+            telegram: crate::telegram::bridge::telegram_on(file, data)?,
             ring,
             text,
             dir: p.ae_home.join("cards"),
@@ -337,6 +346,8 @@ impl Setup {
 }
 #[derive(Default)]
 struct State {
+    good: i64,
+    phase: &'static str,
     rev: u64,
     last: i64,
     note: String,
@@ -348,6 +359,7 @@ impl State {
         let (repo, name, issue) = (&c.repo, &c.name, c.number(&c.name)?);
         let mut s =
             format!("repo: {repo}\nname: {name}:{issue}\nrev: {rev}\nlast: {last}\nnote: {note}");
+        let _ = write!(s, "\nwatch: {} {} {}", c.peer, self.good, self.phase);
         for (when, card) in self.seen.values() {
             let issue = c.number(&card.name)?;
             let _ = write!(
@@ -408,6 +420,19 @@ fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
         }
         s.note.clear();
     }
+    if let Some(raw) = keys.get("watch") {
+        let (peer, rest) = raw.split_once(' ')?;
+        let (good, phase) = rest.split_once(' ')?;
+        config::is_agent_name(peer).then_some(())?;
+        if setup.is_none_or(|c| c.peer == peer) && s.seen.contains_key(peer) {
+            s.good = good.parse().ok()?;
+            (0..=s.last.max(0)).contains(&s.good).then_some(())?;
+            (s.good == 0 || s.note.is_empty()).then_some(())?;
+            s.phase = ["", "due", "sent", "back"]
+                .into_iter()
+                .find(|p| *p == phase)?;
+        }
+    }
     Some(s)
 }
 
@@ -417,15 +442,50 @@ pub fn valid_state(raw: &[u8]) -> bool {
     read_state(raw, None).is_some()
 }
 
+// Empty phase watches. A due silence is cancelled by progress; only sent owes a return.
+type Notify<'a> = dyn FnMut(&str) -> Told + 'a;
 impl State {
-    fn observe(&mut self, card: Card, now: i64) {
-        if self
-            .seen
-            .get(&card.name)
-            .is_none_or(|(_, old)| card.rev > old.rev)
-        {
-            self.seen.insert(card.name.clone(), (now, card));
+    fn observe(&mut self, c: &Setup, card: Card, now: i64) {
+        let prior = self.seen.get(&card.name);
+        if prior.is_some_and(|(_, old)| card.rev <= old.rev) {
+            return;
         }
+        if card.name == c.peer && now.abs_diff(card.at) <= 1800 {
+            self.phase = match self.phase {
+                "due" => "",
+                "sent" => "back",
+                keep => keep,
+            };
+        }
+        self.seen.insert(card.name.clone(), (now, card));
+    }
+
+    fn offer(&mut self, c: &Setup, now: i64, tell: Option<&mut Notify<'_>>) -> Option<()> {
+        let name = &c.peer;
+        let (seen, card) = self.seen.get(name)?;
+        let (a, b) = window(&card.awake)?;
+        let elapsed = (now.rem_euclid(86_400) - a).rem_euclid(86_400);
+        let pending = self.phase;
+        let line = match pending {
+            "back" => {
+                self.phase = "";
+                format!("new card from {name} again")
+            }
+            "" | "due"
+                if now.saturating_sub(*seen) >= 1800
+                    && now.saturating_sub(self.good) >= 1800
+                    && (1800..(b - a).rem_euclid(86_400)).contains(&elapsed) =>
+            {
+                self.phase = "sent";
+                format!("no new card from {name} since {}", clock(*seen))
+            }
+            _ => return None,
+        };
+        // Claim before sending. Only a proven refusal may reopen the offer.
+        if tell.is_none_or(|send| self.save(c).is_none() || send(&line) == Told::Refused) {
+            self.phase = if pending == "back" { "back" } else { "due" };
+        }
+        Some(())
     }
 
     fn exchange(&mut self, c: &Setup, p: &Paths, now: i64) -> Result<(), String> {
@@ -443,8 +503,8 @@ impl State {
                 }
             }
             if let Some(card) = read {
-                self.observe(card, now);
-            } else if name != &c.name && !body.trim().is_empty() {
+                self.observe(c, card, now);
+            } else if !body.trim().is_empty() || self.seen.contains_key(name) {
                 bad = Some(format!("cannot read the card from {name}"));
             }
         }
@@ -461,12 +521,12 @@ impl State {
         self.rev = rev;
         self.save(c).ok_or("cannot save cards/state")?;
         c.issue(c.number(&c.name).ok_or("no own issue")?, Some(&wire))?;
-        self.observe(card, now);
+        self.observe(c, card, now);
         bad.map_or(Ok(()), Err)
     }
 }
 
-pub(crate) fn pass(p: &Paths, _from: Bridge, now: i64, _tell: &mut dyn FnMut(&str) -> Told) {
+pub(crate) fn pass(p: &Paths, from: Bridge, now: i64, tell: &mut dyn FnMut(&str) -> Told) {
     use std::{os::unix::fs::DirBuilderExt as _, time::Duration};
     let Some(Ok(c)) = Setup::load(p) else {
         return;
@@ -483,24 +543,35 @@ pub(crate) fn pass(p: &Paths, _from: Bridge, now: i64, _tell: &mut dyn FnMut(&st
     let Some(mut state) = State::load(&c) else {
         return;
     };
-    if state.last != 0 && (0..300).contains(&now.saturating_sub(state.last)) {
-        return;
-    }
-    state.last = now;
-    if state.save(&c).is_some() {
+    let gap = now.saturating_sub(state.last);
+    if state.last == 0 || !(0..300).contains(&gap) {
+        let good = std::mem::take(&mut state.good);
+        state.last = now;
+        if state.save(&c).is_none() {
+            return;
+        }
         state.note = match state.exchange(&c, p, now) {
             Err(why) if why == github::UNREACHABLE => {
                 if state.note.starts_with(SINCE) {
                     state.note
                 } else {
-                    let minute = now.rem_euclid(86_400) / 60;
-                    format!("{SINCE}{:02}:{:02}Z", minute / 60, minute % 60)
+                    format!("{SINCE}{}", clock(now))
                 }
             }
             result => result.err().unwrap_or_default(),
         };
-        let _ = state.save(&c);
+        if state.note.is_empty() {
+            let reset = good == 0 || !(0..=900).contains(&gap);
+            state.good = if reset { now } else { good };
+        }
+    } else if !matches!(state.phase, "due" | "back") {
+        return;
     }
+    if state.good != 0 && state.note.is_empty() && c.peer != c.name {
+        let owner = c.telegram == (from == Bridge::Telegram);
+        let _ = state.offer(&c, now, owner.then_some(tell));
+    }
+    let _ = state.save(&c);
 }
 
 pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
@@ -556,13 +627,8 @@ pub(crate) fn doctor_line(p: &Paths, now: i64) -> Option<String> {
             };
             let age = now.saturating_sub(*seen).max(0);
             if age > 900 {
-                let minute = seen.rem_euclid(86_400) / 60;
-                format!(
-                    "{note}no new own card since {:02}:{:02}Z ({} min ago)",
-                    minute / 60,
-                    minute % 60,
-                    age / 60
-                )
+                let since = clock(*seen);
+                format!("{note}no new own card since {since} ({} min ago)", age / 60)
             } else {
                 format!("{note}own card confirmed {} min ago", age / 60)
             }
@@ -577,7 +643,10 @@ pub(crate) struct Pump {
     task: Option<std::thread::JoinHandle<()>>,
 }
 impl Pump {
-    pub(crate) fn tick(&mut self, p: &Paths) {
+    pub(crate) fn tick<F>(&mut self, p: &Paths, from: Bridge, make: impl FnOnce() -> F)
+    where
+        F: FnMut(&str) -> Told + Send + 'static,
+    {
         let now = Timestamp::now().epoch();
         if (1..=300).contains(&self.due.saturating_sub(now))
             || self.task.as_ref().is_some_and(|j| !j.is_finished())
@@ -587,8 +656,9 @@ impl Pump {
         self.due = now.saturating_add(300);
         if !crate::doors::no_autostart() && matches!(Setup::load(p), Some(Ok(_))) {
             let paths = p.clone();
+            let mut tell = make();
             self.task = std::thread::Builder::new()
-                .spawn(move || pass(&paths, Bridge::Telegram, now, &mut |_| Told::Refused))
+                .spawn(move || pass(&paths, from, now, &mut tell))
                 .ok();
         }
     }

@@ -262,6 +262,7 @@ fn serve(
     (world, effects, paths): (&dyn World, &dyn Effects, &Paths),
     err: &mut impl Write,
 ) -> u8 {
+    use crate::cards::{Bridge, Told};
     let stale = std::cell::Cell::new(false);
     let mut cards = crate::cards::Pump::default();
     loop {
@@ -274,7 +275,28 @@ fn serve(
             }
         }
         let now = crate::time::Timestamp::now().epoch();
-        cards.tick(paths);
+        cards.tick(paths, Bridge::Teams, || {
+            let settings = load_settings(&paths.config, &paths.home);
+            let root = paths.ae_home.join(TEAMS.state_dir);
+            let status = worker.status();
+            let held = worker.is_dead()
+                || worker.sends_held()
+                || !status.halts.is_empty()
+                || status.clock_held
+                || status.not_before.is_some_and(|at| at > now);
+            let allowed = settings
+                .ok()
+                .flatten()
+                .filter(|s| !held && s.enabled() && worker.serves(&root, &s.binding_digest()));
+            move |line: &str| match &allowed {
+                Some(s) => match Client::new(s.clone()).send(&format!("[ae cards] {line}")) {
+                    Ok(_) => Told::Sent,
+                    Err(e) if e.is_not_sent() => Told::Refused,
+                    Err(_) => Told::Unknown,
+                },
+                _ => Told::Refused,
+            }
+        });
         let wake = turn(
             &mut timers,
             (&mut *worker, &mut *pumps),

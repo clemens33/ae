@@ -90,3 +90,31 @@ peer revisions ahead. Correct the clock before you enrol again.
 
 To stop sharing, set `cards = off` under `[features]`. The setting defaults
 to off. Existing issue bodies and their history remain on GitHub.
+
+## When a card goes quiet
+
+Each installation watches the previous entry in `instances`. The first watches
+the last. A single installation watches nobody. Keep the order identical
+everywhere. When the observer sleeps, that watch pauses.
+
+The observer sends one line such as `no new card from beta since 12:00Z`.
+The time is when it first saw the latest revision. The machine may still be
+running. Three clocks must each reach 30 minutes:
+
+- Time since the observer last saw a higher revision of that card.
+- Time since the start of the peer's current awake window in UTC.
+- Time with successful turns on the observer. A failed turn, a backward clock
+  or a gap longer than 15 minutes restarts this clock.
+
+After an alert, ae sends `new card from beta again` once when a higher revision
+arrives with a timestamp within 30 minutes of the observer's clock. A higher
+revision outside that range still raises the revision mark. An equal or lower
+revision cannot signal a return. Keep both clocks accurate.
+
+Telegram sends to the configured chat when enabled. Otherwise Teams posts to
+the configured channel. Teams adds `[ae cards]` so the bridge recognizes its
+own posts. Keep the selected bridge running. Both bridges share
+the pending line in `cards/state`. A failed turn defers delivery. A fresh card
+cancels a pending silence alert. ae can retry a definite refusal.
+It records the attempt before sending and skips retries when the result is
+uncertain. A crash or a lost reply can therefore cost you a notice.
