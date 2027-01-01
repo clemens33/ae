@@ -628,9 +628,8 @@ fn parity_fixture(rig: &Rig) {
 
 fn assert_wire_parity(column: &topics::Column, wire: &Value) {
     let desk = wire.get("desk").expect("wire desk");
-    // The page's read asks the person only for what is theirs: their own open line on
-    // `#review` waits on the lead, so that topic stays in its state's group. The app's
-    // read still puts it under Needs you, a temporary difference (appneeds170).
+    // The page and the app ask the person only for what is theirs: their own open line
+    // on `#review` waits on the lead, so that topic stays in its state's group.
     let expected = [
         (Group::NeedsYou, &["release"][..]),
         (Group::Moving, &["export"][..]),
@@ -701,11 +700,13 @@ fn rendered_groups_and_decision_counts_agree_with_the_shared_collector_and_http_
     parity_fixture(&rig);
     let column = topics::collect(&rig.root.0, &mut topics::Sticky::default());
     assert_wire_parity(&column, &web_state(&rig.root.0));
+    let app = topics::collect_seated(&rig.root.0, &mut topics::Sticky::default()).0;
+    assert_eq!(app.groups, column.groups, "the app reads by the same rule");
 
     rig.read_topics();
     let folded_quiet = rig.frame(WIDTH, HEIGHT);
     assert_eq!(cell(&folded_quiet, "Topics 6"), (0, 0));
-    let quiet = cell(&folded_quiet, "Quiet, parked (2)");
+    let quiet = cell(&folded_quiet, "Quiet, parked (3)");
     for title in ["Quiet sample", "Parked sample", "Closed sample"] {
         assert!(!text(&folded_quiet).contains(title), "{title} was drawn");
     }
@@ -719,17 +720,19 @@ fn rendered_groups_and_decision_counts_agree_with_the_shared_collector_and_http_
     let needs = cell(&frame, "Needs you").1;
     let moving = cell(&frame, "Moving").1;
     let unreadable = cell(&frame, "Unreadable").1;
-    let quiet = cell(&frame, "Quiet, parked (2)").1;
+    let quiet = cell(&frame, "Quiet, parked (3)").1;
     let card_rows: Vec<_> = (2..HEIGHT)
         .filter(|row| ![needs, moving, unreadable, quiet].contains(row))
         .map(list_text)
         .filter(|line| !line.trim().is_empty())
         .collect();
-    assert_eq!(card_rows.len(), 6, "{card_rows:?}");
+    // Six topics and, under Needs you, the row of the decision that tags none.
+    assert_eq!(card_rows.len(), 7, "{card_rows:?}");
+    let (x, row) = cell(&frame, "1 decision without a topic");
+    assert!(x < LIST && needs < row && row < moving, "{}", text(&frame));
     for ((slug, title), (above, below)) in [
         (("release", "Release controls"), (needs, moving)),
-        // The app's own read (`collect_seated`), until appneeds170.
-        (("review", "Review checkpoint"), (needs, moving)),
+        (("review", "Review checkpoint"), (quiet, HEIGHT)),
         (("export", "Export migrations"), (moving, unreadable)),
         (("unreadable", "Unreadable sample"), (unreadable, quiet)),
         (("quiet", "Quiet sample"), (quiet, HEIGHT)),
@@ -746,12 +749,8 @@ fn rendered_groups_and_decision_counts_agree_with_the_shared_collector_and_http_
             "{title}: {}",
             text(&frame)
         );
-        let decisions = column
-            .waits
-            .get(slug)
-            .into_iter()
-            .flatten()
-            .filter(|wait| wait.kind == topics::WaitKind::Decide)
+        let decisions = (column.decide.iter())
+            .filter(|item| item.needs_you && item.tags.iter().any(|tag| tag == slug))
             .count();
         let line = list_text(row);
         if decisions == 0 {

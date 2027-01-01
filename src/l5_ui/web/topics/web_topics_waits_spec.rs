@@ -329,6 +329,47 @@ fn tagged_decide_items_join_only_the_orchestrator_board() {
     }));
 }
 
+/// The app read and the page read give one Needs You: an answer that reached
+/// the seat takes its topic out of it, also for the app.
+#[test]
+fn a_delivered_answer_leaves_needs_you_for_the_app_read_as_for_the_page() {
+    fn needs(column: &Column) -> Vec<&str> {
+        (column.groups.iter())
+            .filter(|(group, _)| *group == crate::topic::Group::NeedsYou)
+            .flat_map(|(_, cards)| cards)
+            .map(|card| card.slug.as_str())
+            .collect()
+    }
+    let fixture = Ledger::new();
+    Ledger::publish_board(
+        &fixture.dir,
+        "DECIDE\nD1 | Ship canary? 1) Yes 2) Wait #canary\n",
+    );
+    let (before, seat) = topics::collect_seated(fixture.root(), &mut Sticky::default());
+    assert_eq!(seat.as_deref(), Some(UUID), "control: the seat is proved");
+    assert_eq!(needs(&before), ["canary"], "control: the open decision");
+
+    let owner_socket = OwnerSocket::start(&fixture);
+    let _ = fixture.owner_ask(74, "D1 1");
+    drop(owner_socket);
+
+    let (after, _) = topics::collect_seated(fixture.root(), &mut Sticky::default());
+    assert_eq!(
+        after.decide[0].answered,
+        Some((1, "Yes".to_owned())),
+        "control: the journal proves the choice"
+    );
+    assert!(
+        !after.decide[0].needs_you,
+        "control: its line reached the seat"
+    );
+    assert_eq!(needs(&after), Vec::<&str>::new());
+    assert_eq!(
+        after.groups,
+        topics::collect(fixture.root(), &mut Sticky::default()).groups
+    );
+}
+
 #[test]
 fn real_console_opens_stop_owing_after_reply_cancel_and_uuid_bound_retirement() {
     let mut fixture = Ledger::new();

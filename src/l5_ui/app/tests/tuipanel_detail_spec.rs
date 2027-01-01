@@ -187,6 +187,35 @@ fn all_and_topic_detail_render_the_shared_board_and_checkpoint_fields() {
 }
 
 #[test]
+fn the_row_of_untagged_decisions_opens_all_also_from_a_folded_or_hidden_detail() {
+    let mut rig = Rig::new("tp2-untagged");
+    rig.memo(&[("release", "Release controls", "moving")]);
+    board(&rig, b"DECIDE\nD10 | Untagged question\n");
+    rig.read_topics();
+
+    // A selected topic's card has no such decision, and D folds the detail.
+    let wide = rig.frame(WIDTH, HEIGHT);
+    rig.click(list_cell(&wide, "Release controls"));
+    bytes(&mut rig.app, b"D");
+    let folded = rig.frame(WIDTH, HEIGHT);
+    rig.click(list_cell(&folded, "1 decision without a topic"));
+    let all = detail_text(&rig.frame(WIDTH, HEIGHT));
+    assert_eq!(decision_ids(&all), ["D10"], "{all}");
+
+    // One slot: the list holds it, and the row hands it to the detail.
+    rig.key(Key::Escape);
+    let _ = rig.frame(120, HEIGHT);
+    rig.key(Key::Tab);
+    let narrow = rig.frame(120, HEIGHT);
+    rig.click(list_cell(&narrow, "Release controls"));
+    let narrow = rig.frame(120, HEIGHT);
+    rig.click(list_cell(&narrow, "1 decision without a topic"));
+    let slot = rig.frame(120, HEIGHT);
+    no_list(&slot);
+    assert_eq!(decision_ids(&column_text(&slot, 0, LIST)), ["D10"]);
+}
+
+#[test]
 fn a_seat_matched_board_with_no_topics_still_shows_all_decisions() {
     let mut rig = Rig::new("tp2-board-only");
     board(&rig, b"DECIDE\nD28 | Untagged board-only question\n");
