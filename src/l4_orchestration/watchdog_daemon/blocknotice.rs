@@ -119,10 +119,10 @@ impl Cycle<'_> {
         reference: &str,
     ) {
         if self.helper.asks(&entry.slot) {
-            let (seat, mut err) = ((&*entry.name, &*entry.slot), std::io::stderr());
+            let (to, mut err) = ((&*entry.name, &*entry.slot), std::io::stderr());
             let _ = self
                 .journal()
-                .record_routed(NOTICE_ACTION, seat, reference, HELD, &mut err);
+                .record_routed(NOTICE_ACTION, to, reference, HELD, &mut err);
             return;
         }
         let text = record.notice();
