@@ -2,6 +2,7 @@
 //! The witness records HTTP statuses and counts, never credentials.
 
 use std::io::Write as _;
+use std::net::{Ipv4Addr, SocketAddr};
 
 use ae::json::Value;
 
@@ -82,11 +83,16 @@ fn same_tab(
     .map_err(|_| Failed::new("restart-setup", "navigation failed"))?;
     tab.until("restart-setup", HOSTILE_ROW, HOSTILE, PAGE_WAIT)?;
     tab.until("restart-setup", AUTHENTICATED, "0", PAGE_WAIT)?;
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, first.port));
+    tab.flush();
+    let before = tab.problems.len();
     drop(first.stop());
     set_phase(tab, 1)?;
 
     append_witness(rig);
     let next = start(false);
+    tab.flush();
+    audit_gap(&mut tab.problems, before, address);
     tab.until("restart-keeps-tab", AUTHENTICATED, "1", PAGE_WAIT)?;
     tab.until(
         "restart-updates-chat",
@@ -103,6 +109,8 @@ fn same_tab(
     tab.until("restart-can-send", TYPED, DRAFT, PAGE_WAIT)?;
     sent(tab, rig)?;
     set_phase(tab, 2)?;
+    tab.flush();
+    let before = tab.problems.len();
     let (out, _) = next.stop();
     if out.iter().any(|line| line.starts_with("ae web: new link ")) {
         return Err(Failed::new(
@@ -111,16 +119,49 @@ fn same_tab(
         ));
     }
     let revoked = start(true);
-    tab.until("restart-revokes-tab", REVOKED, "", PAGE_WAIT)?;
-    tab.call(
-        "Page.navigate",
-        Value::obj([("url", Value::str("about:blank"))]),
-    );
+    tab.flush();
+    audit_gap(&mut tab.problems, before, address);
+    let result = tab
+        .until("restart-revokes-tab", REVOKED, "", PAGE_WAIT)
+        .map(drop);
+    super::stage_end(tab, "restart-census", address, result)?;
     drop(revoked);
     println!(
         "web-smoke PASS: restart-keeps-tab, restart-updates-chat, restart-can-send, restart-revokes-tab"
     );
     Ok(())
+}
+
+/// One state poll can meet the closed port. Leave every other line for `stage_end`.
+fn audit_gap(problems: &mut Vec<String>, before: usize, address: SocketAddr) {
+    let refused = format!(
+        "console network: Failed to load resource: net::ERR_CONNECTION_REFUSED http://{address}/api/state"
+    );
+    if let Some(at) = problems[before..].iter().position(|line| line == &refused) {
+        problems.remove(before + at);
+    }
+}
+
+#[test]
+fn smokeall203_only_one_state_refusal_per_listener_gap_is_expected() {
+    let line = |port, path: &str| {
+        format!(
+            "console network: Failed to load resource: net::ERR_CONNECTION_REFUSED http://127.0.0.1:{port}/api/{path}"
+        )
+    };
+    let poll = line(8010, "state");
+    let other = line(8011, "state");
+    let send = line(8010, "send");
+    let expected = vec![poll.clone(), other, send, poll.clone()];
+    let mut errors = expected.clone();
+    errors.push(poll.clone());
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 8010));
+    audit_gap(&mut errors, 1, address);
+    assert_eq!(errors, expected);
+    let before = errors.len();
+    errors.push(poll);
+    audit_gap(&mut errors, before, address);
+    assert_eq!(errors, expected);
 }
 
 fn set_phase(tab: &mut Tab, phase: u8) -> Checked {

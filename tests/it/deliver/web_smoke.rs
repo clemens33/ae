@@ -806,7 +806,7 @@ const REFUSED: &str =
 
 /// Every forced line, under the census of the stage that forces it. The stage
 /// pins each refusal itself; its census only forgives the console line.
-const FORCED: [Forced; 7] = [
+const FORCED: [Forced; 8] = [
     // signed-out: the dead secret's and the bare load's state reads.
     Forced {
         census: "signed-out-quiet",
@@ -862,6 +862,14 @@ const FORCED: [Forced; 7] = [
         status: 413,
         reason: "Content Too Large",
         path: "/api/send",
+        most: 1,
+    },
+    // restart: the one state read refused after the kept sign-in is revoked.
+    Forced {
+        census: "restart-census",
+        status: 401,
+        reason: "Unauthorized",
+        path: "/api/state",
         most: 1,
     },
 ];
