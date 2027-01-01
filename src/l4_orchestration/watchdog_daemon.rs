@@ -3632,7 +3632,7 @@ impl Cycle<'_> {
             let readable = tool.names_its_conversation() || codex;
             let (judged, read_file) = (hooked && readable, measure && readable);
             // A seat without a live process holds nothing.
-            let mut hold = Held::Free;
+            let mut paste_hold = Held::Free;
             if judged || read_file {
                 let screen = match harness.frame {
                     state if state.is_busy() => "busy",
@@ -3652,7 +3652,7 @@ impl Cycle<'_> {
                     let module = start.clone().filter(|_| tool.names_its_conversation());
                     shown.push((slot.clone(), module, screen));
                     if let Some(start) = start.as_deref() {
-                        hold = crate::hookfile::held(
+                        paste_hold = crate::hookfile::held(
                             self.meta_dir,
                             &meta,
                             (&slot, start, tool),
@@ -3663,7 +3663,10 @@ impl Cycle<'_> {
                 }
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }
-            self.helper.holds.borrow_mut().insert(slot.clone(), hold);
+            self.helper
+                .holds
+                .borrow_mut()
+                .insert(slot.clone(), paste_hold);
             let witness = frozen_witness(
                 &pane.pane_id,
                 frozen.as_ref().filter(|_| decayed),
@@ -3950,7 +3953,7 @@ impl Cycle<'_> {
                     booked.next.undelivered_streak = 0;
                 }
             }
-            if complete && in_lead_pair(&slot, self.lead_pair) && hold != Held::All {
+            if complete && in_lead_pair(&slot, self.lead_pair) && paste_hold != Held::All {
                 let recent =
                     input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
                 let typing = recent || clients.is_none();
@@ -4035,7 +4038,7 @@ impl Cycle<'_> {
             // when the quiet wake took this cycle.
             if let Some(plan) = plan.as_ref()
                 && slot == crate::watchdog::MAIN_SLOT
-                && hold == Held::Free
+                && paste_hold == Held::Free
             {
                 let step = (now, quiet.hold, settling, quiet_turn);
                 if self.schedule_step(plan, (&events, agent), step, &mut carry.sched, err)? {
@@ -4053,7 +4056,7 @@ impl Cycle<'_> {
                 quietwake::withhold_nudge(&mut booked.effects);
             }
             // A held turn is dropped before anything books it; the next cycle looks again.
-            booked.effects.retain(|effect| !effect.held_by(hold));
+            booked.effects.retain(|effect| !effect.held_by(paste_hold));
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
             // A consent notice that a hold kept back is tried again while the dialog stands.
             if hooked && carried.human_prompt_streak >= self.knobs.human_prompt_cycles {
