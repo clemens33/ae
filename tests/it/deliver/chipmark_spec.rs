@@ -623,6 +623,17 @@ impl Before {
             Self::LastRead => "; nothing was pasted.",
         }
     }
+
+    /// What the sender does next. Text in the box ends only when a person sends or clears it, so a
+    /// second send at once meets the same refusal.
+    const fn next(self) -> &'static str {
+        match self {
+            Self::Lock => " ae queued nothing. Re-send.",
+            Self::QuietGate | Self::LastRead => {
+                " ae queued nothing. Wait until the input box is empty before you re-send."
+            }
+        }
+    }
 }
 
 /// Run `action` into the refusal `before`, and return that refusal's line and
@@ -726,7 +737,7 @@ fn k4_a_refusal_the_watchdog_repeats_says_so() {
     }
 }
 
-/// An ordinary send is repeated by nobody: it still says "Re-send.".
+/// An ordinary send is repeated by nobody: it still says to send again.
 #[test]
 fn k4_a_refusal_nobody_repeats_still_says_to_send_again() {
     for (tag, before) in [
@@ -735,7 +746,7 @@ fn k4_a_refusal_nobody_repeats_still_says_to_send_again() {
         ("cmlro", Before::LastRead),
     ] {
         let (line, stderr) = refusal(tag, "send", before);
-        assert!(line.ends_with("Re-send."), "{line}");
+        assert!(line.ends_with(before.next()), "{line}");
         assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
     }
     // No retry is armed for a limit probe, so none is claimed.
@@ -755,7 +766,7 @@ fn a_busy_refusal_nobody_repeats_says_that_ae_queued_nothing() {
         ("cmnqp", "limit-probe", Before::Lock),
     ] {
         let (line, stderr) = refusal(tag, action, before);
-        assert!(line.ends_with(" ae queued nothing. Re-send."), "{line}");
+        assert!(line.ends_with(before.next()), "{line}");
         assert!(!chip_claims_a_repeat(&stderr), "{stderr}");
     }
 }

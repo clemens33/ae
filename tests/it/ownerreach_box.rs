@@ -425,4 +425,63 @@ mod ownerreach_box {
             world.is_untouched(text);
         }
     }
+
+    /// An alert about a box stood when the watchdog ended five days ago, and nobody was told. The next
+    /// watchdog looks at the box before it speaks. `reach`: a seat that no message reaches, because of
+    /// that text. `box`: the text alone.
+    fn stood_untold(world: &World, case: &str, since: i64) {
+        let rows = if case == "box" {
+            box_alert_of_135(world, since)[..2].to_vec()
+        } else {
+            let asked = unread(world, since).map(|row| row.replace(UNREADABLE, OCCUPIED));
+            [&asked[..], &[alert(world, since)]].concat()
+        };
+        adds(world, &rows);
+    }
+
+    /// RED on 34211a87b at the age: the two alerts of hunt180 row 3 were 5 days old and did not say so.
+    ///
+    /// Kills: an old finding that reads like a new one, an age since the start of this watchdog, and an
+    /// alert that the look at the box drops although the text still stands there.
+    #[test]
+    fn fastback_an_old_alert_that_is_still_true_says_how_old_it_is() {
+        for case in ["reach", "box"] {
+            let world = World::new(&format!("fb-age-{case}"));
+            let role = with_a_role(&world);
+            let since = now() - 122 * 3_600;
+            stood_untold(&world, case, since);
+            world.types(DRAFT);
+            let mut watch = Watch::start(&world, &format!("fb-age-{case}"));
+            watch.cycles(3);
+            watch.stop();
+            let told = phone_gets(&role, "");
+            assert_eq!(told.len(), 1, "{case}: {told:?}\n{}", world.journal());
+            world.is_named_in(&told[0], since);
+            assert!(told[0].contains("5d ago"), "{case}: {}", told[0]);
+            world.is_untouched(DRAFT);
+        }
+    }
+
+    /// GREEN on 34211a87b, a guard on the change.
+    ///
+    /// Kills: an old alert that goes to the owner without a look at the box, and one that stays open
+    /// although the box is free.
+    #[test]
+    fn fastback_an_old_alert_about_a_box_that_is_free_now_ends_quietly() {
+        for (case, end) in [("reach", "alert-cleared"), ("box", "box-free")] {
+            let world = World::new(&format!("fb-gone-{case}"));
+            let role = with_a_role(&world);
+            holds_instructions(&world);
+            stood_untold(&world, case, now() - 122 * 3_600);
+            let mut watch = Watch::start(&world, &format!("fb-gone-{case}"));
+            watch.cycles(3);
+            watch.stop();
+            let told = phone_gets(&role, "");
+            assert!(told.is_empty(), "{case}: nobody is told: {told:?}");
+            world.told_nobody();
+            let ends = world.events();
+            let ends = ends.iter().filter(|row| row.action == end).count();
+            assert_eq!(ends, 1, "{case}: it ends once: {}", world.journal());
+        }
+    }
 }

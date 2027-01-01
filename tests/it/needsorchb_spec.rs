@@ -39,6 +39,8 @@ use super::relay_chat_spec::words;
 use super::support::{PANE_WAIT, pane_command};
 use super::watchdog_step::Stepper;
 
+mod fastback_spec;
+
 const CURRENT_OVERLAY: &str = include_str!("../../contrib/aeorchestrator/orchestrator.config");
 const PULSE_TAG: &str = "⟦ae:changes ";
 const WATCHDOG_PEER: &str = "⟦ae:msg from watchdog⟧";

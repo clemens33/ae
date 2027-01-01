@@ -551,6 +551,68 @@ mod seam {
         }
     }
 
+    /// RED on 34211a87b at the first check: the daemon pastes the past `done` of a target that works
+    /// again (hunt180 row 7: 9 of 23 reminders).
+    ///
+    /// Kills: a skip without a newer request, without the declaration, for a plain message or for a
+    /// request from before the move, and a skip that also loses the next move.
+    #[test]
+    fn waiton_moved_seam_a_target_at_work_on_a_newer_request_is_not_told_as_moved() {
+        let told = |events: &[Event]| {
+            let seen = observation(WaitProgress::None, fold3(events));
+            let got = account(&PaneState::default(), &seen, &Knobs::default());
+            let moves = got.effects.into_iter().filter_map(|effect| match effect {
+                Effect::TargetMoved { moved, .. } => Some((moved.class, moved.at)),
+                _ => None,
+            });
+            moves.collect::<Vec<_>>()
+        };
+        let request = |age: i64, action: &str| {
+            line(
+                age,
+                &format!(
+                    r#","actor":"hand","actor_slot":"spawned.0","actor_session":"mac","action":"{action}","target":"colead","target_slot":"worker.0","target_session":"mac","ref":"{UUID}","summary":"the next part""#
+                ),
+            )
+        };
+        let wait = || waiter(900, "colead");
+        let (done, works) = (|| bee(600, "done"), || bee(300, "working"));
+        for action in ["review", "ask"] {
+            let skipped = told(&[wait(), done(), request(400, action), works()]);
+            assert!(
+                skipped.is_empty(),
+                "{action}: it works on a newer one: {skipped:?}"
+            );
+        }
+        let once = [(Class::Done, at(600))];
+        for (case, events) in [
+            ("no request", vec![wait(), done(), works()]),
+            ("no work yet", vec![wait(), done(), request(400, "ask")]),
+            (
+                "a message asks for nothing",
+                vec![wait(), done(), request(400, "send"), works()],
+            ),
+            (
+                "the request came before the move",
+                vec![wait(), request(700, "ask"), done(), works()],
+            ),
+            (
+                "the work came before the request",
+                vec![wait(), done(), works(), request(200, "ask")],
+            ),
+        ] {
+            assert_eq!(told(&events), once, "{case}");
+        }
+        let next = [
+            wait(),
+            done(),
+            request(400, "review"),
+            works(),
+            bee(100, "blocked"),
+        ];
+        assert_eq!(told(&next), [(Class::Blocked, at(100))], "the next move");
+    }
+
     #[test]
     fn waiton_moved_seam_text_neutralises_and_clips_a_hostile_reason() {
         // R3 (r1a): the one builder renders B's reason inert in the waiter pane.

@@ -236,7 +236,7 @@ mod admission218_p1 {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let error = String::from_utf8_lossy(&output.stderr);
         assert!(
-            error.contains("ABANDONED") && error.contains("Re-send."),
+            error.contains("ABANDONED") && error.contains(" before you re-send."),
             "{error}"
         );
         assert!(

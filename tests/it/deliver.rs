@@ -1187,7 +1187,7 @@ fn the_error_hint_words_typed_into_the_box_still_abandon_the_send() {
         assert_eq!(code, Some(1), "{tag}: {stderr}");
         assert_eq!(
             stderr,
-            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n",
+            "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Wait until the input box is empty before you re-send.\n",
             "{tag}"
         );
         assert!(rig.wire().is_empty(), "{tag}: nothing reached the pane");
@@ -1228,7 +1228,7 @@ fn a_queued_affordance_with_a_draft_beside_it_still_defers_and_abandons() {
     // 27 affordance cells plus "plusmore": the whole box is the evidence.
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 35 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Wait until the input box is empty before you re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),
@@ -1271,7 +1271,7 @@ fn the_queued_phrase_in_a_codex_box_is_still_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Wait until the input box is empty before you re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1311,7 +1311,7 @@ fn the_queued_phrase_typed_into_a_claude_box_is_a_draft() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 27 content cells on 1 row); not clear within 1s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Wait until the input box is empty before you re-send.\n"
     );
     assert!(
         !rig.submitted().contains("overwrite me"),
@@ -1442,7 +1442,7 @@ fn a_send_defers_while_the_input_box_holds_a_draft_and_abandons_loudly() {
     assert_eq!(code, Some(1), "{stderr}");
     assert_eq!(
         stderr,
-        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 4s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+        "ae: send to tui ABANDONED — target stayed busy (composer occupied: 13 content cells on 1 row); not clear within 4s (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Wait until the input box is empty before you re-send.\n"
     );
     assert!(
         rig.submitted().is_empty(),
@@ -1521,6 +1521,10 @@ fn a_promptless_pane_abandons_as_unreadable_never_occupied() {
             .contains("ABANDONED — target stayed busy (composer unreadable: no live prompt row);"),
         "{stderr}"
     );
+    assert!(
+        stderr.ends_with(" Nothing pasted. ae queued nothing. Re-send.\n"),
+        "no text stands in the box: {stderr}"
+    );
     let events = rig.events();
     assert!(
         events.contains("\"action\":\"delivery-abandoned\""),
@@ -1561,6 +1565,10 @@ fn a_watched_idle_composer_abandons_on_the_attention_half() {
             "ABANDONED — target stayed busy (human input or attention on the pane: client active "
         ),
         "{stderr}"
+    );
+    assert!(
+        stderr.ends_with(" Nothing pasted. ae queued nothing. Re-send.\n"),
+        "no text stands in the box: {stderr}"
     );
     let events = rig.events();
     assert!(

@@ -378,7 +378,7 @@ die 'exec real private tmux';
         );
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(
-            error.contains("ABANDONED") && error.contains("Re-send."),
+            error.contains("ABANDONED") && error.contains(" before you re-send."),
             "{error}"
         );
         assert!(

@@ -40,9 +40,14 @@ type Cause = (DeferHeld, String);
 
 /// The line of a refused delivery, as the real one words it. `seen` is the evidence in it.
 fn line(seen: &str) -> String {
+    let then = if seen.starts_with("composer occupied") {
+        "Wait until the input box is empty before you re-send."
+    } else {
+        "Re-send."
+    };
     format!(
         "ae: ask to {SEAT} ABANDONED — target stayed busy ({seen}); not clear within 30s \
-         (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. Re-send.\n"
+         (AE_SEND_DEFER_SEC overrides). Nothing pasted. ae queued nothing. {then}\n"
     )
 }
 

@@ -430,7 +430,7 @@ fn an_occupied_composer_keeps_the_retry_instruction_and_says_nothing_was_pasted(
         "{stderr}"
     );
     assert!(
-        stderr.contains("Re-send.") && stderr.contains(BEFORE),
+        stderr.contains(" before you re-send.") && stderr.contains(BEFORE),
         "{stderr}"
     );
     assert!(!stderr.contains(MAYBE), "{stderr}");
