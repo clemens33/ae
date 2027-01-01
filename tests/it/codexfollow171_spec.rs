@@ -352,6 +352,16 @@ fn codexfollow171_the_published_state_leaves_the_file_of_a_chat_left_behind() {
     bench.until("the file speaks again", || said("file"));
 }
 
+/// Wait for `count` more published documents: each one ends a whole cycle of the watchdog.
+fn cycles(bench: &Bench, count: usize) {
+    for _ in 0..count {
+        let last = published(bench).map(|(_, at)| at);
+        bench.until("one more cycle", || {
+            published(bench).is_some_and(|(_, at)| Some(at) != last)
+        });
+    }
+}
+
 /// Two Codex seats sit in one folder, and a person picks in one window the chat that the other seat
 /// records and has open.
 ///
@@ -397,17 +407,24 @@ fn codexfollow171_a_chat_that_another_seat_records_is_not_taken() {
         .unwrap_or_default()
         .trim()
         .to_owned();
+    assert!(ae::tracked::is_request_id(&id), "SETUP: an id: {said:?}");
     assert_eq!(bench.queue().len(), 1, "SETUP: the message waits");
     let queue = fs::read_dir(bench.home.join("queue"));
     for row in queue.into_iter().flatten().flatten() {
         assert!(fs::remove_file(row.path()).is_ok(), "SETUP: the row goes");
     }
     let one = switched(&bench, "7cea-8ddd-eeeeeeeeeeee");
+    // `hookstate` on top, so that the watchdog publishes a document at the end of each cycle.
+    let config = fs::read_to_string(&bench.rig.config).unwrap_or_default();
+    let both = config.replacen("direct = on", "direct = on\nhookstate = on", 1);
+    let written = fs::write(&bench.rig.config, &both);
+    assert!(both != config && written.is_ok(), "SETUP: both switches");
     let _watchdog = bench.watch();
     bench.until("the first seat is followed", || recorded(&bench) == one);
     let known = bench.journal().len();
     shows(&one);
-    sleep(Duration::from_secs(5));
+    // Four documents: at least three cycles looked at the second seat after its title changed.
+    cycles(&bench, 4);
     assert_eq!(
         meta_row(&bench, "harness_session.spawned.1"),
         own,
