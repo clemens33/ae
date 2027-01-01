@@ -717,9 +717,9 @@ fn seen_of(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
     let seat = &grok.world.seats[0].0;
     seat.write("answer", "");
     let mut send = private(helper(&dir.join("send")), rig, Some(&rig.tool.pane));
-    let sent = send.args(["builder", "A due message."]).output();
-    let sent = sent.expect("SETUP: the send helper");
-    assert!(sent.status.success(), "{value}: {sent:?}");
+    let outcome = send.args(["builder", "A due message."]).output();
+    let outcome = outcome.expect("SETUP: the send helper");
+    assert!(outcome.status.success(), "{value}: {outcome:?}");
     wait_for("the due message", || !seat.turns().is_empty());
     watch.steps(2);
     drop(watch);
@@ -738,8 +738,8 @@ fn seen_of(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
         .into_iter()
         .map(|row| format!("{} {} {:?}", row.actor, row.action, row.target))
         .collect();
-    said.push(plain(&String::from_utf8_lossy(&sent.stdout)));
-    said.push(plain(&String::from_utf8_lossy(&sent.stderr)));
+    said.push(plain(&String::from_utf8_lossy(&outcome.stdout)));
+    said.push(plain(&String::from_utf8_lossy(&outcome.stderr)));
     let mut list = private(ae(), rig, None);
     let list = list.arg("list").output().expect("the list");
     let files = fs::read_dir(dir).expect("the session").flatten();
