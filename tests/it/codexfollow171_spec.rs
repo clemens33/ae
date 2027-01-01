@@ -101,7 +101,9 @@ fn codexfollow171_the_new_chat_is_followed_once_its_file_exists() {
             .journal()
             .contains("\"action\":\"session-id-replaced\"")
     });
-    bench.until("the old chat keeps no row of ae", || bench.queue().is_empty());
+    bench.until("the old chat keeps no row of ae", || {
+        bench.queue().is_empty()
+    });
     bench.until("the lead hears it", || {
         cleanup_said(&bench, "not delivered", &id)
     });
