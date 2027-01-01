@@ -773,7 +773,7 @@ const GROUPS = {
 
 function TopicRow({ row, group, owed, choose }) {
   const mine = decides(row, owed);
-  const waits = row.waits.length;
+  const waits = replies(row);
   // A press keeps the focus where it was, so a draft being typed stays focused.
   return html`<button
     class="row"
@@ -791,6 +791,8 @@ function TopicRow({ row, group, owed, choose }) {
 // topic; and the words for them.
 const owedItems = (desk) => new Set((desk ? desk.decide : []).filter((row) => row.needs_you).map((row) => row.item));
 const decides = (row, owed) => row.waits.filter((wait) => wait.kind === "decide" && owed?.has(wait.item)).length;
+const replies = (row) => row.waits.filter((wait) => wait.kind === "ask").length;
+const answered = (wait, decide) => decide?.some((row) => row.item === wait.item && row.text === wait.text && !row.needs_you);
 const decisionWords = (count) => count + (count === 1 ? " decision" : " decisions");
 
 // The side panel's groups, top to bottom. A topic sits in the first group whose
@@ -802,7 +804,7 @@ const SIDE_GROUPS = [
   // Needs you: the state `needs` or a DECIDE item that still needs the person. A topic that
   // waits only for a reply waits in the next group, because there is nothing to do.
   { id: "needs", label: "Needs you", has: (row, pins, owed) => row.state === "needs" || decides(row, owed) > 0 },
-  { id: "reply", label: "Waiting for a reply", has: (row) => row.waits.length > 0 },
+  { id: "reply", label: "Waiting for a reply", has: (row) => replies(row) > 0 },
   { id: "moving", label: "Moving", has: (row) => row.state === "moving" },
   { id: "pinned", label: "Pinned", has: (row, pins) => pins.includes(row.slug) },
   { id: "other", label: "Unreadable", has: (row) => row.state === null && filed(row) },
@@ -1253,7 +1255,7 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
   const needs = card.group === "needs_you";
   const blocked = needs || (card.waits.length > 0 && !["closed", "unreadable"].includes(card.group));
   // A decision the person answered waits on them no more: its answer is on its way or done.
-  const done = (wait) => decide.some((row) => row.item === wait.item && row.text === wait.text && !row.needs_you);
+  const done = (wait) => answered(wait, decide);
   const stranded = closable && !route;
   return html`<aside class="panel card" data-panel="topic" data-slug=${card.slug} aria-label="Topic">
     <div class="hd">
@@ -3672,7 +3674,10 @@ function Walk({ walk, route, state, stop }) {
           ? "Cannot read #" + slug + ": " + doc.failed
           : !eligible
             ? card.waits.length && card.group !== "needs_you"
-              ? (single ? "This topic cannot be closed now: it" : "No longer quiet: it now") + " waits for a reply."
+              ? (single ? "This topic cannot be closed now: it" : "No longer quiet: it") +
+                (card.waits.every((wait) => answered(wait, state?.desk?.decide))
+                  ? " still has an answered decision."
+                  : " waits for a reply.")
               : (single ? "This topic cannot be closed now: it is " : "No longer quiet: it is now ") +
                 (GROUPS[card.group] || card.group) + "."
             : null;

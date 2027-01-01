@@ -334,8 +334,8 @@ a topic is in the first one that fits, and an empty group is not shown:
    one row each: `<seat> · <session>`, then the way back, `ae @<session> relaunch <seat>`. The page
    runs no command: the row's text selects whole, so you can copy it. Past twenty, a line says
    `and N more`.
-2. **Waiting for a reply:** your own open ask or a DECIDE item you answered tags the topic and
-   nothing in it needs you. You have nothing to do; the orchestrator owes you the next step.
+2. **Waiting for a reply:** your own open ask tags the topic and nothing in it needs you.
+   The orchestrator owes you a reply.
 3. **Moving:** the state `moving`.
 4. **Pinned:** a pinned topic that fits no group above.
 5. **Unreadable:** a filed topic (one with a title, a state or a review) whose state word cannot
@@ -408,7 +408,7 @@ shows **ae**
   out. A decision that tags no topic is answered there. A tagged one shows its question when it
   offers options, else its text without the trailing tags, and a link to each tag's topic. A topic
   row there says `#<slug> · waits on you (N)` for the decisions that need you, else
-  `#<slug> · waiting for a reply (N)`.
+  `#<slug> · waiting for a reply (N)` for your open asks. The suffix is absent if both counts are zero.
 - A selected topic shows the chat turns tagged with it, and the right panel its card with the
   decisions that wait on it. A turn is tagged with each `#<slug>` of a desk topic in the first 512
   bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
@@ -468,7 +468,7 @@ shows **ae**
 - **Last reviewed** is the time of the topic's newest record, whatever it carries.
 - A topic needs you when its state is `needs` or when a DECIDE item on the orchestrator's board
   that tags it with `#<slug>` has no answer, or an answer that did not reach the orchestrator. Your
-  own open ask from `ae chat` that tags it, and a decision you answered, make it wait for a reply.
+  own open ask from `ae chat` that tags it makes it wait for a reply.
   The card of a tagged topic shows each DECIDE item that tags it with its answer (see
   [Owner lines](#owner-lines-from-the-desk)).
 - A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.
