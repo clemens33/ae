@@ -249,22 +249,29 @@ fn askhold165_h9_a_question_in_the_box_is_no_draft_alert() {
     mark(&rig, "asks", MS);
     let cmd = rig.watchdog("0").arg("--interval").arg("60");
     rig.spawn_stepped(cmd);
-    assert_eq!(rig.count("box-occupied"), 0);
     step(&rig);
-    assert_eq!(rig.count("box-occupied"), 1);
     append(
         &rig,
         &line(
-            Timestamp::now().epoch(),
+            Timestamp::now().epoch() - 120,
             "helper",
             "delivery-abandoned",
-            "refused: composer occupied; build the release",
+            "refused: target stayed busy (composer occupied); build the release",
             "D1",
         ),
     );
+    let alerts = || {
+        text(rig.dir.join("events.jsonl"))
+            .matches("text since")
+            .count()
+    };
+    rig.wait_five_cycles();
+    assert_eq!(alerts(), 0);
+    // The draft makes the screen unknown. End the question without clearing the draft.
+    record(&rig, 3, "ended", "", MS, SESSION);
     rig.wait_five_cycles();
     assert_eq!(rig.count("box-occupied"), 1);
-    assert!(text(rig.dir.join("events.jsonl")).contains("text since"));
+    assert_eq!(alerts(), 1);
 }
 
 #[test]

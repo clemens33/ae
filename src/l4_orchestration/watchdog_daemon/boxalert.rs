@@ -382,10 +382,6 @@ impl Cycle<'_> {
         let journal = self.journal();
         let (draft, cause) = self.box_occupancy(sight, dead);
         let covered = self.tell_unreachable(sight, launch, (draft, cause), typing, err)?;
-        // A seat that asks gets no alert for its box; the owner still hears that it is cut off.
-        if self.helper.asks(sight.slot) {
-            return Ok(());
-        }
         let seat = (sight.agent, sight.slot);
         let Some(active) = blockage(
             sight.events,
@@ -412,7 +408,15 @@ impl Cycle<'_> {
             Occupancy::Occupied if !active.visible => {
                 journal.record_routed(HELD, seat, id, "input box occupied", err)
             }
-            Occupancy::Occupied if !active.told && active.refused && !typing && !covered => {
+            // A seat that asks gets no box alert until the question is over. The rows go on,
+            // so a delivery refused meanwhile is still told then.
+            Occupancy::Occupied
+                if !active.told
+                    && active.refused
+                    && !typing
+                    && !covered
+                    && !self.helper.asks(sight.slot) =>
+            {
                 let message = active.notice(self.session, sight.agent);
                 journal.tell_once(id, &message, err)
             }

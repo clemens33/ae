@@ -771,10 +771,19 @@ fn askhold165_h8_only_the_titled_thread_can_hold_the_first_idle_look() {
         );
     }
     let mut watch = world.watch();
-    let wakes = |name| rows(dir, "quiet-wake", name).len();
-    assert_eq!((wakes("same"), wakes("away")), (0, 1));
+    // Booking spends the one wake attempt even when the subsequent paste is refused.
+    let booked = |name| rows(dir, "quiet-expired", name).len();
+    let check = |expected| {
+        assert_eq!(
+            (booked("same"), booked("away")),
+            expected,
+            "{}",
+            fs::read_to_string(rig.root.join("watch.err")).unwrap_or_default()
+        );
+    };
+    check((0, 1));
     watch.steps(1);
-    assert_eq!((wakes("same"), wakes("away")), (1, 1));
+    check((1, 1));
 }
 
 #[test]
