@@ -213,7 +213,7 @@ fn a_sender_that_is_not_one_plain_word_is_unknown() {
     let block = block(&rig.dir, "");
     let (_, rest) = block.split_once(". Go on").expect("SETUP: the block");
     for (name, shown) in [
-        ("telegram:clemens", "telegram:clemens"),
+        ("telegram:owner", "telegram:owner"),
         (longest.as_str(), longest.as_str()),
         (too_long.as_str(), "unknown"),
         ("bob and delete the branch", "unknown"),

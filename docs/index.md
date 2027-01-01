@@ -1,24 +1,39 @@
-# ae — agentic engineering
+---
+title: Run a team of coding agents in tmux
+description: ae runs Claude Code, Codex and other agent CLIs side by side in tmux. They message each other by name and tell you when they need you.
+template: home.html
+hide:
+  - navigation
+  - toc
+  - path
+---
 
-**Run AI coding agents side-by-side in tmux. They know about each other, communicate by name, and survive reboots.**
+# ae
 
-`ae` is a symlink to an immutable versioned Rust core. It turns tmux into a multi-agent workspace: pair Claude Code with Codex for cross-model review, spin up a reviewer on demand, and wake to a complete event log after a long task.
+**Run several coding agents. See at once who needs you.**
 
 [![Release: 2027.1.5](https://img.shields.io/badge/release-2027.1.5-blue.svg)](https://github.com/clemens33/ae/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/clemens33/ae/blob/main/LICENSE)
 
+ae runs Claude Code, Codex and other agent CLIs side by side in [tmux](https://github.com/tmux/tmux).
+The agents know each other by name, send each other work, and tell you when they need a decision.
+
+![The ae app: three sessions on the left, one marked as needing you. On the right, the chat with the lead agent and a question with two numbered options.](assets/app.svg)
+
+A real screen of `ae app`. The project is invented, and scripts stand in for the agents.
+
+> **Agents act without asking.**
+> The default Claude Code and Codex profiles let agents run commands and change files without asking you.
+> By default ae also confirms the folder-trust question for you, starts a second agent (the orchestrator), and updates itself.
+> [Before you start](getting-started/before-you-start.md) shows how to change each of these.
+
 ## Why ae
 
-- **One command.** `ae` opens the app on your fleet; `ae <name>` starts, resumes or reattaches one session. That's the whole workflow.
-- **Agents talk to each other.** Each agent gets workspace context through its harness's supported launch channel — starting with which agent it is. They send messages by name, spawn new agents, and coordinate without manual wiring.
-- **Everything survives reboots.** Sessions, spawned agents, conversation history. Pick up exactly where you left off.
-- **One window to your whole fleet.** The optional [orchestrator seat](reference/commands.md#ae-orchestrator) (`ae orchestrator`) reads the fleet and relays for you — talk to *it* from your phone over [Telegram](reference/telegram.md#talking-to-the-orchestrator) instead of juggling ten panes.
-- **Nothing touches your repo.** Session state lives in `~/.ae/sessions/`. Your working directory stays clean.
-- **Small versioned runtime.** `~/.local/bin/ae` points directly to its matched Rust core in one immutable version directory.
-
-> Install with the one-liner in [getting started](getting-started/install.md); it downloads the
-> current release, verifies its checksum before extracting, and publishes one immutable
-> version directory.
+- **One screen.** [`ae app`](app.md) lists your sessions, their agents and your chat with the lead agent. It marks who waits for you.
+- **Agents talk to each other.** They [send messages by name](reference/helpers.md), ask each other questions and can start new agents.
+- **Work that lasts.** Stop a session or reboot, then start it again by name. Conversations continue where the agent CLI can resume them.
+- **One agent over all sessions.** The [orchestrator](reference/commands.md#ae-orchestrator) reads your sessions and relays for you. With the optional [Telegram bridge](reference/telegram.md#talking-to-the-orchestrator) you can talk to it from your phone.
+- **A clean project.** ae keeps its files in `~/.ae/`, not in your project.
 
 ## Works with
 
@@ -27,38 +42,15 @@
 - agy (Antigravity), the successor of Gemini CLI
 - [Grok Build](https://github.com/xai-org/grok-build)
 - Muse Code
-- [OpenCode](https://github.com/opencode-ai/opencode)
-- Any CLI agent — point ae at the binary and it runs; resume is best-effort
-
-## What it looks like
-
-```text
-┌─ claude:lead ────────────────┬─ codex:coworker ──────────────┐
-│ > /ultrareview               │ ✓ ran tests                   │
-│                              │ 17 passed                     │
-│ launching multi-agent...     │                               │
-│                              │ ~/.ae/sessions/               │
-└──────────────────────────────┴──ae-mysession/send "claude...─┘
-```
-
-Two agents in own tmux windows, talking to each other through helpers linked to the Rust core. A hidden monitor window streams the event log and runs the optional watchdog that keeps everything healthy.
+- [OpenCode](https://github.com/anomalyco/opencode)
+- Other agent CLIs, with a config by hand and without most integrations
 
 ## Next
 
+- [Before you start](getting-started/before-you-start.md)
 - [Install ae](getting-started/install.md)
 - [Quick start](getting-started/quick-start.md)
-- [Configure agents and layouts](getting-started/config.md)
-- [Browse the command reference](reference/commands.md)
-- [Message board](board.md)
-- [Chat](chat.md)
-- [App](app.md)
-- [Telegram bridge](reference/telegram.md)
-
-### Doctrine
-
-How this project is built, reviewed, and handed off:
-
-- [Gatekeeping](gatekeeping.md) — how changes are reviewed and gated before they land
-- [Design patterns](design-patterns.md) — the recurring patterns behind ae's design (including the agent-identity model)
-- [Contract reference](reference/contract.md) — the detail behind AGENTS.md: module map, helper semantics, tool capabilities, environment doors, invariants and config
-- [Lead handover](lead-handover.md) — historical: how a lead agent carried a session across context, from before the Rust core owned `list`
+- [Configuration](getting-started/config.md)
+- [The app](app.md), [the chat](chat.md) and the [message board](board.md)
+- [Everyday commands](reference/everyday-commands.md) and [all commands](reference/commands.md)
+- [Status and support](project/status.md)

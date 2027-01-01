@@ -1,7 +1,7 @@
                                                                                 
-ckriech@MacOS-ckriech ~ % 
-ckriech@MacOS-ckriech ~ % 
-ckriech@MacOS-ckriech ~ % '/private/tmp/ap.8q5l4E/h/.local/bin/ae' _run '/private/tmp/ap.8q5l4E/h/.ae/sessions/ae5' 'main'
+example@MacOS-example ~ % 
+example@MacOS-example ~ % 
+example@MacOS-example ~ % '/private/tmp/ap.8q5l4E/h/.local/bin/ae' _run '/private/tmp/ap.8q5l4E/h/.ae/sessions/ae5' 'main'
 
 ───────────────────────────────────────
  Accessing workspace:

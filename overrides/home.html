@@ -1,0 +1,74 @@
+{% extends "main.html" %}
+{% block tabs %}{{ super() }}{% endblock %}
+{% block container %}
+<div class="ae">
+  <section class="hero">
+    <h1 id="__skip">Run several coding agents. <br class="br">See at once who needs you.</h1>
+    <p class="lead">ae runs Claude Code, Codex and other agent CLIs side by side in tmux. The agents know each other by name, send each other work, and tell you when they need a decision.</p>
+    <div class="install">
+      <code id="cmd">curl -fsSL https://raw.githubusercontent.com/clemens33/ae/main/install | bash</code>
+      <button type="button" class="md-clipboard-plain" data-copy="#cmd" aria-label="Copy the install command">Copy</button>
+    </div>
+    <p class="fine">For macOS on Apple Silicon, Linux on x86_64 and WSL2. Free, MIT licence.<br>First install tmux 3.4 or newer, git and an agent CLI such as Claude Code or Codex. Sign in to each CLI that you use. Put <code>~/.local/bin</code> on your <code>PATH</code>.</p>
+    <p class="go"><a class="main" href="getting-started/before-you-start/">Get started</a> <a href="https://github.com/clemens33/ae">Source on GitHub</a></p>
+  </section>
+
+  <figure class="shot">
+    <picture><source media="(max-width:700px)" srcset="assets/app-phone.svg" width="440" height="660"><img src="assets/app.svg" width="1095" height="660" alt="The ae app in a terminal. On the left: three sessions, one marked as needing you, and two agents. On the right: a request to add a rate limit, the lead agent's answer with the reviewer's finding, and a question with two numbered options."></picture>
+    <figcaption>A real screen of <code>ae app</code>. The project is invented, and scripts stand in for the agents.</figcaption>
+  </figure>
+
+  <section class="points" id="why-ae">
+    <div><h2>One screen for all of them</h2><p>Start a session for each piece of work. The app lists the sessions, their agents and your chat with the lead agent. A warning mark shows where an agent waits for you.</p></div>
+    <div><h2>Agents that work as a team</h2><p>An agent can ask another one by name and gets the answer back. Tell your lead agent: “Get a second agent to review the changes in src/.”</p></div>
+    <div id="works-with"><h2>The models you choose</h2><p>Put Claude Code, Codex, Antigravity, Grok Build, OpenCode and Muse Code in one team. You choose each agent’s tool, and the model and effort that the tool offers.</p></div>
+    <div><h2>Work that survives a restart</h2><p>Stop a session or reboot the machine, then start it again by name. Conversations continue where the agent CLI can resume them.</p></div>
+  </section>
+
+  <section class="how">
+    <h2>How it fits together</h2>
+    <p>ae is one program on your machine. It uses tmux to run the agents and keeps its files in <code>~/.ae/</code>, outside your project.</p>
+    <svg class="wide" viewBox="0 0 900 250" role="img" aria-label="You talk to the lead agent through the app. ae delivers messages between the lead and the other agents in tmux and marks who needs you.">
+      <defs><marker id="ar" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker></defs>
+      <g class="box"><rect x="10" y="85" width="130" height="80" rx="10"/><rect x="250" y="20" width="640" height="210" rx="14" class="area"/><rect x="290" y="85" width="170" height="80" rx="10" class="hot"/><rect x="640" y="50" width="210" height="60" rx="10"/><rect x="640" y="145" width="210" height="60" rx="10"/></g>
+      <g class="line"><path d="M145 112H283"/><path d="M287 142H149"/><path d="M467 112L633 83" class="two"/><path d="M467 140L633 173" class="two"/></g>
+      <g class="t"><text x="75" y="131">You</text><text x="375" y="120">Lead agent</text><text x="375" y="142" class="s">for example Claude</text><text x="745" y="76">Reviewer</text><text x="745" y="96" class="s">for example Codex</text><text x="745" y="171">Tester</text><text x="745" y="191" class="s">any agent CLI</text><text x="195" y="102" class="s">task</text><text x="195" y="162" class="s">question</text><text x="548" y="78" class="s">ask, answer</text><text x="548" y="182" class="s">ask, answer</text><text x="375" y="50" class="s">one session in tmux</text></g>
+    </svg>
+    <svg class="tall" viewBox="0 0 330 430" role="img" aria-label="You talk to the lead agent. ae delivers messages between the lead and the other agents and marks who needs you.">
+      <defs><marker id="at" viewBox="0 0 8 8" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z"/></marker></defs>
+      <g class="box"><rect x="90" y="8" width="150" height="50" rx="10"/><rect x="8" y="120" width="314" height="300" rx="14" class="area"/><rect x="75" y="160" width="180" height="66" rx="10" class="hot"/><rect x="24" y="320" width="136" height="70" rx="10"/><rect x="170" y="320" width="136" height="70" rx="10"/></g>
+      <g class="line"><path d="M145 62V153"/><path d="M185 156V65"/><path d="M128 230L95 314" class="two"/><path d="M202 230L235 314" class="two"/></g>
+      <g class="t"><text x="165" y="39">You</text><text x="165" y="190">Lead agent</text><text x="165" y="211" class="s">for example Claude</text><text x="92" y="350">Reviewer</text><text x="92" y="372" class="s">e.g. Codex</text><text x="238" y="350">Tester</text><text x="238" y="372" class="s">any agent CLI</text><text x="118" y="95" class="s">task</text><text x="226" y="95" class="s">question</text><text x="62" y="276" class="s">ask, answer</text><text x="268" y="276" class="s">ask, answer</text><text x="165" y="411" class="s">one session in tmux</text></g>
+    </svg>
+  </section>
+
+  <section class="first" id="next">
+    <h2>Your first session</h2>
+    <p class="note"><strong>Agents can act without asking.</strong> The default Claude Code and Codex profiles let agents run commands without asking you, and ae confirms the folder-trust question for you. <a href="getting-started/before-you-start/#agents-can-act-without-asking">Change that first</a> if you do not want it.</p>
+    <ol>
+      <li><code>ae init</code><span>finds your agent CLIs and writes the config.</span></li>
+      <li><code>ae my-app</code><span>starts a session in your project folder and opens the app.</span></li>
+      <li><code>ae list --needs-attn</code><span>shows, from any other shell, which sessions need you.</span></li>
+    </ol>
+    <p><a href="getting-started/quick-start/">Read the quick start</a></p>
+  </section>
+
+  <figure class="shot">
+    <picture><source media="(max-width:700px)" srcset="assets/tmux-phone.svg" width="541" height="552"><img loading="lazy" src="assets/tmux.svg" width="1062" height="552" alt="The tmux view of the same session: the lead agent in the left pane, the reviewer in the right pane, and a status bar that marks the session that needs you."></picture>
+    <figcaption>The same session with <code>ae harbor --tmux</code>: every agent has its own pane.</figcaption>
+  </figure>
+
+  <section class="honest">
+    <h2>Good to know before you install</h2>
+    <ul>
+      <li><strong>It is young.</strong> One main author builds it. New versions come out on most days, and commands can change.</li>
+      <li><strong>You bring the accounts.</strong> ae has no model of its own. More agents use up your subscriptions faster. A second agent, the orchestrator, starts by default.</li>
+      <li><strong>It updates itself.</strong> One setting turns that off.</li>
+    </ul>
+    <p><a href="project/status/">What is ready, what is early, and how to get help</a></p>
+  </section>
+</div>
+<script>
+document.querySelectorAll('[data-copy]').forEach(function(b){b.addEventListener('click',function(){navigator.clipboard.writeText(document.querySelector(b.dataset.copy).textContent).then(function(){b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1600)})})})
+</script>
+{% endblock %}

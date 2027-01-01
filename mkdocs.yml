@@ -1,72 +1,85 @@
-site_name: ae — agentic engineering
-site_description: Run AI coding agents side-by-side in tmux. They know about each other, communicate by name, and survive reboots.
+# The public site: https://clemens33.github.io/ae/
+# Built with zensical==0.1.8. mkdocs-material==9.8.3 reads the same file and is the fallback.
+# Builder pages stay in the repository and out of the site (exclude_docs).
+site_name: ae
+site_description: Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.
+site_url: https://clemens33.github.io/ae/
 repo_url: https://github.com/clemens33/ae
 repo_name: clemens33/ae
 edit_uri: edit/main/docs/
-copyright: MIT
-
-# history.md is the pre-2026-09-04 AGENTS.md, kept verbatim for agents working in
-# the repo. It is not user documentation, and its inherited links point at repo
-# files the site does not carry — so it stays out of the strict build entirely.
+copyright: MIT licence
 exclude_docs: |
   history.md
-
+  gatekeeping.md
+  design-patterns.md
+  lead-handover.md
+  quota-history.md
+  research/
+  reference/contract.md
+  internals/stop-identity-contract.md
+  internals/seat-compaction.md
 theme:
   name: material
+  custom_dir: overrides
+  logo: assets/icon.svg
+  favicon: assets/icon.svg
+  font: false
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: green
-      accent: light green
-      toggle:
-        icon: material/weather-sunny
-        name: Switch to dark mode
+      primary: custom
+      accent: custom
+      toggle: {icon: material/moon-waning-crescent, name: Dark mode}
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: green
-      accent: light green
-      toggle:
-        icon: material/weather-night
-        name: Switch to light mode
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-sunny, name: Light mode}
   features:
-    - navigation.instant
-    - navigation.tracking
     - navigation.tabs
     - navigation.sections
     - navigation.top
-    - navigation.indexes
+    - navigation.footer
     - toc.follow
-    - search.suggest
     - search.highlight
     - content.code.copy
-    - content.code.annotate
     - content.action.edit
   icon:
     repo: fontawesome/brands/github
-
+extra_css:
+  - assets/site.css
 nav:
   - Home: index.md
-  - Getting started:
+  - Start:
+      - Before you start: getting-started/before-you-start.md
       - Install: getting-started/install.md
       - Quick start: getting-started/quick-start.md
       - Configuration: getting-started/config.md
-  - Commands: reference/commands.md
-  - Session helpers: reference/helpers.md
-  - Delegation: reference/delegation.md
-  - Telegram bridge: reference/telegram.md
-  - Teams bridge: reference/teams.md
-  - Internals:
+  - Use:
+      - The app: app.md
+      - The chat: chat.md
+      - Delegation: reference/delegation.md
+      - Telegram: reference/telegram.md
+      - Teams: reference/teams.md
+      - Web view (early): web.md
+      - Message board: board.md
+  - Reference:
+      - Everyday commands: reference/everyday-commands.md
+      - All commands: reference/commands.md
+      - Session helpers: reference/helpers.md
+      - Upgrades: upgrade.md
+      - Troubleshooting: troubleshooting.md
+  - How it works:
       - Architecture: internals/architecture.md
       - Watchdog: internals/watchdog.md
       - Events: internals/events.md
+      - Moving an agent: internals/reseat.md
       - Bridge protocol: internals/bridge-protocol.md
       - Monitor window: internals/monitor.md
       - Session look: internals/theme.md
-      - Moving a seat: internals/reseat.md
-  - Upgrades: upgrade.md
-  - Troubleshooting: troubleshooting.md
-  - Development: development.md
-
+  - Project:
+      - Status and support: project/status.md
+      - Development: development.md
 markdown_extensions:
   - admonition
   - attr_list
@@ -76,13 +89,15 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
+      # the same heading anchors as GitHub, so one link works in both places
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
   - pymdownx.details
   - pymdownx.highlight:
       anchor_linenums: true
-      line_spans: __span
       pygments_lang_class: true
   - pymdownx.inlinehilite
-  - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
@@ -92,11 +107,5 @@ markdown_extensions:
       alternate_style: true
   - pymdownx.tasklist:
       custom_checkbox: true
-
 plugins:
   - search
-
-extra:
-  social:
-    - icon: fontawesome/brands/github
-      link: https://github.com/clemens33/ae

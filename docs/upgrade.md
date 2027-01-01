@@ -2,7 +2,7 @@
 
 `ae upgrade` and `ae _install` are the same publish. Since the migration chain landed it is
 not only a binary swap, and the reasoning behind that is here rather than in
-[AGENTS.md](../AGENTS.md), which carries the rule and not the argument.
+[AGENTS.md](https://github.com/clemens33/ae/blob/main/AGENTS.md), which carries the rule and not the argument.
 
 ## Downgrading sessions with slim workers
 

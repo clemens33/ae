@@ -1274,7 +1274,7 @@ read in the leg and again by the move under the lifecycle lock:
    each nonempty group in journal order (`leg::push_open_exchanges`).
 
    - Owner chat requests keep their reply id across the move.
-   - The new launch breaks [agent request bindings](../reference/contract.md#key-invariants).
+   - The new launch breaks [agent request bindings](https://github.com/clemens33/ae/blob/main/docs/reference/contract.md#key-invariants).
      For incoming requests, the seat sends a plain message and the asker withdraws the request.
    - For requests the seat opened, it checks the target before asking again
      and asks only if it still needs the answer.

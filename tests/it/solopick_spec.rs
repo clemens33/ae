@@ -11,7 +11,7 @@ const FAR: &str = "beta";
 /// A session whose name begins with the whole name of another one.
 const LONGER: &str = "alpha-two";
 /// What a refusal shows the orchestrator as the words an option needs.
-const EXAMPLE: &str = "end the coleads of portfolio and homeserver";
+const EXAMPLE: &str = "end the coleads of website and backend";
 const ACT: &str = "D7 | Save tokens? 1) end the colead of alpha 2) keep it";
 /// The mark of a board audit in the journal.
 const DESK_ROW: &str = r#""action":"desk""#;

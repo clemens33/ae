@@ -1,11 +1,14 @@
 # Install
 
+Read [Before you start](before-you-start.md) first. It says what agents may do without asking you.
+
 ae has one public command: `~/.local/bin/ae` is a symlink straight to an immutable,
 versioned Rust core binary. There is no wrapper in between.
 
 ## Requirements
 
 - [tmux](https://github.com/tmux/tmux) 3.4 or newer (Ubuntu 24.04 and Homebrew both package one that clears the floor)
+- On tmux 3.8, `ae doctor` warns: a right-click menu shows on every terminal that views its window ([details](../troubleshooting.md))
 - [git](https://git-scm.com/)
 - `curl`, `tar` and `sha256sum` or `shasum`, for the installer; any bash runs it, including macOS's stock 3.2
 - At least one AI coding agent CLI on `PATH` (Claude Code, Codex, agy (Antigravity), Grok (Grok Build), OpenCode, Muse (Muse Code), or any other)
@@ -43,7 +46,7 @@ no colead and `gpt-6.3-astra` at `medium` for the orchestrator. You can edit the
 `~/.ae/config`. In a non-interactive shell pass `ae init --yes`; `--lead-*`, `--colead-*`,
 `--orchestrator` and `--palette` choose the seats without prompting.
 
-If a client asks for permission on first launch, run `ae my-app --tmux` and answer in its pane.
+By default ae answers the folder-trust question of Claude Code, Codex and agy for you. If a client asks for something else on first launch, run `ae my-app --tmux` and answer in its pane.
 
 ## Build from source
 
@@ -57,7 +60,7 @@ just install
 
 `just install` builds and installs on any supported machine, a MacBook included.
 
-This runs the same canonical installer from a checkout, publishing a versioned immutable artifact under `~/.ae/versions` and atomically pointing `~/.local/bin/ae` at that version's `ae-core`. It compiles a native binary for this machine; static musl is a property of the CI-built release bundles.
+This runs the same canonical installer from a checkout, publishing a versioned immutable artifact under `~/.ae/versions` and atomically pointing `~/.local/bin/ae` at that version's `ae-core`. It compiles a native binary for this machine; the Linux release bundle is a static musl build.
 
 ## Verify
 

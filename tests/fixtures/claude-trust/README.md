@@ -116,12 +116,12 @@ pane's edge. Which row depends on the new height, never on the folder.
 Private probes, macOS, `capture-pane -p -J -S -40 -E -`, no model called:
 
 - The shrink recipe: a private tmux server (`-S`), `env -i` with a scratch HOME that
-  is also the cwd (`/private/tmp/qNNNN/ckriech`, so the block is the home one), its
+  is also the cwd (`/private/tmp/qNNNN/example`, so the block is the home one), its
   `.claude/settings.json` one hook, `CLAUDE_CONFIG_DIR` elsewhere, window `W x (H+1)`,
   four seconds for the first draw, `resize-window -y H`, three seconds, capture.
   Scripts: `.local/trusthome2/probe-scripts/p3.sh` and `sweep.sh`.
 - A launch by the released ae 2026.12.37 under a scratch HOME (`aeprobe.sh`): the lead
-  pane is 39x23, lead-pair layout, claude 2.1.337 on `claude-mic`, the frame equals the
+  pane is 39x23, lead-pair layout, claude 2.1.337 on `claude-work`, the frame equals the
   live pane's from the heading down, byte for byte, four launches of four.
 
 | Fixture | What it is |

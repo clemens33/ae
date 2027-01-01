@@ -1,5 +1,5 @@
-ckriech /Users/ckriech
-$ '/Users/ckriech/.local/bin/ae' _run '/Users/ckriech/.ae/sessions/workflows' 'main'
+example /Users/example
+$ '/Users/example/.local/bin/ae' _run '/Users/example/.ae/sessions/workflows' 'main'
 ae: re-run — resuming this agent, not creating a second session.
 
 ───────────────────────────────────────

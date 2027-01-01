@@ -23,8 +23,8 @@ always holds. The fourth option in the organization form never gets confirmed.
 ## Claude Code 2.1.358, 24 December 2026
 
 The six 80-column captures run from the rule through the key hint on disposable
-seats. The names abbreviate claude-p as p and claude-mic as mic. The two
-directions between claude and mic show **organization**. All four routes
+seats. The names abbreviate claude-p as p and claude-work as work. The two
+directions between claude and work show **organization**. All four routes
 involving p show **account**. The 99-column resume starts with the older weekly
 limit and preserves the blank row before the live organization question.
 

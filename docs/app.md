@@ -1121,7 +1121,7 @@ The owner's standing rules for the orchestrator are one file, `orchestrator-rule
 root. State a rule in the panel's composer in your own words and the orchestrator writes it into the
 file with the id of your input beside it; or edit the file yourself. A launch hands the orchestrator
 the file's content, and the watchdog sends a running orchestrator one `RULES UPDATE` turn when the file
-changes ([Owner standing rules](../contrib/aeorchestrator/README.md#owner-standing-rules),
+changes ([Owner standing rules](https://github.com/clemens33/ae/blob/main/contrib/aeorchestrator/README.md#owner-standing-rules),
 [commands](reference/commands.md#the-orchestrator-seat)).
 
 ## Session menu

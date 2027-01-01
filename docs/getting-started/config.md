@@ -187,7 +187,7 @@ orflash = tier=chore roles=chore data=private hold="OpenRouter unfunded"
 build = sonnet56x, opus56x      # the order you prefer, best first
 
 [session_data]
-notes = private                 # private, mic or customer
+notes = private                 # private or customer
 ```
 
 An `[admission]` row is `key=value` tokens, each at most once, a value bare or in one pair of

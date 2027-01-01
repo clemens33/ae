@@ -1,0 +1,35 @@
+:root,[data-md-color-scheme=default]{--md-primary-fg-color:#1d4fc4;--md-primary-fg-color--light:#2f6feb;--md-primary-fg-color--dark:#163d99;--md-accent-fg-color:#2f6feb;--ae-line:#d5dae1;--ae-soft:#f4f6f9;--ae-ink:#14181f;--ae-dim:#55606e;--ae-hot:#1d4fc4}
+[data-md-color-scheme=slate]{--md-primary-fg-color:#2f6feb;--md-typeset-a-color:#8ab4ff;--md-accent-fg-color:#a9c7ff;--ae-line:#353b45;--ae-soft:#1b1f27;--ae-ink:#eef1f5;--ae-dim:#a5afbd;--ae-hot:#8ab4ff}
+.ae{width:100%;min-width:0;max-width:1080px;margin:0 auto;padding:0 24px 72px;color:var(--ae-ink);font-size:17px;line-height:1.6;box-sizing:border-box}
+.ae *{box-sizing:border-box}
+.ae h1{font-size:clamp(32px,5.4vw,54px);line-height:1.12;letter-spacing:-.02em;font-weight:700;margin:0 0 20px;text-wrap:balance}
+.ae h2{font-size:22px;line-height:1.3;font-weight:650;margin:0 0 8px;letter-spacing:-.01em}
+.ae p{margin:0 0 14px}.ae a{color:var(--ae-hot);text-decoration:underline;text-underline-offset:3px}
+.ae code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.88em}
+.ae .hero{padding:72px 0 40px;max-width:780px}
+.ae .lead{font-size:20px;line-height:1.5;color:var(--ae-dim);margin-bottom:28px}
+.ae .install{display:flex;align-items:stretch;border:1px solid var(--ae-line);border-radius:10px;background:var(--ae-soft);overflow:hidden}
+.ae .install code{flex:1;min-width:0;padding:14px 16px;overflow-x:auto;white-space:nowrap;font-size:14px}
+.ae .install button{border:0;border-left:1px solid var(--ae-line);background:transparent;color:var(--ae-hot);font:600 14px system-ui,sans-serif;padding:0 18px;cursor:pointer;min-width:84px}
+.ae .install button:hover{background:var(--ae-line)}
+.ae :focus-visible{outline:3px solid var(--ae-hot);outline-offset:2px}
+.ae .fine{font-size:14px;color:var(--ae-dim);margin:10px 0 24px}
+.ae .go a{display:inline-block;margin-right:20px;padding:10px 0;font-weight:600}
+.ae .go a.main{background:#1d4fc4;color:#fff;text-decoration:none;padding:10px 20px;border-radius:8px}
+.ae .go a.main:hover{background:#163d99}
+.ae .shot{margin:0 0 64px;width:100%;max-width:none}
+.ae .shot img{width:100%;height:auto;display:block}
+.ae figcaption{font-size:14px;color:var(--ae-dim);margin:10px 0 0;text-align:left;max-width:none;font-style:normal}
+.ae .points{display:grid;grid-template-columns:1fr 1fr;gap:36px 56px;margin-bottom:72px}
+.ae .points p,.ae .how p,.ae .honest li{color:var(--ae-dim)}.ae .honest strong{color:var(--ae-ink)}
+.ae .how,.ae .first,.ae .honest{margin-bottom:64px}
+.ae .how svg{width:100%;height:auto;margin-top:16px}.ae .how .tall{display:none}
+.ae .box rect{fill:var(--md-default-bg-color);stroke:var(--ae-line);stroke-width:1.5}.ae .box .area{fill:var(--ae-soft)}.ae .box .hot{stroke:var(--ae-hot);stroke-width:2}
+.ae .line path{stroke:var(--ae-dim);stroke-width:1.6;fill:none;marker-end:url(#ar)}.ae .line .two{marker-start:url(#ar)}.ae .tall .line path{marker-end:url(#at)}.ae .tall .line .two{marker-start:url(#at)}.ae marker path{fill:var(--ae-dim)}
+.ae .t text{text-anchor:middle;fill:var(--ae-ink);font:600 17px system-ui,sans-serif}.ae .t .s{font-weight:400;font-size:14px;fill:var(--ae-dim)}
+.ae ol{list-style:none;margin:16px 0;padding:0}.ae ol li{display:grid;grid-template-columns:260px 1fr;gap:20px;padding:14px 0;border-top:1px solid var(--ae-line);margin:0}.ae ol li:last-child{border-bottom:1px solid var(--ae-line)}
+.ae ol code{font-weight:600;color:var(--ae-ink)}.ae ol span{color:var(--ae-dim)}
+.ae .honest ul{margin:12px 0 18px;padding:0;list-style:none}.ae .honest li{margin:0 0 12px;padding-left:18px;border-left:3px solid var(--ae-line)}
+@media(max-width:700px){.ae .br{display:none}.ae{padding:0 18px 48px;font-size:16px}.ae .hero{padding:40px 0 28px}.ae .lead{font-size:18px}.ae .points{grid-template-columns:1fr;gap:26px;margin-bottom:52px}.ae ol li{grid-template-columns:1fr;gap:2px}.ae .how .wide{display:none}.ae .how .tall{display:block;max-width:360px;margin-inline:auto}.ae .shot{margin-bottom:48px}}
+.ae .note{margin:12px 0 18px;padding:2px 0 2px 18px;border-left:3px solid var(--ae-line);color:var(--ae-dim)}.ae .note strong{color:var(--ae-ink)}
+:root{--md-mermaid-font-family:Arial,"Liberation Sans",sans-serif}.md-typeset .mermaid svg{max-width:100%;height:auto}

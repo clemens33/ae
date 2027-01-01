@@ -241,12 +241,20 @@ fn the_shipped_charter_teaches_focus_and_the_owner_rules_protocol() {
     let (_, prompt) = template
         .split_once("\n[prompt]\n")
         .expect("the shipped seat prompt");
-    for token in ["Clemens", "ckriech", "clemens33", "/Users/", "mic-cust"] {
+    // The public names of the author, and the shape of a home path or a mail address.
+    // A bare login or employer name is not caught here.
+    for token in ["Clemens", "clemens33", "/Users/", "/home/"] {
         assert!(
             !prompt.contains(token),
             "private content in shipped prompt: {token}"
         );
     }
+    let mail = prompt.split_whitespace().find(|word| {
+        word.split_once('@').is_some_and(|(name, host)| {
+            name.ends_with(|c: char| c.is_ascii_alphanumeric()) && host.contains('.')
+        })
+    });
+    assert_eq!(mail, None, "a mail address in shipped prompt");
     let overlay = rules.with_file_name("orchestrator.config");
     fs::write(overlay, template).expect("the complete shipped seat overlay");
     let (argv, _) = exec(&rig);

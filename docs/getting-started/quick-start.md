@@ -1,5 +1,8 @@
 # Quick start
 
+By default, agents run commands without asking you, and ae answers the folder-trust question of Claude Code, Codex and agy. [Before you start](before-you-start.md#agents-can-act-without-asking) shows how to change that.
+Change it after `ae init` and before `ae my-app`.
+
 ## Start a session
 
 ```bash
@@ -16,14 +19,14 @@ starts the session and prints the attach command, just like `--no-attach`.
 To choose both standing leads, use `--colead` on first launch with no configured workers:
 
 ```bash
-ae mdk-rust --lead opus56x --colead sol62x
+ae my-app --lead opus56x --colead sol62x
 ```
 
 `opus56x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
 `--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
 the session. For a single review, the lead can [spawn a critic](../reference/delegation.md).
 
-On first launch, a client may ask you to trust a folder or grant permissions. Run `ae my-app --tmux` and answer in that agent's pane.
+On first launch, a client may still ask for something else. Run `ae my-app --tmux` and answer in that agent's pane.
 
 Leave the app with `qq` (or `^C`); with `--tmux`, detach with `Ctrl+b d`. Agents keep running.
 

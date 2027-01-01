@@ -257,10 +257,17 @@ const LEDGER: &[Released] = &[
         file: "3007b1f1b72f91eb42b417b0c31e94b4540660d88f87640b9737d5e6315df06b",
         stanza: Some("a4b600a3fb75f242966bf1ccc56f9eb1f0b579b43f2334af0530f8c854697971"),
     },
+    // Digest only, no fixture. Preimage: contrib/aeorchestrator/orchestrator.config
+    // at tag v2026.12.152.
     Released {
         tag: "v2026.12.152",
         file: "0782dd7c8ff20a47d1112fa6bbc486942974be58617ec84c4a70e168f06ff0aa",
         stanza: Some("efb558349fe15a20583443cb9a57e31434cf65e86f4f812e0b1210ae353dd0a5"),
+    },
+    Released {
+        tag: "v2027.1.6",
+        file: "8c2088956195fc20a94892e8b38c17cb027564b4f7d0bb3f896d9c76e8987791",
+        stanza: Some("a059e169722c6029b1cbc32f0fb41b2df16f3962d8bcf02c759893a7a9d491e8"),
     },
 ];
 
@@ -744,7 +751,7 @@ mod tests {
     /// The earlier rows without a fixture. Their templates are not kept in the
     /// tree; each one's preimage is the template at the release tag its row's
     /// comment names, so `git show <tag>:<path>` re-derives the digests.
-    const DIGEST_ONLY: [&str; 7] = [
+    const DIGEST_ONLY: [&str; 8] = [
         "v2026.11.94",
         "v2026.11.100",
         "v2026.11.101",
@@ -752,6 +759,7 @@ mod tests {
         "v2026.11.103",
         "v2026.11.117",
         "v2026.11.121",
+        "v2026.12.152",
     ];
 
     fn digest(text: &str) -> String {

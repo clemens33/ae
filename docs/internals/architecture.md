@@ -32,8 +32,8 @@ flowchart LR
     Monitor --> Events[_events pane<br/>events-tail]
     AgentPane1 -.send/ask/reply.-> SessDir
     AgentPane2 -.send/ask/reply.-> SessDir
-    Watchdog -.reads events.jsonl.-> SessDir
-    Events -.tails events.jsonl.-> SessDir
+    Watchdog -. "reads events.jsonl" .-> SessDir
+    Events -. "tails events.jsonl" .-> SessDir
 ```
 
 ## Session lifecycle — start vs resume
@@ -293,7 +293,7 @@ waiting — because keeping the record is the entire point of the command.
 
 ## Agent identity
 
-An agent is described by four distinct facets — keeping them separate is what lets messaging survive churn (a renamed agent, a transferred config, a resumed session). Pattern 9 in [design patterns](../design-patterns.md) is the full treatment; the layers:
+An agent is described by four distinct facets — keeping them separate is what lets messaging survive churn (a renamed agent, a transferred config, a resumed session). Pattern 9 in [design patterns](https://github.com/clemens33/ae/blob/main/docs/design-patterns.md) is the full treatment; the layers:
 
 - **Address** — how you *refer* to an agent: a bare `<name>` locally, `<session>:<name>` or `@session:name` across sessions, or a `%pane-id`. Resolved flexibly (no alias matching), and deliberately not a stable key.
 - **Spec** — what config says the agent *should be*: `agents.<alias>` → the launch command. The resolved binary is recorded per slot as `agent_bin.<slot>` in meta (authoritative — the display name is arbitrary user text).

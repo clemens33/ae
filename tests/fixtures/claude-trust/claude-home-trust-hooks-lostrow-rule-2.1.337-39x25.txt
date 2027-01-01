@@ -1,6 +1,6 @@
 
  Accessing workspace:
- /private/tmp/q3270/ckriech
+ /private/tmp/q3270/example
  Quick safety check: Is this a project
  you created or one you trust? (Like
  your own code, a well-known open

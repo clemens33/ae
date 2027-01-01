@@ -210,7 +210,7 @@ to name what ae already does — useful when judging how much autonomy a loop
   project work by design** — the orchestrator routes the owner's instructions
   and spawns no worker, workers never self-retire, nothing auto-merges. It does
   act on its own on session lifecycle: its
-  [charter](../../contrib/aeorchestrator/CHARTER.md#boundaries) lets it start a
+  [charter](https://github.com/clemens33/ae/blob/main/contrib/aeorchestrator/CHARTER.md#boundaries) lets it start a
   session with parked work and stop a parked one, and ae refuses that stop while
   a seat there declares `working`, `waiting-agent` or `blocked`.
 

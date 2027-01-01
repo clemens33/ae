@@ -294,7 +294,7 @@ pub(crate) fn owner_approval(
                     None
                 };
                 let proof = if let Some((_, label)) = &tap {
-                    drop_proof(label, name).ok_or_else(|| format!("the chosen option must say the whole drop for '{name}', for example: end the coleads of portfolio and homeserver"))?
+                    drop_proof(label, name).ok_or_else(|| format!("the chosen option must say the whole drop for '{name}', for example: end the coleads of website and backend"))?
                 } else {
                     crate::relay::words_name(&words, word, name)?
                 };

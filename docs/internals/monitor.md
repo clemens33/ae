@@ -15,7 +15,7 @@ Both panes have input disabled (`tmux select-pane -d`) — read-only inspection 
 
 ```mermaid
 sequenceDiagram
-    participant Launch as ae &lt;name&gt;
+    participant Launch as ae #lt;name#gt;
     participant Monitor as ae-monitor window
     participant Events as _events pane
     participant Watchdog as _watchdog pane

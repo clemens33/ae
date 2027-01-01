@@ -159,7 +159,7 @@ README.md  VISION.md  AGENTS.md  CLAUDE.md (@AGENTS.md)
 
 ### Layer map
 
-A file may name its own layer and the layers below it. A `crate::` path that names a higher layer is an upward reference: pinned debt that may only shrink, enforced by [the layer ratchet](../../tests/it/doors/layers.rs) with its pins in [layers_allow.rs](../../tests/it/doors/layers_allow.rs).
+A file may name its own layer and the layers below it. A `crate::` path that names a higher layer is an upward reference: pinned debt that may only shrink, enforced by [the layer ratchet](https://github.com/clemens33/ae/blob/main/tests/it/doors/layers.rs) with its pins in [layers_allow.rs](https://github.com/clemens33/ae/blob/main/tests/it/doors/layers_allow.rs).
 
 - **0 base** — pure values, parsers and vocabularies, the ground every other layer stands on.
   Modules: `json`, `time`, `token`, `event_text`, `attention`, `provenance`, `error`, `words`,

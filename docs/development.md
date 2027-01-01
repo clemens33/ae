@@ -19,10 +19,11 @@ src/                — Rust core sources
 README.md           — user-facing intro
 AGENTS.md           — project-level rules for agents working in this repo
 CLAUDE.md           — symlink to AGENTS.md for Claude Code
-docs/               — this site (MkDocs Material); `docs/reference/contract.md` holds the
+docs/               — this site; `docs/reference/contract.md` holds the
                       detail AGENTS.md indexes (module map, helpers, tool notes, doors,
                       invariants, config)
-mkdocs.yml          — docs site config
+mkdocs.yml          — docs site config (read by Zensical and by Material for MkDocs)
+overrides/          — the start page of the site
 ```
 
 ## Toolchain
@@ -37,7 +38,16 @@ mkdocs.yml          — docs site config
 | [git-cliff](https://github.com/orhun/git-cliff) | changelog from plain subjects on the first-parent chain — a merged slice contributes its merge subject |
 | [gh](https://cli.github.com/) | GitHub CLI — a hard prerequisite of `just release`, which attaches the assets itself |
 | [x86_64-unknown-linux-musl-gcc](https://github.com/messense/macos-cross-toolchains) | musl cross toolchain — needed by `just bundles` only. `brew install messense/macos-cross-toolchains/x86_64-unknown-linux-musl` |
-| [mkdocs-material](https://squidfunk.github.io/mkdocs-material/) | docs site (optional, only for `just docs`) |
+| [mkdocs-material](https://squidfunk.github.io/mkdocs-material/) | docs site (optional, only for `just docs` and `just docs-build`) |
+| [zensical](https://zensical.org/) | the public site, pinned to **0.1.8**: `zensical build --clean --strict` writes `./site` |
+
+### Publish the site
+
+1. Run `zensical build --clean --strict`.
+2. Draw each `<pre class="mermaid">` block in `site/` once with Mermaid 12.4.1, and replace the block with that SVG.
+   The sources in `docs/` stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.
+3. Remove `site/assets/images/favicon.png`. No page uses it. `site/` must hold no binary file and no file above 2 MiB.
+4. Add an empty `site/.nojekyll` and commit the content of `site/` to the branch `gh-pages`.
 
 ### Pinned versions
 

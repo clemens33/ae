@@ -1057,7 +1057,7 @@ mod tests {
 
     #[test]
     fn cardread_brief_examples_render_as_rows() {
-        let ex1 = "Clemens decides: may lead release X (fix, review PASS, tests green) and roll Y only? Yes lets the retest show why it fails | no leaves Y broken with unknown cause. Recommend yes. Asked via say; AGENTS.md:49 needs his go. Memo p2.";
+        let ex1 = "Someone decides: may lead release X (fix, review PASS, tests green) and roll Y only? Yes lets the retest show why it fails | no leaves Y broken with unknown cause. Recommend yes. Asked via say; AGENTS.md:49 needs his go. Memo p2.";
         let lane = Lane {
             items: vec![item(Kind::Card { seat: s() }, ex1)],
             coverage: vec![],
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(
             full[1..].iter().map(text).collect::<Vec<_>>(),
             [
-                "  Clemens decides:",
+                "  Someone decides:",
                 "  may lead release X (fix, review PASS, tests green) and roll Y only?",
                 "  ",
                 "  • Yes lets the retest show why it fails",
@@ -1102,10 +1102,10 @@ mod tests {
         );
         assert_eq!(
             cardread_rows(
-                "Asked Clemens to dismiss a modal in pane P; request queued. Last peek at 06:10 confirms modal; prior send ABANDONED after 30s. Clearing it permits retry. Evidence: .local/x/REPORT.md and memo parking."
+                "Asked Someone to dismiss a modal in pane P; request queued. Last peek at 06:10 confirms modal; prior send ABANDONED after 30s. Clearing it permits retry. Evidence: .local/x/REPORT.md and memo parking."
             ),
             [
-                "  Asked Clemens to dismiss a modal in pane P; request queued.",
+                "  Asked Someone to dismiss a modal in pane P; request queued.",
                 "  Last peek at 06:10 confirms modal; prior send ABANDONED after 30s.",
                 "  Clearing it permits retry.",
                 "  ",
@@ -1246,7 +1246,7 @@ mod tests {
                 .collect()
         };
         let bodies = [
-            "Clemens decides: may lead release X (fix, review PASS, tests green) and roll Y only? Yes lets the retest show why it fails | no leaves Y broken with unknown cause. Recommend yes. Asked via say; AGENTS.md:49 needs his go. Memo p2.",
+            "Someone decides: may lead release X (fix, review PASS, tests green) and roll Y only? Yes lets the retest show why it fails | no leaves Y broken with unknown cause. Recommend yes. Asked via say; AGENTS.md:49 needs his go. Memo p2.",
             "Ship 2026.10.6 today, e.g. after lunch. The note src/l5_ui/app.rs:12 explains why. Wait... then roll it. Done?",
             "A | | B",
             "A\x1b[2J bold claim. B safe path | C other path (recommend B)",

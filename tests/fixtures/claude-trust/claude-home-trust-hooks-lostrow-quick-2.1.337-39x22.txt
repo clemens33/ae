@@ -1,7 +1,7 @@
 
 ───────────────────────────────────────
  Accessing workspace:
- /private/tmp/q6704/ckriech
+ /private/tmp/q6704/example
  you created or one you trust? (Like
  your own code, a well-known open
  source project, or work from your

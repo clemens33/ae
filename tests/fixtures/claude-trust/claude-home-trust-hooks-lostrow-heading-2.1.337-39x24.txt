@@ -1,6 +1,6 @@
 
 ───────────────────────────────────────
- /private/tmp/q7258/ckriech
+ /private/tmp/q7258/example
  Quick safety check: Is this a project
  you created or one you trust? (Like
  your own code, a well-known open

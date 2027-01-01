@@ -23,7 +23,7 @@ An *actor* in ae is anyone who can write an event. Today there are three classes
 |---|---|---|
 | **Agent pane** | `claude:lead`, `codex:coworker` | Detected from the tmux pane (`@ae_agent` user-option). |
 | **Human** | `human` | Fallback when no agent and no override. |
-| **External actor** | `telegram:clemens`, `discord:#general` | Sets `AE_SENDER_OVERRIDE=<id>` when calling helpers. |
+| **External actor** | `telegram:owner`, `discord:#general` | Sets `AE_SENDER_OVERRIDE=<id>` when calling helpers. |
 
 External-actor identifiers are strings the bridge chooses and the bridge owns the mapping from chat-platform user id → external-actor id. ae does not maintain that mapping.
 
@@ -34,7 +34,7 @@ External-actor identifiers SHOULD use the form `<platform>:<id>`. The `:` separa
 A bridge writing into a session calls the same helpers an agent would, with two changes:
 
 ```bash
-export AE_SENDER_OVERRIDE=telegram:clemens
+export AE_SENDER_OVERRIDE=telegram:owner
 
 # Plain message into an agent's pane
 ~/.ae/sessions/<name>/send lead "deploy is green, proceed"
@@ -46,7 +46,7 @@ export AE_SENDER_OVERRIDE=telegram:clemens
 ~/.ae/sessions/<name>/review coworker "audit the migration"
 
 # Reply to a tracked request (when the chat user replies)
-~/.ae/sessions/<name>/reply --as telegram:clemens ae-20260528T130000Z-abc123 "approved"
+~/.ae/sessions/<name>/reply --as telegram:owner ae-20260528T130000Z-abc123 "approved"
 ```
 
 `AE_SENDER_OVERRIDE` is honored on the send path and on the tracked send behind `ask` / `review`. The override becomes the `actor` field on emitted events; replies will route to it via the request-id pairing rules in [events.md](events.md#how-requests-reads-events).
@@ -65,7 +65,7 @@ A send — plain or tracked — short-circuits when the target matches an allow-
 For these targets, the helper emits the event into `events.jsonl` and exits. No tmux paste. No `ae_resolve` call. The literal target string is preserved end-to-end so the bridge can route it.
 
 ```text
-05-28T13:00:00  send     claude:lead          → telegram:clemens     stage 0 review came back clean
+05-28T13:00:00  send     claude:lead          → telegram:owner     stage 0 review came back clean
 05-28T13:00:00  ask      codex:coworker       → discord:#review     please confirm before push
 ```
 

@@ -596,7 +596,7 @@ for this check. Actions ignore ASCII case. A final period follows the bound stop
 The owner can also tap an option on the orchestrator's decision board. Cite the stored ask
 `D<n> <k>` before the next board change. The board must predate the tap by at least one clock
 second. If they share a second or the board changed, ask again. The chosen option alone must say
-`end the colead of portfolio` or `end the coleads of portfolio and homeserver` with the exact
+`end the colead of website` or `end the coleads of website and backend` with the exact
 session names. For three or more, write `end the coleads of A, B and C`. The verb can also be
 `drop`, `stop`, `close` or `disable`. Fixed words ignore ASCII case. Only a final period or
 `(recommended)` may follow.
@@ -2904,7 +2904,7 @@ reset restarts the span). Codex rollout history comes from the same 256 KiB tail
 at most 32 spaced readings per window. With no stored history it retains the
 12-hour lookback and half-point rounding rule.
 
-Stored [quota history](../quota-history.md) joins those rollout points and gives
+Stored [quota history](https://github.com/clemens33/ae/blob/main/docs/quota-history.md) joins those rollout points and gives
 Claude a PACE once enough samples exist. One matching stored point enables a
 lookback of a fifth of the window, clamped to 30 minutes through seven days:
 weekly history reaches 33 h 36 min, while its required maturity remains four
@@ -4115,7 +4115,7 @@ whose launch recorded an older charter, or holds another render of its instructi
 ([Instructions update](#instructions-update)). The turn is never promised: a seat
 whose frame ae cannot read or classify as idle gets none. `ae list` and `ae brief` mark a seat whose
 instructions are stale or unverified, with the recovery command. See
-[`contrib/aeorchestrator`](../../contrib/aeorchestrator/).
+[`contrib/aeorchestrator`](https://github.com/clemens33/ae/tree/main/contrib/aeorchestrator/).
 
 **Owner standing rules.** `<state root>/orchestrator-rules.md` (UTF-8, at most 16 KiB, read as
 opaque text) holds the owner's standing rules for the seat. Every launch, exact resume (Muse's
@@ -4401,6 +4401,8 @@ A seat that resumes its conversation after a rename keeps the text that conversa
 under, which still names the old session and its helper paths. The watchdog tells such a seat
 the new name and helper paths too, once. A relaunch or reseat that keeps the conversation counts as a resume.
 
+<a id="the-bound-rename-ae-rename-old-new---expect-uuid-uuid"></a>
+
 ### The bound rename (`ae rename <old> <new> --expect-uuid <uuid>`)
 
 The bound rename is the one rename the orchestrator seat may run, and the owner may use it too.
@@ -4421,6 +4423,8 @@ An agent seat runs no rename, end or rm of another session, plain or bound. ae r
 2, changes nothing, prints the owner's command and writes one `lifecycle-refused` row to the
 seat's own journal; when that row cannot be written, the refusal says so. A seat's rename of its own
 session proves under the lifecycle lock that the old name is still the seat's own session.
+
+<a id="ae-refresh-session-agent---expect-uuid-uuid"></a>
 
 ## `ae refresh <session> [agent] [--expect-uuid <uuid>]`
 
@@ -4492,6 +4496,8 @@ If the refresh fails with its checkpoint request still pending, ae withdraws the
 the reason. If ae cannot record the withdrawal, it says so. If ae warns about unsent text, inspect
 the pane. Remove the request or command from the input box before another send or refresh.
 Keep your draft.
+
+<a id="ae-reseat-session-agent---using-profileclient---stop-unknown"></a>
 
 ## `ae reseat <session> <agent> --using <profile[@client]> [--stop-unknown]`
 
@@ -4860,6 +4866,8 @@ asked, and that seat's when the job does read one. A direct `ae end` or a bound 
 reason also records an `end-request` row (its reason, its actor) in the session's journal ahead of
 the archive; without a reason it writes none, as before.
 
+<a id="the-bound-stop-ae-stop-name---expect-uuid-uuid"></a>
+
 ### The bound stop (`ae stop <name> --expect-uuid <uuid>`)
 
 The bound stop is the one stop the orchestrator seat may run, and any caller may use it. Its
@@ -5133,6 +5141,8 @@ archive-validation time to that lock's hold span.
 Older cores reject `retained/` archives as invalid in `list --ended`, `--from` and
 purge. Their bytes remain untouched; reinstall a compatible core to read them.
 
+<a id="the-bound-end-ae-end-name---keep-history---expect-uuid-uuid"></a>
+
 ### The bound end (`ae end <name> --keep-history --expect-uuid <uuid>`)
 
 The bound end is the one end the orchestrator seat may run, and the owner may use it too. An
@@ -5278,6 +5288,8 @@ different moments; if it is still moving, it says so instead.
 
 A preview names its own volatility: `Archived at: pending` and
 `Push outcome: preview-not-run`. It cannot claim an end that has not happened.
+
+<a id="ae-new-name---from-archive-uuid"></a>
 
 ### `ae <new-name> --from <archive-uuid>`
 
