@@ -1867,6 +1867,17 @@ fn asklimit165_l4_one_login_until_a_later_ended_turn() {
     seat.counts(1, 1, 1);
     step.step();
     seat.counts(2, 1, 2);
+    let second = seat.seat_events(SUSPECTED)[1].ts.epoch();
+    until("another completed turn", || {
+        Timestamp::now().epoch() > second
+    });
+    report_turn(&seat, 6, "66666666-6666-4666-8666-666666666666", "");
+    step.steps(2);
+    seat.counts(2, 2, 2);
+    // A new submitted prompt above the same warning is fresh screen evidence.
+    seat.draw(&format!("{ECHO}\n{FRAME}"));
+    step.steps(2);
+    seat.counts(3, 2, 3);
 }
 
 #[test]
