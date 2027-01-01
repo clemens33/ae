@@ -246,6 +246,7 @@ helper tests/it/direct_spec.rs::Bench::run = session_launch::direct_spec::a_runn
 helper tests/it/direct_spec.rs::Bench::send = session_launch::direct_spec::a_running_turn_gets_a_message_in_its_empty_box
 helper tests/it/direct_spec.rs::Bench::show = session_launch::direct_spec::a_running_turn_gets_a_message_in_its_empty_box
 helper tests/it/direct_spec.rs::Bench::start = session_launch::direct_spec::codexfollow171_spec::codexfollow171_the_new_chat_is_followed_once_its_file_exists
+helper tests/it/direct_spec.rs::Bench::switch_at = session_launch::direct_spec::codexnew167_only_the_visible_conversation_gets_the_words
 helper tests/it/direct_spec.rs::Bench::title = session_launch::direct_spec::a_running_turn_gets_a_message_in_its_empty_box
 helper tests/it/direct_spec.rs::Bench::unbound = session_launch::direct_spec::a_running_turn_gets_a_message_in_its_empty_box
 helper tests/it/direct_spec.rs::Bench::watch = session_launch::direct_spec::codexfollow171_spec::codexfollow171_the_new_chat_is_followed_once_its_file_exists
