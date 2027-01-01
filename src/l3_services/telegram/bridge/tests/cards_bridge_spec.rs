@@ -84,13 +84,14 @@ fn cards_list_the_running_pump_starts_the_writer_and_one_single_pass_does_not() 
 fn cards_list_board_shows_the_cards_to_the_owner_without_a_local_board() {
     let rig = Rig::live();
     rig.run(30, 30);
-    let shown = bridge(&rig, &[(43, "/board"), (42, "/board")], false, &|got| {
-        got.contains("beta")
-    });
-    assert_eq!(shown.matches("no card from beta yet").count(), 1, "{shown}");
+    let asked = [(43, "/board"), (42, "/board")];
+    let shown = bridge(&rig, &asked, false, &|got| got.contains("beta"));
+    let gone = "Board unavailable: no proven orchestrator.";
+    let parts: Vec<&str> = shown.split("no card from beta yet").collect();
+    assert!(parts.len() == 2 && parts[0].contains(gone), "{shown}");
     rig.edit("cards = on", "cards = off");
     let old = bridge(&rig, &[(42, "/board")], false, &|got| !got.is_empty());
-    let same = old.contains("Board unavailable: no proven orchestrator.");
+    let same = old.contains(gone);
     assert!(same, "{old}");
     assert!(!old.contains("beta") && old.lines().count() == 1, "{old}");
 }
