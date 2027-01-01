@@ -1038,6 +1038,9 @@ fn paircount179_a_turn_that_a_delivery_starts_is_no_difference() {
     talk.append("end");
     let fresh = world.hs_record(1, "ended", "", SECOND_PROMPT);
     fs::write(&record, fresh).expect("SETUP: a record");
+    // The nudge is due after one second of idle time, which the watchdog counts in whole seconds.
+    // On a fast host the second look would come within the second of the first one.
+    std::thread::sleep(Duration::from_millis(1100));
     // At the delivery each client starts a turn, before the cycle reads again.
     let row = talk.line("user", &stamp(SystemTime::now()));
     let moves = format!("row\t{}\t{row}", talk.file.display());
