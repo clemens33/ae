@@ -910,6 +910,9 @@ fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
             out.push_str("null");
         }
         let _ = write!(out, ",\"needs_you\":{}", each.needs_you);
+        if let Some(since) = each.since {
+            let _ = write!(out, ",\"since\":{}", since.epoch());
+        }
         out.push_str(",\"bind\":");
         string(out, &decide_bind(key, &id, &each.text));
         out.push('}');
@@ -1737,6 +1740,7 @@ mod tests {
                     ask: None,
                     answered: None,
                     needs_you: true,
+                    since: None,
                 })
                 .collect(),
             gaps: vec!["the first gap".to_owned(), "the second gap".to_owned()],
@@ -2047,6 +2051,7 @@ mod tests {
             ask: None,
             answered: None,
             needs_you: true,
+            since: None,
         };
         let mut out = String::new();
         decisions(

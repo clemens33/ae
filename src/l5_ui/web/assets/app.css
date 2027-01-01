@@ -155,6 +155,11 @@ main:has(> .resize[data-drag]) { user-select: none; }
 }
 .tab .n + .dc { grid-row: 2; }
 .tab:is(:hover, [aria-current="true"]) .dc { color: var(--ink); }
+/* How long a question waits: a line of its own with a kept height, also while it is empty. */
+.waits { display: block; min-height: 18px; color: var(--mute); font-size: var(--small); line-height: 18px; font-variant-numeric: tabular-nums; }
+.tab .waits { grid-column: 2; grid-row: 2; }
+.tab:is(:hover, [aria-current="true"]) .waits { color: var(--ink); }
+.decision-answer .waits { margin: -4px 0 8px; }
 /* Group headings are small words in the row's own case, quiet but for the one that needs you. */
 .sg {
   display: flex; gap: 8px; width: 100%; margin: 18px 0 4px; padding: 0 8px; text-align: left;
@@ -384,7 +389,7 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 .composer[data-drop] .tag-chip { background: var(--raise); box-shadow: inset 0 0 0 1px var(--mute); }
 .composer textarea[readonly] { color: var(--mute); }
 .composer .kept { margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow: auto; font-size: var(--ui); }
-.composer .kept li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 2px 0; }
+.composer .kept li { overflow-wrap: anywhere; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; padding: 2px 0; }
 .composer .kept .wait-controls { margin: 0; }
 .composer .tag-chip {
   grid-area: 2 / 1; justify-self: start; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; padding-left: 10px;
@@ -393,19 +398,19 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
 /* A long slug is cut with an ellipsis, so the remove button stays inside the chip; a narrow
    screen wraps it instead, because the name says where the line goes. */
 .composer .tag-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.composer .tag-chip button { flex: none; min-width: 32px; min-height: 32px; font-size: 1.2em; line-height: 1; color: var(--ink); }
+.composer .tag-chip button { flex: none; min-width: 44px; min-height: 44px; font-size: 1.2em; line-height: 1; color: var(--ink); }
 .composer .tag-chip button:hover:enabled { color: var(--strong); }
 .composer .tag-chip button:disabled { color: var(--mute); cursor: default; }
 /* Attach image is a quiet paperclip left of Send, in the ink of the chip's ×. It follows Send in
    the DOM, so Tab from the draft still reaches Send first; its grid cell draws it before Send. */
 .composer .attach {
-  grid-area: 2 / 2; display: inline-grid; place-items: center; width: 36px; height: 36px;
+  grid-area: 2 / 2; display: inline-grid; place-items: center; width: 44px; height: 44px;
   border-radius: var(--r-s); color: var(--ink);
 }
 .composer .attach:hover:enabled { color: var(--strong); background: var(--soft); }
 .composer .attach:disabled { color: var(--mute); cursor: default; }
 .composer .send {
-  grid-area: 2 / 3; min-height: 36px; padding: 6px 16px; border-radius: var(--r-s);
+  grid-area: 2 / 3; min-width: 44px; min-height: 44px; padding: 6px 16px; border-radius: var(--r-s);
   background: var(--accent); color: var(--on-accent); font-size: var(--ui); font-weight: 500; border: 1px solid var(--accent);
 }
 :is(.composer .send, .dq-go, .btn.pri, .dq-choice[data-recommended]):hover:enabled { filter: brightness(1.08); }

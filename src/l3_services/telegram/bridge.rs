@@ -14,6 +14,7 @@ use super::inbound::{
 use super::routing::{RunningSession, Seat, Target, World};
 use super::{Api, Echoes, Outbound, Settings, Watch};
 use crate::console::submit::Outcome;
+use crate::desklive::Elapsed;
 use crate::inventory::{self, Roots, ServerId};
 use crate::meta::{self, Meta};
 use crate::transport;
@@ -1021,7 +1022,7 @@ fn local_board(
         scope,
         cache: &mut crate::desklive::Cache::default(),
     };
-    let live = fleet.rows(dir, running, name, &desk, now);
+    let live = fleet.rows(dir, running, name, &desk, now, Elapsed::Waits);
     let events = super::desk::journal(dir);
     let display = super::desk::aged(&desk, &events, now).unwrap_or(desk);
     let mut blocks = vec!["BOARD".to_owned()];
@@ -1029,7 +1030,7 @@ fn local_board(
     for item in &display.items {
         let mut block = format!("{} ", item.id);
         if item.id.section == Section::Decide {
-            let text = super::decide::on_board(dir, &display, item, &events, !pair.is_empty());
+            let text = super::decide::on_board(dir, &display, item, &events, !pair.is_empty(), now);
             block.push_str(&text);
         } else {
             block.push_str(&item.text);
@@ -1076,6 +1077,7 @@ impl Fleet<'_> {
         seat: &str,
         desk: &crate::desk::Desk,
         now: i64,
+        style: Elapsed,
     ) -> super::desk::FleetRows {
         let root = self.root;
         let sample = self.cache.get(now, || {
@@ -1116,10 +1118,7 @@ impl Fleet<'_> {
             .candidates
             .as_ref()
             .and_then(|candidates| candidates.scoped_line(desk, admitted.is_none(), proved));
-        rows.extend(crate::desklive::rows(
-            &shown,
-            crate::desklive::Elapsed::Since,
-        ));
+        rows.extend(crate::desklive::rows(&shown, style));
         super::desk::FleetRows {
             as_of: live.as_of.epoch(),
             unboarded,
@@ -1181,7 +1180,7 @@ fn board_pass_with(
             let rows = found
                 .as_ref()
                 .zip(fleet)
-                .map(|(desk, fleet)| fleet.rows(&dir, &running, &name, desk, now));
+                .map(|(desk, fleet)| fleet.rows(&dir, &running, &name, desk, now, Elapsed::Since));
             let display = found.as_ref().map(|desk| board.for_pin(&dir, desk, now));
             let _ =
                 board.pass_with_fleet(api, api.chat(), display.as_ref(), rows.as_ref(), now, err);

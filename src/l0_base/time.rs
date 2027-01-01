@@ -205,6 +205,19 @@ pub fn age(secs: Option<i64>) -> String {
     }
 }
 
+/// How long a question waits, in words and rounded down: `waits 12 min`, `waits 3 h`,
+/// `waits 2 days`. Nothing under a minute, nor for a time in the future.
+#[must_use]
+pub fn waits(secs: i64) -> Option<String> {
+    Some(match secs / 60 {
+        ..1 => return None,
+        minutes @ 1..60 => format!("waits {minutes} min"),
+        minutes @ 60..1_440 => format!("waits {} h", minutes / 60),
+        1_440..2_880 => "waits 1 day".to_owned(),
+        minutes => format!("waits {} days", minutes / 1_440),
+    })
+}
+
 /// Parse a run of ASCII digits.
 fn number(text: &str) -> Option<i64> {
     if text.bytes().all(|b| b.is_ascii_digit()) {

@@ -350,7 +350,12 @@ newest chat turn that tags it. The last group starts folded. Its heading opens o
 reload folds it again; while folded, it still shows the selected topic. A row shows the state dot,
 the title in at most two lines (the row's tooltip has the whole title, the slug, the state and the
 counts), the unread number and the number of DECIDE items that tag the topic and still need you
-("1 decision").
+("1 decision"). Under the title it says how long the oldest of them waits: `waits 12 min`,
+`waits 3 h`, `waits 2 days`. The row for decisions without a topic says the same, and so does each
+open question on a card and under **Decisions**. The time runs from the moment the orchestrator put
+the question on the board; a later change of its words does not restart it. Nothing shows in the
+first minute, for a question you have answered, or when the orchestrator's event log does not prove
+the time, for example for an old question whose record is gone or with a damaged log.
 The count is at the right of the title's first line, under the unread number when the row shows
 both. It is in the need colour, and in the text colour on a selected or hovered row. Opening the
 last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.
@@ -393,9 +398,13 @@ shows **ae**
   topic selected in this page; selecting it clears the number. Your own turns do not count. A tag
   that a turn gets after it arrived does not count either: a new topic can tag older turns. A turn
   that first shows up more than 120 s older than the newest one already seen is taken for an old
-  one that came back and does not count, even when it is new. The counts live in the page: after a
-  reload every topic starts at zero, and the turns the page reads first are not unread. The folded
-  group shows no total.
+  one that came back and does not count, even when it is new. Your browser remembers what you have
+  seen (see [Security](#security)), so the numbers come back after a reload, and turns that arrived
+  while the page was closed count too. On the first visit nothing is unread. Selecting a topic in one
+  tab clears its number in the others. Limits after a reload: a turn that is not newer than the last
+  one you saw in its topic, by the second, loses its mark; an old turn that got its tag later can
+  count; and past 200 topics the one you saw longest ago can show its number again. The folded group
+  shows no total.
 - **Scrolling.** The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
@@ -833,7 +842,7 @@ outcome, and does not resend automatically. An older charter may still read the 
   asker nothing to sign in with. A printed link is only as private as the terminal that runs
   `ae web`: a process that can read that terminal, as a tmux client can read a pane, reads the
   link. An `ae web` that the app started prints no link, so its tmux pane holds none.
-- The page keeps four things in the browser. The session secret is in the tab's `sessionStorage`,
+- The page keeps five things in the browser. The session secret is in the tab's `sessionStorage`,
   as above. A composer draft that `ae web` does not hold, or an attempt with no answer, is there
   too, under `ae-web-draft`, until the listener has it or the tab closes. The listener keeps a line
   it accepted and has not proven sent on disk, readable by you only
@@ -847,7 +856,10 @@ outcome, and does not resend automatically. An older charter may still read the 
   can read it, and a slug can give away what a topic is about. Clearing the site's data in the
   browser removes it. The page reads the list as untrusted: it takes only valid slugs, each once,
   at most 32. When the browser refuses to store the list, the pins live in that page only until
-  it is reloaded, and the page stops reading and writing the stored list.
+  it is reloaded, and the page stops reading and writing the stored list. What you have seen is in
+  `localStorage` under the key `ae-web-seen`: one time, and for at most 200 topics the slug and the
+  time of the newest turn you saw, as the host recorded it, and no text. The page reads it as
+  untrusted: a value of another shape counts as none, and then nothing is unread.
 - The kept sign-ins ([Kept sign-ins](#kept-sign-ins)) have these limits:
   - Another process of this machine that binds the port while `ae web` is down receives the session
     secret of an open tab that polls, and it can use that secret against the next `ae web` for up to

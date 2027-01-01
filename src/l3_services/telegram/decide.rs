@@ -49,26 +49,35 @@ pub(super) fn card(item: &Item, session: &str, lead: &str, hash: &str) -> String
     format!("{out}\nExplain: /d{}_explain_{hash}", id.number)
 }
 
-/// The page offers the numbered commands. A proved answer replaces the options.
+/// The page offers the numbered commands. A proved answer replaces the options; an open
+/// question says how long it waits at `now`.
 pub(super) fn on_board(
     dir: &Path,
     board: &Desk,
     item: &Item,
     events: &[Event],
     can_ask: bool,
+    now: i64,
 ) -> String {
-    if let Some(choices) = crate::choice::parse(&item.text) {
+    let waits = crate::deskcheck::answered::waits_since(board, events, item.id)
+        .and_then(|since| crate::time::waits(now.saturating_sub(since.epoch())));
+    let aged = |text: &str| match &waits {
+        Some(words) => format!("{text} · {words}"),
+        None => text.to_owned(),
+    };
+    if let Some(mut choices) = crate::choice::parse(&item.text) {
         if let Some(n) = crate::deskcheck::answered::answer(dir, board, item, events) {
             let label = &choices.options[n - 1];
             return format!("{}\nAnswered: {n}) {label}", choices.question);
         }
         if can_ask {
+            choices.question = aged(&choices.question);
             return options(item.id, &choices, &code(item));
         }
     } else if can_ask {
-        return format!("{}{}", item.text, hint(item.id));
+        return format!("{}{}", aged(&item.text), hint(item.id));
     }
-    item.text.clone()
+    aged(&item.text)
 }
 
 /// Only the bounded id, action and fixed reason may reach the pane. The label is for the phone.

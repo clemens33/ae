@@ -29,6 +29,9 @@ const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
 // A colour choice the browser may hold. The page offers none, reads none and removes it.
 const SCHEME_KEY = "ae-web-scheme";
+// What was read: a base time and, per topic, its newest turn seen. Times of the host, no text.
+const SEEN_KEY = "ae-web-seen";
+const SEEN_MAX = 200;
 // The widths of the two side columns the owner has set by hand: a decimal number of px each.
 const LEFT_KEY = "ae-web-left-width";
 const RIGHT_KEY = "ae-web-right-width";
@@ -167,18 +170,63 @@ try {
   // A browser that refuses its store keeps the entry, and the page does not read it.
 }
 
-// What each topic has not shown yet, kept in this page only. A turn is known by
+// The stored reading times, or null for a store that is refused, empty or of another shape.
+const isMicros = (value) => Number.isSafeInteger(value) && value > 0;
+function readSeen() {
+  try {
+    const { base, topics } = JSON.parse(localStorage.getItem(SEEN_KEY));
+    const known = Object.entries(topics).filter(([slug, at]) => slugOk(slug, 48) && isMicros(at));
+    return isMicros(base) ? { base, topics: new Map(known.slice(0, SEEN_MAX)) } : null;
+  } catch (_) {
+    return null;
+  }
+}
+const seenOf = (seen, slug) => Math.max(seen.base, seen.topics.get(slug) || 0);
+const newestOf = (rows, slug) => rows.reduce((at, row) => (row.tags?.includes(slug) ? Math.max(at, row.micros) : at), 0);
+
+// Notes that the open topic was seen up to its newest turn, takes what another tab stored, and
+// stores the sum. Times only grow and the order is fixed, so two tabs come to rest. Past SEEN_MAX
+// the topics the desk no longer lists go first, then those seen longest ago.
+function keepSeen(book, rows, active, desk) {
+  if (!book.started) {
+    return;
+  }
+  const { seen } = book;
+  const stored = readSeen();
+  seen.base = Math.max(seen.base, stored?.base || 0);
+  for (const [slug, at] of [...(stored?.topics || []), [active, newestOf(rows, active)]]) {
+    if (at > seenOf(seen, slug)) {
+      seen.topics.set(slug, at);
+      if (at >= newestOf(rows, slug)) {
+        book.opened.set(slug, book.round);
+      }
+    }
+  }
+  const rank = ([slug, at]) => at + (deskRow(desk, slug) ? Number.MAX_SAFE_INTEGER / 2 : 0);
+  const kept = [...seen.topics].sort((one, other) => rank(other) - rank(one)).slice(0, SEEN_MAX).sort();
+  seen.topics = new Map(kept);
+  const text = JSON.stringify({ base: seen.base, topics: Object.fromEntries(kept) });
+  try {
+    if (localStorage.getItem(SEEN_KEY) !== text) {
+      localStorage.setItem(SEEN_KEY, text);
+    }
+  } catch (_) {
+    // A browser that refuses its store keeps the marks until the page is reloaded.
+  }
+}
+
+// What each topic has not shown yet. A turn is known by
 // whether it is the owner's, its time, its speaker and its text. For each one the
 // book holds an entry per copy: the round that first showed it and the tags it
 // carried then. It follows the turns of the newest snapshot, and those that went
 // missing but could still come back as new. For each topic it holds the round the
 // topic was last open in.
 function newBook() {
-  return { state: null, started: false, round: 0, high: 0, turns: new Map(), shown: [], opened: new Map() };
+  return { state: null, started: false, round: 0, high: 0, turns: new Map(), shown: [], opened: new Map(), seen: null };
 }
 
-// Takes a new snapshot into the book. The first one with a turn is the start, so
-// nothing in it is unread. A copy more than there were before is new, unless it is
+// Takes a new snapshot into the book. The first one with a turn is the start: what
+// the browser has stored says which of its turns are unread, and without a store none is. A copy more than there were before is new, unless it is
 // far older than the newest turn seen. Then an old turn came back, as one does
 // when a full window loses a newer turn.
 function admit(book, state) {
@@ -196,7 +244,7 @@ function admit(book, state) {
     const copies = turns.get(id) || [];
     const before = book.turns.get(id) || [];
     const fresh = book.started && row.micros >= book.high - LATE_MICROS;
-    const copy = before[copies.length] || { micros: row.micros, at: fresh ? book.round : 0, tags: row.tags || [] };
+    const copy = before[copies.length] || { micros: row.micros, at: fresh ? book.round : 0, first: !book.started, tags: row.tags || [] };
     copies.push(copy);
     turns.set(id, copies);
     newest = Math.max(newest, row.micros);
@@ -218,10 +266,11 @@ function admit(book, state) {
     }
   }
   book.turns = turns;
+  book.seen = book.seen || readSeen() || { base: newest, topics: new Map() };
   book.started = true;
 }
 
-// How many turns of each tag arrived since its topic was last open. The owner's own
+// How many turns of each tag arrived since its topic was last open, here or before a reload. The owner's own
 // lines never count, and neither does a tag a turn got after it arrived.
 function unreadCounts(book, rows) {
   const counts = new Map();
@@ -231,7 +280,8 @@ function unreadCounts(book, rows) {
       return;
     }
     for (const tag of row.tags || []) {
-      if (copy.tags.includes(tag) && copy.at > (book.opened.get(tag) || 0)) {
+      const before = copy.first && !book.opened.has(tag) && copy.micros > seenOf(book.seen, tag);
+      if (copy.tags.includes(tag) && (before || copy.at > (book.opened.get(tag) || 0))) {
         counts.set(tag, (counts.get(tag) || 0) + 1);
       }
     }
@@ -734,6 +784,18 @@ function useClock() {
   return Date.now();
 }
 
+// How long a question waits, rounded down: nothing under a minute, for a time in the future or
+// without one. Only this line is drawn again by the clock, and it keeps its height while it is
+// empty, so a button under it never moves.
+function Waits({ since }) {
+  const minutes = Math.floor((useClock() / 1000 - since) / 60);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  return html`<span class="waits" data-role="waits">${minutes < 1 ? ""
+    : "waits " + (hours < 1 ? minutes + " min" : days < 1 ? hours + " h" : days + (days === 1 ? " day" : " days"))}</span>`;
+}
+const waitsSince = (since) => (Number.isInteger(since) ? html`<${Waits} since=${since} />` : null);
+
 // A topic's progress: a thin bar, its percent, and the age of the record that
 // said it. Past STALE_MS the whole block is muted and says "stale".
 function Meter({ progress }) {
@@ -807,9 +869,10 @@ function TopicRow({ row, group, owed, choose }) {
   </button>`;
 }
 
-// The DECIDE items that still need the person, by id; how many of them name a
-// topic; and the words for them.
-const owedItems = (desk) => new Set((desk ? desk.decide : []).filter((row) => row.needs_you).map((row) => row.item));
+// The DECIDE items that still need the person, by id, each with its time; the time of the oldest
+// that names a topic, none when one has no time; how many name it; and the words for them.
+const owedItems = (desk) => new Map((desk ? desk.decide : []).filter((row) => row.needs_you).map((row) => [row.item, row.since]));
+const oldest = (row, owed) => Math.min(...row.waits.filter((wait) => wait.kind === "decide" && owed.has(wait.item)).map((wait) => owed.get(wait.item)));
 const decides = (row, owed) => row.waits.filter((wait) => wait.kind === "decide" && owed?.has(wait.item)).length;
 const replies = (row) => row.waits.filter((wait) => wait.kind === "ask").length;
 const answered = (wait, decide) => decide?.some((row) => row.item === wait.item && row.text === wait.text && !row.needs_you);
@@ -885,7 +948,7 @@ function sideGroups(desk, pins, turns) {
 
 // One row of the side panel. A press keeps the focus where it was, so a draft
 // being typed stays focused.
-function SideRow({ slug, label, title, group, pinned, unread, decisions, active, select }) {
+function SideRow({ slug, label, title, group, pinned, unread, decisions, since, active, select }) {
   return html`<button
     type="button"
     class="tab"
@@ -902,6 +965,7 @@ function SideRow({ slug, label, title, group, pinned, unread, decisions, active,
     <span class="tl">${label}</span>
     ${unread ? html`<span class="n" data-role="unread">${unread}</span>` : null}
     ${decisions ? html`<span class="dc" data-role="decisions">${decisionWords(decisions)}</span>` : null}
+    ${waitsSince(since)}
   </button>`;
 }
 
@@ -975,7 +1039,7 @@ const cutOff = (panel) => offBy(panel, panel.querySelector(CURRENT_SIDE_ROW)?.cl
 // hides the panel, it neither scrolls nor reads a scroll. Whether the last group
 // is open lives in this page only. Opening it scrolls the group into view when it
 // is cut off: whole when it fits, else its heading at the top.
-function SidePanel({ lists, unread, active, select, dead, owed, untagged, overview }) {
+function SidePanel({ lists, unread, active, select, dead, owed, untagged, since, overview }) {
   const panel = useRef(null);
   const follow = useRef(true);
   const last = useRef(active);
@@ -1048,6 +1112,7 @@ function SidePanel({ lists, unread, active, select, dead, owed, untagged, overvi
       pinned=${pinned}
       unread=${count}
       decisions=${open}
+      since=${oldest(row, owed)}
       active=${active === row.slug}
       select=${pick}
     />${side === "moving" && row.progress ? html`<${Meter} progress=${row.progress} />` : null}</li>`;
@@ -1089,7 +1154,7 @@ function SidePanel({ lists, unread, active, select, dead, owed, untagged, overvi
           ? html`<li key="untagged"><button
               type="button" class="tab" data-role="untagged-needs"
               onMouseDown=${(press) => press.preventDefault()} onClick=${overview}
-            ><span class="dot needs_you"></span><span class="tl">${decisionWords(loose) + " without a topic"}</span></button></li>`
+            ><span class="dot needs_you"></span><span class="tl">${decisionWords(loose) + " without a topic"}</span>${waitsSince(since)}</button></li>`
           : null}${extra ? html`<${DeadSeats} dead=${extra} />` : null}</ul>
       </div>`;
     })}
@@ -1188,6 +1253,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
             (row) => html`<div class="dline" key=${row.item} data-item=${row.item}>
               <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.choices ? row.choices.question : decisionLine(row)}</p>
               ${decisionLinks(row)}
+              ${waitsSince(row.since)}
               ${row.answered && !row.needs_you ? html`<p class="dq-text">Answered: ${row.answered.n}) ${row.answered.label}</p>` : null}
               <p class="dlinks">
                 ${row.tags.map(
@@ -2363,6 +2429,7 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
   return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
     ${heading(choices ? choices.question : withoutLegacyMarker(text))}
     ${aligned ? decisionLinks(decision) : null}
+    ${aligned ? waitsSince(decision.since) : null}
     ${answered
       ? html`<p class="dq-text">Answered: ${answered.n}) ${answered.label}</p>${decision.needs_you
           ? html`<p class="note" data-role="not-delivered">The orchestrator did not get it. Send ${item + " " + answered.n} again from the chat.</p>`
@@ -3819,7 +3886,8 @@ function App() {
   // What still needs the person: each decision to answer, each topic in state
   // `needs` that has none, and each dead seat.
   const asking = desk ? desk.decide.filter((row) => row.needs_you) : [];
-  const untagged = asking.filter((row) => row.tags.length === 0).length;
+  const loose = asking.filter((row) => row.tags.length === 0);
+  const untagged = loose.length;
   const stated = desk
     ? desk.groups.flatMap((group) => group.rows).filter((row) => row.state === "needs" && !decides(row, owed)).length
     : 0;
@@ -3836,6 +3904,21 @@ function App() {
     book.current.opened.set(active, book.current.round);
   }
   const unread = state ? unreadCounts(book.current, state.chat.rows) : new Map();
+  // Stored after each draw, and read back when another tab stored more.
+  const [, reread] = useState(0);
+  const keep = useRef(null);
+  keep.current = () => state && keepSeen(book.current, state.chat.rows, active, desk);
+  useEffect(() => void keep.current(), [state, active]);
+  useEffect(() => {
+    const changed = (event) => {
+      if (event.key === SEEN_KEY) {
+        keep.current();
+        reread((count) => count + 1);
+      }
+    };
+    window.addEventListener("storage", changed);
+    return () => window.removeEventListener("storage", changed);
+  }, []);
   // The Revisit line's shown topic and the walk or close dialog.
   const [rv, setRv] = useState("");
   const [walk, setWalk] = useState(null);
@@ -4220,6 +4303,7 @@ function App() {
           dead=${dead}
           owed=${owed}
           untagged=${untagged}
+          since=${Math.min(...loose.map((row) => row.since))}
           overview=${() => openTopic("")}
         />
         <${Standing} state=${state} signedOut=${signedOut} />

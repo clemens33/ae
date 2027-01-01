@@ -494,6 +494,17 @@ fn lifetime(audits: &[Audit], id: Id) -> Result<(usize, usize), &'static str> {
     Ok((opened, changed))
 }
 
+/// Since when `id` waits: the newest audit that added it, whatever its text became. Nothing
+/// when the journal does not explain the board or removed the item later.
+pub(crate) fn waits_since(board: &Desk, events: &[Event], id: Id) -> Option<Timestamp> {
+    let audits = audits(events);
+    if unexplained(board, &audits).is_some() {
+        return None;
+    }
+    lifetime(&audits, id).ok()?;
+    opening(&audits, id).map(|audit| audit.ts)
+}
+
 /// The refusal of a second tap on an answered decision, for every surface.
 pub(crate) fn answered_words(id: Id, n: usize, label: &str) -> String {
     format!("{id} is answered: {n}) {label}. Type {id} <other number> to change it.")

@@ -1139,6 +1139,7 @@ mod tests {
             ask: None,
             answered: answered.map(|n| (n, ["Yes", "No"][n - 1].to_owned())),
             needs_you,
+            since: None,
         }
     }
 

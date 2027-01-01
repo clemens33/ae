@@ -227,13 +227,15 @@ pub enum Elapsed {
     Age,
     /// `since HH:MM` UTC.
     Since,
+    /// As [`Self::Since`], and an open ask says how long it waits.
+    Waits,
 }
 
 fn elapsed(at: Option<Timestamp>, as_of: Timestamp, style: Elapsed) -> String {
     match (style, at) {
         (_, None) => "-".to_owned(),
         (Elapsed::Age, Some(at)) => crate::brief::age(Some(at.seconds_until(as_of))),
-        (Elapsed::Since, Some(at)) => {
+        (Elapsed::Since | Elapsed::Waits, Some(at)) => {
             let stamp = at.to_string();
             format!("since {}", stamp.get(11..16).unwrap_or("--:--"))
         }
@@ -314,12 +316,18 @@ pub fn rows(live: &Live, style: Elapsed) -> Vec<String> {
                     out.push(row);
                 }
                 for ask in &body.asks {
-                    out.push(format!(
-                        "  ask {} from {}  {}",
+                    let age = if style == Elapsed::Waits {
+                        crate::time::waits(ask.sent_at.seconds_until(live.as_of))
+                            .unwrap_or_default()
+                    } else {
+                        elapsed(Some(ask.sent_at), live.as_of, style)
+                    };
+                    let row = format!(
+                        "  ask {} from {}  {age}",
                         crate::board::terminal_text(&ask.id),
                         crate::board::terminal_text(&ask.from),
-                        elapsed(Some(ask.sent_at), live.as_of, style)
-                    ));
+                    );
+                    out.push(row.trim_end().to_owned());
                 }
             }
         }

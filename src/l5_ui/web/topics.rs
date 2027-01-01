@@ -63,6 +63,8 @@ pub struct DecideItem {
     /// Whether the person still has to answer: no proved choice, or one whose
     /// line never reached the seat.
     pub needs_you: bool,
+    /// Since when the unanswered question waits, as far as the journal proves it.
+    pub since: Option<crate::time::Timestamp>,
 }
 
 /// The archives left out, by reason.
@@ -194,7 +196,10 @@ fn gather(
     column.newest = newest(&memos);
     if let Some(seat) = &seat {
         let (records, events) = journal(&seat.dir);
-        decide_waits(seat, &events, &mut column);
+        // A row that cannot be read may hold a change of the board: it proves no age.
+        let rows = records.split(|byte| *byte == b'\n');
+        let whole = rows.filter(|row| !row.is_empty()).count() == events.len();
+        decide_waits(seat, (&events, whole), &mut column);
         ask_waits(seat, (&records, &events), &mut column);
     }
     column.groups = arrange(topic::cards(&memos), &column.waits, &column.decide);
@@ -505,7 +510,7 @@ pub(super) fn proved(
 }
 
 /// The DECIDE items of the seat's board.
-fn decide_waits(seat: &Seat, events: &[Event], column: &mut Column) {
+fn decide_waits(seat: &Seat, (events, whole): (&[Event], bool), column: &mut Column) {
     let desk = match crate::deskstore::read(&seat.dir) {
         Ok(desk) => desk,
         Err(why) => {
@@ -534,6 +539,9 @@ fn decide_waits(seat: &Seat, events: &[Event], column: &mut Column) {
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             links: item.links.clone(),
             needs_you: !matches!(proof, Some((_, true, _))),
+            since: (whole && proof.is_none())
+                .then(|| crate::deskcheck::answered::waits_since(&desk, events, item.id))
+                .flatten(),
             ask: proof.as_ref().map(|(_, _, ask)| ask.clone()),
             answered: proof.map(|(answered, _, _)| answered),
         });
@@ -906,6 +914,7 @@ mod tests {
                 ask: None,
                 answered: None,
                 needs_you: true,
+                since: None,
             })
             .collect();
         let groups = arrange(cards, &waits, &decide);
