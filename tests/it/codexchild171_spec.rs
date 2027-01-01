@@ -199,12 +199,14 @@ fn codexchild171_interrupt_presses_nothing_in_a_child_view() {
         "no Escape into a child view: {bare:?}"
     );
     names_the_sub_agent(&bare, "main chat");
+    assert_ne!(bare.code, Some(0), "a refusal: {bare:?}");
     let before = bench.keys();
     let mut words = bench.inside("interrupt", &[PEER, "stop that"], "lead");
     let said = Said::of(words.env("AE_SEND_DEFER_SEC", "2"));
     let new = taken_since(&bench, &before);
     assert_eq!(new, Vec::<String>::new(), "nor with words: {said:?}");
     names_the_sub_agent(&said, "main chat");
+    assert_ne!(said.code, Some(0), "a refusal: {said:?}");
     assert!(bench.adds().is_empty(), "{said:?}");
     // The same Escape arrives in the main chat, so the stand-in would have recorded it.
     bench.title(&title_of(&bench.thread));
