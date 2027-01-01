@@ -1,0 +1,13 @@
+```
+card v1
+name: beta
+rev: 43
+at: 2027-01-01T10:00:00Z
+version: 2027.1.8
+awake: 22:00-06:00
+decisions: 3
+needs: 1
+decision: D1 Choose 3/4 or 4/4
+decision: D2 See https://example.invalid
+decision: D3 path="/example"
+```

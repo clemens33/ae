@@ -13,6 +13,9 @@ number identifies that installation. Readers treat the body as data.
    active login with `gh auth status --hostname github.com`. ae runs the configured
    executable with only HOME and a system PATH, from `/`. Use the default stored
    login. Shell tokens and custom configuration directories do not apply.
+   On Linux the bridge can lose access to the desktop keyring because it
+   clears the session bus address. Check the login from the bridge account.
+   Keep cards off if the CLI cannot reach its stored credentials securely.
 3. Put both sections below in the global ae config. Choose the same repository
    and ordered list everywhere. Give each installation its own name.
    Restart the enabled Telegram or Teams bridge after setup.
@@ -41,9 +44,13 @@ absolute path to a trusted executable. Do not select a program from a checkout.
 
 By default the issue holds the name, revision, UTC time, ae version, awake
 hours, number of decisions and number of sessions waiting for you.
-With `text = on`, ae also sends short decision IDs and text. It omits text
-that trips the secret scan or resembles a link, path or mention. The count
-still includes that decision. Check your board before you grant text.
+With `text = on`, ae puts the whole card in one code block and includes
+decision IDs and text. The block keeps links and mentions literal on GitHub.
+ae omits the entire decision text if it trips the secret scan or contains a
+backtick, a control character or a directional mark. Each `/` or `~` must
+immediately follow a letter, a number or one of `: / . - _ )`.
+The count still includes omitted decisions. Check your board before you
+enable text.
 A scan can miss private details. Everyone with repository access can read
 the card. GitHub retains issue edit history even after you turn text off.
 
@@ -53,12 +60,22 @@ Either bridge can publish. A shared lock and a saved time admit one turn
 per installation every five minutes. Each call to `gh api` has 15 seconds.
 A failed turn waits for the next turn. With both bridges stopped, the local
 card stays at its last revision. On Telegram, `/board` reads the local cache.
+The list shows up to three decisions per peer, each with at most 160 characters.
+If the text fails the same checks or contains `@` or `://`, ae shows only the ID.
+Telegram can still link a domain name or make a hashtag searchable.
+Readers still count older cards without a code block and hide their text.
+Upgrade all readers before you enable text. Older readers can reject the block.
+When you stop sharing text, a higher revision replaces it in each reader's cache.
 The age measures time since this reader first observed a higher revision.
 An old card can reflect a sleeping reader, a stopped bridge or a network gap.
-Run `ae doctor` for the local check. Neither command contacts GitHub.
+Run `ae doctor` to check the last confirmed publication of your own card.
+It warns before the first confirmation and after 15 minutes without a new one.
+Neither command contacts GitHub.
 
 If the active login lacks access, check the account and repository permissions.
 For an unreachable service, the reported time marks the first failed turn.
+ae keeps the private upload in `cards/input` during the update. If the bridge
+dies, the next enabled turn removes that file under the lock.
 The local `cards/state` records reserved revisions and the cache. To move the
 same installation, stop both bridges and preserve its state and permissions.
 A higher revision on your own issue stops writes. Check for a second writer.

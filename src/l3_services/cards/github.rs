@@ -21,7 +21,7 @@ impl Setup {
         args.extend([method.to_owned(), endpoint.to_owned()]);
         let mut data = Vec::new();
         if let Some(s) = body {
-            let input = self.dir.join(crate::launch::generate_uuid());
+            let input = self.dir.join("input");
             let path = input.to_str().ok_or(UNREACHABLE)?;
             args.extend(["--input".to_owned(), path.to_owned()]);
             data = Value::obj([("body", Value::str(s))]).render().into_bytes();

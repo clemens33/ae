@@ -31,13 +31,16 @@ fn window(s: &str) -> Option<(i64, i64)> {
 }
 
 fn safe(s: &str) -> bool {
+    let mut previous = None;
     !s.is_empty()
-        && s.len() <= 320
-        && !s.contains(['@', ':', '/', '\\', '`', '[', ']', '<', '>', '#'])
-        && !s.chars().any(char::is_control)
-        && !s
-            .split_whitespace()
-            .any(|w| w.trim_matches('.').contains('.'))
+        && !s.contains('`')
+        && !s.chars().any(|c| {
+            let before = previous.replace(c);
+            c.is_control()
+                || matches!(c, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                || (matches!(c, '/' | '~')
+                    && before.is_none_or(|p| !p.is_alphanumeric() && !":/.-_)".contains(p)))
+        })
         && crate::redact::redact_text(s).1.is_empty()
 }
 
@@ -49,11 +52,11 @@ fn fields<'a>(lines: impl Iterator<Item = &'a str>) -> Option<(Fields<'a>, Notes
     for line in lines {
         let (k, v) = line.split_once(": ")?;
         if k == "decision" {
-            let (id, t) = v.split_once(' ')?;
-            if id.len() > 3
-                || !id.bytes().all(|c| c.is_ascii_alphanumeric())
-                || id.strip_prefix('D')?.parse::<u8>().ok()? == 0
-            {
+            let (id, t) = v.split_once(' ').unwrap_or((v, ""));
+            if !matches!(
+                id.as_bytes(),
+                [b'D', b'1'..=b'9'] | [b'D', b'1'..=b'9', b'0'..=b'9']
+            ) {
                 return None;
             }
             text.push((id.to_owned(), t.to_owned()));
@@ -70,7 +73,8 @@ pub fn parse(bytes: &[u8]) -> Option<Card> {
     if bytes.len() > 16_384 {
         return None;
     }
-    let mut lines = std::str::from_utf8(bytes).ok()?.lines();
+    let raw = std::str::from_utf8(bytes).ok()?;
+    let mut lines = unfence(raw).unwrap_or(raw).lines();
     if lines.next()? != "card v1" {
         return None;
     }
@@ -101,7 +105,41 @@ pub fn parse(bytes: &[u8]) -> Option<Card> {
     })
 }
 
+fn unfence(raw: &str) -> Option<&str> {
+    let body = raw
+        .trim_end_matches('\n')
+        .strip_prefix("```\n")?
+        .strip_suffix("\n```")?;
+    (!body.contains("```")).then_some(body)
+}
+
+/// Apply the same passive-display checks to a fetched issue and a hand-edited cache.
+fn cached(body: &str) -> Option<Card> {
+    let mut card = parse(body.as_bytes())?;
+    if unfence(body).is_none() {
+        card.text.clear();
+    }
+    card.text.truncate(3);
+    for (_, t) in &mut card.text {
+        if !safe(t) || t.contains('@') || t.contains("://") {
+            t.clear();
+        } else {
+            *t = t.chars().take(crate::desk::MAX_TEXT).collect();
+        }
+    }
+    Some(card)
+}
+
 impl Card {
+    fn body(&self, fenced: bool) -> String {
+        let plain = self.render();
+        if fenced {
+            format!("```\n{plain}\n```")
+        } else {
+            plain
+        }
+    }
+
     /// One passive issue body, with unsafe decision text withheld.
     #[must_use]
     pub fn render(&self) -> String {
@@ -111,7 +149,9 @@ impl Card {
             self.name, self.rev, self.version, self.awake, self.decisions, self.needs
         );
         for (id, t) in &self.text {
-            if safe(t) {
+            if t.is_empty() {
+                let _ = write!(s, "\ndecision: {id}");
+            } else if safe(t) {
                 let _ = write!(s, "\ndecision: {id} {t}");
             }
         }
@@ -295,7 +335,11 @@ impl State {
             format!("repo: {repo}\nname: {name}:{issue}\nrev: {rev}\nlast: {last}\nnote: {note}");
         for (when, card) in self.seen.values() {
             let issue = c.number(&card.name)?;
-            let _ = write!(s, "\n\nseen: {when} {issue}\n{}", card.render());
+            let _ = write!(
+                s,
+                "\n\nseen: {when} {issue}\n{}",
+                card.body(!card.text.is_empty())
+            );
         }
         store::publish_private_in(&c.dir, "state", s.as_bytes()).ok()
     }
@@ -329,7 +373,7 @@ fn read_state(raw: &[u8], setup: Option<&Setup>) -> Option<State> {
     }
     for group in groups {
         let (seen, body) = group.split_once('\n')?;
-        let card = parse(body.as_bytes())?;
+        let card = cached(body)?;
         let (age, id) = seen.strip_prefix("seen: ")?.split_once(' ')?;
         let issue = id.parse().ok()?;
         if setup.is_some_and(|c| c.number(&card.name) != Some(issue)) {
@@ -359,13 +403,12 @@ pub fn valid_state(raw: &[u8]) -> bool {
 }
 
 impl State {
-    fn observe(&mut self, mut card: Card, now: i64) {
+    fn observe(&mut self, card: Card, now: i64) {
         if self
             .seen
             .get(&card.name)
             .is_none_or(|(_, old)| card.rev > old.rev)
         {
-            card.text.clear();
             self.seen.insert(card.name.clone(), (now, card));
         }
     }
@@ -375,7 +418,7 @@ impl State {
         let mut bad = None;
         for (name, n) in &c.ring {
             let body = c.issue(*n, None)?;
-            let read = parse(body.as_bytes()).filter(|v| &v.name == name);
+            let read = cached(&body).filter(|v| &v.name == name);
             if name == &c.name {
                 if read.as_ref().is_some_and(|v| v.rev > self.rev) {
                     return Err(format!("another machine uses the name {name}"));
@@ -396,7 +439,7 @@ impl State {
             self.rev.checked_add(1).ok_or("revision exhausted")?
         };
         let card = c.snapshot(p, rev, now);
-        let wire = card.render();
+        let wire = card.body(c.text);
         if parse(wire.as_bytes()).is_none() || !crate::redact::redact_text(&wire).1.is_empty() {
             return Err("unsafe card".into());
         }
@@ -420,6 +463,8 @@ pub(crate) fn pass(p: &Paths, now: i64) {
     let Ok(_lock) = store::lock(&c.dir.join("lock"), Duration::ZERO) else {
         return;
     };
+    // A killed writer can leave its private PATCH body. Unlink only this leaf.
+    let _ = std::fs::remove_file(c.dir.join("input"));
     let Some(mut state) = State::load(&c) else {
         return;
     };
@@ -454,10 +499,20 @@ pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
             None => format!("no card from {name} yet"),
             Some((seen, card)) => {
                 let age = now.saturating_sub(*seen).max(0) / 60;
-                format!(
-                    "{name} · {age} min · {} decisions · {} need you",
+                let plural = if card.decisions == 1 { "" } else { "s" };
+                let mut row = format!(
+                    "{name} · {age} min · {} decision{plural} · {} need you",
                     card.decisions, card.needs
-                )
+                );
+                if name != c.name {
+                    for (id, text) in &card.text {
+                        let _ = write!(row, "\n  {id}");
+                        if !text.is_empty() {
+                            let _ = write!(row, " {text}");
+                        }
+                    }
+                }
+                row
             }
         });
     }
@@ -465,15 +520,35 @@ pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
 }
 
 const DAMAGE: &str = "the file cards/state is damaged; cards stop until you move it away";
-pub(crate) fn doctor_line(p: &Paths, _now: i64) -> Option<String> {
+pub(crate) fn doctor_line(p: &Paths, now: i64) -> Option<String> {
     let c = match Setup::load(p)? {
         Ok(c) => c,
         Err(why) => return Some(why.into()),
     };
     Some(match State::load(&c) {
         None => DAMAGE.into(),
-        Some(s) if s.note.is_empty() => format!("{} enrolled", c.name),
-        Some(s) => s.note,
+        Some(s) => {
+            let note = if s.note.is_empty() {
+                String::new()
+            } else {
+                format!("{}. ", s.note)
+            };
+            let Some((seen, _)) = s.seen.get(&c.name) else {
+                return Some(format!("{note}no confirmed own card yet"));
+            };
+            let age = now.saturating_sub(*seen).max(0);
+            if age > 900 {
+                let minute = seen.rem_euclid(86_400) / 60;
+                format!(
+                    "{note}no new own card since {:02}:{:02}Z ({} min ago)",
+                    minute / 60,
+                    minute % 60,
+                    age / 60
+                )
+            } else {
+                format!("{note}own card confirmed {} min ago", age / 60)
+            }
+        }
     })
 }
 

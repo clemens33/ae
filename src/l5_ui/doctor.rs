@@ -1668,7 +1668,7 @@ pub fn run(
     let paths = crate::telegram::bridge::Paths::under(root);
     let now = crate::time::Timestamp::now().epoch();
     if let Some(line) = crate::cards::doctor_line(&paths, now) {
-        let level = if line.ends_with(" enrolled") {
+        let level = if line.starts_with("own card confirmed ") {
             Level::Ok
         } else {
             Level::Warn
