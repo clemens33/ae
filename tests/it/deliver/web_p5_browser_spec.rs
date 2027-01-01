@@ -75,6 +75,7 @@ fn popup(browser: &Browser, url: &str) -> Result<(String, Tab), Failed> {
         socket: Socket::open(browser.port, path),
         next: 1,
         replies: BTreeMap::new(),
+        scripts: Vec::new(),
         problems: Vec::new(),
         planted: 0,
         fault: None,

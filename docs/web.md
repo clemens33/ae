@@ -915,6 +915,10 @@ and before each web release, and it is never part of `just test`, `just test-aff
 subset, mutants or CI. The test (`tests/it/deliver/web_smoke.rs`) is `#[ignore]`d and runs only
 when `AE_WEB_SMOKE=1`, which only the recipe sets.
 
+A normal run continues after a failed stage. The log lists all failed stages at the end.
+A stage that cannot run because its page or listener is gone also counts as a failure.
+Any failure makes the command fail. A planted run stops at its first failure.
+
 - The run starts one listener on `127.0.0.1` over a scratch state root whose orchestrator is the
   delivery tests' fake TUI, and one headless Chrome with a scratch profile and home. Chrome is the
   absolute path in `AE_WEB_SMOKE_CHROME`, else `/usr/bin/google-chrome` on Linux and

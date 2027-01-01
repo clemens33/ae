@@ -3,8 +3,7 @@
 //! the wire; this one reads what a browser makes of it. It is NEVER in `just
 //! test`, `just test-affected`, the Mac subset or mutants: the live test is
 //! `#[ignore]`d AND gated on `AE_WEB_SMOKE=1`, which only the recipe sets. The
-//! one other test here needs no browser and runs in the gate: it holds the
-//! run's rigs apart.
+//! other tests exercise rig isolation and stage reporting without Chrome.
 //!
 //! One listener on 127.0.0.1 over a scratch state root whose orchestrator is
 //! the fake TUI of [`super::Rig`], one Chrome started from the explicit path in
@@ -38,9 +37,8 @@
 //! side panel's accessibility and keyboard cases (both in
 //! `web_side_panel_browser_spec`) follow, each on listeners of their own. The
 //! later slices' stages follow in the order `live_web_smoke` calls them,
-//! and the attach cases of slice G (`web_pg_browser_spec`) and then the
-//! follow-ups of slice K (`web_pk_browser_spec`) run last, each on a listener
-//! of its own.
+//! through the restart check. A normal run reports every failing stage at
+//! the end. A planted run stops at its first failure.
 //!
 //! `AE_WEB_SMOKE_PLANT=focus` serves `app.mjs` without the topic row's
 //! mousedown `preventDefault`. That run must fail at `focus-kept`: `just
@@ -506,7 +504,7 @@ fn live_web_smoke() {
     }
     let chrome = chrome_path();
     let plant = planted();
-    let out = out_dir();
+    let output = out_dir();
     let rig = smoke_rig();
     let fresh = Arc::new(Mutex::new(Vec::new()));
     let listen = start_listener_noting(&rig.scratch, &fresh);
@@ -517,161 +515,247 @@ fn live_web_smoke() {
     let mut browser = Browser::start(&chrome, &rig.scratch);
     let mut tab = browser.tab();
     tab.prepare(plant.is_some());
+    // WATCH belongs to the whole run. Track only scripts installed by stages.
+    tab.scripts.clear();
     tab.fault = plant;
     let link = listen.link();
-    let mut failure = None;
+    let out = output.as_deref();
+    let base = format!("http://{}/", listen.addr());
+    let mut log = Stages {
+        planted: plant.is_some(),
+        ..Stages::default()
+    };
+    let mut stage = |name: &str, check: &dyn Fn(&mut Tab) -> Option<String>| {
+        log.stage(name, &mut tab, check, |t, failed| {
+            if plant.is_some() {
+                Vec::new()
+            } else {
+                t.reset(name, failed, out)
+            }
+        });
+    };
+    stage("cells", &|t| check_cells(t, &rig, &link, out));
+    // The cells left a session key in this tab for this listener. Test its refusal first.
+    if plant.is_none() {
+        stage("signed_out", &|t| {
+            web_signedout_browser::check_signed_out(t, &base, listen.addr(), &fresh)
+                .err()
+                .map(|failed| {
+                    format!(
+                        "web-smoke FAILED at {} (signed-out): {}",
+                        failed.check, failed.detail
+                    )
+                })
+        });
+    }
+    stage("s3a", &|t| {
+        let ran = web_compose_browser_spec::check_s3a(t);
+        later_stage(t, out, ran)
+    });
+    stage("t1", &|t| {
+        let ran = web_topic_tabs_browser_spec::check_t1(t);
+        later_stage(t, out, ran)
+    });
+    stage("t2", &|t| {
+        let ran = web_topic_lifecycle_browser_spec::check_t2(t);
+        later_stage(t, out, ran)
+    });
+    stage("webneeds", &|t| {
+        let ran = web_topic_lifecycle_browser_spec::check_webneeds(t);
+        later_stage(t, out, ran)
+    });
+    stage("t4", &|t| {
+        let ran = web_side_panel_browser_spec::check_t4(t);
+        later_stage(t, out, ran)
+    });
+    stage("t5", &|t| {
+        let ran = web_side_panel_browser_spec::check_t5(t);
+        later_stage(t, out, ran)
+    });
+    stage("p1", &|t| {
+        let ran = web_p1_browser_spec::check_p1(t);
+        later_stage(t, out, ran)
+    });
+    stage("p7", &|t| web_p7_browser_spec::check_p7(t, out));
+    stage("pa", &|t| web_pa_browser_spec::check_pa(t, out));
+    stage("p2", &|t| {
+        let ran = web_p2_browser_spec::check_p2(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("p3", &|t| {
+        let ran = web_p3_browser_spec::check_p3(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("p5", &|t| {
+        let ran = web_p5_browser_spec::check_p5(t, &browser, out);
+        later_stage(t, out, ran)
+    });
+    stage("md", &|t| web_md_browser_spec::check_md(t, out));
+    stage("pc", &|t| web_pc_browser_spec::check_pc(t, out));
+    stage("p6", &|t| {
+        let ran = web_p6_browser_spec::check_p6(t, &rig.dir, &base, listen.addr(), out);
+        later_stage(t, out, ran)
+    });
+    stage("pb", &|t| web_pb_browser_spec::check_pb(t, out));
+    stage("pe", &|t| web_pe_browser_spec::check_pe(t, out));
+    stage("ph", &|t| web_ph_browser_spec::check_ph(t));
+    stage("pd", &|t| web_pd_browser_spec::check_pd(t, out));
+    stage("rs", &|t| web_rs_browser_spec::check_rs(t, out));
+    stage("rs2", &|t| web_rs2_browser_spec::check_rs2(t, out));
+    stage("rs3", &|t| web_rs3_browser_spec::check_rs3(t, out));
+    stage("pf", &|t| {
+        let ran = web_pf_browser_spec::check_pf(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("widths", &|t| {
+        let ran = web_widths_browser_spec::check_widths(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("pi", &|t| {
+        let ran = web_pi_browser_spec::check_pi(t);
+        later_stage(t, out, ran)
+    });
+    stage("pg", &|t| {
+        let ran = web_pg_browser_spec::check_pg(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("pk", &|t| {
+        let ran = web_pk_browser_spec::check_pk(t, out);
+        later_stage(t, out, ran)
+    });
+    stage("pl", &|t| {
+        let ran = web_pl_browser_spec::check_pl(t);
+        later_stage(t, out, ran)
+    });
+    if plant.is_none() {
+        stage("topic_progress", &|t| {
+            let ran = web_topic_progress_browser_spec::check_topic_progress(t, out);
+            later_stage(t, out, ran)
+        });
+        stage("topiclive", &|t| {
+            let ran = web_topiclive_browser_spec::check_topiclive(t);
+            later_stage(t, out, ran)
+        });
+        stage("phonewait", &|t| {
+            let ran = web_phonewait_browser_spec::check_phonewait(t);
+            later_stage(t, out, ran)
+        });
+        stage("restart", &|t| {
+            let ran = web_restart_browser_spec::check_restart(t);
+            later_stage(t, out, ran)
+        });
+    }
+    if !log.broken
+        && let Err(why) = caught(|| {
+            tab.close();
+            browser.wait();
+        })
+    {
+        log.red.push(format!("close: {why}"));
+    }
+    listen.shutdown();
+    log.finish();
+    println!("web-smoke PASS: signed-out, composer, topics, layout, keyboard and fleet");
+}
+
+fn check_cells(tab: &mut Tab, rig: &Rig, link: &str, out: Option<&Path>) -> Option<String> {
     for (at, cell) in CELLS.into_iter().enumerate() {
         // The first load trades the link's code; the later ones reload the tab,
         // whose session the page kept.
-        let url = (at == 0).then_some(link.as_str());
-        let mut result = run_cell(&mut tab, &rig, cell, url, at == SEND_CELL);
-        if plant.is_some() && tab.planted == 0 {
+        let url = (at == 0).then_some(link);
+        let mut result = run_cell(tab, rig, cell, url, at == SEND_CELL);
+        if tab.fault.is_some() && tab.planted == 0 {
             result = Err(Failed::new(
                 "plant",
                 "/assets/app.mjs was never intercepted",
             ));
         }
         // A failed cell's picture is evidence; a passing cell's is the receipt.
-        match (tab.shot(out.as_deref(), cell, result.is_err()), &result) {
+        match (tab.shot(out, cell, result.is_err()), &result) {
             (Err(why), Ok(())) => result = Err(Failed::new("shot", why)),
             (Err(why), Err(_)) => eprintln!("web-smoke shot: {why}"),
             (Ok(()), _) => {}
         }
         if let Err(failed) = result {
-            failure = Some(format!(
+            return Some(format!(
                 "web-smoke FAILED at {} ({}): {}",
                 failed.check,
                 cell.name(),
                 failed.detail
             ));
-            break;
         }
     }
-    // The signed-out stage runs once, right after the cells, in the tab they
-    // left and on their listener (a dead session secret is stored for that
-    // origin); a planted run skips it, whether or not its planted check has
-    // run yet. Its census forgives its own refusals, fails on anything else
-    // and leaves the tab on about:blank, so the compose cases below start clean.
-    if failure.is_none() && plant.is_none() {
-        let base = format!("http://{}/", listen.addr());
-        let ran = web_signedout_browser::check_signed_out(&mut tab, &base, listen.addr(), &fresh);
-        if let Err(failed) = ran {
-            failure = Some(format!(
-                "web-smoke FAILED at {} (signed-out): {}",
-                failed.check, failed.detail
-            ));
+    None
+}
+
+/// Keep the order of the recipe and count stages, including the ones that lost
+/// their fixture. The planted runs need exactly the first failure.
+#[derive(Default)]
+struct Stages {
+    red: Vec<String>,
+    planted: bool,
+    lost_cells: bool,
+    broken: bool,
+}
+
+impl Stages {
+    fn stage<T>(
+        &mut self,
+        name: &str,
+        tab: &mut T,
+        check: impl FnOnce(&mut T) -> Option<String>,
+        reset: impl FnOnce(&mut T, bool) -> Vec<String>,
+    ) {
+        if self.planted && !self.red.is_empty() {
+            return;
+        }
+        let failure = if self.broken {
+            Some("NOT RUN, could not reset the tab".to_owned())
+        } else if self.lost_cells && matches!(name, "signed_out" | "p6") {
+            Some("NOT RUN, needs the listener of the cells".to_owned())
+        } else {
+            let mut reason = caught(|| check(tab)).unwrap_or_else(Some);
+            match caught(|| reset(tab, reason.is_some())) {
+                Ok(late) => {
+                    if !late.is_empty() && reason.is_none() {
+                        reason = Some(late.join(", "));
+                    }
+                }
+                Err(error) => {
+                    self.broken = true;
+                    reason = Some(match reason {
+                        Some(why) => format!("{why}, reset: {error}"),
+                        None => format!("reset: {error}"),
+                    });
+                }
+            }
+            reason
+        };
+        if let Some(why) = failure {
+            self.lost_cells |= name == "cells";
+            println!("stage {name}: {why}");
+            self.red.push(format!("{name}: {why}"));
+        } else {
+            println!("stage {name}: PASS");
         }
     }
-    // The S3a compose cases follow on the same tab, then the topic tab cases, the
-    // tab lifecycle cases, the side panel cases and the side panel's accessibility
-    // and keyboard cases, each only when every earlier check passed, so a plant
-    // that fails an earlier check never reaches them.
-    if failure.is_none() {
-        let ran = web_compose_browser_spec::check_s3a(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
+
+    fn finish(&self) {
+        println!("stages red: {}", self.red.len());
+        for words in &self.red {
+            println!("red stage {words}");
+        }
+        assert!(self.red.is_empty(), "{}", self.red.join("\n"));
     }
-    if failure.is_none() {
-        let ran = web_topic_tabs_browser_spec::check_t1(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_topic_lifecycle_browser_spec::check_t2(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_topic_lifecycle_browser_spec::check_webneeds(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_side_panel_browser_spec::check_t4(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_side_panel_browser_spec::check_t5(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_p1_browser_spec::check_p1(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    failure = failure.or_else(|| web_p7_browser_spec::check_p7(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_pa_browser_spec::check_pa(&mut tab, out.as_deref()));
-    if failure.is_none() {
-        let ran = web_p2_browser_spec::check_p2(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_p3_browser_spec::check_p3(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_p5_browser_spec::check_p5(&mut tab, &browser, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    failure = failure.or_else(|| web_md_browser_spec::check_md(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_pc_browser_spec::check_pc(&mut tab, out.as_deref()));
-    if failure.is_none() {
-        let base = format!("http://{}/", listen.addr());
-        let ran =
-            web_p6_browser_spec::check_p6(&mut tab, &rig.dir, &base, listen.addr(), out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    failure = failure.or_else(|| web_pb_browser_spec::check_pb(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_pe_browser_spec::check_pe(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_ph_browser_spec::check_ph(&mut tab));
-    failure = failure.or_else(|| web_pd_browser_spec::check_pd(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_rs_browser_spec::check_rs(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_rs2_browser_spec::check_rs2(&mut tab, out.as_deref()));
-    failure = failure.or_else(|| web_rs3_browser_spec::check_rs3(&mut tab, out.as_deref()));
-    if failure.is_none() {
-        let ran = web_pf_browser_spec::check_pf(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_widths_browser_spec::check_widths(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_pi_browser_spec::check_pi(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_pg_browser_spec::check_pg(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_pk_browser_spec::check_pk(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() {
-        let ran = web_pl_browser_spec::check_pl(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() && plant.is_none() {
-        let ran = web_topic_progress_browser_spec::check_topic_progress(&mut tab, out.as_deref());
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() && plant.is_none() {
-        let ran = web_topiclive_browser_spec::check_topiclive(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() && plant.is_none() {
-        let ran = web_phonewait_browser_spec::check_phonewait(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    if failure.is_none() && plant.is_none() {
-        let ran = web_restart_browser_spec::check_restart(&mut tab);
-        failure = later_stage(&mut tab, out.as_deref(), ran);
-    }
-    // A checked failure ends Chrome the way a pass does, before it is told:
-    // the kill on drop stays for a protocol failure that panicked mid-cell.
-    tab.close();
-    browser.wait();
-    listen.shutdown();
-    if let Some(words) = failure {
-        panic!("{words}");
-    }
-    println!("web-smoke PASS: signed-out, composer, topics, layout, keyboard and fleet");
+}
+
+fn caught<T>(run: impl FnOnce() -> T) -> Result<T, String> {
+    std::panic::catch_unwind(AssertUnwindSafe(run)).map_err(|why| {
+        why.downcast_ref::<String>()
+            .cloned()
+            .or_else(|| why.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+            .unwrap_or_else(|| "panic without text".to_owned())
+    })
 }
 
 /// One stage after the cells, in the wide dark viewport they end in, and its
@@ -1044,6 +1128,7 @@ impl Browser {
             socket: Socket::open(port, &path),
             next: 1,
             replies: BTreeMap::new(),
+            scripts: Vec::new(),
             problems: Vec::new(),
             planted: 0,
             fault: None,
@@ -1239,6 +1324,8 @@ struct Tab {
     socket: Socket,
     next: i64,
     replies: BTreeMap<i64, Value>,
+    // New-document scripts left by a stage that did not reach its teardown.
+    scripts: Vec<String>,
     /// Exceptions, console errors and dialogs since the cell's load.
     problems: Vec<String>,
     /// How many times the plant served its `app.mjs`.
@@ -1253,6 +1340,11 @@ struct Tab {
 
 impl Tab {
     fn try_call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let remove = if method == "Page.removeScriptToEvaluateOnNewDocument" {
+            params.get_str("identifier").map(str::to_owned)
+        } else {
+            None
+        };
         let id = self.next;
         self.next += 1;
         let request = Value::obj([
@@ -1266,7 +1358,15 @@ impl Tab {
                 if let Some(error) = reply.get("error") {
                     return Err(format!("{method}: {}", error.render()));
                 }
-                return Ok(reply.get("result").cloned().unwrap_or(Value::Null));
+                let result = reply.get("result").cloned().unwrap_or(Value::Null);
+                if method == "Page.addScriptToEvaluateOnNewDocument"
+                    && let Some(script) = result.get_str("identifier")
+                {
+                    self.scripts.push(script.to_owned());
+                } else if let Some(script) = remove {
+                    self.scripts.retain(|entry| entry != &script);
+                }
+                return Ok(result);
             }
             let text = self.socket.message();
             let message = json::parse(&text)
@@ -1434,6 +1534,55 @@ impl Tab {
                 )]),
             );
         }
+    }
+
+    /// Keep the page for the signed-out check. Everywhere else also undo settings a
+    /// failed check may have left behind. A late exception still belongs to
+    /// this stage, even when its own census was green.
+    fn reset(&mut self, name: &str, failed: bool, out: Option<&Path>) -> Vec<String> {
+        if failed && let Some(dir) = out {
+            let shot = dir.join(format!("{}-FAILED.png", CELLS[SEND_CELL].file()));
+            if let Err(why) = std::fs::rename(shot, dir.join(format!("stage-{name}-FAILED.png")))
+                && why.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("web-smoke shot: {why}");
+            }
+        }
+        if name != "cells" || failed {
+            let left = self.call(
+                "Page.navigate",
+                Value::obj([("url", Value::str("about:blank"))]),
+            );
+            if let Some(error) = left.get_str("errorText") {
+                panic!("stage reset: {error}");
+            }
+            if let Err(why) = self.until("stage-reset", BLANK, "", PAGE_WAIT) {
+                panic!("stage reset: {}", why.detail);
+            }
+            for id in std::mem::take(&mut self.scripts) {
+                self.call(
+                    "Page.removeScriptToEvaluateOnNewDocument",
+                    Value::obj([("identifier", Value::str(id))]),
+                );
+            }
+            self.call(
+                "Emulation.setTouchEmulationEnabled",
+                Value::obj([("enabled", Value::Bool(false))]),
+            );
+            self.call(
+                "Emulation.setLocaleOverride",
+                Value::obj([("locale", Value::str(""))]),
+            );
+            self.call(
+                "Emulation.setTimezoneOverride",
+                Value::obj([("timezoneId", Value::str(""))]),
+            );
+            self.view(CELLS[SEND_CELL]);
+        }
+        self.eval("0")
+            .unwrap_or_else(|why| panic!("stage flush: {why}"));
+        self.kept = None;
+        std::mem::take(&mut self.problems)
     }
 
     fn view(&mut self, cell: Cell) {
