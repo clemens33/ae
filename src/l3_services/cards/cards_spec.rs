@@ -584,7 +584,7 @@ fn cards_text_goes_out_in_one_fence_and_without_a_path() {
     let (rig, link) = (Rig::new(), "Use A, B (or C): https://example.invalid?");
     rig.edit("[cards]\n", "[cards]\ntext = on\n");
     let held = "Read /srv/plan\nRead ~/plan\nSet at=/srv/plan\nRead \"/srv/plan\" now\n\
-                Ask (/srv/plan)\nUse `plan` now";
+                Read „/srv/plan“ now\nAsk (/srv/plan)\nUse `plan` now";
     decide(&rig, &format!("{link}\nDo 3/4 and/or wait\n{held}"));
     rig.run(0, 0);
     let (body, card) = (rig.gh.own(), own(&rig));
@@ -592,7 +592,7 @@ fn cards_text_goes_out_in_one_fence_and_without_a_path() {
     assert!(fenced && body.matches('`').count() == 6, "{body}");
     assert!(!body.contains("plan"), "{body}");
     let sent: Vec<&str> = card.text.iter().map(|(_, text)| text.as_str()).collect();
-    let right = (8, vec![link, "Do 3/4 and/or wait"]);
+    let right = (9, vec![link, "Do 3/4 and/or wait"]);
     assert_eq!((card.decisions, sent), right);
     // GitHub keeps the old bodies, so no later one may say the text again.
     rig.edit("text = on", "text = off");
@@ -634,7 +634,13 @@ fn cards_text_shows_three_passive_decisions_of_a_peer() {
     assert!(text.contains("Choose the name") && !board(&rig, 0).contains("@all"));
     fs::write(&cache, &text).expect("the cache again");
     rig.gh.put(GAMMA, peer(GAMMA, 6, rig.at(5)));
+    // The shape of a real decision: it has no unsafe part, so all of it is shown.
+    let real = "Publish v2027.1.8 from box2? 1) yes, aedev:lead starts 2) wait 3/4 h \
+                (recommend 1) #shop";
+    let card = peer(BETA, 6, rig.at(5)) + "decision: D1 " + real;
+    rig.gh.put(BETA, format!("```\n{card}\n```\n"));
     rig.run(5, 5);
+    assert!(board(&rig, 5).contains(real), "{}", board(&rig, 5));
     let state = rig.noted("ae/cards/state");
     let left = (state.clone() + &board(&rig, 5)).contains("Choose the name");
     assert!(!state.is_empty() && !left, "{state}");
