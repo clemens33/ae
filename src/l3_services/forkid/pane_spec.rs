@@ -222,7 +222,7 @@ fn a_report_names_the_conversation_it_recorded_when_the_tool_goes_on_meanwhile()
     seat.works_in(NEW);
     let (state, at) = (seat.tmux.path("state"), &seat.tmux);
     let mut looks = 0;
-    let said = in_pane(&state, &at.server, (&at.pane, "main"), |row, _| {
+    let said = in_pane(&state, &at.server, (&at.pane, "main"), false, |row, _| {
         let world = Turning {
             seat: &seat,
             pane: pane(at, &seat.home, &seat.work),
