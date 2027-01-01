@@ -1414,8 +1414,11 @@ fn a_live_session_file_is_named_in_exactly_one_place() {
             "\"memo.tsv.lock\"",
             "\"meta.lock\"",
         ] {
+            // Grok names a file of its own conversation like ae's journal. ae only reads it there.
+            let grok = name == "src/l3_services/board/filestate/grok.rs";
+            let own = usize::from(grok && literal == "\"events.jsonl\"");
             assert!(
-                !code.contains(literal),
+                code.matches(literal).count() == own,
                 "{name} spells {literal} itself; a live session file is named in src/l2_model/store.rs"
             );
         }
