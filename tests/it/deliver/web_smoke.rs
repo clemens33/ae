@@ -1790,3 +1790,204 @@ mod web_topiclive_browser_spec;
 
 #[path = "web_queue_browser_spec.rs"]
 mod web_queue_browser_spec;
+
+// The same collector as the Chrome run. A vector takes the place of the tab.
+#[test]
+fn smokeall203_checks_after_a_red_stage_and_keeps_each_failure_in_order() {
+    let mut log = Stages::default();
+    let mut calls = Vec::new();
+    for (name, failure) in [
+        ("a", None),
+        ("b", Some("first")),
+        ("c", None),
+        ("d", Some("last")),
+    ] {
+        log.stage(
+            name,
+            &mut calls,
+            |seen| {
+                seen.push(name);
+                failure.map(str::to_owned)
+            },
+            |seen, _| {
+                seen.push("reset");
+                Vec::new()
+            },
+        );
+    }
+    assert_eq!(
+        calls,
+        ["a", "reset", "b", "reset", "c", "reset", "d", "reset"]
+    );
+    assert_eq!(log.red, ["b: first", "d: last"]);
+}
+
+#[test]
+fn smokeall203_a_panic_loses_only_its_stage() {
+    let mut log = Stages::default();
+    let mut ran = false;
+    let detail = "link";
+    log.stage(
+        "first",
+        &mut ran,
+        |_| panic!("lost {detail}"),
+        |_, _| Vec::new(),
+    );
+    log.stage(
+        "next",
+        &mut ran,
+        |seen| {
+            *seen = true;
+            None
+        },
+        |_, _| Vec::new(),
+    );
+    assert!(ran);
+    assert_eq!(log.red.len(), 1);
+    assert!(log.red[0].contains("first") && log.red[0].contains("lost link"));
+}
+
+#[test]
+fn smokeall203_a_broken_reset_counts_every_remaining_stage_as_red() {
+    for failure in [None, Some("check failed")] {
+        let mut log = Stages::default();
+        log.stage(
+            "a",
+            &mut (),
+            |_| failure.map(str::to_owned),
+            |_, _| panic!("broken tab"),
+        );
+        assert_eq!(log.red[0].contains("check failed"), failure.is_some());
+        for name in ["b", "c"] {
+            log.stage(name, &mut (), |_| panic!("unreachable"), |_, _| Vec::new());
+        }
+        assert_eq!(log.red.len(), 3);
+        assert!(log.red[0].contains("broken tab"));
+        for (line, name) in log.red[1..].iter().zip(["b", "c"]) {
+            assert!(line.starts_with(name) && line.contains("NOT RUN"), "{line}");
+        }
+    }
+}
+
+#[test]
+fn smokeall203_a_late_console_error_belongs_to_the_stage_that_just_finished() {
+    let mut log = Stages::default();
+    let mut problems: Vec<String> = Vec::new();
+    log.stage(
+        "a",
+        &mut problems,
+        |_| None,
+        |events, _| {
+            events.push("console error".to_owned());
+            std::mem::take(events)
+        },
+    );
+    log.stage(
+        "b",
+        &mut problems,
+        |_| None,
+        |events, _| std::mem::take(events),
+    );
+    assert_eq!(log.red.len(), 1);
+    assert!(log.red[0].starts_with("a:") && log.red[0].contains("console error"));
+}
+
+#[test]
+fn smokeall203_all_green_and_the_first_planted_failure() {
+    for planted in [false, true] {
+        let mut log = Stages {
+            planted,
+            ..Stages::default()
+        };
+        let mut calls = Vec::new();
+        for name in ["a", "b", "c"] {
+            log.stage(
+                name,
+                &mut calls,
+                |seen| {
+                    seen.push(name);
+                    (planted && name == "b").then(|| "planted".to_owned())
+                },
+                |_, _| Vec::new(),
+            );
+        }
+        if planted {
+            assert_eq!(calls, ["a", "b"]);
+            assert_eq!(log.red, ["b: planted"]);
+        } else {
+            assert_eq!(calls, ["a", "b", "c"]);
+            assert!(log.red.is_empty());
+            log.finish();
+        }
+    }
+}
+
+#[test]
+fn smokeall203_failed_cells_block_both_dependants_and_leave_other_listeners_alone() {
+    for crash in [false, true] {
+        let mut log = Stages::default();
+        let mut calls = Vec::new();
+        for name in ["cells", "signed_out", "s3a", "p6", "restart"] {
+            log.stage(
+                name,
+                &mut calls,
+                |seen| {
+                    seen.push(name);
+                    assert!(!(name == "cells" && crash), "focus");
+                    (name == "cells").then(|| "focus".to_owned())
+                },
+                |_, _| Vec::new(),
+            );
+        }
+        assert_eq!(calls, ["cells", "s3a", "restart"]);
+        assert_eq!(log.red.len(), 3);
+        assert!(log.red[1].starts_with("signed_out: NOT RUN"));
+        assert!(log.red[2].starts_with("p6: NOT RUN"));
+    }
+}
+
+#[test]
+fn smokeall203_reset_knows_the_result_and_late_errors_do_not_count_twice() {
+    let mut log = Stages::default();
+    let mut flags = Vec::new();
+    for name in ["green", "red", "panic"] {
+        log.stage(
+            name,
+            &mut flags,
+            |_| match name {
+                "green" => None,
+                "red" => Some("lost box".to_owned()),
+                _ => panic!("panic in stage"),
+            },
+            |seen, failed| {
+                seen.push(failed);
+                if failed {
+                    vec!["late".to_owned()]
+                } else {
+                    Vec::new()
+                }
+            },
+        );
+    }
+    assert_eq!(flags, [false, true, true]);
+    assert_eq!(log.red.len(), 2);
+    assert!(log.red[0].contains("lost box") && log.red[1].contains("panic in stage"));
+}
+
+#[test]
+fn smokeall203_the_failure_at_the_end_names_every_red_stage_and_its_reason() {
+    let mut log = Stages::default();
+    for (name, why) in [("alpha", "bad row"), ("beta", "missing box")] {
+        log.stage(name, &mut (), |_| Some(why.to_owned()), |_, _| Vec::new());
+    }
+    let Err(payload) = std::panic::catch_unwind(|| log.finish()) else {
+        panic!("red stages passed");
+    };
+    let Some(report) = payload.downcast_ref::<String>() else {
+        panic!("missing summary");
+    };
+    assert!(
+        report.contains("alpha: bad row") && report.contains("beta: missing box"),
+        "{report}"
+    );
+}
