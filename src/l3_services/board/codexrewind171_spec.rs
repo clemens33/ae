@@ -1,7 +1,8 @@
 //! codexrewind171 C1. When a person edits an earlier message, Codex 0.180.0 keeps the id of the
 //! conversation and writes on in a new file, `rollout-<time>-<id>_<segment>.jsonl`, in the day
 //! folder of the edit. These cells ask the readers of the current conversation for that file.
-//! The id of a segment carries the time of the edit; the name carries local time.
+//! The id of a segment carries the time of the edit; the name carries local time. Usage counts the
+//! turns of every file of the conversation, each once (C1b).
 
 use super::filestate::{Carry, ends_mid_turn, fact_now};
 use super::follow::Follow;
@@ -112,26 +113,6 @@ fn landed(at: &str, client: &str) -> String {
 
 fn model(at: &str) -> String {
     row(at, "turn_context", r#"{"model":"gpt-5.6-luna"}"#)
-}
-
-/// A token count row: the totals of the conversation so far and the last call.
-fn counted(at: &str, total: u64, last: u64) -> String {
-    let usage = |tokens: u64| {
-        format!(
-            r#"{{"input_tokens":{},"output_tokens":3,"total_tokens":{tokens}}}"#,
-            tokens.saturating_sub(3)
-        )
-    };
-    let info = format!(
-        r#"{{"total_token_usage":{},"last_token_usage":{}}}"#,
-        usage(total),
-        usage(last)
-    );
-    row(
-        at,
-        "event_msg",
-        &format!(r#"{{"type":"token_count","info":{info}}}"#),
-    )
 }
 
 /// A token count that states the account's limit windows: five hours and seven days.
@@ -576,24 +557,158 @@ fn codexrewind171_the_limit_windows_come_from_the_newest_file() {
     assert_eq!(used, ["40%", "70%"]);
 }
 
-/// C1 moves no number. The files of edits are counted from C1b on, which changes this cell.
-#[test]
-fn codexrewind171_the_usage_numbers_stay_as_they_were() {
-    let rig = Rig::new("usage");
+/// A token count with the counters of the conversation so far and of the last call, each as input
+/// (cached input included), cached input and output.
+fn counters(at: &str, total: [u64; 3], last: [u64; 3]) -> String {
+    let usage = |[input, cached, output]: [u64; 3]| {
+        format!(
+            r#"{{"input_tokens":{input},"cached_input_tokens":{cached},"output_tokens":{output},"total_tokens":{}}}"#,
+            input + output
+        )
+    };
+    let info = format!(
+        r#"{{"total_token_usage":{},"last_token_usage":{}}}"#,
+        usage(total),
+        usage(last)
+    );
+    row(
+        at,
+        "event_msg",
+        &format!(r#"{{"type":"token_count","info":{info}}}"#),
+    )
+}
+
+/// A first file with three turns. The edits of these cells drop the last of them or more.
+fn billed_first() -> Vec<String> {
     let mut rows = first_rows();
-    rows.extend([model(T3), counted(T3, 103, 103)]);
-    rig.write(&first(), &rows);
-    let now = SINCE + 3_600;
-    let before = rig.usage(now);
-    assert!(before.0.sessions[0].seats[0].tokens.total() > 0, "counted");
-    let newest = edit("2026-09-08", "09-30-00", SAME_DAY);
-    let edited = [
+    rows.extend([
+        model(T3),
+        counters(T3, [1_000, 400, 100], [1_000, 400, 100]),
+        counters(T3, [2_500, 1_400, 150], [1_500, 1_000, 50]),
+        counters(T3, [4_100, 2_800, 190], [1_600, 1_400, 40]),
+    ]);
+    rows
+}
+
+/// The file of an edit that kept the first turn: its totals go on from that turn. Its two turns ran
+/// at `one` and at `two`.
+fn billed_edit(one: &str, two: &str) -> Vec<String> {
+    vec![
         edited_head(E0),
         model(E1),
-        started(E1, "b"),
-        counted(E1, 206, 103),
-        completed(E1, "b"),
+        counters(one, [1_700, 700, 120], [700, 300, 20]),
+        counters(two, [3_600, 2_400, 135], [1_900, 1_700, 15]),
+    ]
+}
+
+/// The billed input, the cached input and the output of the seat.
+fn billed(seen: &crate::usage::Observation) -> [u64; 3] {
+    let tokens = &seen.sessions[0].seats[0].tokens;
+    [tokens.input, tokens.cache_read, tokens.output]
+}
+
+/// The known tokens and the coverage of each of the six hours of the seat.
+fn hours(report: &str) -> Vec<(i64, String)> {
+    use crate::json::Value;
+    fn items(value: &Value, key: &str) -> Vec<Value> {
+        match value.get(key) {
+            Some(Value::Arr(items)) => items.clone(),
+            other => panic!("{key}: {other:?}"),
+        }
+    }
+    let report = crate::json::parse(report.trim()).expect("a report");
+    let session = items(&report, "sessions").remove(0);
+    let seat = items(&session, "seats").remove(0);
+    items(&seat, "hours")
+        .iter()
+        .map(|hour| match hour.get("known_tokens") {
+            Some(Value::Num(tokens)) => {
+                let coverage = hour.get_str("coverage").unwrap_or_default();
+                (*tokens, coverage.to_owned())
+            }
+            other => panic!("known_tokens: {other:?}"),
+        })
+        .collect()
+}
+
+fn complete(tokens: [i64; 6]) -> Vec<(i64, String)> {
+    tokens.map(|known| (known, "complete".to_owned())).to_vec()
+}
+
+/// Codex bills every turn once, in the file that holds it. The first file starts at zero. A file of
+/// an edit starts at what it kept, its first total less its first last call.
+///
+/// Kills: the first file alone, the newest file alone, a sum of the last totals (the kept turns
+/// twice) and one run of counters over all files.
+#[test]
+fn codexrewind171_usage_counts_every_billed_turn_once() {
+    let rig = Rig::new("billed");
+    rig.write(&first(), &billed_first());
+    rig.write(
+        &edit("2026-09-08", "09-30-00", SAME_DAY),
+        &billed_edit(E1, E1),
+    );
+    // A second edit, days later, that kept the first turn of the edit before.
+    let again = [
+        edited_head(L0),
+        model(L1),
+        counters(L1, [2_200, 900, 130], [500, 200, 10]),
     ];
-    rig.write(&newest, &edited);
-    assert_eq!(rig.usage(now), before);
+    rig.write(&edit("2026-09-13", "10-00-00", LATEST), &again);
+    let (seen, _) = rig.usage(LOOK);
+    // 4100, 2800, 190 and 2600, 2000, 35 and 500, 200, 10; cached input is not billed as input.
+    assert_eq!(billed(&seen), [2_200, 5_000, 235]);
+    assert!(!seen.sessions[0].seats[0].approximate, "{seen:?}");
+}
+
+/// Kills: a first turn of an edit that is lost, hours before it that count as unknown, and one run of
+/// counters over both files.
+#[test]
+fn codexrewind171_the_hours_hold_the_turns_of_both_files() {
+    let rig = Rig::new("hours");
+    rig.write(&first(), &billed_first());
+    rig.write(
+        &edit("2026-09-08", "09-30-00", SAME_DAY),
+        &billed_edit("2026-09-08T10:40:00.000Z", "2026-09-08T11:20:00.000Z"),
+    );
+    // 11:30: the hours from 06:00 to 11:00.
+    let (_, report) = rig.usage(SINCE + 9_000);
+    assert_eq!(hours(&report), complete([0, 0, 0, 4_290, 720, 1_915]));
+}
+
+/// GREEN on C1: a guard.
+///
+/// Kills: a seat that reads as unreadable, or hours that read as unknown, because the newest file
+/// has no count yet.
+#[test]
+fn codexrewind171_an_edit_with_no_count_yet_keeps_the_numbers() {
+    let rig = Rig::new("nocount");
+    rig.write(&first(), &billed_first());
+    rig.write(
+        &edit("2026-09-08", "09-30-00", SAME_DAY),
+        &[edited_head(E0)],
+    );
+    let (seen, report) = rig.usage(SINCE + 3_600);
+    let seat = &seen.sessions[0].seats[0];
+    assert_eq!(seat.coverage, crate::usage::Coverage::Read, "{seen:?}");
+    assert_eq!(seat.model, "gpt-5.6-luna");
+    assert_eq!(billed(&seen), [1_300, 2_800, 190]);
+    // 10:00: the hours from 05:00 to 10:00.
+    assert_eq!(hours(&report), complete([0, 0, 0, 0, 4_290, 0]));
+}
+
+/// Without its first last call a file of an edit has no start value: ae does not guess one.
+#[test]
+fn codexrewind171_an_edit_without_a_start_value_is_unreadable() {
+    let rig = Rig::new("nostart");
+    rig.write(&first(), &billed_first());
+    let alone = r#"{"type":"token_count","info":{"total_token_usage":{"input_tokens":1700,"cached_input_tokens":700,"output_tokens":120}}}"#;
+    let edited = [edited_head(E0), model(E1), row(E1, "event_msg", alone)];
+    rig.write(&edit("2026-09-08", "09-30-00", SAME_DAY), &edited);
+    let (seen, _) = rig.usage(SINCE + 3_600);
+    let coverage = &seen.sessions[0].seats[0].coverage;
+    assert!(
+        matches!(coverage, crate::usage::Coverage::Unreadable(_)),
+        "{seen:?}"
+    );
 }

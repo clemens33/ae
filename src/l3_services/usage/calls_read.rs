@@ -3104,3 +3104,7 @@ mod lazy_spec;
 #[cfg(test)]
 #[path = "calls_read_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "codexrewind171_tools_spec.rs"]
+mod rewind171_spec;
