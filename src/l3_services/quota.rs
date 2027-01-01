@@ -6329,7 +6329,7 @@ pub(crate) fn find_codex_rollout_listed(
     })))
 }
 
-/// The original sorts first. A rewind writes a UUIDv7 segment in local clock time,
+/// The original sorts first. A rewind writes a `UUIDv7` segment in local clock time,
 /// which can go backwards, so only the segment id orders two edits.
 pub(crate) fn rollout_segment<'a>(path: &'a Path, id: &str) -> Option<&'a str> {
     let stem = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
