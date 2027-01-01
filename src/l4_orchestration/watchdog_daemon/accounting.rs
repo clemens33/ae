@@ -379,7 +379,7 @@ pub(super) fn slot_latched(verdicts: &[(String, SeatVerdict)], slot: &str) -> bo
 /// Count a human-only prompt, and NAME it once it has held. `None` means the
 /// pane shows none this cycle and the branch does not apply.
 ///
-/// The stability count is the whole false-positive bound: a menu a human is
+/// The stability count filters transient dialogs. A menu a human is
 /// scrolling through redraws, and one cycle of it is not a seat that is stuck.
 /// It also absorbs the detector's one known miss: a modal painted before its
 /// selection lands carries no `>` row and classifies as nothing, which costs a
@@ -392,14 +392,26 @@ fn book_human_prompt(
     prior: &PaneState,
     next: &mut PaneState,
     effects: &mut Vec<Effect>,
-    (seen, trust): (&Observation, Option<&crate::autotrust::Due>),
+    (seen, trust, activity): (&Observation, Option<&crate::autotrust::Due>, &Activity),
     knobs: &Knobs,
 ) -> Option<Verdict> {
     let prompt = seen.human_prompt.as_ref()?;
     let restarted =
         prior.prompt_start.is_some() && seen.start.is_some() && prior.prompt_start != seen.start;
     let ordinary = seen.sweep.is_none();
-    let dialog = if ordinary {
+    // A check Claude can refuse itself still holds delivery. Clear a previous
+    // notice now, even when both questions have the same generic words.
+    let dialog = if let Some((n, due)) = activity.bypass {
+        let key = crate::watchdog::capture_digest(&format!("bypass:{n}"));
+        if !due {
+            release_prompt(prior, next, effects, seen, knobs);
+            next.sweep_prompt = Some(key);
+            next.prompt_start.clone_from(&seen.start);
+            next.human_prompt_streak = knobs.human_prompt_cycles.saturating_sub(1);
+            return Some(Verdict::Active);
+        }
+        key
+    } else if ordinary {
         decision_key(prompt)
     } else {
         prompt_identity(prompt)
@@ -544,21 +556,31 @@ pub(super) fn clear_prompt(
     knobs: &Knobs,
 ) {
     if seen.capture_ok && seen.human_prompt.is_none() {
-        if prior.human_prompt_streak >= knobs.human_prompt_cycles
-            || (prior.human_prompt_streak > 0 && prior.named_prompt.is_some())
-            || seen.prompt_named
-        {
-            effects.push(Effect::Emit {
-                action: "human-prompt-cleared",
-                summary: "the human-only prompt is gone from the pane".to_owned(),
-            });
-        }
-        next.human_prompt_streak = 0;
-        next.prompt_start = None;
-        next.sweep_prompt = None;
-        next.prompt_folder = None;
-        next.named_prompt = None;
+        release_prompt(prior, next, effects, seen, knobs);
     }
+}
+
+fn release_prompt(
+    prior: &PaneState,
+    next: &mut PaneState,
+    effects: &mut Vec<Effect>,
+    seen: &Observation,
+    knobs: &Knobs,
+) {
+    if prior.human_prompt_streak >= knobs.human_prompt_cycles
+        || (prior.human_prompt_streak > 0 && prior.named_prompt.is_some())
+        || seen.prompt_named
+    {
+        effects.push(Effect::Emit {
+            action: "human-prompt-cleared",
+            summary: "the human-only prompt is gone from the pane".to_owned(),
+        });
+    }
+    next.human_prompt_streak = 0;
+    next.prompt_start = None;
+    next.sweep_prompt = None;
+    next.prompt_folder = None;
+    next.named_prompt = None;
 }
 
 /// Whether this cycle is inside a usage-limit episode: the notice is on
@@ -1241,7 +1263,7 @@ fn account_ordinary(
     prior: &PaneState,
     mut next: PaneState,
     mut effects: Vec<Effect>,
-    (seen, trust, activity): (&Observation, Option<&crate::autotrust::Due>, &Activity),
+    facts @ (seen, _, activity): (&Observation, Option<&crate::autotrust::Due>, &Activity),
     knobs: &Knobs,
 ) -> Accounting {
     // The pane half of "unchanged since the proof" (#225), every cycle.
@@ -1278,9 +1300,7 @@ fn account_ordinary(
         if seen.harness.frame.is_busy() {
             next.probe_last_busy = Some(seen.now_epoch);
         }
-        if seen.human_prompt.is_some() {
-            book_human_prompt(prior, &mut next, &mut effects, (seen, trust), knobs);
-        }
+        let verdict = book_human_prompt(prior, &mut next, &mut effects, facts, knobs);
         if seen.human_prompt.is_some()
             || (!seen.capture_ok && (prior.human_prompt_streak > 0 || seen.prompt_named))
         {
@@ -1288,7 +1308,7 @@ fn account_ordinary(
             return Accounting {
                 next,
                 effects,
-                verdict: Verdict::HumanPrompt,
+                verdict: verdict.unwrap_or(Verdict::HumanPrompt),
                 moved: false,
             };
         }
@@ -1413,7 +1433,7 @@ fn account_ordinary(
     // human-only prompt, but the prompt is still BOOKED under it: named once
     // per episode, so a seat stuck on a modal still summons the human.
     if let Some(kind) = seen.quiet {
-        book_human_prompt(prior, &mut next, &mut effects, (seen, trust), knobs);
+        book_human_prompt(prior, &mut next, &mut effects, facts, knobs);
         // A usage limit FIRST SEEN no earlier than the declaration outranks it
         // and ends nothing: its release hands the bar straight back. One that
         // was already showing when the seat declared stays under it. A tie
@@ -1494,7 +1514,7 @@ fn account_ordinary(
     //      news — and ABOVE the harness frames, because those are where `Stale`
     //      is decided and a seat waiting on a modal is silent BY NATURE. If
     //      stale won here the feature would never draw.
-    if let Some(prompt) = book_human_prompt(prior, &mut next, &mut effects, (seen, trust), knobs) {
+    if let Some(prompt) = book_human_prompt(prior, &mut next, &mut effects, facts, knobs) {
         return Accounting {
             next,
             effects,

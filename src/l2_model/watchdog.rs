@@ -591,7 +591,7 @@ impl HumanPrompt {
     /// fixed words of its kind, never text of the dialog.
     pub(crate) fn held_ask(class: crate::hookstate::Class) -> Self {
         let (kind, question) = match class {
-            crate::hookstate::Class::Permission => {
+            crate::hookstate::Class::Permission | crate::hookstate::Class::Bypass => {
                 (DialogKind::Permission, "Claude asks for permission")
             }
             _ => (DialogKind::ModelQuestion, "Claude asks a question"),

@@ -603,6 +603,8 @@ fn continued_run(carried: &mut PaneState, identity: u64, dead: bool) -> Option<F
 /// — does not change. [`Activity::default`] is exactly today's accounting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Activity {
+    /// Record number and call eligibility for a permission in Claude's bypass mode.
+    pub bypass: Option<(u64, bool)>,
     /// [`crate::procs::task_running`] for the seat this cycle.
     pub task_running: Option<bool>,
     /// The TRACKED quiet state's proof reading (done or wait). `None` leaves
@@ -3534,7 +3536,8 @@ impl Cycle<'_> {
             // The tracked quiet state's proof, the watchdog's last paint and
             // the seat tool's task: what `account_with_activity` adds (#225,
             // #283).
-            let activity = Activity {
+            let mut activity = Activity {
+                bypass: None,
                 task_running: pane
                     .pane_pid
                     .zip(agent_bin.as_deref())
@@ -3747,7 +3750,10 @@ impl Cycle<'_> {
                 && alerts.named
                 && let Some(ask) = &asked
                 && let Some((at, _)) = alerts.newest
-                && events[at].summary.as_deref() == Some(&*accounting::prompt_summary(ask))
+                && ask.bypass.is_none_or(|(_, due)| {
+                    due && events[at].ts.epoch() >= i64::try_from(ask.at / 1000).unwrap_or(i64::MAX)
+                })
+                && events[at].summary.as_deref() == Some(&*accounting::prompt_summary(&ask.prompt))
             {
                 carried.human_prompt_streak = cycles;
             }
@@ -3759,6 +3765,10 @@ impl Cycle<'_> {
             let recorded_ask = asked.is_some();
             if let Some(under) = under.filter(|_| recorded_ask) {
                 carry.asked.insert(slot.clone(), (under, calm));
+            }
+            let drawn = crate::watchdog::human_prompt_class(&capture, bin);
+            if drawn.is_none() {
+                activity.bypass = asked.as_ref().and_then(|ask| ask.bypass);
             }
             let mut seen = Observation {
                 now_epoch: now,
@@ -3777,7 +3787,7 @@ impl Cycle<'_> {
                 limit_menu: false,
                 auto_continue: armed_reading(capture_ok, &capture, tool),
                 capture_ok,
-                human_prompt: crate::watchdog::human_prompt_class(&capture, bin).or(asked),
+                human_prompt: drawn.or_else(|| asked.map(|ask| ask.prompt)),
                 throttle_quota,
                 quiet,
                 ended_wait: resolved.ended,
@@ -4239,6 +4249,7 @@ impl Cycle<'_> {
             let frame = seen.harness.frame;
             let shown = if capture_ok
                 && shown == Verdict::Active
+                && !matches!(activity.bypass, Some((_, false)))
                 && frame == HarnessState::Unknown
                 && !task
                 && crate::harness_state::unread_claude(&capture, tool)

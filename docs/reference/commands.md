@@ -2261,6 +2261,10 @@ Each command reads the global config again.
   question or permission that no screen reader knows, holds back its pastes while a seat runs or
   asks, and takes a limit or an expired login that the record or the file names (a Claude limit only
   with a spent quota). For everything else the screen decides.
+  When Claude reports a permission request in `bypassPermissions` mode, ae holds pastes as usual.
+  Claude can refuse the request itself after two minutes. ae calls you only if the request stays
+  open for three minutes from the hook event. A dialog that ae recognizes on the screen, a model
+  question and a request without a known mode keep the usual two reads.
   A composed seat that clears variables gets no mod.
 - `lean` lets seats [choose when to delegate](delegation.md#with-the-flag-lean). A lead can work alone.
 - `slim` admits [slim Claude or Codex workers](helpers.md#start-a-slim-worker) with `spawn --slim` or `--slim=bare`.

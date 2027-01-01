@@ -123,13 +123,27 @@ fn bound(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Record> {
     read(dir, &seat)
 }
 
+pub(crate) struct Ask {
+    pub prompt: HumanPrompt,
+    pub at: u64,
+    /// Record number and whether Claude's own two-minute check has had a minute to spare.
+    pub bypass: Option<(u64, bool)>,
+}
+
+fn bypass_due(age_ms: u64) -> bool {
+    age_ms >= 180_000
+}
+
 /// The question that the module of the seat holds open for the proven start, once it is old
 /// enough to be one.
-pub(crate) fn asking(dir: &Path, entry: &RosterEntry, start: &str) -> Option<HumanPrompt> {
+pub(crate) fn asking(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Ask> {
     let record = bound(dir, entry, start)?;
     let age = millis(SystemTime::now())?.saturating_sub(record.at);
-    (record.phase == Phase::Asks && age >= ASK_AFTER_MS)
-        .then(|| HumanPrompt::held_ask(record.class))
+    (record.phase == Phase::Asks && age >= ASK_AFTER_MS).then(|| Ask {
+        prompt: HumanPrompt::held_ask(record.class),
+        at: record.at,
+        bypass: (record.class == Class::Bypass).then_some((record.n, bypass_due(age))),
+    })
 }
 
 /// What is held from the seat now, the limit or expired login that its record or session file

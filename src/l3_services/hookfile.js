@@ -32,7 +32,8 @@ function set($, next, word = '') {
 }
 
 function over($, next, word = '') {
-  if (phase === next && kind === word) return
+  // Two checks can come back to back. Each request starts its own timeout.
+  if (phase === next && kind === word && word !== 'bypass') return
   if (phase !== next) back = [phase, kind, back]
   phase = next
   kind = word
@@ -102,7 +103,8 @@ export function register(on) {
   })
 
   on('classic.PermissionRequest', async ($, event, next) => {
-    if (mine(event, true)) over($, 'asks', event.tool_name === 'AskUserQuestion' ? 'question' : 'permission')
+    const mode = event.permission_mode === 'bypassPermissions' ? 'bypass' : 'permission'
+    if (mine(event, true)) over($, 'asks', event.tool_name === 'AskUserQuestion' ? 'question' : mode)
     return next(event)
   })
 

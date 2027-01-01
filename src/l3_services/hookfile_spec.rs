@@ -56,3 +56,9 @@ fn hookstate165_a_regular_record_belongs_to_one_seat() -> std::io::Result<()> {
     assert!(read(&dir, &own).is_none());
     fs::remove_dir_all(dir)
 }
+
+#[test]
+fn permage195_a_bypass_check_calls_from_three_minutes_on() {
+    assert!(!super::bypass_due(179_999));
+    assert!(super::bypass_due(180_000));
+}

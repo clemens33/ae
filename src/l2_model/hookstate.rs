@@ -32,6 +32,7 @@ pub enum Class {
     Login,
     Api,
     Permission,
+    Bypass,
     Question,
 }
 
@@ -82,6 +83,7 @@ pub fn parse(bytes: &[u8]) -> Option<Record> {
         (Phase::Failed, "login") => Class::Login,
         (Phase::Failed, "api") => Class::Api,
         (Phase::Asks, "permission") => Class::Permission,
+        (Phase::Asks, "bypass") => Class::Bypass,
         (Phase::Asks, "question") => Class::Question,
         (Phase::Failed | Phase::Asks, _) => return None,
         (_, "") => Class::None,
