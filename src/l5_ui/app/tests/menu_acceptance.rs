@@ -402,6 +402,7 @@ fn orchestrator_has_no_sidebar_card_and_row_refusals_never_reach_an_owner() {
     for (status, fact, reason) in [
         (Status::Unknown, fleet::Facts::NotPublished, "unknown"),
         (Status::Running, fleet::Facts::OtherServer, "server"),
+        (Status::Running, fleet::Facts::Unconfirmed, "unconfirmed"),
     ] {
         refold(&mut app, &reader, &root, &[("api", status)]);
         app.facts.insert("api".to_owned(), fact);

@@ -188,6 +188,16 @@ fn property<'a>(node: &'a Value, name: &str) -> &'a Value {
 
 fn row(snapshot: &Value) -> &Value {
     let desk = property(snapshot, "desk");
+    let items = array(desk, "decide");
+    assert_eq!(
+        array(&items[0], "links"),
+        [
+            Value::str("https://example.org/a?x=1&y=2"),
+            Value::str("/tmp/a<b>"),
+            Value::str("https://example.org/c"),
+        ]
+    );
+    assert!(array(&items[1], "links").is_empty());
     let groups = array(desk, "groups");
     assert_eq!(
         groups
@@ -246,17 +256,6 @@ fn topic_detail_and_state_share_a_snapshot_and_keep_independent_etags() {
     assert_eq!(snapshot_response.status, 200);
     let state_value = snapshot_response.json();
     let state_row = row(&state_value);
-    let desk = property(&state_value, "desk");
-    let items = array(desk, "decide");
-    assert_eq!(
-        array(&items[0], "links"),
-        [
-            Value::str("https://example.org/a?x=1&y=2"),
-            Value::str("/tmp/a<b>"),
-            Value::str("https://example.org/c"),
-        ]
-    );
-    assert!(array(&items[1], "links").is_empty());
     assert_eq!(state_row.get_str("title"), Some("Old release"));
     assert_eq!(state_row.get_str("reviewed"), Some("2026-10-03T08:00:00Z"));
     let calls = injection.calls.load(Ordering::SeqCst);

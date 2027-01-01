@@ -551,6 +551,10 @@ fn chat_rows<'a>(
         }
         out.push_str(",\"body\":");
         string(out, text);
+        if let Some(choice) = &row.choice {
+            out.push_str(",\"choice\":");
+            body(out, choice);
+        }
         out.push_str(",\"links\":");
         let mut offered = scan(text, base, &mut files);
         offered.retain(|link| form.offers(&link.range));
@@ -886,7 +890,14 @@ fn decisions(out: &mut String, items: &[topics::DecideItem], key: &[u8; 32]) {
         string(out, &id);
         out.push_str(",\"text\":");
         body(out, &each.text);
-        out.push_str(",\"tags\":");
+        out.push_str(",\"links\":[");
+        for (index, link) in each.links.iter().take(crate::desk::MAX_LINKS).enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            body(out, link);
+        }
+        out.push_str("],\"tags\":");
         slugs(out, each.tags.iter().map(String::as_str));
         out.push_str(",\"choices\":");
         choices(out, choice::parse(&each.text).as_ref());
@@ -1340,7 +1351,7 @@ impl Source for LiveSource {
         };
         Read {
             orchestrator,
-            chat: kept.chat(&self.global),
+            chat: kept.chat(&self.global, &desk.decide),
             desk,
             route,
             fleet,
@@ -1365,7 +1376,7 @@ fn base_of(dir: &Path) -> link::Base {
 
 impl Followed {
     /// The chat, the console driven through every stage it has left.
-    fn chat(&mut self, global: &Path) -> Chat {
+    fn chat(&mut self, global: &Path, decisions: &[topics::DecideItem]) -> Chat {
         let records = &mut self.records;
         let mut snapshot = |dir: &Path| RecordSnapshot::read_with(dir, || records.session(dir));
         let mut read =
@@ -1384,7 +1395,7 @@ impl Followed {
         });
         Chat {
             steer: read.steer,
-            ..chat::rows(&read.lane, main.as_deref().unwrap_or_default())
+            ..chat::rows(&read.lane, main.as_deref().unwrap_or_default(), decisions)
         }
     }
 }
@@ -1722,6 +1733,8 @@ mod tests {
                     },
                     text: format!("choose #a #b {number}"),
                     tags: vec!["a".to_owned(), "b".to_owned()],
+                    links: Vec::new(),
+                    ask: None,
                     answered: None,
                     needs_you: true,
                 })
@@ -2030,6 +2043,8 @@ mod tests {
             },
             text: text.to_owned(),
             tags: Vec::new(),
+            links: Vec::new(),
+            ask: None,
             answered: None,
             needs_you: true,
         };

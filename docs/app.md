@@ -155,9 +155,9 @@ recorded config first.
   died in its pane, the header shows the cause and how to relaunch the agent
   in place of the usual reason and age. A reason from
   a seat the roster lacks is drawn as a row of its own after the roster, so no
-  ask is lost. A session on
-  another tmux server, or one whose watchdog publishes nothing, names that gap
-  instead of seats. The body that does not fit gives its last row to the rows
+  ask is lost. If seat facts are missing, the sidebar says whether ae confirmed
+  another tmux server, could not confirm the server, or saw no watchdog report.
+  The body that does not fit gives its last row to the rows
   it hides, `↑ a · ↓ b more rows`, and the wheel moves it three rows a notch;
   another session starts at its first row.
 - **Chat** column: the selected session's lane, newest at the bottom, with its

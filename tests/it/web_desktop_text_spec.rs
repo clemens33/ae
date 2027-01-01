@@ -105,6 +105,8 @@ fn topic_text_is_masked_in_state_and_in_the_topic_response() {
         item,
         text: question.clone(),
         tags: vec!["p1-unreadable".into()],
+        links: Vec::new(),
+        ask: None,
         answered: None,
         needs_you: true,
     });

@@ -1135,6 +1135,8 @@ mod tests {
             },
             text: format!("Ship {number}? 1) Yes 2) No"),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            links: Vec::new(),
+            ask: None,
             answered: answered.map(|n| (n, ["Yes", "No"][n - 1].to_owned())),
             needs_you,
         }

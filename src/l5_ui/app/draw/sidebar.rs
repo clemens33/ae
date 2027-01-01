@@ -708,6 +708,7 @@ fn agent_rows(ctx: &Ctx<'_, '_>, entry: &SessionEntry, room: u16) -> Vec<Cells> 
     let (mut rows, agents) = match ctx.screen.agents {
         _ if entry.status == Status::Stopped => (gap("Not running: no seat facts."), &[][..]),
         Some(Facts::Seats { agents, .. }) => (Vec::new(), agents.as_slice()),
+        Some(Facts::Unconfirmed) => (gap("No seat facts: tmux server unconfirmed."), &[][..]),
         Some(Facts::OtherServer) => (gap("No seat facts: on another tmux server."), &[][..]),
         Some(Facts::NotPublished) | None => {
             (gap("No seat facts: watchdog publishes none."), &[][..])

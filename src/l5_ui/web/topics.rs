@@ -55,6 +55,9 @@ pub struct DecideItem {
     /// The item's text as the board stores it, never a rendered form.
     pub text: String,
     pub tags: Vec<String>,
+    pub links: Vec<String>,
+    /// The console request that proves the current choice.
+    pub ask: Option<String>,
     /// The option the journal proves the owner chose, and its words.
     pub answered: Option<(usize, String)>,
     /// Whether the person still has to answer: no proved choice, or one whose
@@ -478,14 +481,14 @@ pub(super) fn journal(dir: &Path) -> (Vec<u8>, Vec<Event>) {
     (records, events)
 }
 
-/// The option of `item` the journal proves the owner chose and its words, and
-/// whether that line reached the seat.
+/// The proved option number and label, whether the line reached the seat,
+/// and the request id of the choice.
 pub(super) fn proved(
     dir: &Path,
     board: &crate::desk::Desk,
     item: &crate::desk::Item,
     events: &[Event],
-) -> Option<((usize, String), bool)> {
+) -> Option<((usize, String), bool, String)> {
     use crate::console::submit::{Outcome, read_back};
 
     let (n, ask) = crate::deskcheck::answered::chosen(dir, board, item, events)?;
@@ -498,7 +501,7 @@ pub(super) fn proved(
         read_back(events, &ask, ""),
         Outcome::Held(_) | Outcome::NotDelivered(_)
     );
-    Some(((n, label), !held))
+    Some(((n, label), !held, ask))
 }
 
 /// The DECIDE items of the seat's board.
@@ -529,8 +532,10 @@ fn decide_waits(seat: &Seat, events: &[Event], column: &mut Column) {
             item: item.id,
             text: item.text.clone(),
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
-            needs_you: !matches!(proof, Some((_, true))),
-            answered: proof.map(|(answered, _)| answered),
+            links: item.links.clone(),
+            needs_you: !matches!(proof, Some((_, true, _))),
+            ask: proof.as_ref().map(|(_, _, ask)| ask.clone()),
+            answered: proof.map(|(answered, _, _)| answered),
         });
         join(column, &tags, wait, true);
     }
@@ -897,6 +902,8 @@ mod tests {
                 },
                 text: format!("decide #{slug}"),
                 tags: vec![slug.to_owned()],
+                links: Vec::new(),
+                ask: None,
                 answered: None,
                 needs_you: true,
             })

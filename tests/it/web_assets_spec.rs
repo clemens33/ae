@@ -252,7 +252,7 @@ fn smalls177_an_answered_decision_is_not_counted_as_a_reply_wait() {
     ] {
         assert!(!app.contains(old), "{old}");
     }
-    // The card's note ends `decision, so it cannot be closed`; the period is the walk's.
+    // The walk gives the reason. The card also names who removes that decision.
     let words = "still has an answered decision.".replace(' ', "");
     assert!(app.contains(&words), "{words}");
 }

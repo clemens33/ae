@@ -48,6 +48,8 @@ pub struct Row {
     pub voice: String,
     /// The turn's text.
     pub body: String,
+    /// Display only, for the exact request that answered a current item.
+    pub choice: Option<String>,
 }
 
 /// The chat: its rows oldest first, the older turns that carry a tag, its
@@ -71,9 +73,23 @@ pub struct Chat {
 /// The page's chat for `lane`, whose lead pair's main seat is `main`: the
 /// newest [`ROWS_MAX`] turns as rows, then every message that stands paused, and,
 /// of the turns before those, the ones that carry a tag, each with the app's
-/// header words, text unchanged.
+/// header words, text unchanged. A current decision may supply a display
+/// label for the row whose request id proves its answer.
 #[must_use]
-pub fn rows(lane: &Lane, main: &str) -> Chat {
+pub fn rows(lane: &Lane, main: &str, decisions: &[super::topics::DecideItem]) -> Chat {
+    let turn = |item: &Item| {
+        let mut turn = row(item, main);
+        if let Kind::Asked { id, gap: None, .. } = &item.kind {
+            turn.choice = decisions
+                .iter()
+                .find(|d| d.ask.as_ref() == Some(id))
+                .and_then(|d| {
+                    let (n, label) = d.answered.as_ref()?;
+                    (item.body == format!("{} {n}", d.item)).then(|| format!("{}: {label}", d.item))
+                });
+        }
+        turn
+    };
     let items = lane.items.iter();
     let (paused, turns): (Vec<&Item>, Vec<&Item>) =
         items.partition(|item| matches!(item.kind, Kind::Paused { .. }));
@@ -82,14 +98,11 @@ pub fn rows(lane: &Lane, main: &str) -> Chat {
     let older = before
         .iter()
         .filter(|item| !topic::tags(window(&item.body)).is_empty())
-        .map(|item| row(item, main))
+        .copied()
+        .map(turn)
         .collect();
     Chat {
-        rows: newest
-            .iter()
-            .chain(&paused)
-            .map(|item| row(item, main))
-            .collect(),
+        rows: newest.iter().chain(&paused).copied().map(turn).collect(),
         older,
         coverage: lane.coverage.clone(),
         steer: None,
@@ -108,6 +121,7 @@ fn row(item: &Item, main: &str) -> Row {
         what,
         voice: voice_word(voice).to_owned(),
         body: item.body.clone(),
+        choice: None,
     }
 }
 
@@ -296,6 +310,7 @@ mod tests {
                 coverage: Vec::new(),
             },
             "lead",
+            &[],
         );
         assert_eq!(chat.rows.len(), ROWS_MAX);
         assert_eq!(chat.cut, early.len());
@@ -324,7 +339,7 @@ mod tests {
         let mut items: Vec<Item> = (0..=ROWS_MAX).map(|_| item(turn())).collect();
         items.extend((0..=ROWS_MAX).map(|at| item(pause(at))));
         let coverage = Vec::new();
-        let chat = rows(&Lane { items, coverage }, "lead");
+        let chat = rows(&Lane { items, coverage }, "lead", &[]);
         assert_eq!(chat.cut, 1, "one turn is left out");
         assert_eq!(chat.rows.len(), ROWS_MAX + ROWS_MAX + 1);
         let (turns, paused) = chat.rows.split_at(ROWS_MAX);

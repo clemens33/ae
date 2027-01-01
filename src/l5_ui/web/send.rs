@@ -1609,7 +1609,7 @@ fn answered(dir: &Path, decide: &Decide, own: Option<&str>) -> Option<String> {
     if own.is_some_and(|own| events.iter().any(|it| it.reference.as_deref() == Some(own))) {
         return None;
     }
-    let ((n, label), _) = super::topics::proved(dir, &board, item, &events)?;
+    let ((n, label), _, _) = super::topics::proved(dir, &board, item, &events)?;
     Some(crate::deskcheck::answered::answered_words(
         item.id, n, &label,
     ))

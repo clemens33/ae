@@ -69,6 +69,7 @@ impl Card {
         } else {
             match (status, facts) {
                 (Some(Status::Unknown) | None, _) => Some(format!("{name}'s state is unknown")),
+                (_, Some(Facts::Unconfirmed)) => Some(format!("{name}: tmux server unconfirmed")),
                 (_, Some(Facts::OtherServer)) => Some(format!("{name} is on another tmux server")),
                 _ => None,
             }

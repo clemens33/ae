@@ -392,6 +392,10 @@ const opens = (url) => opensWeb(url) || opensFile(url);
 const anchor = (href, label) =>
   html`<a href=${href} target="_blank" rel="noopener noreferrer">${label}</a>`;
 
+// Board paths are references. Only chat file links carry the server's proof.
+const decisionLinks = (row) => (row.links || []).slice(0, 3).map((href) =>
+  html`<p class="dq-text">${opensWeb(href) && !href.includes("#c=…") ? anchor(href, href) : href}</p>`);
+
 // A turn's text with the links the server found in it: each one a link that
 // opens in a new tab, the rest plain text children. A link whose range or
 // href is not one the page expects stays text.
@@ -527,7 +531,7 @@ function Row({ row, tag }) {
       ${row.what ? qualifier(row) : null}
       <time>${clock(row.micros)}</time>
     </div>
-    ${row.body ? html`<div class=${row.md ? "bub md" : "bub"}>${row.md ? blocks(row.md, leadTag(row, tag)) : lead(row, tag)}</div>` : null}
+    ${row.body ? html`<div class=${row.md ? "bub md" : "bub"}>${row.choice || (row.md ? blocks(row.md, leadTag(row, tag)) : lead(row, tag))}</div>` : null}
   </article>`;
 }
 
@@ -1183,6 +1187,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
           ${tagged.map(
             (row) => html`<div class="dline" key=${row.item} data-item=${row.item}>
               <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.choices ? row.choices.question : decisionLine(row)}</p>
+              ${decisionLinks(row)}
               ${row.answered && !row.needs_you ? html`<p class="dq-text">Answered: ${row.answered.n}) ${row.answered.label}</p>` : null}
               <p class="dlinks">
                 ${row.tags.map(
@@ -1349,7 +1354,9 @@ function Card({ card, running, fresh, closeLine, outcome, lines, route, decide, 
     ${stranded ? html`<p class="note" data-role="no-route">${NO_ROUTE}</p>` : null}
     ${outcome ? html`<p class="note cl-note" role="status">${outcome}</p>` : null}
     ${blocked
-      ? html`<p class="note">${needs ? "This topic is under Needs you" : card.waits.every(done) ? "This topic still has an answered decision" : "This topic waits for a reply"}, so it cannot be closed from here.</p>`
+      ? html`<p class="note">${!needs && card.waits.every(done)
+          ? "This topic cannot be closed until the orchestrator removes the answered decision."
+          : (needs ? "This topic is under Needs you" : "This topic waits for a reply") + ", so it cannot be closed from here."}</p>`
       : null}
   </aside>`;
 }
@@ -2038,11 +2045,12 @@ function makeLines(live, redraw) {
         return;
       }
       const row = decide ? current(decide.item) : null;
+      const option = choice && row?.choices?.options.find((one) => String(one.n) === choice);
       const offered =
         !decide ||
         (Boolean(row) &&
           row.bind === decide.bind &&
-          (choice ? Boolean(row.choices) && row.choices.options.some((one) => String(one.n) === choice) : !row.choices));
+          (choice ? Boolean(option) : !row.choices));
       if (!offered) {
         r.note = line("error", "Not sent: the decision changed, reload.");
         redraw();
@@ -2060,6 +2068,7 @@ function makeLines(live, redraw) {
       }
       r.phase = "send";
       r.line = text;
+      r.display = option ? decide.item + ": " + option.label : text;
       r.decide = decide;
       r.slug = slug || "";
       r.route = live.route;
@@ -2119,7 +2128,7 @@ function makeLines(live, redraw) {
           r.phase = "sent";
           r.note =
             shown.kind === "sent"
-              ? { kind: "sent", label: "", words: 'Answered "' + r.line + '": waiting for the orchestrator.', id: shown.id }
+              ? { kind: "sent", label: "", words: 'Answered "' + r.display + '": waiting for the orchestrator.', id: shown.id }
               : shown;
         } else {
           // A new topic is done with: the form is free for the next one.
@@ -2353,6 +2362,7 @@ function DecisionAnswer({ lines, route, item, text, decision, compose, mark, tag
     html`<p class="dq-text"><span class="mute sm">${item}</span> ${words}${mark ? html` <span class="mute sm">${mark}</span>` : null}</p>`;
   return html`<form class="decision-answer dq" data-item=${item} tabIndex="-1" onSubmit=${submit}>
     ${heading(choices ? choices.question : withoutLegacyMarker(text))}
+    ${aligned ? decisionLinks(decision) : null}
     ${answered
       ? html`<p class="dq-text">Answered: ${answered.n}) ${answered.label}</p>${decision.needs_you
           ? html`<p class="note" data-role="not-delivered">The orchestrator did not get it. Send ${item + " " + answered.n} again from the chat.</p>`

@@ -900,6 +900,14 @@ fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
     );
     let away = "0199c0de-aaaa-4890-abcd-ef0123456789";
     rig.meta("openaway", away, &other, "spawned.0");
+    // The local socket answers, but this session has no AE_SESSION to prove ownership.
+    rig.tmux(&["new-session", "-d", "-s", "openlocal", "sleep", "600"]);
+    rig.meta(
+        "openlocal",
+        "0199c0de-aaaa-4890-abcd-ef0123456787",
+        &rig.socket,
+        "spawned.0",
+    );
     // A selector alone proves nothing when its server cannot be read.
     rig.meta(
         "openlost",
@@ -915,6 +923,7 @@ fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
         (FOREIGN, "No seat facts: watchdog publishes none."),
         ("openaway", "No seat facts: on another tmux server."),
         ("openlost", "No seat facts: tmux server unconfirmed."),
+        ("openlocal", "No seat facts: tmux server unconfirmed."),
     ] {
         rig.click(&app, session, false);
         let shown = rig.wait_screen(&app, "GUARD the session without facts is selected", |s| {

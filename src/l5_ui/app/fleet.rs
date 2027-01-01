@@ -26,6 +26,8 @@ pub enum Facts {
     },
     /// The session runs on another tmux server.
     OtherServer,
+    /// A missing picker row and no proof of a different socket.
+    Unconfirmed,
     /// The session publishes no roster fact.
     NotPublished,
 }

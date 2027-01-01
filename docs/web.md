@@ -477,7 +477,8 @@ shows **ae**
   that tags it with `#<slug>` has no answer, or an answer that did not reach the orchestrator. Your
   own open ask from `ae chat` that tags it makes it wait for a reply.
   The card of a tagged topic shows each DECIDE item that tags it with its answer (see
-  [Owner lines](#owner-lines-from-the-desk)).
+  [Owner lines](#owner-lines-from-the-desk)). Before you can close a topic with an answered
+  decision, the orchestrator must remove that item from the board.
 - A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.
 - A memo over 8 MiB shows none of its topics, and the column names it until `ae web` restarts.
   Archives that are being written, damaged or not proven to come from the seat are not read.
@@ -750,13 +751,17 @@ the same admission as the composer, so the cap of ten open asks not yet accepted
 it waits `cap-full`.
 
 - **Answer a decision.** A DECIDE item is answered on the card of each topic it tags, or in the
-  **ae** row's panel when it tags none. The page sends one chat line, `D<n> <answer>`: for
-  example the item `D67` and the answer `1` send `D67 1`.
-  - A text `Question? 1) a 2) b (recommend 2) #slug` offers the options as one choice. The options
+  **ae** row's panel when it tags none. Each decision shows its board links (up to three).
+  Web links open in a new tab. Absolute paths appear as text. The page sends one chat line,
+  `D<n> <answer>`. For example, item `D67` and answer `1` send `D67 1`.
+  - A text `Provider? 1) Stripe 2) Wait (recommend 2) #slug` offers the options as one choice. The options
     are numbered `1)` to at most `9)` in order, each at the start of a word, and `(recommend N)` or
     `(Empfehlung N)` may follow the last one. Trailing `#slug` words belong to no option. The
     answer is the chosen number. Each option is a button: one click on it sends it, and the
     recommended one is filled. There is no second step.
+    The receipt and the matching chat line show the option in words, such as `D67: Stripe`.
+    The chat shows the sent line `D67 1` again when the board no longer proves the choice,
+    for example after a later choice on that item or after the orchestrator changes or removes it.
   - Any other text takes a typed answer of 1 to 120 Unicode scalar values, with no control
     character, line break or paragraph break, and no space at either end (the page trims it as
     Rust's `str::trim` does). Enter or **Answer** sends it; **Answer** stays off while nothing

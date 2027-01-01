@@ -157,6 +157,7 @@ fn row(index: usize, body: String) -> Row {
         what: "answers".to_owned(),
         voice: "lead".to_owned(),
         body,
+        choice: None,
     }
 }
 

@@ -87,15 +87,27 @@ impl SocketPaths {
         recorded: &inventory::ServerId,
         app: &inventory::ServerId,
     ) -> bool {
+        self.same_socket(recorded, app) == Some(true)
+    }
+
+    /// The sidebar may claim another server only when both paths are known.
+    pub(crate) fn same_socket(
+        &self,
+        recorded: &inventory::ServerId,
+        app: &inventory::ServerId,
+    ) -> Option<bool> {
         let cached = |server| self.seen.iter().find(|(known, _)| known == server);
-        let Some((_, Some(path))) = cached(recorded) else {
-            return false;
+        let path = cached(recorded)?.1.as_deref()?;
+        let other = match cached(app) {
+            Some((_, answer)) => answer.as_deref()?,
+            None => {
+                let inventory::ServerId::Selected(meta::Selector::Socket(socket)) = app else {
+                    return None;
+                };
+                socket.to_str()?
+            }
         };
-        match cached(app) {
-            Some((_, answer)) => answer.as_ref() == Some(path),
-            None => matches!(app, inventory::ServerId::Selected(meta::Selector::Socket(socket))
-                if socket.as_os_str().to_str() == Some(path.as_str())),
-        }
+        Some(path == other)
     }
 
     /// Keep the first spelling of each server whose socket identity tmux can

@@ -410,13 +410,28 @@ impl FleetRead {
         // The picker skips sessions without an attention rank. The fleet still
         // saw those sessions and knows which socket answered for each.
         for session in &snapshot.sessions {
-            if let Some(live) = &session.candidate.live
-                && let Some(server) = app
-                && sockets.known_same(&live.server, server)
-                && let Some(fact @ fleet::Facts::OtherServer) = self.facts.get_mut(&live.name)
+            let candidate = &session.candidate;
+            let Some(fact @ fleet::Facts::OtherServer) = self.facts.get_mut(&candidate.name) else {
+                continue;
+            };
+            let recorded = candidate
+                .durable
+                .as_ref()
+                .and_then(|record| record.server.entitles())
+                .map(|selector| ServerId::Selected(selector.clone()));
+            let server = candidate
+                .live
+                .as_ref()
+                .map(|live| &live.server)
+                .or(recorded.as_ref());
+            *fact = match server
+                .zip(app)
+                .and_then(|(on, here)| sockets.same_socket(on, here))
             {
-                *fact = fleet::Facts::NotPublished;
-            }
+                Some(true) if candidate.live.is_some() => fleet::Facts::NotPublished,
+                Some(false) => fleet::Facts::OtherServer,
+                _ => fleet::Facts::Unconfirmed,
+            };
         }
     }
 
