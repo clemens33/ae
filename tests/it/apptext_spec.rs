@@ -12,7 +12,7 @@
 use super::anywin_spec::flight;
 use super::app_mode::writing;
 use super::app_writer_spec::{Hold, Rig, failed_send};
-use super::draftclaim_spec::{assert_no_kept_draft, draft_bodies, offer_shown};
+use super::draftclaim_spec::{assert_no_kept_draft, draft_bodies, no_offer, offer_shown};
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
@@ -88,7 +88,7 @@ fn returned(rig: &Rig, name: &str, text: &str) -> String {
     });
     assert!(screen.contains(BACK), "one line says so: {screen}");
     assert!(
-        !screen.contains(WARNED) && !offer_shown(&screen),
+        !screen.contains(WARNED) && no_offer(&screen),
         "a text that was never sent has no such warning: {screen}"
     );
     pane
@@ -101,7 +101,7 @@ fn nothing_returns(rig: &Rig, name: &str) {
     std::thread::sleep(Duration::from_millis(500));
     let screen = rig.screen(&pane);
     assert!(stands(rig, &screen, ""), "an empty input: {screen}");
-    assert!(!screen.contains(BACK) && !offer_shown(&screen), "{screen}");
+    assert!(!screen.contains(BACK) && no_offer(&screen), "{screen}");
 }
 
 fn kept_line(rig: &Rig) -> String {
@@ -186,7 +186,7 @@ fn another_window_never_takes_the_text_of_a_live_one() {
     std::thread::sleep(Duration::from_millis(500));
     let screen = rig.screen(&b);
     assert!(stands(&rig, &screen, ""), "{screen}");
-    assert!(!screen.contains(BACK) && !offer_shown(&screen), "{screen}");
+    assert!(!screen.contains(BACK) && no_offer(&screen), "{screen}");
     assert!(stands(&rig, &rig.screen(&a), "tx-live-text"));
 }
 

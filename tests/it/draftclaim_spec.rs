@@ -70,8 +70,20 @@ pub(crate) fn offer_line_count(screen: &str) -> usize {
 
 /// A live or unprovable owner must block all three kinds of offer, even
 /// when the line is plain text or ae can prove that it never typed a byte.
-fn no_offer(screen: &str) -> bool {
+pub(crate) fn no_offer(screen: &str) -> bool {
     !screen.contains(OFFER_FILL) && !screen.contains(OFFER_DROP)
+}
+
+/// A partial offer has no warning, but either action still claims the keys.
+#[test]
+fn leftovers203_an_offer_missing_its_warning_still_fails_the_absence_check() {
+    assert!(no_offer("your unsent text is back"));
+    let both = format!("{OFFER_FILL}   {OFFER_DROP}");
+    for action in [OFFER_FILL, OFFER_DROP, both.as_str()] {
+        let partial = format!("{OFFER_HEAD}: {action}");
+        assert!(!offer_shown(&partial), "{partial}");
+        assert!(!no_offer(&partial), "{partial}");
+    }
 }
 
 #[derive(Clone, Copy)]

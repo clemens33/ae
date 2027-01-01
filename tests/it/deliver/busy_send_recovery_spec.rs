@@ -13,7 +13,7 @@ use super::{
     assert_wire, await_evidence, configure_seat, fs, read_paste, request_id, rollout_path,
     title_for, tui, wire,
 };
-use crate::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, offer_shown};
+use crate::draftclaim_spec::{assert_kept_drafts, assert_no_kept_draft, no_offer, offer_shown};
 use ae::events::Event;
 use std::io::ErrorKind;
 use std::os::unix::fs::PermissionsExt as _;
@@ -317,7 +317,7 @@ fn assert_paused(writer: &Writer, pane: &str, id: &str, preview: Option<&str>) {
         .count();
     assert_eq!(count, 1, "one read-only pause for {id}:\n{screen}");
     assert!(
-        !offer_shown(&screen),
+        no_offer(&screen),
         "the interrupted ask was offered for editing"
     );
     assert!(
@@ -564,7 +564,7 @@ fn close_after_restart_is_once_only_and_append_failure_keeps_the_pause() {
     let pane = start(&writer, true, None);
     let screen = writer.screen(&pane);
     assert!(!paused(&screen, FIRST));
-    assert!(!offer_shown(&screen));
+    assert!(no_offer(&screen));
     assert_eq!(rows(&writer.tool, "steer-closed").len(), 1);
     assert_kept_drafts(&writer.tool.dir, &[copy]);
     assert!(wire(&writer.tool).is_empty());

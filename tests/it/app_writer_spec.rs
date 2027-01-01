@@ -12,7 +12,7 @@
 
 use crate::app_mode::writing;
 use crate::draftclaim_spec::{
-    assert_kept_drafts, assert_no_kept_draft, assert_no_line_on_its_way, draft_bodies,
+    assert_kept_drafts, assert_no_kept_draft, assert_no_line_on_its_way, draft_bodies, no_offer,
     offer_line_count, offer_shown,
 };
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -938,7 +938,7 @@ fn acquisition_offers_the_legacy_line_once_then_restores_it_as_its_own() {
     let (pane, _) = rig.outside("restore");
     let before = rig.screen(&pane);
     assert!(
-        !before.contains("disk-first") && !offer_shown(&before),
+        !before.contains("disk-first") && no_offer(&before),
         "R-B6 browsing has no lease and must neither restore nor offer"
     );
     rig.raw(&pane, "i");

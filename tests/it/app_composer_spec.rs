@@ -561,6 +561,9 @@ fn home_cursor_window_keeps_nine_rows_and_the_below_marker() {
 fn short_window_shrinks_composer_first_and_preserves_three_lane_rows() {
     let rig = Rig::new("cwshort", 40);
     let pane = rig.open();
+    rig.wait(&pane, WAIT, "GUARD transcript loaded", |f| {
+        f.text.contains("lane-39")
+    });
     rig.resize(&pane, 100, 13);
     rig.writing(&pane);
     let frame = rig.paste(&pane, &lines(20), "L19");
