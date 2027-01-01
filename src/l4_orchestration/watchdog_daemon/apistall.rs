@@ -115,13 +115,20 @@ impl Cycle<'_> {
                 && ACTIONS.contains(&e.action.as_str())
                 && watchdog::event_is_addressed_to_in(e, sight.key, on.slot, on.agent)
         };
-        if let Some(row) = on
-            .events
-            .iter()
-            .rfind(|row| ours(row) && matches!(row.action.as_str(), OPEN | CLEAR | NOTICE))
+        // Repair the owner delivery of an API notice a prior cycle booked.
+        if super::in_lead_pair(on.slot, self.lead_pair)
+            && let Some(row) = on
+                .events
+                .iter()
+                .rfind(|row| ours(row) && matches!(row.action.as_str(), OPEN | CLEAR | NOTICE))
             && row.action == NOTICE
+            && let (Some(key), Some(text)) = (row.reference.as_deref(), row.summary.as_deref())
+            && !on
+                .events
+                .iter()
+                .any(|event| super::told_of(event) == Some(key))
         {
-            self.follow_notice(on, row, err)?;
+            self.journal().tell_once(key, text, err)?;
         }
         let Some(buf) = sight.capture else {
             return Ok(());
@@ -200,31 +207,7 @@ impl Cycle<'_> {
             if super::in_lead_pair(on.slot, self.lead_pair) {
                 journal.tell_once(&reference, &text, err)?;
             }
-            self.tell_peers(on, TOLD, (&text, &reference), err);
-        }
-        Ok(())
-    }
-
-    /// While an API notice stands, its copies that waited are paid, and the
-    /// owner delivery of one a prior cycle booked is repaired.
-    fn follow_notice(
-        &self,
-        on: &Acting<'_>,
-        row: &Event,
-        err: &mut impl Write,
-    ) -> crate::error::Result<()> {
-        let Some(key) = row.reference.as_deref() else {
-            return Ok(());
-        };
-        self.pay_waiting(on, TOLD, key, err);
-        if super::in_lead_pair(on.slot, self.lead_pair)
-            && let Some(text) = row.summary.as_deref()
-            && !on
-                .events
-                .iter()
-                .any(|event| super::told_of(event) == Some(key))
-        {
-            self.journal().tell_once(key, text, err)?;
+            self.tell_peers(on, TOLD, &text, err);
         }
         Ok(())
     }

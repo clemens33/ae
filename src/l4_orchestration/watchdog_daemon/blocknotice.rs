@@ -16,6 +16,7 @@
 //! pane received the text and before the helper's event landed repeats the
 //! notice once.
 
+use super::consentnotice::HELD;
 use super::{Cycle, SeatVerdict, Verdict};
 use crate::events::Event;
 use crate::vendorblock::{NOTICE_ACTION, Scope};
@@ -109,13 +110,21 @@ impl Cycle<'_> {
     /// the way the charter update and the session notice reach a seat. The
     /// public send would refuse the orchestrator's main seat, whose initiation
     /// it cannot prove. A paste spends the receipt even if the draft stays in
-    /// the box. Only a refusal before input leaves it due.
+    /// the box. Only a refusal before input leaves it due. A lead that waits at a
+    /// question spends it too, with no paste.
     fn tell_lead(
         &self,
         (entry, observed): (&crate::meta::RosterEntry, &[crate::tmux::WatchPane]),
         record: &crate::vendorblock::Record,
         reference: &str,
     ) {
+        if self.helper.asks(&entry.slot) {
+            let (seat, mut err) = ((&*entry.name, &*entry.slot), std::io::stderr());
+            let _ = self
+                .journal()
+                .record_routed(NOTICE_ACTION, seat, reference, HELD, &mut err);
+            return;
+        }
         let text = record.notice();
         let Some((request, launch)) =
             self.lead_notice_request((entry, observed), (NOTICE_ACTION, reference, &text))

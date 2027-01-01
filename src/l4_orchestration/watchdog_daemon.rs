@@ -4046,9 +4046,6 @@ impl Cycle<'_> {
             // A held turn is dropped before anything books it; the next cycle looks again.
             booked.effects.retain(|effect| !effect.held_by(paste_hold));
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
-            if !settling {
-                self.pay_consent(&acting, err);
-            }
             let reach = reach::Sight {
                 seat: reach::Seat {
                     key,

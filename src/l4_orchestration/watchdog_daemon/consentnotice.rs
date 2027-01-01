@@ -13,9 +13,8 @@
 //! journal is read again strictly, then read back strictly: a restart and a
 //! second watchdog find it and tell nothing, and a journal ae cannot read
 //! whole tells nothing. A recipient that refuses (an occupied composer, a dead
-//! pane, one that cannot be observed or admitted) is booked and never retried
-//! in the same episode. A recipient that asks has refused nothing: its copy
-//! waits as a row and is paid once, while the notice still stands. An episode is one proven tool start of the seat from
+//! pane, one that cannot be observed or admitted) or that waits at a question is
+//! booked and never retried in the same episode. An episode is one proven tool start of the seat from
 //! its newest clear read, spawn or reseat: its reference names the start and the
 //! count of the seat's boundaries, so a new start, or the next naming after a
 //! clear, opens a new one. The owner-channel line carries the same reference.
@@ -31,15 +30,14 @@ pub(crate) const NOTICE_ACTION: &str = "account-consent-notice";
 const TOLD_ACTION: &str = "account-consent-told";
 /// What a recipient the notice never reached is booked as.
 const UNTOLD_ACTION: &str = "account-consent-undelivered";
-/// A copy whose recipient asked, with the notice's words, and the same copy once it is paid.
-const WAITS_ACTION: &str = "notice-waits";
-const PAID_ACTION: &str = "notice-paid";
 /// The records that end an episode of the seat they are addressed to.
 const BOUNDARIES: [&str; 3] = [
     "human-prompt-cleared",
     "spawn",
     crate::reseat::RESEAT_ACTION,
 ];
+/// Why the copy to a seat that asks is dropped.
+pub(super) const HELD: &str = "held: the seat waits at a question";
 /// How long a delivery waits for a busy recipient before it is refused.
 const DEFER: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -66,18 +64,6 @@ fn told(events: &[Event], episode: &str) -> usize {
             event.action == NOTICE_ACTION && event.reference.as_deref() == Some(episode)
         })
         .count()
-}
-
-/// Whether `row` is the watchdog's `action` row of the notice `reference`.
-fn of_notice(row: &Event, action: &str, reference: &str) -> bool {
-    row.actor == ACTOR && row.action == action && row.reference.as_deref() == Some(reference)
-}
-
-/// Whether the copy of `reference` for the recipient `to` is paid.
-fn paid(events: &[Event], reference: &str, to: &str) -> bool {
-    events
-        .iter()
-        .any(|row| of_notice(row, PAID_ACTION, reference) && row.target.as_deref() == Some(to))
 }
 
 /// The journal, read strictly: doubt tells nothing.
@@ -116,7 +102,7 @@ impl Cycle<'_> {
         let Some((text, reference)) = self.reserve_consent(on, err) else {
             return;
         };
-        self.tell_peers(on, TOLD_ACTION, (&text, &reference), err);
+        self.tell_peers(on, TOLD_ACTION, &text, err);
         if self.meta_agent && on.slot == "main" {
             if self.held_copy_notice(on) {
                 return;
@@ -153,108 +139,13 @@ impl Cycle<'_> {
         }
     }
 
-    /// Pay a copy of the consent notice that waited, while the dialog still stands.
-    pub(super) fn pay_consent(&self, on: &Acting<'_>, err: &mut impl Write) {
-        let asked = on
-            .seen
-            .human_prompt
-            .as_ref()
-            .is_some_and(|prompt| prompt.kind == crate::watchdog::DialogKind::AccountSession);
-        if let Some(start) = on.seen.start.as_deref().filter(|_| asked) {
-            let reference = episode(on.events, (self.session, on.slot, on.agent), start);
-            self.pay_waiting(on, TOLD_ACTION, &reference, err);
-        }
-    }
-
-    /// Pay each copy of the notice `reference` that waited, once its recipient no longer asks.
-    pub(super) fn pay_waiting(
-        &self,
-        on: &Acting<'_>,
-        action: &str,
-        reference: &str,
-        err: &mut impl Write,
-    ) {
-        let waiting = |row: &&Event| of_notice(row, WAITS_ACTION, reference);
-        for row in on.events.iter().filter(waiting) {
-            let (Some(to), Some(text)) = (row.target.as_deref(), row.summary.as_deref()) else {
-                continue;
-            };
-            if paid(on.events, reference, to) {
-                continue;
-            }
-            let Some((session, agent)) = to.split_once(':') else {
-                if let Some(slot) = row.target_slot.value()
-                    && !self.helper.asks(slot)
-                    && self.claim_copy((to, slot), reference, err)
-                {
-                    self.tell_seat((to, slot), action, text, err);
-                }
-                continue;
-            };
-            let orchestrator = self.meta_agent && on.slot == "main";
-            self.for_other_sessions(!orchestrator, |dir, name, main| {
-                if (name, main) == (session, agent)
-                    && !crate::hookfile::asks(dir, "main")
-                    && self.claim_copy((to, "main"), reference, err)
-                {
-                    self.tell_main(dir, name, main, action, text, err);
-                }
-            });
-        }
-    }
-
-    /// Book the copy as paid before its first byte, so no restart and no
-    /// second watchdog pays it again.
-    fn claim_copy(&self, (to, slot): (&str, &str), reference: &str, err: &mut impl Write) -> bool {
-        let lock = crate::store::lock_path(&self.meta_dir.join(NOTICE_ACTION));
-        let Ok(_held) = crate::store::binding::watch_lock(&lock, crate::store::LOCK_WAIT) else {
-            return false;
-        };
-        if ledger(self.meta_dir).is_none_or(|events| paid(&events, reference, to)) {
-            return false;
-        }
-        let words = "the copy that waited is sent now";
-        let booked = self
-            .journal()
-            .append_referring(PAID_ACTION, (to, slot), reference, words);
-        if let Err(why) = &booked {
-            let _ = writeln!(
-                err,
-                "ae: watchdog: {PAID_ACTION} for {to} not recorded: {why}"
-            );
-        }
-        booked.is_ok()
-    }
-
-    /// Keep the copy of a recipient that asks: a later cycle pays it.
-    fn keep_copy(&self, seat: (&str, &str), (text, reference): (&str, &str), err: &mut impl Write) {
-        let journal = self.journal();
-        let _ = journal.record_routed(WAITS_ACTION, seat, reference, text, err);
-    }
-
-    /// One delivery to a seat of this session. The send helper books its own
-    /// refusal; a helper that never ran is booked here.
-    fn tell_seat(
-        &self,
-        (name, slot): (&str, &str),
-        action: &str,
-        text: &str,
-        err: &mut impl Write,
-    ) {
-        let delivered = self.deliver(name, text, action, text, None, Some(slot));
-        if delivered.code.is_none() || delivered.stdout.trim() == crate::send::RETRYABLE_MARKER {
-            let why = "the send helper did not run";
-            self.untold(action, (name, slot), why, err);
-        }
-    }
-
     /// Only the orchestrator calls across ordinary sessions. A worker's
     /// API failure goes to its spawner, or to the local leads in its absence.
     pub(super) fn tell_peers(
         &self,
         on: &Acting<'_>,
         action: &str,
-        (text, reference): (&str, &str),
+        text: &str,
         err: &mut impl Write,
     ) {
         let orchestrator = self.meta_agent && on.slot == "main";
@@ -275,21 +166,27 @@ impl Cycle<'_> {
                 None => super::in_lead_pair(&entry.slot, self.lead_pair),
             })
         {
-            let seat = (entry.name.as_str(), entry.slot.as_str());
             if self.helper.asks(&entry.slot) {
-                self.keep_copy(seat, (text, reference), err);
-            } else {
-                self.tell_seat(seat, action, text, err);
+                let seat = (entry.name.as_str(), entry.slot.as_str());
+                self.untold(action, seat, HELD, err);
+                continue;
+            }
+            // The send helper books its own refusal; a helper that never ran
+            // is booked here.
+            let delivered = self.deliver(&entry.name, text, action, text, None, Some(&entry.slot));
+            if delivered.code.is_none() || delivered.stdout.trim() == crate::send::RETRYABLE_MARKER
+            {
+                self.untold(
+                    action,
+                    (&entry.name, &entry.slot),
+                    "the send helper did not run",
+                    err,
+                );
             }
         }
         if !worker {
             self.for_other_sessions(!orchestrator, |dir, session, agent| {
-                if crate::hookfile::asks(dir, "main") {
-                    let to = format!("{session}:{agent}");
-                    self.keep_copy((&to, "main"), (text, reference), err);
-                } else {
-                    self.tell_main(dir, session, agent, action, text, err);
-                }
+                self.tell_main(dir, session, agent, action, text, err);
             });
         }
     }
@@ -403,6 +300,9 @@ impl Cycle<'_> {
     ) {
         let recipient = format!("{session}:{agent}");
         let untold = |why: &str, err: &mut W| self.untold(action, (&recipient, "main"), why, err);
+        if crate::hookfile::asks(dir, "main") {
+            return untold(HELD, err);
+        }
         let Some(panes) = crate::transport::observe_watch_panes(self.server, session) else {
             return untold("its panes could not be observed", err);
         };

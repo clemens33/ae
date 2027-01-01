@@ -147,7 +147,7 @@ impl Cycle<'_> {
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
         }
-        if self.turn_waits(owed, requested, on, state, err)? {
+        if !kept && !requested && !self.carried_ready(owed, on, state, err)? {
             return Ok(());
         }
         if !requested {
@@ -260,23 +260,6 @@ impl Cycle<'_> {
             self.tell_unknown_continuation(&claimed, on, err)?;
         }
         Ok(())
-    }
-
-    /// Whether the turn of an owed continuation waits. A carried copy is checked
-    /// first, which names a held one and answers consent; then the hold judges.
-    fn turn_waits(
-        &self,
-        owed: &ReseatContinuation,
-        requested: bool,
-        on: &Acting<'_>,
-        state: &mut PaneState,
-        err: &mut impl Write,
-    ) -> crate::error::Result<bool> {
-        let carried = owed.fate != ContinuationFate::Kept && !requested;
-        Ok(
-            carried && !self.carried_ready(owed, on, state, err)?
-                || self.helper.holds_work(on.slot),
-        )
     }
 
     /// Only a still-held account copy shares the continuation's owner line.
@@ -498,6 +481,10 @@ impl Cycle<'_> {
         step: ContinuationStep,
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
+        // A held seat is not claimed: the turn waits, after the copy step named and answered.
+        if matches!(step, ContinuationStep::Claim) && self.helper.holds_work(MAIN_SLOT) {
+            return Ok(false);
+        }
         match meta::advance_reseat_continuation(self.meta_dir, expected, step) {
             Ok(changed) => Ok(changed),
             Err(why) => {
