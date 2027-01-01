@@ -171,8 +171,8 @@ impl Source {
     }
 }
 
-/// One decision. `conflict`: a source says otherwise. `counted`: this call adds one to the
-/// counts.
+/// One decision. `conflict`: a source says otherwise. `counted`: the key, state or source
+/// differs from the previous decision, or this is the first decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Verdict {
     pub state: State,
@@ -286,23 +286,6 @@ fn state_of(record: &Record, screen: Screen, now: u64) -> Option<State> {
 fn of_turn<'a>(file: Option<&'a FileFact>, hook: Option<&Record>) -> Option<&'a FileFact> {
     let held = hook.filter(|record| record.phase != Phase::Gone);
     file.filter(|row| held.is_none_or(|r| row.prompt == r.prompt || row.row_at > r.at))
-}
-
-/// The highest source that [`decide`] heard.
-#[must_use]
-pub fn heard(
-    hook: Option<&Record>,
-    file: Option<&FileFact>,
-    screen: Screen,
-    now: u64,
-) -> Option<Source> {
-    if hook.is_some_and(|record| state_of(record, screen, now).is_some()) {
-        Some(Source::Hook)
-    } else if of_turn(file, hook).is_some() {
-        Some(Source::File)
-    } else {
-        (screen != Screen::Unknown).then_some(Source::Screen)
-    }
 }
 
 /// A comparable observation, independent of which source wins. Launch and prompt stay in memory.
