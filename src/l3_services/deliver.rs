@@ -2663,11 +2663,12 @@ fn direct(request: &Request<'_>) -> bool {
 }
 
 /// [`retry_advice`] after words that leave open whether a message was pasted.
-fn unpasted_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
+fn unpasted_advice(request: &Request<'_>, failure: &Failure) -> String {
+    let advice = retry_advice(request, failure);
     if direct(request) {
-        " Nothing pasted. ae queued nothing. Re-send."
+        format!(" Nothing pasted.{advice}")
     } else {
-        retry_advice(request, failure)
+        advice.to_owned()
     }
 }
 
@@ -2675,6 +2676,12 @@ fn retry_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
     match request.shape {
         Shape::Launch | Shape::Context => "", // The owner knows whether it armed a retry.
         Shape::Send if crate::send::retryable(request.action, failure) => AUTO_RETRY,
+        Shape::Send
+            if direct(request)
+                && matches!(failure.waitable(), Some(crate::tracked::WaitClass::Draft)) =>
+        {
+            " ae queued nothing. Wait until the input box is empty before you re-send."
+        }
         _ => " ae queued nothing. Re-send.",
     }
 }

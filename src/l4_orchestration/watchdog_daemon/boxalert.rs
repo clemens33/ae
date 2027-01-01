@@ -322,7 +322,9 @@ impl Cycle<'_> {
         }
         let occupied = draft == Occupancy::Occupied;
         let reference = if occupied { &covered } else { &key };
-        let message = format!("@{session}:{agent} is unreachable since {since}. {cause}");
+        let age = finding_age(since);
+        let message =
+            format!("@{session}:{agent} is unreachable since {since} ({age} ago). {cause}");
         self.journal().tell_if(reference, &message, err, |rows| {
             standing(rows) == Some(at) && rows[at] == *alert && !rows[at..].iter().any(receipt)
         })?;
@@ -425,11 +427,16 @@ impl Cycle<'_> {
     }
 }
 
+fn finding_age(since: Timestamp) -> String {
+    crate::time::age(Some(Timestamp::now().epoch().saturating_sub(since.epoch())))
+}
+
 impl Blockage<'_> {
     fn notice(&self, session: &str, agent: &str) -> String {
         let since = self.first.ts;
+        let age = finding_age(since);
         format!(
-            "@{session}:{agent} — its input box holds unsent text since {since}. Check the pane and send or clear that text."
+            "@{session}:{agent} — its input box holds unsent text since {since} ({age} ago). Check the pane and send or clear that text."
         )
     }
 }

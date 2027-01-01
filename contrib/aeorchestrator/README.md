@@ -227,8 +227,9 @@ The standard workspace watchdog checks the template's orchestrator each cycle.
 The persisted `[workspace] sweep` setting is the minimum spacing between
 changed overviews and outranks the process-wide fallback and default. A change
 to `NEEDS YOU` skips the wait. New unread replies to the relays of the seat can
-bring one turn forward per minute. A zero disables overview delivery. The watchdog persists a semantic hash, the latest
-successful delivery for spacing, the oldest unacknowledged delivery for the
+bring one turn forward per minute. A zero disables overview delivery.
+The watchdog persists a semantic hash, the latest successful delivery for spacing,
+the oldest unacknowledged delivery for the
 fixed liveness deadline, and its own heartbeat. A `done` acknowledges the batch
 only after the latest successful delivery; the oldest pending delivery still
 owns the deadline. Elapsed age labels alone never wake the seat, and restarts

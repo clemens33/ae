@@ -573,6 +573,7 @@ pub(crate) fn moved_since(
     );
     let mut state: Option<Class> = None;
     let mut run = Run::default();
+    let mut requested = false;
     for (index, event) in events.iter().enumerate() {
         // The target can speak or receive a message here too. Only the waiter's
         // recovery reopens the budget for the news, with its ordinal intact.
@@ -596,6 +597,11 @@ pub(crate) fn moved_since(
             let Some(declared) = event.declared_state() else {
                 continue;
             };
+            // The request alone does not prove a new turn. Keep the ordinal
+            // when the target takes it, so its next move is still news.
+            if requested && declared == "working" {
+                run.last = None;
+            }
             let next = match declared {
                 "done" => Some(Class::Done),
                 "blocked" => Some(Class::Blocked),
@@ -604,20 +610,26 @@ pub(crate) fn moved_since(
             if let Some(class) = next
                 && state != next
             {
+                requested = false;
                 run.edge(class, event, event.summary.clone().unwrap_or_default());
             }
             state = next;
         } else if slot.is_some() && retired_slot(event, name) == slot {
             if state.is_none() {
+                requested = false;
                 run.edge(Class::Retired, event, String::new());
                 state = Some(Class::Retired);
             }
-        } else if let Some(class) = state
-            && class != Class::Retired
-            && event_is_addressed_to(event, session, key, reference)
-            && ends_quiet(class.word(), event, false, &[])
-        {
-            state = None;
+        } else if event_is_addressed_to(event, session, key, reference) {
+            if run.last.is_some() && crate::events::opens_request(&event.action) {
+                requested = true;
+            }
+            if let Some(class) = state
+                && class != Class::Retired
+                && ends_quiet(class.word(), event, false, &[])
+            {
+                state = None;
+            }
         }
     }
     let (class, at, reason) = run.last?;
