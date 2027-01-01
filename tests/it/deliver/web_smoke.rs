@@ -2003,12 +2003,17 @@ fn smokeall203_a_broken_reset_counts_every_remaining_stage_as_red() {
         log.stage(
             "a",
             &mut (),
-            |_| failure.map(str::to_owned),
-            |_, _| panic!("broken tab"),
+            |()| failure.map(str::to_owned),
+            |(), _| panic!("broken tab"),
         );
         assert_eq!(log.red[0].contains("check failed"), failure.is_some());
         for name in ["b", "c"] {
-            log.stage(name, &mut (), |_| panic!("unreachable"), |_, _| Vec::new());
+            log.stage(
+                name,
+                &mut (),
+                |()| panic!("unreachable"),
+                |(), _| Vec::new(),
+            );
         }
         assert_eq!(log.red.len(), 3);
         assert!(log.red[0].contains("broken tab"));
@@ -2127,7 +2132,7 @@ fn smokeall203_reset_knows_the_result_and_late_errors_do_not_count_twice() {
 fn smokeall203_the_failure_at_the_end_names_every_red_stage_and_its_reason() {
     let mut log = Stages::default();
     for (name, why) in [("alpha", "bad row"), ("beta", "missing box")] {
-        log.stage(name, &mut (), |_| Some(why.to_owned()), |_, _| Vec::new());
+        log.stage(name, &mut (), |()| Some(why.to_owned()), |(), _| Vec::new());
     }
     let Err(payload) = std::panic::catch_unwind(|| log.finish()) else {
         panic!("red stages passed");
