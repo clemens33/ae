@@ -61,10 +61,10 @@ pub(crate) fn folder(session_dir: &Path, slot: &str, launch: &str) -> Option<Pat
         .then(|| session_dir.join(ROOT).join(format!("{slot}.{launch}")))
 }
 
-/// The record in the folder of the launch `launch` of `slot`, read without a link and capped,
-/// whatever process wrote it.
-fn written(session_dir: &Path, slot: &str, launch: &str) -> Option<Record> {
-    let folder = folder(session_dir, slot, launch)?;
+/// The record of `seat`, read without a link and capped. It counts only for the seat's process
+/// and for the recorded conversation or the one that the client's own pid record names.
+pub(crate) fn read(session_dir: &Path, seat: &Seat<'_>) -> Option<Record> {
+    let folder = folder(session_dir, seat.slot, seat.launch)?;
     crate::store::prove_real_directory(&session_dir.join(ROOT)).ok()?;
     crate::store::prove_real_directory(&folder).ok()?;
     let cap = u64::try_from(RECORD_CAP).ok()?;
@@ -73,13 +73,7 @@ fn written(session_dir: &Path, slot: &str, launch: &str) -> Option<Record> {
     else {
         return None;
     };
-    crate::hookstate::parse(&bytes)
-}
-
-/// The record of `seat`. It counts only for the seat's process and for the recorded conversation
-/// or the one that the client's own pid record names.
-pub(crate) fn read(session_dir: &Path, seat: &Seat<'_>) -> Option<Record> {
-    let record = written(session_dir, seat.slot, seat.launch)?;
+    let record = crate::hookstate::parse(&bytes)?;
     let mine = record.pid == seat.pid
         && (record.session == seat.recorded
             || seat.store.is_some_and(|store| {
@@ -166,16 +160,6 @@ pub(crate) fn held(
     let launch = meta.launch_id(slot).unwrap_or_default();
     let verdict = decide(launch, record, file, screen, now, &mut memory);
     crate::hookstate::held(verdict.state, record, file, screen, now)
-}
-
-/// Whether the watchdog of the session at `dir` last published that the seat `slot` asks, and the
-/// record of its launch `launch` still says so: a published file can be older than a relaunch.
-pub(crate) fn asks(dir: &Path, slot: &str, launch: &str) -> bool {
-    written(dir, slot, launch).is_some_and(|record| record.phase == Phase::Asks)
-        && published(dir).is_some_and(|document| {
-            let seat = document.get("seats").and_then(|seats| seats.get(slot));
-            seat.and_then(|seat| seat.get_str("state")) == Some("asks")
-        })
 }
 
 /// Decide the state of each judged seat of a cycle and publish it with the counts of each source.

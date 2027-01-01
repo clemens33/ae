@@ -311,9 +311,6 @@ impl Cycle<'_> {
         };
         let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
         let launch = crate::lifecycle::meta_value(&bytes, "launch_id.main");
-        if crate::hookfile::asks(dir, "main", &launch) {
-            return untold(HELD, err);
-        }
         let request = crate::deliver::Request {
             dir,
             server: self.server,
