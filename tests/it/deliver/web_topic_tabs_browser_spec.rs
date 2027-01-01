@@ -83,7 +83,7 @@ fn wait(tab: &mut Tab, check: &'static str, body: &str, want: &str) -> Checked {
 fn aboard(rig: &Rig, first: &str) {
     let board = format!(
         "DECIDE\n\
-         D61 | {QUESTION} 1) {first} 2) {OPTION} (recommend 2) #smoke\n\
+         D61 | {QUESTION} 1) {first} 2) {OPTION} (recommend 2) #smoke | https://example.org/docs?a=1&b=2 | /tmp/a<b>\n\
          D62 | Wohin? 1) Hier 2) Dort (Empfehlung 1) #calm\n\
          D63 | Deploy canary? 1) Go 2) Hold (recommend 2) #smoke #reserved\n\
          D64 | Confirm the rollout target #reserved\n\
@@ -397,6 +397,12 @@ fn recommended(tab: &mut Tab, rig: &Rig) -> Checked {
     );
     script(tab, CHECK, "__t1.release()")?;
     sent(tab, CHECK, "D61 2")?;
+    wait(
+        tab,
+        "phonewords192-receipt",
+        "const saw = __t1.statuses; return {ok: saw.some(row => row.some(s => s.includes(want))), saw};",
+        &format!("D61: {OPTION}"),
+    )?;
     tab.holds(
         CHECK,
         r"
@@ -483,6 +489,17 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
         ),
         "",
     )?;
+    wait(
+        tab,
+        "phonewords192-decision-links",
+        r"const form = document.querySelector('form[data-item=D61]');
+         const urls = [...form.querySelectorAll('a')];
+         const saw = {links: urls.map(a => a.href), text: form.innerText};
+         return {ok: urls.length === 1 && urls[0].href === want &&
+           urls[0].target === '_blank' && urls[0].relList.contains('noopener') &&
+           urls[0].relList.contains('noreferrer') && saw.text.includes('/tmp/a<b>'), saw};",
+        "https://example.org/docs?a=1&b=2",
+    )?;
     recommended(tab, rig)?;
     changed_choice(tab, rig)?;
 
@@ -538,6 +555,14 @@ fn decision(tab: &mut Tab, rig: &Rig) -> Checked {
         "the selected option reaches the seat as owner words"
     );
     ok(LEGACY, CELL);
+    choose(tab, CHECK, "")?;
+    wait(
+        tab,
+        "phonewords192-chat",
+        "const saw = [...document.querySelectorAll('article.msg .bub')].map(e => e.textContent); \
+         return {ok: saw.includes(want), saw};",
+        "D63: Go",
+    )?;
     script(tab, CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
     wait(tab, CHECK, READY, "")?;

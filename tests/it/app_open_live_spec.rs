@@ -900,6 +900,13 @@ fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
     );
     let away = "0199c0de-aaaa-4890-abcd-ef0123456789";
     rig.meta("openaway", away, &other, "spawned.0");
+    // A selector alone proves nothing when its server cannot be read.
+    rig.meta(
+        "openlost",
+        "0199c0de-aaaa-4890-abcd-ef0123456788",
+        &rig.scratch.join("missing.sock"),
+        "spawned.0",
+    );
     let app = rig.app(&rig.socket);
     // The seats of the home session come from the same read as the facts of every session. Before
     // that read each session shows that nothing is published.
@@ -907,6 +914,7 @@ fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
     for (session, want) in [
         (FOREIGN, "No seat facts: watchdog publishes none."),
         ("openaway", "No seat facts: on another tmux server."),
+        ("openlost", "No seat facts: tmux server unconfirmed."),
     ] {
         rig.click(&app, session, false);
         let shown = rig.wait_screen(&app, "GUARD the session without facts is selected", |s| {

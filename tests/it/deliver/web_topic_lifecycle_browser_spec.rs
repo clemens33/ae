@@ -733,8 +733,7 @@ fn answered_heads(tab: &mut Tab, rig: &Rig) -> Checked {
         tab,
         "[data-panel=topic] [data-item=D81] button[data-choice='1']",
     )?;
-    let answered =
-        "Answered / This topic still has an answered decision, so it cannot be closed from here.";
+    let answered = "Answered / This topic cannot be closed until the orchestrator removes the answered decision.";
     wait(tab, CASE, CARD168, answered)?;
     show(tab, "")?;
     wait(tab, CASE, COUNT168, "1")?;

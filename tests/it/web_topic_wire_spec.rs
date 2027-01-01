@@ -45,9 +45,10 @@ fn snapshot(root: &std::path::Path, title: &str) -> Read {
         ),
     )
     .unwrap_or_else(|error| panic!("memo fixture: {error}"));
-    let board =
-        ae::desk::parse_input(b"DECIDE\nD1 | Choose #release today\nD2 | Untagged decision\n")
-            .unwrap_or_else(|error| panic!("board fixture: {error}"));
+    let board = ae::desk::parse_input(
+        b"DECIDE\nD1 | Choose #release today | https://example.org/a?x=1&y=2 | /tmp/a<b> | https://example.org/c\nD2 | Untagged decision\n",
+    )
+    .unwrap_or_else(|error| panic!("board fixture: {error}"));
     ae::deskstore::set(
         &place,
         board,
@@ -245,6 +246,17 @@ fn topic_detail_and_state_share_a_snapshot_and_keep_independent_etags() {
     assert_eq!(snapshot_response.status, 200);
     let state_value = snapshot_response.json();
     let state_row = row(&state_value);
+    let desk = property(&state_value, "desk");
+    let items = array(desk, "decide");
+    assert_eq!(
+        array(&items[0], "links"),
+        [
+            Value::str("https://example.org/a?x=1&y=2"),
+            Value::str("/tmp/a<b>"),
+            Value::str("https://example.org/c"),
+        ]
+    );
+    assert!(array(&items[1], "links").is_empty());
     assert_eq!(state_row.get_str("title"), Some("Old release"));
     assert_eq!(state_row.get_str("reviewed"), Some("2026-10-03T08:00:00Z"));
     let calls = injection.calls.load(Ordering::SeqCst);

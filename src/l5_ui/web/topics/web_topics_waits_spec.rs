@@ -370,6 +370,35 @@ fn a_delivered_answer_leaves_needs_you_for_the_app_read_as_for_the_page() {
     );
 }
 
+/// Two identical console lines, only the later one a choice on this board.
+#[test]
+fn phonewords192_chat_names_only_the_proved_answer_and_keeps_the_request_text() {
+    use crate::web::state::{LiveSource, Source, render};
+
+    let fixture = Ledger::new();
+    let socket = OwnerSocket::start(&fixture);
+    let _ = fixture.owner_ask(81, "D1 1");
+    Ledger::publish_board(&fixture.dir, "DECIDE\nD1 | Pay? 1) Stripe 2) Wait #shop\n");
+    let _ = fixture.owner_ask(82, "D1 1");
+    drop(socket);
+    let source = LiveSource::new(fixture.root().to_owned(), fixture.root().to_owned());
+    let snapshot = render(std::sync::Arc::new(source.read()), "test", OPENED, &[0; 32]);
+    let data = crate::json::parse(std::str::from_utf8(&snapshot.body).unwrap_or_default())
+        .unwrap_or_else(|why| panic!("state: {why}"));
+    let Some(Value::Arr(rows)) = data.get("chat").and_then(|chat| chat.get("rows")) else {
+        panic!("no chat");
+    };
+    let asks: Vec<_> = rows
+        .iter()
+        .filter(|row| row.get_str("kind") == Some("asked"))
+        .map(|row| (row.get_str("body"), row.get_str("choice")))
+        .collect();
+    assert_eq!(
+        asks,
+        [(Some("D1 1"), None), (Some("D1 1"), Some("D1: Stripe")),]
+    );
+}
+
 #[test]
 fn real_console_opens_stop_owing_after_reply_cancel_and_uuid_bound_retirement() {
     let mut fixture = Ledger::new();
