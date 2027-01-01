@@ -1099,9 +1099,9 @@ fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
     assert_eq!(world.hs_rows(), rows);
     assert_eq!(world.hs_count("file"), (1, 2));
     assert_eq!(world.hs_count("hook"), (0, 1));
-    let journal = journal(&world.rig.tool.dir);
+    let written = journal(&world.rig.tool.dir);
     let told = |row: &Event| ["alert", "human-prompt"].contains(&row.action.as_str());
-    assert!(!journal.iter().any(told), "{journal:?}");
+    assert!(!written.iter().any(told), "{written:?}");
     assert!(!world.hs_listed().1, "no person is wanted");
     let said = world.hs_doctor();
     hs_only_counts(&said);
@@ -1125,6 +1125,7 @@ fn paircount179_each_time_the_difference_comes_back_is_one_row() {
 
     let row = "worker.1 codex file running screen idle";
     let (clock, _) = world.hs_listed();
+    assert!(clock > 0, "SETUP: the session has an activity clock");
     std::thread::sleep(Duration::from_millis(1100));
     talk.write("", "a-starts a-ends b-starts");
     watch.step();
