@@ -235,10 +235,23 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     assert!(app.contains(
         r#"{id:"needs",label:"Needsyou",has:(row,pins,owed)=>row.state==="needs"||decides(row,owed)>0},"#
     ));
-    assert!(
-        app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>row.waits.length>0},"#)
-    );
+    assert!(app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>replies(row)>0},"#));
     assert!(app.contains(r#"aria-label="Messagetoae""#));
+}
+
+/// An answered decision waits for no reply: the reply group and the row's `waiting for a
+/// reply` count the open asks only, and the walk says of an answered one what the card says.
+#[test]
+fn smalls177_an_answered_decision_is_not_counted_as_a_reply_wait() {
+    let app = compact(&source("app.mjs"));
+    for mark in [
+        r#"constreplies=(row)=>row.waits.filter((wait)=>wait.kind==="ask").length;"#,
+        "constwaits=replies(row);",
+        // The card's note ends `decision, so it cannot be closed`; the period is the walk's.
+        "stillhasananswereddecision.",
+    ] {
+        assert_eq!(app.matches(mark).count(), 1, "{mark}");
+    }
 }
 
 /// A paused draft's controls: Withdraw always, and Retry only where the server's 202 offers
