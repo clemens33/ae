@@ -533,6 +533,94 @@ fn a_stopped_rename_cannot_hide_a_prompt_change_from_a_resuming_codex() {
     assert!(rows.iter().all(|row| row.action != "session-notice"));
 }
 
+/// The `ae list` row of the seat `agent`.
+fn row_of(rig: &Rig, agent: &str) -> String {
+    let listed = stopwork_spec::command(rig, &["list"]);
+    let row = listed
+        .lines()
+        .find(|line| line.split_whitespace().next() == Some(agent));
+    row.unwrap_or_else(|| panic!("no row of {agent}: {listed}"))
+        .to_owned()
+}
+
+/// smalls177 (S4): the short line of a watched rename tells the agent all that changed, so the
+/// seat is not stale.
+#[test]
+fn smalls177_a_short_rename_line_leaves_a_codex_seat_current() {
+    if skip() {
+        return;
+    }
+    let rig = spawned();
+    let new = "renamedseat";
+    watch(&rig);
+    stopwork_spec::command(&rig, &["rename", NAME, new]);
+    fs::write(&rig.launched, "").expect("fresh argv log");
+    fake(&rig, Question::Never);
+    log_argv(&rig, &rig.scratch.join("codex"));
+    resume_watched(&rig, new);
+    logged(&rig, &format!("resume {ID}"));
+    let daemon = stopwork_spec::verdicts(&rig, &rig.dir(new), 2);
+    evidence("Codex rename notice", || {
+        let rows = crate::relay_chat_spec::events(&rig.dir(new));
+        rows.iter()
+            .any(|row| row.action == "rename" && row.target_slot.value() == Some("spawned.0"))
+            .then_some(())
+            .ok_or_else(|| "no rename row for spawned.0".to_owned())
+    });
+    drop(daemon);
+    let body = one(&rig);
+    assert!(body.contains("other instructions are unchanged"), "{body}");
+    let row = row_of(&rig, "w1");
+    assert!(!row.contains("instructions"), "{row}");
+}
+
+/// smalls177 (S4) control: a prompt that changed with the name stays stale after its update.
+#[test]
+fn smalls177_a_prompt_changed_with_a_rename_leaves_a_codex_seat_stale() {
+    if skip() {
+        return;
+    }
+    let rig = spawned();
+    let new = "renamedseat";
+    stopwork_spec::command(&rig, &["rename", NAME, new]);
+    change_prompt(&rig);
+    resume_worker(&rig, new);
+    let body = one(&rig);
+    assert!(body.contains("INSTRUCTIONS UPDATE (ae "), "{body}");
+    let row = row_of(&rig, "w1");
+    assert!(row.contains("instructions stale"), "{row}");
+}
+
+/// smalls177 (S4): with `off` Claude runs the prompt that this start hands it, so the resume
+/// leaves no older text behind. A text that was pasted stays in the conversation.
+#[test]
+fn smalls177_a_claude_seat_resumed_with_off_is_stale_only_after_a_paste() {
+    if skip() {
+        return;
+    }
+    for pasted in [false, true] {
+        let name = if pasted { "offpaste" } else { "offquiet" };
+        let (rig, id) = snapshot_stopped(name, "", "2.1.358");
+        if pasted {
+            let proof = rig.dir(name).join("policy.main");
+            let clean = fs::read_to_string(&proof).expect("the start proof");
+            let seen = format!("\nexposed={}:kept\n", "b".repeat(64));
+            let marked = clean.replace("\nexposed=\n", &seen);
+            assert_ne!(clean, marked, "SETUP: an empty list: {clean}");
+            fs::write(&proof, marked).expect("SETUP: a landed paste");
+        }
+        change_prompt(&rig);
+        let resumed = snapshot_start(&rig, name, &id, OFF);
+        assert!(resumed.contains("Always count twice."), "{resumed}");
+        let row = row_of(&rig, &recorded(&rig, name, "seat.main="));
+        if pasted {
+            assert!(row.contains("instructions stale"), "{row}");
+        } else {
+            assert!(!row.contains("instructions"), "{row}");
+        }
+    }
+}
+
 // Each footerless launch waits 30 seconds. Keep each route within the 60 second test budget.
 #[test]
 fn a_restart_restores_the_original_instructions_after_an_unconfirmed_update() {
