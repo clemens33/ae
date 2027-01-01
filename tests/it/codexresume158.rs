@@ -587,6 +587,7 @@ fn smalls177_a_prompt_changed_with_a_rename_leaves_a_codex_seat_stale() {
     resume_worker(&rig, new);
     let body = one(&rig);
     assert!(body.contains("INSTRUCTIONS UPDATE (ae "), "{body}");
+    assert!(body.contains("Always count twice."), "{body}");
     let row = row_of(&rig, "w1");
     assert!(row.contains("instructions stale"), "{row}");
 }
