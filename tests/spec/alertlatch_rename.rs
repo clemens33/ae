@@ -70,7 +70,7 @@ fn alertlatch_session_rename_preserves_death_then_recovery_rearms() {
     let moved = rig.tmux.path("renamed-record");
     std::fs::rename(&rig.dir, &moved).expect("move owned session directory");
     rig.dir = moved;
-    rig.helper = SendHelper(rig.dir.join("send"));
+    rig.helper = SendHelper::for_session(&rig.dir);
     crate::meta::rewrite(&rig.dir, "session", Some("renamed")).expect("publish renamed meta");
     crate::store::open(&rig.dir)
         .append_event(&crate::state::event_line(

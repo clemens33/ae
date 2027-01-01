@@ -147,7 +147,7 @@ mod deadalert {
                 wall: Timestamp::now().epoch(),
                 mono: Instant::now(),
                 slept: Cell::new(0),
-                helper: SendHelper(watched.join("send")),
+                helper: SendHelper::for_session(&watched),
                 phone: orchestrator,
                 watched,
                 home,

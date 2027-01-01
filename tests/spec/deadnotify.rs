@@ -76,8 +76,8 @@ impl DnRig {
             .expect("helper mode");
         let fixture = Self {
             tmux,
+            helper: SendHelper::for_session(&dir),
             dir,
-            helper: SendHelper(helper_path),
         };
         fixture.append_spawn(&format!(
             "{{\"ts\":\"2026-11-15T00:00:00Z\",\"actor\":\"{actor}\",\"action\":\"spawn\",\"target\":\"worker\",\"birth\":\"worker-first\"}}"
