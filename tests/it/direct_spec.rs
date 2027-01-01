@@ -96,6 +96,18 @@ const SERVER: &str = r#"
     use POSIX ();
     my $home = $ENV{CODEX_HOME} // "$ENV{HOME}/.codex";
     sub q_read { open(my $fh, '<:raw', $_[0]) or return; local $/; return scalar <$fh>; }
+    sub q_visible {
+        my $file = q_read("$home/visible") // return;
+        open(my $fh, '>>:raw', $file) or die "$file: $!";
+        my $text = $_[0]; $text =~ s/([\\"])/\\$1/g; $text =~ s/\n/\\n/g;
+        syswrite($fh, qq({"type":"event_msg","payload":{"type":"user_message","message":"$text"}}\n)) or die $!;
+    }
+    sub q_change {
+        my $words = q_read("$home/$_[0]") // return;
+        unlink("$home/$_[0]");
+        delete local @ENV{qw(TMUX TMUX_PANE)};
+        system(split /\n/, $words) == 0 or die "change title: $?";
+    }
     sub q_log {
         open(my $fh, '>>:raw', "$home/$_[0]") or die "$_[0]: $!";
         syswrite($fh, $_[1]) == length($_[1]) or die "$_[0]: $!";
@@ -168,6 +180,7 @@ const SERVER: &str = r#"
                 $bad->(-32600, "$method requires experimentalApi capability");
             } elsif ($method eq 'thread/queue/list') {
                 q_swap();
+                q_change("on-list");
                 my @found;
                 for my $cells (map { [q_cells($_)] } q_rows()) {
                     my ($row, $of, $client, $text) = @$cells;
@@ -191,6 +204,8 @@ const SERVER: &str = r#"
                 close($fh) or die "queue: $!";
                 rename("$home/queue/.$at", $file) or die "queue: $!";
                 rename("$home/next", "$home/frame"); # a turn may start right after this add
+                q_take($file) if -e "$home/taken";
+                q_change("on-add");
                 exit 0 if $text =~ /MUTE/;
                 q_hang() if $text =~ /HANG/;
                 $good->(qq({"queuedSubmission":{"id":"$row","input":[{"type":"text","text":"$text","text_elements":[]}],"clientUserMessageId":"$client","responsesapiClientMetadata":null}}));
@@ -213,6 +228,8 @@ const SERVER: &str = r#"
         }
         exit 0;
     }
+    my $words = join(' ', @ARGV); $words =~ s/\n/ /g;
+    q_log('argv', "$words\n");
     q_log('starts', join(' ', '.', map { (q_cells($_))[2] } q_rows()) . "\n");
 }
 "#;
@@ -269,6 +286,10 @@ struct Bench {
 impl Bench {
     /// The conversation of the worker is not proven yet: see [`Bench::bind`].
     fn unbound(session: &'static str) -> Self {
+        Self::profile(session, "on")
+    }
+
+    fn profile(session: &'static str, mode: &str) -> Self {
         let rig = Rig::new(session, &["claude", "codex"], None);
         let home = rig.scratch.join(".codex-work");
         let tools = rig.scratch.join("tools");
@@ -286,6 +307,8 @@ impl Bench {
             if tool == "codex" {
                 let server = SERVER.replace("__OTHER__", OTHER_THREAD);
                 body = body.replacen("use warnings;\n", &format!("use warnings;\n{server}"), 1);
+                let entered = "    q_visible(($draft // '') . $typed); ++$turns;";
+                body = body.replacen("    ++$turns;", entered, 1);
                 body = body.replacen("    settled();\n", SHOW, 1);
             }
             assert!(fs::write(&file, body).is_ok(), "SETUP: the stub {tool}");
@@ -294,11 +317,12 @@ impl Bench {
             crate::warm::script(&file);
         }
         let bin = rig.bin.display();
+        let direct = if mode == "off" { "off" } else { "on" };
         let config = format!(
             "[clients]\nclaude = {bin}/claude\n\
              cx-work = {bin}/codex config_home=$HOME/.codex-work\n\n\
              [profiles]\nleadp = \"claude --model fable\"\npeerp = \"cx-work -m sol\"\n\n\
-             [features]\ndirect = on\n\n[roster]\nlead = leadp\n\n\
+             [features]\ndirect = {direct}\n\n[roster]\nlead = leadp\n\n\
              [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\nchat = off\n\
              auto_upgrade = off\nauto_reseat = off\n"
         );
@@ -310,6 +334,10 @@ impl Bench {
             thread: String::new(),
             rollout: PathBuf::new(),
         };
+        if mode == "own" {
+            let tui = "[tui]\nterminal_title = [\"model\"]\n";
+            assert!(fs::write(bench.home.join("config.toml"), tui).is_ok());
+        }
         bench.start();
         let words = [PEER, "--using", "peerp", "--", "first task"];
         let spawn = helper(&bench.rig.dir(session).join("spawn"));
@@ -390,6 +418,19 @@ impl Bench {
             .output()
             .unwrap_or_else(|why| panic!("the handshake runs: {why}"));
         assert!(out.status.success(), "SETUP: the handshake: {out:?}");
+        self.title(&format!("{}...", &self.thread[..29]));
+    }
+
+    fn title(&self, name: &str) {
+        let pane = self.pane(PEER);
+        assert!(self.rig.tmux(&["select-pane", "-t", &pane, "-T", name]).0);
+    }
+
+    fn switch_at(&self, when: &str, title: &str) {
+        let sock = self.rig.sock.display().to_string();
+        let pane = self.pane(PEER);
+        let args = ["tmux", "-S", &sock, "select-pane", "-t", &pane, "-T", title];
+        self.mark(when, &args.join("\n"));
     }
 
     /// Start the session, or resume it after a stop.
@@ -615,6 +656,104 @@ impl Bench {
         assert!(self.rig.tmux(&respawn).0, "SETUP: the client ends");
         let deadline = Instant::now() + Duration::from_secs(20);
         pane_command(|args| self.rig.tmux(args), &peer, deadline, is_shell);
+    }
+}
+
+#[test]
+fn codexnew167_only_the_visible_conversation_gets_the_words() {
+    if skip() {
+        return;
+    }
+    let fresh = "019f8c31-e794-7c73-961e-b48b1ba7e1bc";
+    let title = format!("{}...", &fresh[..29]);
+    for (name, during_list) in [("cxnew", false), ("cxlist", true)] {
+        let bench = Bench::new(name);
+        bench.mark("window", "open");
+        bench.send("before the switch").outcome("sent");
+        let queued = bench.adds();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(bench.arrived(), queued);
+        assert_eq!(bench.turns(), 0);
+        let file = bench
+            .rollout
+            .to_string_lossy()
+            .replace(&bench.thread, fresh);
+        assert!(!Path::new(&file).exists());
+        bench.mark("visible", &file);
+        if during_list {
+            bench.switch_at("on-list", &title);
+        } else {
+            bench.title(&title);
+        }
+        let words = "only in the visible conversation";
+        bench.send(words).outcome("sent");
+        assert_eq!(bench.adds(), queued, "no add after /new");
+        assert!(bench.queue().is_empty());
+        assert_eq!(bench.turns(), 1);
+        bench.until("the first prompt creates the new rollout", || {
+            fs::read_to_string(&file).is_ok_and(|text| text.contains(words))
+        });
+        let old = fs::read_to_string(&bench.rollout).unwrap_or_default();
+        assert!(!old.contains(words));
+    }
+}
+
+#[test]
+fn codexnew167_a_worker_gets_the_pin_unless_the_person_chose_a_title() {
+    if skip() {
+        return;
+    }
+    let other = format!("{}...", &OTHER_THREAD[..29]);
+    for (name, mode, title) in [
+        ("cxold", "on", "Codex"),
+        ("cxoff", "off", "Codex"),
+        ("cxown", "own", "model sol"),
+        ("cxother", "on", other.as_str()),
+    ] {
+        let mut bench = Bench::profile(name, mode);
+        bench.bind();
+        bench.title(title);
+        bench.mark("window", "open");
+        bench.send("for the box").outcome("sent");
+        assert!(bench.adds().is_empty());
+        assert!(bench.typed("for the box"));
+        let pin = r#"tui.terminal_title=["session-id"]"#;
+        let argv = bench.log("argv").join(" ");
+        assert_eq!(argv.contains("tui.terminal_title"), mode == "on", "{argv}");
+        if name == "cxold" {
+            bench.stop();
+            bench.start();
+            bench.until("the second start", || bench.log("argv").len() == 2);
+            assert!(bench.log("argv").iter().all(|args| args.contains(pin)));
+        }
+    }
+}
+
+#[test]
+fn codexnew167_a_receipt_on_the_old_thread_never_proves_the_new_one() {
+    if skip() {
+        return;
+    }
+    for (name, taken) in [("cxadd", true), ("cxwithdraw", false)] {
+        let bench = Bench::new(name);
+        if taken {
+            bench.mark("taken", "yes");
+        }
+        bench.switch_at("on-add", &format!("{}...", &OTHER_THREAD[..29]));
+        let said = bench.send("the title changes after the add");
+        assert_eq!(bench.adds().len(), 1);
+        assert_eq!(bench.turns(), 0);
+        assert!(bench.queue().is_empty());
+        if taken {
+            said.outcome("uncertain");
+            assert!(bench.journal().contains("unconfirmed-input"));
+        } else {
+            assert_eq!(said.code, Some(1), "{said:?}");
+            assert!(!said.out.contains("outcome:"));
+            assert!(said.err.contains("withdrew the message"), "{said:?}");
+            let removed = |call: &(String, String, Value)| call.1 == "thread/queue/delete";
+            assert!(bench.calls().iter().any(removed));
+        }
     }
 }
 
