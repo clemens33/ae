@@ -101,6 +101,8 @@ type Fault = (&'static str, &'static str, Option<i32>, String, bool);
 
 pub(crate) struct World {
     pub(crate) private: bool,
+    /// The repository that the calls name.
+    serves: &'static str,
     pub(crate) full_name: &'static str,
     /// The repository that an issue says it belongs to.
     pub(crate) home: &'static str,
@@ -129,7 +131,7 @@ impl World {
 
     fn serve(&mut self, seen: &Seen) -> Answer {
         let rest = seen.path.strip_prefix("repos/");
-        let rest = rest.and_then(|path| path.strip_prefix(REPO));
+        let rest = rest.and_then(|path| path.strip_prefix(self.serves));
         let number = rest.and_then(|rest| rest.strip_prefix("/issues/"));
         let number = number.and_then(|number| number.parse::<i64>().ok());
         let found = match (seen.method.as_str(), rest, number) {
@@ -183,6 +185,13 @@ impl Gh {
 
     pub(crate) fn put(&self, issue: i64, body: String) {
         self.world().bodies.insert(issue, body);
+    }
+
+    /// Another private repository, with blank issues, takes the place of the one before.
+    pub(crate) fn turn_to(&self, name: &'static str) {
+        let mut world = self.world();
+        (world.serves, world.full_name, world.home) = (name, name, name);
+        world.bodies.clear();
     }
 
     /// The text of the own issue.
@@ -240,6 +249,7 @@ impl Rig {
         PROGRAMS.lock().expect("the list").insert(base.join("gh"));
         let gh = Gh(Rc::new(RefCell::new(World {
             private: true,
+            serves: REPO,
             full_name: REPO,
             home: REPO,
             pull: false,

@@ -20,6 +20,9 @@ const LOGIN: &str = "no access with the active gh login";
 const AWAY: &str = "GitHub is not reachable since 12:05Z";
 const TWICE: &str = "another machine uses the name alpha";
 const TAKEN: &str = "issue 12 holds another text";
+const OLD: &str = "issue 12 already holds a card of alpha; see Several machines, Recover the state";
+const MOVED: &str = "The repository, name or own issue in [cards] differs from cards/state. \
+                     See Several machines, Changing the identity.";
 const DAMAGED: &str = "the file cards/state is damaged; cards stop until you move it away";
 const SILENT: &str = "no new card from gamma since 12:00Z";
 const AGAIN: &str = "new card from gamma again";
@@ -343,17 +346,10 @@ fn cards_list_only_a_blank_issue_or_its_own_card_is_written() {
         let named = !doctor(&rig, 0).is_empty();
         assert!(named && rig.gh.take("PATCH").is_empty(), "{text}");
     }
-    let rig = Rig::new();
-    rig.run(0, 0);
-    let before = rig.gh.own();
-    rig.edit("alpha:12", "alpha:22");
-    rig.run(5, 5);
-    let last = rig.gh.take("PATCH").pop().expect("a write");
-    assert!(last.path.ends_with("/issues/22"), "{last:?}");
-    assert_eq!(rig.gh.own(), before, "the old issue stays as it is");
 }
 
-/// A lost reply is no second writer. A higher revision is one, also when the own state is gone.
+/// A lost reply is no second writer. A higher revision is one. Without the own state nobody knows
+/// who wrote the card, so ae stops as well and blames no other machine.
 /// After the owner blanks the issue, a new start stands above every number that others remember.
 #[test]
 fn cards_list_a_second_writer_stops_the_card_and_a_lost_reply_does_not() {
@@ -379,10 +375,13 @@ fn cards_list_a_second_writer_stops_the_card_and_a_lost_reply_does_not() {
             .own()
             .replace(&card.rev.to_string(), &high.to_string());
         rig.gh.put(ALPHA, other.clone());
-        for minute in [15, 20] {
+        rig.gh.take("");
+        for (minute, cause, never) in [(15, TWICE, OLD), (20, OLD, TWICE)] {
             rig.run(minute, minute);
+            assert!(rig.gh.take("PATCH").is_empty(), "minute {minute}");
             assert_eq!(rig.gh.own(), other, "the card of the other machine");
-            assert!(both(&rig, minute, TWICE), "minute {minute}");
+            assert!(both(&rig, minute, cause), "minute {minute}");
+            assert!(neither(&rig, minute, never), "minute {minute}");
             // The next turn starts without a state.
             let folder = rig.paths().ae_home.join("cards");
             fs::remove_dir_all(folder).expect("the folder");
@@ -827,5 +826,210 @@ fn cards_alert_an_owed_line_goes_out_once_by_the_right_bridge() {
             }
         }
         assert_eq!((telegram, teams), offers, "{case}");
+    }
+}
+
+const SECOND: &str = "example-owner/second";
+
+fn state(rig: &Rig) -> Vec<u8> {
+    fs::read(rig.paths().ae_home.join("cards/state")).expect("the saved state")
+}
+
+/// A turn of both bridges. No line may go out.
+fn quiet(rig: &Rig, minute: i64) {
+    for bridge in [Bridge::Telegram, Bridge::Teams] {
+        rig.pass(bridge, minute, &mut |line| panic!("{minute}: {line}"));
+    }
+}
+
+/// The edits that give this installation another identity, and whether GitHub answers there.
+const CHANGES: [(&[(&str, &str)], bool); 6] = [
+    (&[(REPO, "example-owner/typo")], false),
+    (&[(REPO, "other-owner/example-cards")], false),
+    (&[(REPO, SECOND)], true),
+    (&[("name = alpha", "name = beta")], true),
+    (&[("alpha:12", "alpha:22")], true),
+    (
+        &[("name = alpha", "name = delta"), ("alpha:12", "delta:12")],
+        true,
+    ),
+];
+
+/// Kills a typing error that forgets the own revision, a card that goes to a place which answers
+/// by chance, and a pin that one failed turn takes away.
+#[test]
+fn cards_repo_a_changed_identity_asks_nobody_and_the_correction_goes_on() {
+    let all = [false, true].map(|failed| CHANGES.map(|(edits, answers)| (edits, answers, failed)));
+    for (edits, answers, failed) in all.concat() {
+        let rig = watching();
+        rig.run(0, 0);
+        let first = own(&rig);
+        if failed {
+            rig.gh.fail(None, "");
+        }
+        rig.run(5, 5);
+        rig.gh.heal();
+        let (last, saved) = (own(&rig), state(&rig));
+        assert_eq!(last.rev == first.rev, failed, "the control");
+        let bodies = rig.gh.world().bodies.clone();
+        rig.gh.take("");
+        for (from, to) in edits {
+            rig.edit(from, to);
+        }
+        if !answers {
+            rig.gh.fail(Some(1), r#"{"status":"404"}"#);
+        } else if edits[0].1 == SECOND {
+            rig.gh.turn_to(SECOND);
+        }
+        for minute in [10, 15] {
+            quiet(&rig, minute);
+            assert_eq!(rig.gh.take("").len(), 0, "{edits:?}: a call");
+            assert!(state(&rig) == saved && tidy(&rig), "{edits:?}: the state");
+            assert!(both(&rig, minute, MOVED), "{}", doctor(&rig, minute));
+            for hidden in ["owner", "second", "beta", "gamma", "delta", "confirmed"] {
+                assert!(neither(&rig, minute, hidden), "{edits:?}: {hidden}");
+            }
+        }
+
+        for (from, to) in edits {
+            rig.edit(to, from);
+        }
+        rig.gh.heal();
+        rig.gh.turn_to(REPO);
+        rig.gh.world().bodies = bodies;
+        rig.run(20, 20);
+        let card = own(&rig);
+        let next = (last.rev + 1, rig.at(20));
+        assert_eq!((card.rev, card.at), next, "{edits:?}");
+        assert!(line(&rig, 20, "gamma").contains("20 min"), "its old age");
+        assert!(neither(&rig, 20, MOVED) && neither(&rig, 20, TWICE));
+        assert!(doctor(&rig, 20).starts_with("own card confirmed"));
+
+        // A second writer is still one.
+        let high = (card.rev + 40).to_string();
+        let other = rig.gh.own().replace(&card.rev.to_string(), &high);
+        rig.gh.put(ALPHA, other.clone());
+        rig.run(25, 25);
+        assert!(both(&rig, 25, TWICE) && rig.gh.own() == other, "{edits:?}");
+    }
+}
+
+/// Kills a pin that a change of a neighbour sets off.
+#[test]
+fn cards_repo_a_changed_neighbour_is_no_changed_identity() {
+    let rig = watching();
+    rig.run(0, 0);
+    let first = own(&rig).rev;
+    rig.edit("beta:13", "beta:23");
+    rig.run(5, 5);
+    assert_eq!(own(&rig).rev, first + 1);
+    assert!(neither(&rig, 5, MOVED), "{}", doctor(&rig, 5));
+    assert!(line(&rig, 5, "gamma").contains("5 min"), "its old age");
+}
+
+/// Kills an alert from a repository that nobody reads, a lost one, and a watch that starts again.
+#[test]
+fn cards_repo_the_watch_and_an_owed_line_wait_for_the_correction() {
+    for owed in [false, true] {
+        let rig = watching();
+        assert_eq!(rig.run(0, 25), []);
+        if owed {
+            let mut offers = 0;
+            rig.pass(Bridge::Telegram, 30, &mut |_| {
+                offers += 1;
+                Told::Refused
+            });
+            assert_eq!(offers, 1, "the control offers the line");
+        }
+        rig.edit(REPO, "example-owner/typo");
+        rig.gh.fail(Some(1), r#"{"status":"404"}"#);
+        quiet(&rig, 35);
+        rig.edit("example-owner/typo", REPO);
+        rig.gh.heal();
+        let told = rig.run(40, 60);
+        assert!(once(&told, 40, SILENT), "owed {owed}: {told:?}");
+    }
+}
+
+/// Only a confirmed own card holds the identity. Kills a pin by the first failed turn, by a
+/// reserved revision and by the card of a neighbour. A planned change starts without a state.
+#[test]
+fn cards_repo_a_first_setup_and_a_planned_change_stay_possible() {
+    for case in ["typing error", "foreign issue", "no reply", "planned"] {
+        let rig = watching();
+        match case {
+            "typing error" => rig.gh.fail(Some(1), r#"{"status":"404"}"#),
+            "foreign issue" => rig.gh.put(ALPHA, "A note of the owner".to_owned()),
+            "no reply" => rig.gh.fault(("PATCH", ""), None, "", false),
+            _ => {}
+        }
+        rig.run(0, 5);
+        rig.gh.heal();
+        rig.gh.turn_to(SECOND);
+        rig.edit(REPO, SECOND);
+        if case == "planned" {
+            let file = rig.paths().ae_home.join("cards/state");
+            fs::remove_file(file).expect("the owner moves the state away");
+        }
+        rig.run(10, 10);
+        assert_eq!(own(&rig).at, rig.at(10), "{case}");
+        assert!(neither(&rig, 10, MOVED), "{case}");
+        let peer = line(&rig, 10, "gamma");
+        assert!(peer.contains("no card from gamma yet"), "{case}: {peer}");
+    }
+}
+
+/// The saved name can be any text. It stops the calls and never reaches a person.
+#[test]
+fn cards_repo_a_hostile_saved_name_is_never_shown() {
+    for name in ["@everyone", "https://example.invalid/stop", "a/b\u{202e}c"] {
+        let rig = watching();
+        rig.run(0, 0);
+        let text = String::from_utf8(state(&rig)).expect("a text");
+        let planted = text.replace(REPO, name);
+        assert_ne!(planted, text, "the control plants a name");
+        let file = rig.paths().ae_home.join("cards/state");
+        fs::write(file, &planted).expect("the planted state");
+        rig.gh.take("");
+        quiet(&rig, 5);
+        assert!(rig.gh.take("").is_empty(), "{name:?}: a call");
+        assert_eq!(state(&rig), planted.as_bytes(), "{name:?}");
+        let stopped = both(&rig, 5, MOVED) || both(&rig, 5, DAMAGED);
+        assert!(stopped && neither(&rig, 5, name), "{}", doctor(&rig, 5));
+    }
+    // A hostile own name belongs to no confirmed card. Any refusal is right, a write is not.
+    for name in ["@everyone", "a\u{202e}c"] {
+        let rig = watching();
+        rig.run(0, 0);
+        let text = String::from_utf8(state(&rig)).expect("a text");
+        let planted = text.replace("name: alpha:12", &format!("name: {name}:12"));
+        assert_ne!(planted, text, "the control plants a name");
+        let file = rig.paths().ae_home.join("cards/state");
+        fs::write(file, planted).expect("the planted state");
+        rig.gh.take("");
+        quiet(&rig, 5);
+        assert!(rig.gh.take("PATCH").is_empty(), "{name:?}: a write");
+        let said = doctor(&rig, 5);
+        assert!(
+            !said.starts_with("own card") && neither(&rig, 5, name),
+            "{said}"
+        );
+    }
+}
+
+/// The sentences name places on this page.
+#[test]
+fn cards_repo_the_named_sections_exist() {
+    let page = include_str!("../../../docs/reference/cards.md");
+    let named = |title: &str| {
+        let mut lines = page.lines().filter(|line| line.starts_with('#'));
+        lines.any(|line| line.trim_start_matches('#').trim() == title)
+    };
+    for title in [
+        "Several machines",
+        "Changing the identity",
+        "Recover the state",
+    ] {
+        assert!(named(title), "{title}");
     }
 }
