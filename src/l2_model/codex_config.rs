@@ -97,6 +97,11 @@ pub fn document(bytes: &[u8]) -> Option<Conflict> {
 /// judged as TOML; one that is not TOML is the raw string codex then takes.
 #[must_use]
 pub fn argv(argv: &[String]) -> Option<Conflict> {
+    overrides(argv, &mut false)
+}
+
+/// [`argv`], with `title` set when one of them sets `tui.terminal_title`. A prompt is never read.
+pub fn overrides(argv: &[String], title: &mut bool) -> Option<Conflict> {
     let mut worst = None;
     let mut words = argv.iter().skip(1);
     while let Some(word) = words.next() {
@@ -114,7 +119,7 @@ pub fn argv(argv: &[String]) -> Option<Conflict> {
                 None => continue,
             },
         };
-        worst = worst.max(setting_conflict(setting));
+        worst = worst.max(setting_conflict(setting, title));
     }
     worst
 }
@@ -201,8 +206,8 @@ fn setting_profile(setting: &str) -> Result<Option<String>, Conflict> {
     }
 }
 
-/// One `key=value` override.
-fn setting_conflict(setting: &str) -> Option<Conflict> {
+/// One `key=value` override; `title` is set when it sets the terminal title.
+fn setting_conflict(setting: &str, title: &mut bool) -> Option<Conflict> {
     let Some((key, value)) = setting.split_once('=') else {
         return Some(Conflict::Config);
     };
@@ -217,13 +222,17 @@ fn setting_conflict(setting: &str) -> Option<Conflict> {
     let mut worst = None;
     let mut scan = Scan::new(value);
     let typed = scan.value(&path, &mut |path, value| {
-        worst = worst.max(leaf(path, value));
+        let found = leaf(path, value);
+        *title |= found == Some(Conflict::Title);
+        worst = worst.max(found);
     });
     scan.blank();
     if typed.is_ok() && scan.done() {
         return worst;
     }
-    leaf(&path, &Value::Str(value.trim().to_owned()))
+    let found = leaf(&path, &Value::Str(value.trim().to_owned()));
+    *title |= found == Some(Conflict::Title);
+    found
 }
 
 /// What one leaf, at its full dotted `path`, holds.

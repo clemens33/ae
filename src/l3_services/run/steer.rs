@@ -318,14 +318,14 @@ impl Layers<'_> {
     /// cannot read a layer whole.
     pub(super) fn titled(&self) -> bool {
         let (worst, title) = self.judge();
-        let argued = self.argv.iter().any(|word| word.contains("terminal_title"));
-        title || argued || worst == Some(Conflict::Config)
+        title || worst == Some(Conflict::Config)
     }
 
-    /// [`Self::conflict`], and whether a layer file sets the title under a worse conflict too.
+    /// [`Self::conflict`], and whether an override or a layer file sets the title, under a worse
+    /// conflict too.
     fn judge(&self) -> (Option<Conflict>, bool) {
-        let mut worst = codex_config::argv(self.argv);
         let mut title = false;
+        let mut worst = codex_config::overrides(self.argv, &mut title);
         let mut profiles = match codex_config::argv_profiles(self.argv) {
             Ok(names) => names,
             Err(conflict) => return (Some(conflict), title),

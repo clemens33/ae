@@ -357,22 +357,26 @@ fn codex(
             Unverifiable::Unconfirmed,
         )));
     }
-    while Instant::now() < until {
+    loop {
+        let over = Instant::now() >= until; // The last look comes after the last sleep.
         let landed = board::rollout_clients(&target.entry, &target.thread, Some(cursor))
             .is_some_and(|ids| ids.contains(&client));
-        // Read after the receipt: the same living seat on another thread is never told "sent".
-        // A replaced client keeps the answer it had without this look.
-        if !target.shows(seat) && target.live(seat).as_ref() == Some(start) {
-            return Some(target.withdraw(&client));
+        // One title reading, after the receipt. A replaced client keeps today's answer.
+        let shows = target.shows(seat);
+        if (landed || !shows) && target.live(seat).as_ref() == Some(start) {
+            return Some(if shows {
+                Ok(DeliveryVerification::Verified)
+            } else {
+                target.withdraw(&client)
+            });
         }
-        if landed && target.live(seat).as_ref() == Some(start) {
-            return Some(Ok(DeliveryVerification::Verified));
+        if over {
+            return Some(Ok(DeliveryVerification::Unverifiable(Unverifiable::Queued)));
         }
         std::thread::sleep(
             Duration::from_millis(200).min(until.saturating_duration_since(Instant::now())),
         );
     }
-    Some(Ok(DeliveryVerification::Unverifiable(Unverifiable::Queued)))
 }
 
 fn resolve(
