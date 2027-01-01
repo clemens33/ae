@@ -150,6 +150,10 @@ impl Cycle<'_> {
         if !kept && !requested && !self.carried_ready(owed, on, state, err)? {
             return Ok(());
         }
+        // The step above names a held copy and answers consent; only the turn waits.
+        if self.helper.holds_work(on.slot) {
+            return Ok(());
+        }
         if !requested {
             let seat = (self.session, on.slot, on.agent);
             leg::push_open_exchanges(&mut body, self.meta_dir, seat, &owed.launch, on.events);

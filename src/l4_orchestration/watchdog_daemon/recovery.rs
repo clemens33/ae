@@ -78,6 +78,10 @@ impl Cycle<'_> {
                     continue;
                 }
             } else {
+                // The Enter submits a turn: it waits while the seat asks.
+                if self.helper.asks(slot) {
+                    continue;
+                }
                 let target = Resolved {
                     pane: paste.pane.clone(),
                     agent: agent.to_owned(),

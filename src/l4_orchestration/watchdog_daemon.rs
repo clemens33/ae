@@ -92,6 +92,7 @@ use accounting::{
 };
 mod deadnotice;
 mod heldprompt;
+mod holds;
 mod limittold;
 mod owed;
 mod ownernotice;
@@ -1259,7 +1260,10 @@ impl Effect {
     /// Whether the hold of its seat keeps this effect from it.
     fn held_by(&self, held: Held) -> bool {
         match self {
-            Self::AnswerTrust { .. } | Self::SelfReseatClaim => false,
+            // The continuation judges the hold itself, before it claims its turn.
+            Self::AnswerTrust { .. } | Self::SelfReseatClaim | Self::ReseatContinuation { .. } => {
+                false
+            }
             Self::SelfReseatNotice { .. } => held == Held::All,
             _ => held != Held::Free && self.held_while_settling(),
         }
@@ -3221,6 +3225,17 @@ impl Cycle<'_> {
         let mut retried = false;
         // The scheduled wake's schedule and zone, read once for the main seat.
         let plan = self.schedule_plan(wake, &events, &mut carry.sched, err)?;
+        // One read and one scan of the global config answer both switches.
+        let switches = carry
+            .sched
+            .config
+            .as_deref()
+            .and_then(|path| crate::features::load(path).ok())
+            .unwrap_or_default();
+        let measure = switches.value(crate::features::Feature::Filestate).0;
+        let hooked = switches.value(crate::features::Feature::Hookstate).0;
+        // Before the first turn of the cycle, so none reaches a seat this cycle would hold.
+        self.judge_holds(hooked, (&observed, table.as_deref(), &meta), carry);
         let mut continuation = self.read_reseat_obligation();
         let mut held_copy = continuation
             .take_if(|(owed, requested)| continuation::named_copy(&events, owed, *requested));
@@ -3372,21 +3387,7 @@ impl Cycle<'_> {
         let start_frames = std::mem::take(&mut carry.start_frames);
         let dialog_prior = std::mem::take(&mut carry.dialog.streaks);
         let mut logins = std::mem::take(&mut carry.logins);
-        // One read and one scan of the global config answer both switches.
-        let switches = carry
-            .sched
-            .config
-            .as_deref()
-            .and_then(|path| crate::features::load(path).ok())
-            .unwrap_or_default();
-        let measure = switches.value(crate::features::Feature::Filestate).0;
-        let hooked = switches.value(crate::features::Feature::Hookstate).0;
         let (mut frames, mut shown) = (Vec::new(), Vec::new());
-        // A hold lives while the switch is on and the seat has its pane.
-        let panes: Vec<_> = observed.iter().filter_map(|p| p.slot.as_deref()).collect();
-        let mut holds = self.helper.holds.borrow_mut();
-        holds.retain(|slot, _| hooked && panes.contains(&slot.as_str()));
-        drop(holds);
 
         for pane in &observed {
             let Some(agent) = pane.agent.as_deref().filter(|name| !name.is_empty()) else {
@@ -3628,27 +3629,14 @@ impl Cycle<'_> {
             }
             // The hook state compares a seat's record, its file and its screen. Only Claude runs
             // ae's module, so only a Claude seat has a record.
-            let codex = tool == crate::tool::ToolKind::steered();
-            let readable = tool.names_its_conversation() || codex;
+            let readable = holds::readable(tool);
             let (judged, read_file) = (hooked && readable, measure && readable);
             // A seat without a live process holds nothing.
             let mut paste_hold = Held::Free;
             if judged || read_file {
-                let screen = match harness.frame {
-                    state if state.is_busy() => "busy",
-                    _ if !decayed
-                        && (crate::watchdog::failed_turn(&capture, bin)
-                            || crate::watchdog::api_failure(&capture, bin).is_some()) =>
-                    {
-                        "failed"
-                    }
-                    HarnessState::Idle => "idle",
-                    _ => "",
-                };
+                let screen = holds::frame_word(&capture, bin, harness.frame, decayed);
                 if judged {
-                    let asks = crate::watchdog::human_prompt_class(&capture, bin).is_some()
-                        || codex && crate::watchdog::codex_approval(&capture);
-                    let screen = crate::hookfile::screen(asks, screen);
+                    let screen = holds::hook_screen(&capture, bin, tool, screen);
                     let module = start.clone().filter(|_| tool.names_its_conversation());
                     shown.push((slot.clone(), module, screen));
                     if let Some(start) = start.as_deref() {
@@ -4058,9 +4046,8 @@ impl Cycle<'_> {
             // A held turn is dropped before anything books it; the next cycle looks again.
             booked.effects.retain(|effect| !effect.held_by(paste_hold));
             self.apply_booked(&booked.effects, &acting, carried, &mut quota_refresh, err)?;
-            // A consent notice that a hold kept back is tried again while the dialog stands.
-            if hooked && carried.human_prompt_streak >= self.knobs.human_prompt_cycles {
-                self.tell_consent(&acting, err);
+            if !settling {
+                self.pay_consent(&acting, err);
             }
             let reach = reach::Sight {
                 seat: reach::Seat {

@@ -75,6 +75,9 @@ impl Cycle<'_> {
             }
             return Ok(false);
         }
+        if self.helper.asks(SLOT) {
+            return Ok(false);
+        }
         let sight = super::Live {
             meta_dir: self.meta_dir,
             session: self.session,

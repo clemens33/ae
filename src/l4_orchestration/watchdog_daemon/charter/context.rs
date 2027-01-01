@@ -40,6 +40,9 @@ impl Cycle<'_> {
             return Ok(false);
         }
         for slot in SLOTS {
+            if self.helper.asks(slot) {
+                continue;
+            }
             let Some(seat) = self.lead_seat(observed, slot) else {
                 continue;
             };
