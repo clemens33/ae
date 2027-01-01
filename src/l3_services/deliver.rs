@@ -2673,6 +2673,8 @@ fn unpasted_advice(request: &Request<'_>, failure: &Failure) -> String {
 }
 
 fn retry_advice(request: &Request<'_>, failure: &Failure) -> &'static str {
+    use crate::tracked::FailedFault;
+
     match request.shape {
         Shape::Launch | Shape::Context => "", // The owner knows whether it armed a retry.
         Shape::Send if crate::send::retryable(request.action, failure) => AUTO_RETRY,
