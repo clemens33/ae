@@ -351,3 +351,80 @@ fn codexfollow171_the_published_state_leaves_the_file_of_a_chat_left_behind() {
     bench.title(&title_of(&bench.thread));
     bench.until("the file speaks again", || said("file"));
 }
+
+/// Two Codex seats sit in one folder, and a person picks in one window the chat that the other seat
+/// records and has open.
+///
+/// Kills: one chat in the record of two seats, and a look for it that writes about the waiting
+/// message again on every cycle.
+#[test]
+fn codexfollow171_a_chat_that_another_seat_records_is_not_taken() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cxfollowtwo");
+    let words = ["peer2", "--using", "peerp", "--", "wait"];
+    let spawn = helper(&bench.rig.dir(bench.session).join("spawn"));
+    let spawned = Said::of(&mut bench.outside(spawn, &words));
+    assert_eq!(spawned.code, Some(0), "SETUP: a second seat: {spawned:?}");
+    bench.until("the second seat runs", || bench.log("starts").len() == 2);
+    let folder = resolved(&bench.rig.project);
+    let launch = meta_row(&bench, "launch_id.spawned.1");
+    let own = id_at(now_ms(), "7cda-8ddd-eeeeeeeeeeee");
+    write_chat(&bench, &own, &folder, &launch);
+    let out = ae()
+        .env("HOME", &bench.rig.scratch)
+        .arg(ae::cli::REGISTER_SID)
+        .arg(bench.rig.dir(bench.session))
+        .args(["spawned.1", &own])
+        .output()
+        .unwrap_or_else(|why| panic!("the handshake runs: {why}"));
+    assert!(out.status.success(), "SETUP: the handshake: {out:?}");
+    let pane = bench.pane("peer2");
+    let shows = |thread: &str| {
+        let title = title_of(thread);
+        let set: [&str; 5] = ["select-pane", "-t", &pane, "-T", &title];
+        assert!(bench.rig.tmux(&set).0, "SETUP: a title");
+    };
+    shows(&own);
+    // A message waits in the chat of the second seat, and its row is taken without an arrival yet.
+    let said = bench.run("ask", &["peer2", "for the second seat"], "lead");
+    assert_eq!(said.code, Some(0), "SETUP: the ask: {said:?}");
+    let id = said
+        .out
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    assert_eq!(bench.queue().len(), 1, "SETUP: the message waits");
+    let queue = fs::read_dir(bench.home.join("queue"));
+    for row in queue.into_iter().flatten().flatten() {
+        assert!(fs::remove_file(row.path()).is_ok(), "SETUP: the row goes");
+    }
+    let one = switched(&bench, "7cea-8ddd-eeeeeeeeeeee");
+    let _watchdog = bench.watch();
+    bench.until("the first seat is followed", || recorded(&bench) == one);
+    let known = bench.journal().len();
+    shows(&one);
+    sleep(Duration::from_secs(5));
+    assert_eq!(
+        meta_row(&bench, "harness_session.spawned.1"),
+        own,
+        "one chat, one seat"
+    );
+    assert_eq!(meta_row(&bench, "harness_session_prior.spawned.1"), "");
+    assert_eq!(recorded(&bench), one, "the first seat keeps its record");
+    let journal = bench.journal();
+    for word in [&id, &one] {
+        let rows = journal[known..].lines().filter(|row| row.contains(word));
+        assert!(rows.count() <= 1, "again on every cycle: {journal}");
+    }
+    // The control: this watchdog follows the second seat into a chat that no seat records.
+    let next = id_at(now_ms(), "7cfa-8ddd-eeeeeeeeeeee");
+    write_chat(&bench, &next, &folder, &launch);
+    shows(&next);
+    bench.until("the second seat is followed", || {
+        meta_row(&bench, "harness_session.spawned.1") == next
+    });
+}
