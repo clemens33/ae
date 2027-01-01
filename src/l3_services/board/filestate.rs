@@ -41,6 +41,7 @@ pub(crate) struct Seen {
     row: Word,
     offset: u64,
     header: Header,
+    history: Option<bool>,
     /// The last row of a Claude conversation is a local command or a harness note.
     local_last: bool,
     /// The class of the last end that this reading proved for a Codex turn, also of one whose
@@ -99,6 +100,7 @@ impl Seen {
         }
         self.stamp = None;
         self.path = path;
+        self.history = None;
         self.header = Header::Unseen;
         self.offset = 0;
         Some(())
@@ -174,7 +176,9 @@ impl Seen {
             && clean
             && let Some(file) = &self.rollouts.file
             && !file.earlier.is_empty()
-            && super::launch_proved(file, id, launch)
+            && *self
+                .history
+                .get_or_insert_with(|| super::launch_proved(file, id, launch))
         {
             self.header = Header::Mine;
         }

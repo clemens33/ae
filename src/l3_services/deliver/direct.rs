@@ -225,6 +225,77 @@ pub(crate) fn names(title: Option<&str>, thread: &str) -> bool {
         .is_some_and(|head| title == Some(format!("{head}...").as_str()))
 }
 
+/// Resolve only a unique original whose head confirms the title. Edit segments share its id.
+pub(crate) fn titled(home: &Path, title: &str) -> Option<V> {
+    use crate::quota::{Bounded::Ready, Budget, DayListings, codex_rollout_dirs};
+    let prefix = title.strip_suffix("...").filter(|p| p.len() == 29)?;
+    let mut budget = Budget::new();
+    let mut days = DayListings::default();
+    let mut found = None;
+    for day in codex_rollout_dirs(&home.join("sessions"), &format!("{prefix}0000000"))? {
+        let Ready(listing) = days.names(&day, &mut budget).ok()? else {
+            return None;
+        };
+        for name in listing.into_iter().flatten() {
+            if let Some(stem) = name.to_str().and_then(|n| n.strip_suffix(".jsonl"))
+                && let Some(id) = stem.get(stem.len().saturating_sub(36)..)
+                && id.starts_with(prefix)
+                && crate::archive::is_canonical_uuid(id)
+                && crate::quota::rollout_segment(Path::new(name), id) == Some("")
+                && found.replace((id.to_owned(), day.join(name))).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    let (id, path) = found?;
+    let head = crate::forkid::head(&path)?;
+    let row = crate::refresh_facts::parsed(head.split(|b| *b == b'\n').next()?)?;
+    let payload = only(&row, "payload")?;
+    (only_str(&row, "type") == Some("session_meta") && only_str(payload, "id") == Some(id.as_str()))
+        .then(|| payload.clone())
+}
+
+/// The last title of each seat on this delivery thread, scoped to its launch.
+pub(crate) fn child(request: &Request<'_>, tool: Option<ToolKind>) -> Option<super::DeferHeld> {
+    if tool != Some(ToolKind::queued()) {
+        return None;
+    }
+    let dir = super::target_meta_dir(request);
+    let slot = request.pane_slot;
+    let raw = crate::meta::read_bytes(&dir).ok()?;
+    let direct = crate::config::global_config_of(&dir)
+        .is_some_and(|path| crate::features::on(&path, crate::features::Feature::Direct));
+    if !direct && crate::run::steer::admitted(&raw, slot).is_err() {
+        return None;
+    }
+    let meta = crate::meta::Meta::parse(std::str::from_utf8(&raw).ok()?);
+    let launch = meta.launch_id(slot)?;
+    let title = crate::transport::observe_pane_title(request.server, request.pane);
+    type Views = BTreeMap<(PathBuf, String), (String, Option<String>, bool)>;
+    thread_local! {
+        static VIEWS: std::cell::RefCell<Views> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    }
+    VIEWS.with_borrow_mut(|views| {
+        let last = views.entry((dir, slot.to_owned())).or_default();
+        if last.0 != launch || last.1 != title {
+            let seat = meta.roster().iter().find(|row| row.slot == slot)?;
+            let (RecordedConfigHome::Path(home) | RecordedConfigHome::Implicit(home)) =
+                &seat.config_home
+            else {
+                return None;
+            };
+            let child = !names(title.as_deref(), seat.harness_session.as_deref()?)
+                && title
+                    .as_deref()
+                    .and_then(|text| titled(home, text))
+                    .is_some_and(|head| only_str(&head, "thread_source") == Some("subagent"));
+            *last = (launch.to_owned(), title, child);
+        }
+        last.2.then_some(super::DeferHeld::Subagent)
+    })
+}
+
 impl Target {
     fn live(&self, seat: receipt::Seat<'_>) -> Option<receipt::SeatStart> {
         let start = receipt::look(seat).ok()?;

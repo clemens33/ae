@@ -733,7 +733,7 @@ pub(crate) fn ready_now(request: &Request<'_>) -> Readiness {
         return Readiness::Unmodelled;
     }
     let gate = VoiceGate::of(&target_meta_dir(request), request.pane_slot, tool);
-    if let Some(snapshot) = quiet_held(request.server, request.pane, (input.model, tool), gate) {
+    if let Some(snapshot) = quiet_held(request, (input.model, tool), gate) {
         return Readiness::Held(snapshot.reported_hold());
     }
     // A running turn holds a waiting line too: a queued attempt never pastes
@@ -1019,6 +1019,10 @@ fn deliver_with(
     }
     // Every other shape reads for a human-only prompt BEFORE its first key.
     if matches!(request.shape, Shape::Interrupt | Shape::Launch) {
+        if let Some(held) = direct::child(request, tool) {
+            writeln!(err, "ae: {} ABANDONED — {}.", request.action, held.halves())?;
+            return Ok(Err(Failure::Abandoned { held }));
+        }
         let (_, read) = prompt_hold(request.server, request.pane, InputModel::Unmodelled, tool);
         if let Some(held) = prompt_refusal(request, false, &read, &body_file, err)? {
             return Ok(Err(Failure::Abandoned { held }));
@@ -1997,6 +2001,8 @@ pub enum DeferHeld {
     VoiceUnreadable,
     /// A running turn blocks this paste to keep it out of the input queue.
     TurnRunning,
+    /// The pane would address a spawned thread.
+    Subagent,
     /// A queued attempt found a tool whose input box ae cannot read: an
     /// unattended paste needs a modelled composer read empty, so nothing was
     /// stored, locked or pasted.
@@ -2034,6 +2040,7 @@ impl DeferHeld {
             | Self::EscapedUnreadable
             | Self::Dictating
             | Self::VoiceUnreadable
+            | Self::Subagent
             | Self::TurnRunning
             | Self::Unmodelled => false,
         }
@@ -2053,6 +2060,7 @@ impl DeferHeld {
             | Self::EscapedUnreadable
             | Self::Dictating
             | Self::VoiceUnreadable
+            | Self::Subagent
             | Self::TurnRunning
             | Self::Unmodelled => false,
         }
@@ -2074,6 +2082,7 @@ impl DeferHeld {
             | Self::EscapedUnreadable
             | Self::Dictating
             | Self::VoiceUnreadable
+            | Self::Subagent
             | Self::TurnRunning => ReasonClass::PaneBusy,
             Self::Unmodelled => ReasonClass::Other,
         }
@@ -2089,6 +2098,7 @@ impl DeferHeld {
             Self::ComposerUnreadable | Self::UnreadableAndViewed => Some(WaitClass::Unreadable),
             Self::Viewed => Some(WaitClass::Attention),
             Self::HumanPrompt => Some(WaitClass::Prompt),
+            Self::Subagent => Some(WaitClass::Subagent),
             Self::CodexServiceWait | Self::TurnRunning => Some(WaitClass::Busy),
             Self::Dictating | Self::VoiceUnreadable => Some(WaitClass::Voice),
             Self::EscapedPrompt
@@ -2113,6 +2123,7 @@ impl DeferHeld {
             Self::CodexServiceWait | Self::EscapedServiceWait => CODEX_SERVICE_WAIT_REASON,
             Self::Dictating => "Claude dictation on the pane",
             Self::VoiceUnreadable => "dictation seat's voice footer unreadable",
+            Self::Subagent => "the pane shows a sub-agent, return to the main chat first",
             Self::TurnRunning => "a model turn is running",
             Self::Unmodelled => "no readable input box",
         }
@@ -2240,6 +2251,7 @@ impl Snapshot {
             DeferHeld::CodexServiceWait
                 | DeferHeld::Dictating
                 | DeferHeld::VoiceUnreadable
+                | DeferHeld::Subagent
                 | DeferHeld::TurnRunning
         ) {
             halves.push(self.held.halves().to_owned());
@@ -2341,7 +2353,7 @@ fn wait_for_quiet_paced(
         if !address_check(guard, err)? {
             return Ok(None);
         }
-        let Some(snapshot) = quiet_held(request.server, request.pane, (model, tool), gate) else {
+        let Some(snapshot) = quiet_held(request, (model, tool), gate) else {
             return Ok(None);
         };
         if snapshot.held == DeferHeld::HumanPrompt {
@@ -2387,13 +2399,14 @@ fn history_search(frame: &str, model: InputModel) -> bool {
 /// [`input_busy`] answers for it — unless the capture its prompt row needs
 /// failed, which is unreadable.
 fn quiet_held(
-    server: &ServerId,
-    pane: &str,
+    request: &Request<'_>,
     (model, tool): (InputModel, Option<ToolKind>),
     gate: VoiceGate,
 ) -> Option<Snapshot> {
+    let (server, pane) = (request.server, request.pane);
     let (capture, read) = prompt_hold(server, pane, model, tool);
     let panel_hold = match read {
+        _ if direct::child(request, tool).is_some() => Some((DeferHeld::Subagent, None)),
         PromptRead::Drawn(prompt) => Some((DeferHeld::HumanPrompt, Some(prompt))),
         PromptRead::CodexServiceWait => Some((DeferHeld::CodexServiceWait, None)),
         // A dictation in the footer holds before either half: its box reads
@@ -4273,7 +4286,7 @@ pub fn deliver_guarded(
     // (3)+(4) under the held lock; (5) the lifecycle lock drops first, (6)
     // then the send-lock.
     let gate = VoiceGate::of(&target_meta_dir(&view), request.pane_slot, tool);
-    let outcome = under_lock(request, (tool, gate), &guard);
+    let outcome = under_lock(request, &view, (tool, gate), &guard);
     drop(lifecycle_lock);
     drop(send_lock);
     outcome
@@ -4352,6 +4365,7 @@ fn staged_after_settle(
 /// and the paste with its bounded submit.
 fn under_lock(
     request: &GuardedRequest<'_>,
+    view: &Request<'_>,
     (tool, gate): (Option<ToolKind>, VoiceGate),
     guard: &crate::tracked::AddressGuard<'_>,
 ) -> Result<Outcome, EnterFailed> {
@@ -4367,7 +4381,7 @@ fn under_lock(
     }
     // (3) One busy snapshot, no loop — the same `quiet_held` owner as the
     // pre-lock wait, so the reported halves are one observation.
-    if let Some(snapshot) = quiet_held(request.server, request.pane, (request.model, tool), gate) {
+    if let Some(snapshot) = quiet_held(view, (request.model, tool), gate) {
         return Ok(Outcome::Skipped(Leg::Busy {
             held: snapshot.held,
         }));

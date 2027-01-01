@@ -249,6 +249,11 @@ fn bare_cancel(
     };
     let (dir, server, pane, actor) = (request.dir, request.server, request.pane, request.actor);
     let tool = deliver::prompt_tool(request);
+    if let Some(held) = deliver::direct::child(request, tool) {
+        let why = held.halves();
+        writeln!(err, "ae: interrupt of {target} ABANDONED — {why}.")?;
+        return record(dir, target, Some(held), now, actor, cross, err);
+    }
     let (_, read) = deliver::prompt_hold(server, pane, InputModel::Unmodelled, tool);
     if let Some(held) = deliver::prompt_refusal(request, false, &read, "", err)? {
         return record(dir, target, Some(held), now, actor, cross, err);

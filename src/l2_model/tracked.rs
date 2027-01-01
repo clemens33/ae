@@ -4220,6 +4220,8 @@ pub(crate) enum WaitClass {
     Unreadable,
     /// A prompt only a person may answer.
     Prompt,
+    /// A Codex pane showing another agent.
+    Subagent,
     /// A running turn or a service wait.
     Busy,
     /// A dictation, or a voice footer that could not be read.
@@ -4264,6 +4266,7 @@ impl WaitClass {
             Self::Attention => "attention",
             Self::Unreadable => "unreadable",
             Self::Prompt => "prompt",
+            Self::Subagent => "sub-agent view",
             Self::Busy => "busy",
             Self::Voice => "voice",
             Self::Lock => "lock",
