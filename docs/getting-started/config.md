@@ -585,7 +585,8 @@ Name it in the GLOBAL config; a project `.ae/config` entry never votes:
 copilot_token_file = ~/.credentials/copilot
 ```
 
-ae never runs `gh` or reads another tool's authentication store. The file must be regular,
+For quota, ae never runs `gh` or reads another tool's authentication store.
+The optional [instance cards](../reference/cards.md) use the active `gh` login. The quota file must be regular,
 private (no group/other permissions), nonempty printable ASCII, at most 4 KiB. Its contents
 go only into the authorization header, never argv, output or the shared cache's key identity.
 

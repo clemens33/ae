@@ -591,6 +591,37 @@ fn feed_child(
     child.wait_with_output().ok()
 }
 
+/// One configured executable and the owner's stored login. The card stays off argv.
+pub(crate) fn run_cards_gh(program: &Path, args: &[String], body: &[u8]) -> Option<(i32, Vec<u8>)> {
+    use std::io::Write as _;
+    let _input = if body.is_empty() {
+        None
+    } else {
+        let path = PathBuf::from(args.last()?);
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .ok()?;
+        let mut scratch = CaptureScratch { file, path };
+        scratch.file.write_all(body).ok()?;
+        Some(scratch)
+    };
+    match spawn_until(
+        program.to_str()?,
+        args,
+        &[],
+        1_048_576,
+        Duration::from_secs(15),
+        Out::Tagged("cards"),
+        None,
+    ) {
+        Ran::Exited(status, bytes) => Some((status.code()?, bytes)),
+        _ => None,
+    }
+}
+
 /// Where a deadline-bounded run's stdout is read from.
 #[derive(Clone, Copy)]
 enum Out<'a> {
@@ -654,6 +685,16 @@ fn spawn_until<A: AsRef<std::ffi::OsStr>>(
     };
     // Never a tmux client, so never `-u`.
     let mut command = command_for(program, args, envs, false);
+    if matches!(out, Out::Tagged("cards")) {
+        let Some(home) = crate::doors::home().filter(|h| h.is_absolute()) else {
+            return Ran::Failed;
+        };
+        command
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", "/usr/bin:/bin")
+            .current_dir("/");
+    }
     if let Some(dir) = cwd {
         command.current_dir(dir);
     }

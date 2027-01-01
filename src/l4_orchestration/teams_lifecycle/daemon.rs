@@ -263,6 +263,7 @@ fn serve(
     err: &mut impl Write,
 ) -> u8 {
     let stale = std::cell::Cell::new(false);
+    let mut cards = crate::cards::Pump::default();
     loop {
         match admission(paths) {
             Admission::Go => {}
@@ -273,6 +274,7 @@ fn serve(
             }
         }
         let now = crate::time::Timestamp::now().epoch();
+        cards.tick(paths);
         let wake = turn(
             &mut timers,
             (&mut *worker, &mut *pumps),

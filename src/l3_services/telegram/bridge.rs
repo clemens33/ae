@@ -727,9 +727,13 @@ fn pump(
         let machine = Machine::under(paths.roots()).with_census(relay.census);
         scope.spawn(move || {
             let mut guard = super::guard::Guard::default();
+            let mut cards = crate::cards::Pump::default();
             while !stop.load(Ordering::Relaxed) {
                 let start = std::time::Instant::now();
                 guard.tick(paths, &machine, api, super::guard::clock());
+                if !knobs.once {
+                    cards.tick(paths);
+                }
                 let wait = knobs.guard_interval.saturating_sub(start.elapsed());
                 if knobs.once
                     || done.recv_timeout(wait) != Err(std::sync::mpsc::RecvTimeoutError::Timeout)
@@ -957,6 +961,25 @@ fn seat_pair<'a>(running: &'a [RunningSession], name: &str, dir: &Path) -> Optio
 
 /// A fresh read with the same seat proof and outbound scope as the pin.
 pub(super) fn board_reply(
+    source: Option<&(PathBuf, super::scope::Scope)>,
+    holder: &Seat,
+    running: &[RunningSession],
+    backlog: bool,
+    now: i64,
+) -> Result<Vec<String>, &'static str> {
+    let local = local_board(source, holder, running, backlog, now);
+    if !backlog && let Some((root, _)) = source {
+        let cards = crate::cards::board_lines(&Paths::under(root), now);
+        if !cards.is_empty() {
+            let mut blocks = local.unwrap_or_else(|why| vec![why.to_owned()]);
+            blocks.extend(cards);
+            return Ok(blocks);
+        }
+    }
+    local
+}
+
+fn local_board(
     source: Option<&(PathBuf, super::scope::Scope)>,
     holder: &Seat,
     running: &[RunningSession],

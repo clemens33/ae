@@ -23,11 +23,13 @@ pub enum Feature {
     Filestate,
     /// Record the state of a Claude seat from the hooks of its client.
     Hookstate,
+    /// Share a status card with other enrolled instances.
+    Cards,
 }
 
 impl Feature {
     /// Display order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Compose,
         Self::Fleet,
         Self::Lean,
@@ -36,6 +38,7 @@ impl Feature {
         Self::Direct,
         Self::Filestate,
         Self::Hookstate,
+        Self::Cards,
     ];
 
     /// Global config key and command argument.
@@ -47,6 +50,7 @@ impl Feature {
             Self::Direct => "direct",
             Self::Filestate => "filestate",
             Self::Hookstate => "hookstate",
+            Self::Cards => "cards",
             Self::Fleet => "fleet",
             Self::Lean => "lean",
             Self::Worktree => "worktree",
@@ -69,6 +73,7 @@ impl Feature {
             Self::Direct => "2026.12.150",
             Self::Filestate => "2026.12.151",
             Self::Hookstate => "2027.1.1",
+            Self::Cards => "2027.1.8",
         }
     }
 
@@ -83,6 +88,7 @@ impl Feature {
             Self::Fleet => "Run headless workers for a list of work items",
             Self::Worktree => "Create a branch and linked git worktree with spawn --worktree",
             Self::Lean => "Let seats choose when to delegate and when to work alone",
+            Self::Cards => "Share instance cards on a private GitHub issue",
             Self::Direct => {
                 "Deliver agent messages directly to Codex or Claude Code; a Codex seat started before the title pin is typed to"
             }

@@ -1665,6 +1665,16 @@ pub fn run(
         .or_else(|| crate::doors::local_config(&crate::doors::cwd(), Some(&global)));
     let facts = gather(root, declared.as_deref(), local.as_deref());
     let mut document = report(&facts);
+    let paths = crate::telegram::bridge::Paths::under(root);
+    let now = crate::time::Timestamp::now().epoch();
+    if let Some(line) = crate::cards::doctor_line(&paths, now) {
+        let level = if line.ends_with(" enrolled") {
+            Level::Ok
+        } else {
+            Level::Warn
+        };
+        document.push(level, "cards", &line);
+    }
     watchdog_rows(root, &facts, &mut document);
     effort_floor_rows(&global, local.as_deref(), &mut document);
     profile_successor_rows(&global, local.as_deref(), &mut document);

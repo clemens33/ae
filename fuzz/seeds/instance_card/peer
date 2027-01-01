@@ -1,0 +1,9 @@
+card v1
+name: alpha
+rev: 42
+at: 2027-01-01T10:00:00Z
+version: 2027.1.8
+awake: 08:00-20:00
+decisions: 2
+needs: 1
+decision: D1 Which option

@@ -818,3 +818,17 @@ path = "fuzz_targets/hookstate_record.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "instance_card"
+path = "fuzz_targets/instance_card.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "instance_card_state"
+path = "fuzz_targets/instance_card_state.rs"
+test = false
+doc = false
+bench = false

@@ -534,6 +534,23 @@ fn fleet_owns_four_process_legs() {
     assert_eq!(code.matches(".process_group(0)").count(), 2);
 }
 
+/// Only the instance card border may reach the owner-selected GitHub CLI.
+#[test]
+fn the_cards_door_has_one_caller_and_clears_the_environment() {
+    let path = "src/l1_platform/transport.rs";
+    let client = "src/l3_services/cards/github.rs";
+    assert_eq!(sorted(src_holders("run_cards_gh(")), sorted([path, client]));
+    let code = structural(path, tree_text(path));
+    let body = &code[body_of(&code, "fn run_cards_gh(")];
+    for step in ["create_new(", "mode(", "spawn_until("] {
+        assert!(body.contains(step), "missing {step}");
+    }
+    let runner = &code[body_of(&code, "fn spawn_until")];
+    assert!(runner.contains("env_clear(") && runner.contains("current_dir("));
+    let api = tree_text(client).split_whitespace().collect::<String>();
+    assert!(api.contains("\"--hostname\",\"github.com\""));
+}
+
 /// `transport::run_tool_version` is the harness-version leg of the one process
 /// door: it asks the program ONE fixed question, `--version`, through the
 /// existing `spawn_until` (so the agy leg's no-pipe, deadline-bounded shape and
