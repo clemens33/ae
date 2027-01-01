@@ -153,6 +153,7 @@ ae end|rm [-f] [--purge-history|--keep-history] [name]
 ae end <name> --keep-history --expect-uuid <uuid>
                        Bound end: keep the history and end only the session with this uuid;
                        the one end the orchestrator seat may run
+ae licenses            Print the licenses and notices for this platform offline
 ae version             Show version, tmux floor, auto-upgrade policy, and last check
 ae help                Show short help
 ```
@@ -1396,6 +1397,13 @@ rather than a failure: `ae brief --all` says so on stderr and exits **0**.
 
 `ae brief` writes nothing — no tmux option, no event, no meta — so it is safe to run against
 a session you do not own.
+
+## `ae licenses`
+
+`ae licenses` prints the licence of ae and the notices for the packages in this build.
+It works offline without configuration or tmux. Select your release tag in the repository to see the matching notices
+for [macOS](https://github.com/clemens33/ae/blob/main/THIRD-PARTY-LICENSES-darwin-arm64.txt)
+and [Linux](https://github.com/clemens33/ae/blob/main/THIRD-PARTY-LICENSES-linux-x86_64-musl.txt).
 
 ## `ae upgrade`
 

@@ -360,6 +360,19 @@ pub fn run(args: &[String], out: &mut impl Write, err: &mut impl Write) -> Resul
             out.flush()?;
             return Ok(0);
         }
+        Some("licenses") => {
+            if args.len() != 1 {
+                writeln!(err, "Usage: ae licenses")?;
+                return Ok(entry::EXIT_USAGE);
+            }
+            #[cfg(target_os = "macos")]
+            let text = include_bytes!("../THIRD-PARTY-LICENSES-darwin-arm64.txt");
+            #[cfg(not(target_os = "macos"))]
+            let text = include_bytes!("../THIRD-PARTY-LICENSES-linux-x86_64-musl.txt");
+            out.write_all(text)?;
+            out.flush()?;
+            return Ok(0);
+        }
         Some("upgrade") => return upgrade::run(&args[1..], out, err),
         _ => {}
     }

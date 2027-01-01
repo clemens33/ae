@@ -48,6 +48,21 @@ mod census_spec;
 mod cluster_proof;
 mod cluster_proof_spec;
 mod gatereap_lost;
+mod licenses;
+
+#[test]
+fn licences191_the_committed_notices_match_the_locked_sources() {
+    licenses::generate(
+        |args| {
+            crate::cli::helper(Path::new(env!("CARGO")))
+                .env("HOME", env!("HOME"))
+                .args(args)
+                .output()
+        },
+        true,
+    );
+}
+
 mod lanequeue_spec;
 mod lanesafe_spec;
 mod lanetemp_spec;

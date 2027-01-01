@@ -164,11 +164,13 @@ fn the_capability_boundary_holds_against_any_lint_relaxation() {
          a guard that scans nothing passes forever"
     );
 
+    // examples/licenses.rs asks Cargo for the pinned package sources and target trees.
     // Asked of the compiler, so no `allow` of any shape can hide a site from it:
     // these ARE the places this crate can start a child process.
     assert_eq!(
         sorted(sites),
         sorted(vec![
+            "examples/licenses.rs".to_owned(),
             "src/l3_services/install.rs".to_owned(),
             "src/l3_services/run.rs".to_owned(),
             "src/l1_platform/transport.rs".to_owned(),

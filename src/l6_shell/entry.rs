@@ -313,6 +313,7 @@ Usage:
   ae upgrade             Install the latest tagged immutable release; takes no arguments.
                          AE_VERSION=<calver> pins one release; unpinned, it exits
                          already-current when the latest is not newer
+  ae licenses            Print the licenses and notices for this platform offline
   ae version             Show version, tmux floor, auto-upgrade policy and last check
   ae help                Show this help
 
@@ -409,6 +410,7 @@ pub const ROUTED_VERBS: &[&str] = &[
     "hub",
     "init",
     "jump",
+    "licenses",
     "list",
     "login-start",
     "loop",
@@ -834,10 +836,11 @@ pub fn route(preamble: &Preamble, argv: &[String], pane: Option<&str>) -> Route 
         Some("transfer") => Route::Retired(RETIRED_TRANSFER),
         Some("help" | "-h" | "--help") => Route::Help,
         Some("version" | "--version" | "-V") => Route::Version,
-        // `crate::run` answers `upgrade` above the install gate, so the binary
-        // never reaches this arm; it keeps this match the whole map of the
+        // `crate::run` answers `upgrade` and `licenses` above the install gate, so the binary
+        // never reaches these arms; they keep this match the whole map of the
         // words ae answers itself, which is the set no session may be named.
         Some("upgrade") => Route::Core(with_head("upgrade", &tail())),
+        Some("licenses") => Route::Core(with_head("licenses", &tail())),
         Some(_) => Route::Launch(argv.to_vec()),
     }
 }

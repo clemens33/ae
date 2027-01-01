@@ -7676,6 +7676,16 @@ rust-deny:
 rust-vet:
     cargo vet --locked
 
+# Refresh the two committed release notices after a dependency change.
+licenses *args: _build-host
+    #!/usr/bin/env bash
+    {{ BASH_FLOOR }}
+    set -euo pipefail
+    {{ NEST }}
+    {{ DETACHED }}
+    {{ SIZING }}
+    detached nice -n 10 cargo run --locked --quiet --example licenses -- "$@"
+
 # DEV-TIME ONLY and the one recipe that fetches the model catalog (#257): regenerate
 # `src/l2_model/catalog/snapshot.rs` from models.dev. No other recipe, no gate, release or CI lane
 # reaches it, and no test needs the network. Everything is staged under `.local/catalog`; the

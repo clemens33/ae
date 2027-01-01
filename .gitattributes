@@ -16,3 +16,6 @@ tests/fixtures/** -text
 # carriage return — so a rewritten seed retires its own case without changing a
 # visible line.
 fuzz/seeds/** -text
+
+# Crate notices are verbatim, including CRLF and the final space in subtle.
+THIRD-PARTY-LICENSES-*.txt -text whitespace=-blank-at-eol,cr-at-eol
