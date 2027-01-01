@@ -2,6 +2,48 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.5] - 2027-01-01
+Release proof: hp whole receipt of 40c21c09b44b3901b319fe98cccd583ea617ec3d
+- Pin that ae follows a Codex seat into its new chat and takes back what waits for the old one
+- Pin a resumed older chat, the published state under hookstate alone and the lead as the one who hears it
+- Wait for the retired request and the empty queue in the follow cell
+- Format the follow cell
+- Pin that a message which its own send took back is not named as uncertain by the follow
+- Name the Mac subset member of the title switch helper
+- Keep the held reseat refusal from claiming a recorded conversation under its new words
+- Follow a Codex chat switch only after the pane and its file agree
+- Pin that a chat which another seat of the session records is not taken over
+- Count whole watchdog cycles and check the request id in the duplicate chat cell
+- Keep a Codex chat with the seat that already records it in the session
+- Keep the pane race spec on the recorded conversation probe
+- Pin that the sidebar names why a session has no seat facts
+- Name the absent roster on a session of the app server
+- Pin that doctor reads the declared config of a checkout run
+- Use the checkout config in doctor unless the caller names one
+- Pin that a renamed or resumed seat with the current text is not stale
+- Assert the changed prompt in the stale rename control
+- Recognize a renamed prompt and the live Claude resume prompt
+- Pin that an answered decision is not a reply wait
+- Count open asks in reply labels and explain answered decisions in the walk
+- Show the reply waits of answered decisions in a browser cell
+- Pin that the hook state counts compare one moment
+- Keep the journal read and the clock check apart
+- Use root turns for the second codex difference
+- Make the hook pair cells strict where they passed too easily
+- Rename the journal note of the codex cell
+- Compare the screen with the record or file before delivery and journal lasting differences once
+- Remove the unused hook state source lookup and clarify the verdict flag
+- Drop two needless borrows in the topic lifecycle cell
+- Keep the move test stepper alive until the watchdog exits
+- Mark the unpublished session of the sidebar cell as a launch does
+- Clear the failed first turn out of the codex cell history
+- Let a second pass before the look that should nudge
+- Mark the session of the quick typing cell as a launch does
+- Add the acceptance tests for sending a report file with say
+- Let lead seats send a report to an allowed Telegram topic
+- Name the held report file metadata clearly
+- Keep the sample config equal to the seeded one
+
 ## [v2027.1.4] - 2027-01-01
 Release proof: hp whole receipt of 71f05eec7b7b6efe6aa8550ad8615526b155ecb8; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
 - Wait for the drawn dialog and the shown frame in two load-only cells
