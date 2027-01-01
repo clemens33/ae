@@ -403,8 +403,8 @@ shows **ae**
   while the page was closed count too. On the first visit nothing is unread. Selecting a topic in one
   tab clears its number in the others. Limits after a reload: a turn that is not newer than the last
   one you saw in its topic, by the second, loses its mark; an old turn that got its tag later can
-  count; and past 200 topics the one you saw longest ago can show its number again. The folded group
-  shows no total.
+  count; and past 200 topics the one whose last seen turn is the oldest can show its number again.
+  The folded group shows no total.
 - **Scrolling.** The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
