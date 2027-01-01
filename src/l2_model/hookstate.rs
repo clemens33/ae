@@ -288,7 +288,7 @@ fn of_turn<'a>(file: Option<&'a FileFact>, hook: Option<&Record>) -> Option<&'a 
     file.filter(|row| held.is_none_or(|r| row.prompt == r.prompt || row.row_at > r.at))
 }
 
-/// The highest source that [`decide`] heard: its verdict counts for that source.
+/// The highest source that [`decide`] heard.
 #[must_use]
 pub fn heard(
     hook: Option<&Record>,
@@ -302,6 +302,49 @@ pub fn heard(
         Some(Source::File)
     } else {
         (screen != Screen::Unknown).then_some(Source::Screen)
+    }
+}
+
+/// A comparable observation, independent of which source wins. Launch and prompt stay in memory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pair {
+    launch: String,
+    prompt: String,
+    pub source: Source,
+    pub word: &'static str,
+    pub screen: &'static str,
+    pub conflict: bool,
+}
+
+impl Memory {
+    /// Take the inputs of the early decision before the watchdog can deliver a new turn.
+    pub(crate) fn pair(self, rollout: Option<FileFact>) -> Option<Pair> {
+        let (key, ..) = self.0?;
+        // An ordinary title allows observation even where a hold needs a matching title.
+        let (file, prompt) = rollout.map_or((key.file, key.prompt), |r| (Some(r.turn), r.prompt));
+        let (state, source) = match (key.hook, file) {
+            (Some(state), _) => (state, Source::Hook),
+            (_, Some(Turn::Running)) => RF,
+            (_, Some(Turn::Ended)) => EF,
+            (_, Some(Turn::Failed)) => FF,
+            _ => return None,
+        };
+        let (screen, seen) = match key.screen {
+            Screen::Busy => ("busy", State::Running),
+            Screen::Idle => ("idle", State::Ended),
+            Screen::Failed => ("failed", State::Failed),
+            // A question can coexist with a running turn.
+            Screen::Asks if state == State::Asks => ("asks", State::Asks),
+            Screen::Asks | Screen::Unknown => return None,
+        };
+        Some(Pair {
+            launch: key.launch,
+            prompt,
+            source,
+            word: state.as_str(),
+            screen,
+            conflict: state != seen && (state, seen) != (State::Failed, State::Ended),
+        })
     }
 }
 

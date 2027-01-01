@@ -2218,9 +2218,12 @@ Each command reads the global config again.
   A seat with an ordinary title keeps its file as a source for the published state.
   An open command, patch or MCP approval dialog of Codex 0.180.0 counts as a question.
   `ae list --json` names the source of each state in `state_source` (`hook`, `file` or `screen`).
-  `ae doctor` counts per source the states where the other sources agreed or disagreed, names each
-  running seat whose mod wrote no record, and names each seat whose screen stays unknown for a minute
-  while its file says that a turn runs. With the switch on, the watchdog also names a Claude
+  `ae doctor` reports agreements and differences since `hookstate.json` version 2. Each pair of readings taken before delivery counts once.
+  The watchdog compares the screen with the current hook record, or with the file if the record gives no current answer.
+  It skips unknown readings and counts a screen question only if the hook also sees the question.
+  The second matching difference writes one quiet `hook-difference` event. The display uses the later reading.
+  Doctor also names running seats with no record and turns whose file says running while the screen stays unknown for a minute.
+  With the switch on, the watchdog also names a Claude
   question or permission that no screen reader knows, holds back its pastes while a seat runs or
   asks, and takes a limit or an expired login that the record or the file names (a Claude limit only
   with a spent quota). For everything else the screen decides.

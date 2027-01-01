@@ -408,7 +408,7 @@ impl SessionRead {
     /// with a value, so an empty name matches no target at all.
     #[must_use]
     pub fn from_drain_in(drain: &Drain, session: SessionKey<'_>) -> Self {
-        use crate::watchdog::{BOX_FREE, BOX_OCCUPIED, BOX_UNREADABLE, WATCHDOG_ACTOR};
+        use crate::watchdog::{BOX_FREE, BOX_OCCUPIED, BOX_UNREADABLE, HOOK_DIFFERENCE};
 
         Self {
             last_active: drain
@@ -416,10 +416,10 @@ impl SessionRead {
                 .iter()
                 .filter(|event| !crate::birth::is_family(&event.action))
                 .filter(|event| {
-                    event.actor != WATCHDOG_ACTOR
+                    event.actor != crate::watchdog::WATCHDOG_ACTOR
                         || !matches!(
                             event.action.as_str(),
-                            BOX_OCCUPIED | BOX_UNREADABLE | BOX_FREE
+                            BOX_OCCUPIED | BOX_UNREADABLE | BOX_FREE | HOOK_DIFFERENCE
                         )
                 })
                 .map(|event| event.ts)

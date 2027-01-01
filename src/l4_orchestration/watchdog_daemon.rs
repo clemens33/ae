@@ -3652,9 +3652,9 @@ impl Cycle<'_> {
                 if judged {
                     let screen = holds::hook_screen(&capture, bin, tool, screen);
                     let module = start.clone().filter(|_| tool.names_its_conversation());
-                    shown.push((slot.clone(), module, screen, elsewhere));
+                    let mut pair = None;
                     if let Some(start) = start.as_deref() {
-                        (paste_hold, failed, ended) = crate::hookfile::held(
+                        (paste_hold, failed, ended, pair) = crate::hookfile::held(
                             self.meta_dir,
                             &meta,
                             (&slot, start, tool),
@@ -3662,6 +3662,7 @@ impl Cycle<'_> {
                             (screen, &mut carry.files, carry.hooks.as_ref()),
                         );
                     }
+                    shown.push((slot.clone(), module, screen, elsewhere, tool, pair));
                 }
                 frames.push((slot.clone(), start.clone(), tool, screen));
             }
@@ -4397,6 +4398,7 @@ impl Cycle<'_> {
                 carry.files.clear();
             }
             if hooked {
+                use crate::watchdog::HOOK_DIFFERENCE;
                 let _ = crate::hookfile::publish(
                     self.meta_dir,
                     &meta,
@@ -4404,6 +4406,9 @@ impl Cycle<'_> {
                     &carry.files,
                     carry.hooks.get_or_insert_default(),
                     self.knobs.interval_secs,
+                    |words| {
+                        let _ = self.journal().record(HOOK_DIFFERENCE, "", words, err);
+                    },
                 );
             } else if carry.hooks.take().is_some() {
                 crate::hookfile::remove(self.meta_dir);

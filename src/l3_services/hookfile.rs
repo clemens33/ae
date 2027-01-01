@@ -5,8 +5,8 @@
 use crate::board::filestate;
 use crate::digest::AgentEntry;
 use crate::hookstate::{
-    ASK_AFTER_MS, Class, Held, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide,
-    heard,
+    ASK_AFTER_MS, Class, Held, Memory, Pair, Phase, RECORD_CAP, Record, Screen, Source, State,
+    decide,
 };
 use crate::inventory::ServerId;
 use crate::json::Value as V;
@@ -84,10 +84,10 @@ pub(crate) fn read(session_dir: &Path, seat: &Seat<'_>) -> Option<Record> {
 }
 
 /// What a judged seat showed in a cycle: its slot, the proven start `slot:launch:pid` of a seat
-/// that runs the module, its screen and whether another conversation is visible.
-pub(crate) type Shown = (String, Option<String>, Screen, bool);
+/// that runs the module, its screen, whether another conversation is visible, client and early pair.
+pub(crate) type Shown = (String, Option<String>, Screen, bool, ToolKind, Option<Pair>);
 /// What the decision keeps of each slot.
-pub(crate) type Memories = BTreeMap<String, Memory>;
+pub(crate) type Memories = BTreeMap<String, (Memory, Option<Pair>, bool)>;
 
 /// The screen for the decision: a question outranks what the frame says.
 pub(crate) fn screen(asks: bool, frame: &str) -> Screen {
@@ -141,23 +141,24 @@ pub(crate) fn held(
     (slot, start, tool): (&str, &str, ToolKind),
     (server, pane): (&ServerId, &str),
     (screen, files, memories): (Screen, &mut filestate::Carry, Option<&Memories>),
-) -> (Held, Option<Class>, Option<u64>) {
+) -> (Held, Option<Class>, Option<u64>, Option<Pair>) {
     let meta = Meta::parse(&String::from_utf8_lossy(raw));
     let Some(entry) = meta.roster().iter().find(|entry| entry.slot == slot) else {
-        return (Held::Free, None, None);
+        return (Held::Free, None, None, None);
     };
-    // A Codex file counts only while the title names its thread: a hold needs proof.
+    // A Codex hold needs a matching title. Observation alone can also use an ordinary title.
     let shows = || {
         let title = crate::transport::observe_pane_title(server, pane);
         let thread = entry.harness_session.as_deref();
         thread.is_some_and(|thread| crate::deliver::direct::names(title.as_deref(), thread))
     };
-    let file = filestate::fact_now(files, dir, &meta, entry, tool, start)
-        .filter(|_| tool != ToolKind::steered() || shows());
+    let mut file = filestate::fact_now(files, dir, &meta, entry, tool, start);
+    let rollout = file.take_if(|_| tool == ToolKind::steered() && !shows());
     let record = bound(dir, entry, start);
     let (record, file) = (record.as_ref(), file.as_ref());
     let mut memory = memories
-        .and_then(|m| m.get(slot).cloned())
+        .and_then(|m| m.get(slot))
+        .map(|(memory, ..)| memory.clone())
         .unwrap_or_default();
     let now = millis(SystemTime::now()).unwrap_or_default();
     let launch = meta.launch_id(slot).unwrap_or_default();
@@ -172,12 +173,11 @@ pub(crate) fn held(
         _ => None,
     };
     let held = crate::hookstate::held(verdict.state, record, file, screen, now);
-    (held, failed, ended)
+    (held, failed, ended, memory.pair(rollout))
 }
 
 /// Decide the state of each judged seat of a cycle and publish it with the counts of each source.
-/// A verdict counts for the highest source that said something. Only a seat of this cycle keeps its
-/// memory, so a second verdict needs two cycles in a row.
+/// Display takes the reread. Counts compare the earlier pair once per run.
 pub(crate) fn publish(
     dir: &Path,
     raw: &[u8],
@@ -185,6 +185,7 @@ pub(crate) fn publish(
     files: &filestate::Carry,
     memories: &mut Memories,
     every: u64,
+    mut report: impl FnMut(&str),
 ) -> Option<()> {
     let meta = Meta::parse(std::str::from_utf8(raw).ok()?);
     let now = millis(SystemTime::now())?;
@@ -194,24 +195,31 @@ pub(crate) fn publish(
     let held = before.filter(current);
     let mut seats = Vec::new();
     let mut prior = std::mem::take(memories);
-    for (slot, start, screen, elsewhere) in shown {
+    for (slot, start, screen, elsewhere, tool, pair) in shown {
         let Some(entry) = meta.roster().iter().find(|entry| entry.slot == *slot) else {
             continue;
         };
         let record = start.as_deref().and_then(|start| bound(dir, entry, start));
         let file = filestate::fact(files, slot).filter(|_| !*elsewhere);
         let launch = meta.launch_id(slot).unwrap_or_default();
-        let mut memory = prior.remove(slot).unwrap_or_default();
+        let (mut memory, mut previous, mut lasted) = prior.remove(slot).unwrap_or_default();
         let (hook, file) = (record.as_ref(), file.as_ref());
         let verdict = decide(launch, hook, file, *screen, now, &mut memory);
-        memories.insert(slot.clone(), memory);
-        if verdict.counted
-            && let Some(source) = heard(hook, file, *screen, now)
-            && let Some(at) = SOURCES.iter().position(|&known| known == source.as_str())
-        {
-            let count = &mut counts[at][usize::from(verdict.conflict)];
-            *count = count.saturating_add(1);
+        if let Some(pair) = pair.as_ref().filter(|_| !*elsewhere) {
+            let same = Some(pair) == previous.as_ref();
+            let source = pair.source.as_str();
+            if !same {
+                let at = SOURCES.iter().position(|&s| s == source)?;
+                let count = &mut counts[at][usize::from(pair.conflict)];
+                *count = count.saturating_add(1);
+            } else if pair.conflict && !lasted && crate::requests::is_slot(slot) {
+                let (client, word, frame) = (tool.as_str(), pair.word, pair.screen);
+                report(&format!("{slot} {client} {source} {word} screen {frame}"));
+            }
+            previous = Some(pair.clone());
+            lasted = same;
         }
+        memories.insert(slot.clone(), (memory, previous, lasted));
         let mut seat = vec![
             ("state", V::str(verdict.state.as_str())),
             ("source", V::str(verdict.source.as_str())),
@@ -237,7 +245,7 @@ pub(crate) fn publish(
         V::obj([("agree", V::Num(agree)), ("disagree", V::Num(disagree))])
     });
     let document = V::obj([
-        ("v", V::Num(1)),
+        ("v", V::Num(2)),
         ("at", V::Num(i64::try_from(now).ok()?)),
         ("every", V::Num(i64::try_from(every).ok()?)),
         ("seats", V::Obj(seats)),
@@ -264,7 +272,7 @@ fn stored(dir: &Path) -> Option<V> {
         return None;
     };
     let document = crate::json::parse(std::str::from_utf8(&bytes).ok()?).ok()?;
-    (document.get("v") == Some(&V::Num(1))).then_some(document)
+    (document.get("v") == Some(&V::Num(2))).then_some(document)
 }
 
 /// The published document, unless it is stale.

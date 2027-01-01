@@ -3213,6 +3213,7 @@ pub(crate) fn told_of(event: &Event) -> Option<&str> {
 pub(crate) const BOX_OCCUPIED: &str = "box-occupied";
 pub(crate) const BOX_UNREADABLE: &str = "box-unreadable";
 pub(crate) const BOX_FREE: &str = "box-free";
+pub(crate) const HOOK_DIFFERENCE: &str = "hook-difference";
 const NUDGE_ACTION: &str = "nudge";
 /// The final line of every fleet overview turn. The send helper reads it to
 /// know that a reseat continuation carries a joined overview, which waits for
