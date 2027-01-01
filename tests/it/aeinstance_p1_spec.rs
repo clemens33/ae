@@ -114,7 +114,7 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 33] = [
+const CENSUS: [(&str, [usize; 6]); 32] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
     // Reviewed (jroot): agent_command writes pane instructions only. An install
     // uses ae. A checkout quotes its own core so the pane's AE_HOME selects the root.
@@ -185,13 +185,11 @@ const CENSUS: [(&str, [usize; 6]); 33] = [
         "src/l4_orchestration/watchdog_lifecycle.rs",
         [2, 0, 0, 0, 0, 0],
     ),
-    // Reviewed (forkid): the private pane runs its own test binary as the
-    // external tool. The fake invokes no ae command.
-    ("src/l3_services/forkid/pane_spec.rs", [1, 0, 0, 0, 0, 0]),
-    // Reviewed (reachseat): the live-cycle fixture copies its own test binary
-    // as the pane's `claude` sleeper; it never runs ae, so no selection rides.
+    // Reviewed (copyonce167): the shared test rig links its own test binary under a
+    // tool name, and a pane runs only its ignored sleeper test. It never runs ae, so
+    // no selection rides.
     (
-        "src/l4_orchestration/watchdog_daemon/reachseat_spec.rs",
+        "src/l1_platform/transport/quietwd_spec.rs",
         [1, 0, 0, 0, 0, 0],
     ),
 ];

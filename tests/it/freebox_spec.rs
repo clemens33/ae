@@ -760,7 +760,13 @@ fn left_alone(tag: &str, change: impl FnOnce(&Boxed)) {
 fn a_box_with_the_word_of_a_person_gets_no_enter() {
     left_alone("fbword", |seat| {
         seat.rig.raw(&seat.pane, " and my own words");
-        seat.drawn("the typed words", |screen| screen.contains("my own words"));
+        // The box wraps where the length of the version puts it.
+        seat.drawn("the typed words", |screen| {
+            screen
+                .split_whitespace()
+                .collect::<String>()
+                .contains("myownwords")
+        });
     });
 }
 

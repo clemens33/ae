@@ -628,11 +628,14 @@ fn parity_fixture(rig: &Rig) {
 
 fn assert_wire_parity(column: &topics::Column, wire: &Value) {
     let desk = wire.get("desk").expect("wire desk");
+    // The page's read asks the person only for what is theirs: their own open line on
+    // `#review` waits on the lead, so that topic stays in its state's group. The app's
+    // read still puts it under Needs you, a temporary difference (appneeds170).
     let expected = [
-        (Group::NeedsYou, &["release", "review"][..]),
+        (Group::NeedsYou, &["release"][..]),
         (Group::Moving, &["export"][..]),
         (Group::Quiet, &["quiet"][..]),
-        (Group::Parked, &["parked"][..]),
+        (Group::Parked, &["parked", "review"][..]),
         (Group::Closed, &["closed"][..]),
         (Group::Unreadable, &["unreadable"][..]),
     ];
@@ -725,6 +728,7 @@ fn rendered_groups_and_decision_counts_agree_with_the_shared_collector_and_http_
     assert_eq!(card_rows.len(), 6, "{card_rows:?}");
     for ((slug, title), (above, below)) in [
         (("release", "Release controls"), (needs, moving)),
+        // The app's own read (`collect_seated`), until appneeds170.
         (("review", "Review checkpoint"), (needs, moving)),
         (("export", "Export migrations"), (moving, unreadable)),
         (("unreadable", "Unreadable sample"), (unreadable, quiet)),

@@ -930,6 +930,8 @@ second reader of the memo or the board. Its heading is `Topics N · All`;
 below it the groups Needs you, Moving and Unreadable, each topic on one row with its
 dot (`●` `◐` `?`, `!` `>` `?` with `icons = off`), its title (the slug when it
 has none) and, right-aligned, the DECIDE items that tag it (`2 decisions`).
+Unlike the page, the app still lists a topic under Needs you for your own open
+ask and for a decision whose answer was delivered.
 Quiet and parked topics stand folded under `▸ Quiet, parked (N)` (`+` with
 `icons = off`); a click opens or closes that fold. Closed topics are not
 listed. The wheel over the list scrolls it, and no click or wheel there

@@ -736,10 +736,18 @@ fn live_drag_while_composing_keeps_draft_and_wrap_tracks_width() {
     rig.grab_vertical(&pane, 56);
     let after = rig.vertical(&pane, 56);
     let footer = after.lines().last().expect("hint row");
+    // The hint ends before column 84 of 100, and the version stands only with two
+    // blank cells before it: its length decides whether it fits beside the gear.
+    let full = format!("{} \u{2699}", ae::version_line());
+    let tail = if 84 + 2 + full.chars().count() <= 100 {
+        full
+    } else {
+        "\u{2699}".to_owned()
+    };
     assert_eq!(
         footer.chars().skip(59).collect::<String>().trim(),
-        format!("{:<40}\u{2699}", "Enter sends · Esc browses"),
-        "39 cells keep the short writing hint and the gear, not the version"
+        format!("Enter sends · Esc browses{tail:>16}"),
+        "39 cells keep the short writing hint, and the version only where it fits"
     );
     assert!(after.contains("wrap-end"), "draft kept");
     // Whole draft after the drag: 80 = 2*39 + 2, then wrap-end.
