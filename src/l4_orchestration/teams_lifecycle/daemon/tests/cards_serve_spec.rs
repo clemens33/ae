@@ -62,7 +62,8 @@ fn cards_list_the_running_loop_starts_the_writer() {
     assert!(sent.contains("name: alpha"), "{calls}");
 }
 
-/// Teams is the only bridge here, so the line goes out as one post through the gateway.
+/// Teams is the only bridge here, so the line goes out as one post through the gateway. Kills a
+/// bare line, which the bridge would read back as words of the owner.
 #[test]
 fn cards_alert_the_running_loop_posts_the_owed_line_once() {
     let (rig, gateway) = (Rig::live(), Gateway::new());
@@ -74,4 +75,8 @@ fn cards_alert_the_running_loop_posts_the_owed_line_once() {
     let posts = || gateway.seen().concat().matches(SEND_TOOL).count();
     serve(&rig, &gateway.endpoint, || posts() > 0);
     assert_eq!(posts(), 1);
+    let seen = gateway.seen().concat();
+    let (_, post) = seen.split_once(SEND_TOOL).expect("a post");
+    let marked = post.starts_with("[ae ") && post.contains("no new card from");
+    assert!(marked, "{post}");
 }

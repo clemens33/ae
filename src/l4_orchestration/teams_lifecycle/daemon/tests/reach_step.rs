@@ -60,7 +60,8 @@ impl Effects for Nobody {
 }
 
 /// A loopback gateway that answers the profile and an empty list, or
-/// 503 to every call while it is down, and records each call's tool.
+/// 503 to every call while it is down, and records each call's tool
+/// and the content of a post.
 pub(super) struct Gateway {
     pub(super) endpoint: String,
     seen: Arc<Mutex<Vec<String>>>,
@@ -148,16 +149,21 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>, down: bool) {
         return;
     }
     let request = json::parse(&String::from_utf8_lossy(&body)).ok();
-    let tool = request
+    let call = request
         .as_ref()
-        .and_then(|v| v.get("params")?.get("arguments")?.get_str("tool"))
+        .and_then(|v| v.get("params")?.get("arguments"));
+    let tool = call
+        .and_then(|v| v.get_str("tool"))
         .unwrap_or("")
         .to_owned();
+    let content = call.and_then(|v| v.get("args")?.get_str("content"));
     let id = match request.as_ref().and_then(|v| v.get("id")) {
         Some(Value::Num(id)) => *id,
         _ => 1,
     };
-    seen.lock().expect("seen").push(tool.clone());
+    seen.lock()
+        .expect("seen")
+        .push(tool.clone() + content.unwrap_or(""));
     let head = |status: &str, kind: &str, len: usize| {
         format!(
             "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {len}\r\n\r\n"
