@@ -152,6 +152,30 @@ fn codexfollow171_what_may_still_run_is_named() {
     assert!(!bench.typed("in the old chat") && !bench.typed("taken off the queue"));
 }
 
+/// A send that saw the chat change took its own message back. The follow must not call it
+/// uncertain.
+///
+/// Kills: a cleanup that reads every message of the old chat without an arrival as one that may
+/// still run.
+#[test]
+fn codexfollow171_a_message_that_its_send_took_back_is_not_named_again() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cxfollowback");
+    let new = id_at(now_ms(), "7cbc-8ddd-eeeeeeeeeeee");
+    let folder = resolved(&bench.rig.project);
+    write_chat(&bench, &new, &folder, &launch_of(&bench));
+    bench.switch_at("on-add", &title_of(&new));
+    let said = bench.send("taken back by its own send");
+    assert!(said.text().contains("withdrew"), "SETUP: {said:?}");
+    assert!(bench.queue().is_empty(), "SETUP: nothing waits");
+    let _watchdog = bench.watch();
+    bench.until("the new chat is recorded", || recorded(&bench) == new);
+    let journal = bench.journal();
+    assert!(!journal.contains("may still arrive"), "{journal}");
+}
+
 /// Kills: a stop that keeps the old chat, so the next start resumes it.
 #[test]
 fn codexfollow171_a_stop_right_after_the_switch_resumes_the_new_chat() {
