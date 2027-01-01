@@ -5,7 +5,7 @@
 
 use super::filestate::{Carry, ends_mid_turn, fact_now};
 use super::follow::Follow;
-use super::{Inputs, Replies, Row, follow_poll, launch_cursor, observe, rollout_clients};
+use super::{Inputs, Replies, Role, Row, follow_poll, launch_cursor, observe, rollout_clients};
 use crate::hookstate::Turn;
 use crate::meta::Meta;
 use crate::tool::ToolKind;
@@ -68,6 +68,16 @@ fn said(at: &str, text: &str) -> String {
         "response_item",
         &format!(
             r#"{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{text}"}}]}}"#
+        ),
+    )
+}
+
+fn replied(at: &str, text: &str) -> String {
+    row(
+        at,
+        "response_item",
+        &format!(
+            r#"{{"type":"message","role":"assistant","content":[{{"type":"output_text","text":"{text}"}}]}}"#
         ),
     )
 }
@@ -489,6 +499,37 @@ fn codexrewind171_the_board_shows_every_turn_once() {
     let seen = observe(&board(&sessions), None);
     let counts = ["ONE", "TWO-EDITED-AWAY", "TWO-AGAIN"].map(|body| times(&seen.rows, body));
     assert_eq!(counts, [1, 1, 1], "{:?}", seen.coverage);
+}
+
+#[test]
+fn codexrewind171_the_replies_view_keeps_only_answers_across_both_files() {
+    // The chat shows what answers a line that the person typed, also from the earlier file.
+    let rig = Rig::new("replies");
+    let mut rows = first_rows();
+    rows.extend([
+        replied(T2, "ANSWER-ONE"),
+        said(T3, "\u{27e6}ae:msg from lead\u{27e7}"),
+        replied(T3, "AGENT-REPLY"),
+    ]);
+    rig.write(&first(), &rows);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    let edited = [edited_head(L0), said(L1, "TWO"), replied(L1, "ANSWER-TWO")];
+    rig.write(&newest, &edited);
+    let sessions = rig.sessions();
+    let chat = Inputs {
+        home: None,
+        sessions: &sessions,
+        replies: Replies::ToHuman,
+    };
+    let seen = observe(&chat, None);
+    let bodies = ["ONE", "ANSWER-ONE", "AGENT-REPLY", "TWO", "ANSWER-TWO"];
+    let counts = bodies.map(|body| times(&seen.rows, body));
+    assert_eq!(counts, [1, 1, 0, 1, 1], "{:?}", seen.coverage);
+    assert!(
+        seen.rows.iter().all(|row| row.role != Role::Boundary),
+        "{:?}",
+        seen.rows
+    );
 }
 
 #[test]
