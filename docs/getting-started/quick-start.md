@@ -1,6 +1,6 @@
 # Quick start
 
-By default, agents run commands without asking you, and ae answers the folder-trust question of Claude Code, Codex and agy. [Before you start](before-you-start.md#agents-can-act-without-asking) shows how to change that.
+By default, agents run commands without asking you, and ae answers the folder-trust question of Claude Code, Codex and agy. [Before you start](before-you-start.md#agents-can-act-without-asking) shows how to change that, and what Codex still does without asking.
 Change it after `ae init` and before `ae my-app`.
 
 ## Start a session

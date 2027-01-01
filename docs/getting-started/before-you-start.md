@@ -36,6 +36,9 @@ auto_trust = off
 orchestrator_autostart = off
 ```
 
+Codex without the flag asks less than you may expect. In a git project that you trust, it still edits files and runs commands in its workspace without asking: the project folder and temporary folders such as `/tmp`.
+It asks before it edits files outside that workspace or runs a command that needs the network. This is the default of Codex; your own Codex settings can change it. See [the Codex page on approvals](https://learn.chatgpt.com/docs/agent-approvals-security).
+
 - `auto_trust = off`: you answer the question "Do you trust this folder?" yourself. By default ae says yes for you.
 - `orchestrator_autostart = off`: no second agent starts with your first session. By default the orchestrator does, and its profile does not ask either.
 - An agent that your lead starts uses its own profile. Remove the flag there too.
