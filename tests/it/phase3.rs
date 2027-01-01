@@ -240,6 +240,9 @@ fn args(tokens: &[&str]) -> ListArgs {
 /// The identity sequence a HUMAN listing shows.
 fn human_rows(text: &str) -> Vec<(String, String)> {
     // These are messages, not zero-width session rows.
+    if text.starts_with("No confirmed requests. ae could not check ") {
+        return Vec::new();
+    }
     if matches!(
         text,
         "No running ae sessions. (try: ae list --all)\n"

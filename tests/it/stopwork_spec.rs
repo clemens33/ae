@@ -39,6 +39,16 @@ pub(super) fn command(rig: &Rig, args: &[&str]) -> String {
     format!("{out}\n{err}")
 }
 
+/// `ae next` names nobody. Whether ae can read the fake's screen by then is not the subject here.
+fn names_nobody(err: &str) -> bool {
+    [
+        "no running session needs attention",
+        "No confirmed requests.",
+    ]
+    .iter()
+    .any(|answer| err.contains(answer))
+}
+
 // The fake has the tool's name and shows a measured frame until tmux ends it.
 fn draw(rig: &Rig, who: &str, frame: &str, witness: &str) {
     let panes = rig.panes(SESSION);
@@ -99,7 +109,7 @@ fn check_cut(rig: &Rig, open: bool) {
         if args == ["next"] && !open {
             let (code, out, err) = public(rig, args);
             assert_eq!(code, Some(1), "{out} {err}");
-            assert!(err.contains("no running session needs attention"), "{err}");
+            assert!(names_nobody(&err), "{err}");
             continue;
         }
         let text = command(rig, args);
@@ -489,7 +499,7 @@ fn the_repaired_worker_can_lose_a_turn_without_resurrecting_its_death() {
             let (rc, out, err) = public(&rig, args);
             if !expected && args == ["next"] {
                 assert_eq!(rc, Some(1), "{out} {err}");
-                assert!(err.contains("no running session needs attention"), "{err}");
+                assert!(names_nobody(&err), "{err}");
                 continue;
             }
             assert_eq!(rc, Some(0), "{out} {err}");

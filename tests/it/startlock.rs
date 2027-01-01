@@ -186,7 +186,8 @@ fn b6_each_reader_names_a_lost_watchdog_once_and_changes_no_answer() {
         assert_eq!(notices(&rig, session), SILENT, "SETUP: {session}");
     }
     let before = READS.map(|args| public(&rig, args));
-    let calm = "No running sessions need your attention.\n";
+    // The seats run `sleep`, which has no screen that ae can read.
+    let calm = "No confirmed requests. ae could not check 2 seats. Run ae list for details.\n";
     assert_eq!(before[1].1, calm, "SETUP: {:?}", before[1]);
     let doctor = public(&rig, &["doctor"]);
     lose_watchdog(&rig, gone);

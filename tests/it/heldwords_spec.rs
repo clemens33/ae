@@ -293,7 +293,8 @@ fn a_closed_unreadable_screen_is_quiet_everywhere() {
     assert_eq!(pair.next_line(), None);
     assert_eq!(
         pair.list(&["--needs-attn"]),
-        "No running sessions need your attention.\n"
+        "No confirmed requests. ae could not check 2 seats. Run ae list for details.\n",
+        "the screens of both seats are unknown here"
     );
     assert!(pair.seat_row().contains(" · no reason given"));
     assert_eq!(pair.brief(), "none recorded");

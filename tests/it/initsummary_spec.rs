@@ -16,6 +16,8 @@ use super::initroles_spec::{agree, answer, start_init, tmux, wait_prompt};
 const LEAD: &str = "the agent you talk to";
 const COLEAD: &str = "a second lead that shares the work";
 const ORCHESTRATOR: &str = "coordinates your sessions";
+const SEPARATE: &str = "It is a separate agent for all sessions and uses the same account. Choose none for a single agent.";
+const STARTS: &str = "The orchestrator starts with your first session. ae list shows it, ae stop orchestrator stops it until you start ae again.";
 const NEXT: &str = "Next, in your project folder: ae <name>";
 
 /// The lines below the one that starts with `mark`.
@@ -62,6 +64,7 @@ fn a_written_config_names_each_choice_and_the_next_command() {
             format!("Colead: none ({COLEAD})"),
             format!("Orchestrator: astra63-medium-orch ({ORCHESTRATOR})"),
             "Palette: darcula".to_owned(),
+            STARTS.to_owned(),
             NEXT.to_owned(),
         ],
         "{out}"
@@ -107,7 +110,7 @@ fn a_preview_and_a_proposal_name_no_result() {
     let (code, proposal, err) = rig.run(&["init", "--yes"]);
     assert_eq!(code, Some(0), "{proposal}\n{err}");
     for said in [&preview, &proposal] {
-        for new in ["Lead: ", "Config exists: ", NEXT] {
+        for new in ["Lead: ", "Config exists: ", STARTS, NEXT] {
             assert!(!said.contains(new), "{new}: {said}");
         }
     }
@@ -144,7 +147,11 @@ fn each_role_is_explained_above_its_first_question() {
         ("Orchestrator", ORCHESTRATOR),
     ] {
         let explained = format!("{role}: {words}");
-        let asked = place(&rows, &format!("{role} harness ["));
+        let mut asked = place(&rows, &format!("{role} harness ["));
+        if role == "Orchestrator" {
+            asked -= 1;
+            assert_eq!(rows[asked], SEPARATE, "{rows:#?}");
+        }
         assert_eq!(rows[..asked].last(), Some(&explained), "{rows:#?}");
         let told = rows.iter().filter(|row| **row == explained).count();
         assert_eq!(told, 1, "{role} is explained once: {rows:#?}");
@@ -186,6 +193,8 @@ fn a_role_that_flags_settle_is_not_explained() {
     for quiet in [
         format!("Lead: {LEAD}"),
         format!("Orchestrator: {ORCHESTRATOR}"),
+        SEPARATE.to_owned(),
+        STARTS.to_owned(),
     ] {
         assert!(!rows.contains(&quiet), "{quiet}: {rows:#?}");
     }

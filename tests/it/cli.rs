@@ -5173,6 +5173,9 @@ fn the_telegram_daemon_entry_names_what_it_actually_needs_and_never_stutters() {
     std::fs::remove_dir_all(&empty).ok();
 }
 
+/// The exit code, stdout and stderr of one run.
+type Ran = (Option<i32>, String, String);
+
 /// The `ae next` fixture: a real isolated server holding two ae-marked
 /// sessions, one wanting a human louder than the other.
 struct NextFixture {
@@ -5283,6 +5286,28 @@ impl NextFixture {
         )
     }
 
+    /// The watchdog's own mark on the seat of `name`: it read an empty input box.
+    fn reads_screen_of(&self, name: &str) {
+        let server =
+            ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(self.socket.clone()));
+        let mut args = ae::tmux::server_args(&server);
+        for word in ["set-option", "-p", "-t", name, "@ae_observed", "idle"] {
+            args.push(word.to_owned());
+        }
+        assert!(run_tmux(&args, &self.scratch).0, "SETUP: {name}");
+    }
+
+    /// The `observed:unknown` rows of `ae list`, then what `next`, `jump` and the filter say.
+    fn answers_of_nobody(&self) -> (usize, Ran, Ran, Ran) {
+        let rows = self.run(&["list"], &[]).1;
+        (
+            rows.matches("observed:unknown").count(),
+            self.run(&["next"], &[]),
+            self.run(&["jump"], &[]),
+            self.run(&["list", "--needs-attn"], &[]),
+        )
+    }
+
     /// `$TMUX` as tmux itself writes it, pointing at this fixture's server so
     /// the product's BARE `tmux` is addressing it and no other.
     fn tmux_env(&self) -> String {
@@ -5338,15 +5363,33 @@ fn next_refuses_when_no_running_session_needs_a_human() {
             .join("events.jsonl"),
     )
     .expect("the planted ledger goes");
-    let quiet = fixture.run(&["next"], &[]);
+    // No watchdog has read a screen yet. Then it reads one seat, then the other (firsthourfix194).
+    let mut told = vec![fixture.answers_of_nobody()];
+    for name in ["nx-hot", "nx-mild"] {
+        fixture.reads_screen_of(name);
+        told.push(fixture.answers_of_nobody());
+    }
     fixture.tear_down();
 
-    assert_eq!(quiet.0, Some(1), "non-zero so it composes: {quiet:?}");
-    assert!(quiet.1.is_empty(), "the refusal is never stdout: {quiet:?}");
-    assert_eq!(
-        quiet.2, "ae next: no running session needs attention.\n",
-        "{quiet:?}"
-    );
+    let unread = |seats: &str| {
+        format!("No confirmed requests. ae could not check {seats}. Run ae list for details.\n")
+    };
+    for ((rows, next, jump, list), (seats, answer, listed)) in told.iter().zip([
+        (2, unread("2 seats"), unread("2 seats")),
+        (1, unread("1 seat"), unread("1 seat")),
+        (
+            0,
+            "no running session needs attention.\n".to_owned(),
+            "No running sessions need your attention.\n".to_owned(),
+        ),
+    ]) {
+        assert_eq!(*rows, seats, "SETUP: the rows of ae list");
+        assert_eq!(next.0, Some(1), "non-zero so it composes: {next:?}");
+        assert!(next.1.is_empty(), "the refusal is never stdout: {next:?}");
+        assert_eq!(next.2, format!("ae next: {answer}"));
+        assert_eq!(jump, next, "`jump` is the same command, not a near-alias");
+        assert_eq!((list.0, &list.1), (Some(0), &listed), "{list:?}");
+    }
 }
 
 #[test]
@@ -5452,7 +5495,8 @@ fn attach_jumps_on_the_ambient_server_and_tmux_own_status_is_the_command_s() {
     );
     assert!(
         !attached.2.contains("disappeared before attach")
-            && !attached.2.contains("no running session needs attention"),
+            && !attached.2.contains("no running session needs attention")
+            && !attached.2.contains("No confirmed requests"),
         "the selection ran and the session was there; the refusal is tmux's: {attached:?}"
     );
 }

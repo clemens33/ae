@@ -222,7 +222,17 @@ fn invalid_flags_and_an_empty_path_leave_the_config_absent() {
     let (code, stdout, stderr) = empty.run(&["init", "--yes"]);
     assert_eq!(code, Some(1));
     assert!(stdout.contains("claude    not on PATH"), "{stdout}");
-    assert!(stderr.contains("no supported harness on PATH"), "{stderr}");
+    // The list of the tools stays, and the way on comes after it (firsthourfix194).
+    let (said, way) = stderr
+        .split_once("Install one of them, ")
+        .unwrap_or_else(|| panic!("no way on: {stderr}"));
+    assert!(said.contains("no supported harness on PATH"), "{stderr}");
+    for tool in [
+        "claude", "codex", "grok", "agy", "opencode", "gemini", "muse",
+    ] {
+        assert!(said.contains(tool), "{tool}: {stderr}");
+    }
+    assert_eq!(way, "sign in, then run ae init again.\n", "{stderr}");
     assert!(!empty.config.exists());
 }
 

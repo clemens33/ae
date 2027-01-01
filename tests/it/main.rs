@@ -143,6 +143,7 @@ mod entry_name_app_spec;
 mod errsign_spec;
 mod features_api_spec;
 mod features_spec;
+mod firsthour_spec;
 mod fixtures;
 mod fleet_read_spec;
 mod fleet_run_spec;

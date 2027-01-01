@@ -582,3 +582,103 @@ fn askfirst_an_existing_config_keeps_its_bytes_and_sees_the_flags_go_or_come() {
         }
     }
 }
+
+/// What a new person reads at the question about the orchestrator (firsthourfix194, row C).
+const SEPARATE: &str = "It is a separate agent for all sessions and uses the same account. Choose none for a single agent.";
+/// What the end says once the config is written and ae will start the orchestrator by itself.
+const STARTS: &str = "The orchestrator starts with your first session. ae list shows it, ae stop orchestrator stops it until you start ae again.";
+
+/// RED on `c730fdf98`: the question names the role alone.
+///
+/// Kills: the sentence at another role, after the prompt or twice, and one without a question.
+#[test]
+fn firsthour_the_orchestrator_question_says_what_a_choice_starts() {
+    let place = Place::new("fh-question");
+    let run = init(&place, &ALL, &[], Some(&["yes"]));
+    let rows: Vec<&str> = run.out.lines().collect();
+    let at = rows.iter().position(|row| *row == SEPARATE);
+    let at = at.unwrap_or_else(|| panic!("no sentence: {}", run.out));
+    let role = Role::Orchestrator.description();
+    let above = format!("Orchestrator: {role}");
+    assert!(rows[at - 1].ends_with(&above), "{}", run.out);
+    let prompt = rows[at + 1];
+    assert!(prompt.starts_with("Orchestrator harness ["), "{prompt}");
+    assert_eq!(run.out.matches(SEPARATE).count(), 1, "{}", run.out);
+
+    for (by, tail, replies) in [
+        ("--yes", &["--yes"][..], None),
+        (
+            "--no-orchestrator",
+            &["--no-orchestrator"],
+            Some(&["yes"][..]),
+        ),
+        ("--orchestrator", &SETTLED, Some(&["yes"][..])),
+    ] {
+        let place = Place::new("fh-settled");
+        let run = init(&place, &ALL, tail, replies);
+        assert_eq!(run.code, 0, "{by}: {}", run.err);
+        assert!(!run.out.contains("separate agent"), "{by}: {}", run.out);
+    }
+}
+
+/// The line stands where it is true: an orchestrator was chosen, the config is written, and the
+/// config lets ae start the orchestrator. The config itself is read by the product's own reader.
+///
+/// RED on `c730fdf98`: no line.
+///
+/// Kills: the line for no orchestrator, for answer "no" or `--ask-first`, where ae starts nothing by
+/// itself, for a config that was not written, and one below the next command.
+#[test]
+fn firsthour_the_end_names_the_orchestrator_that_ae_will_start() {
+    let none = "--no-orchestrator";
+    for (by, tools, tail, replies, told) in [
+        ("yes", &ALL[..], &[][..], Some(&["yes"][..]), true),
+        ("--yes", &ALL, &["--yes"], None, true),
+        ("--force", &ALL, &["--yes", "--force"], None, true),
+        ("a settled one", &ALL, &SETTLED, Some(&["yes"][..]), true),
+        ("none", &ALL, &["--yes", none], None, false),
+        ("another tool", &["grok"], &["--yes"], None, true),
+        ("no", &ALL, &[], Some(&["no"][..]), false),
+        ("--ask-first", &ALL, &["--yes", "--ask-first"], None, false),
+    ] {
+        let place = Place::new("fh-end");
+        if tail.contains(&"--force") {
+            fs::write(place.config(), "# mine\n").expect("an older config");
+        }
+        let run = init(&place, tools, tail, replies);
+        assert_eq!(run.code, 0, "{by}: {}", run.err);
+        let config = place.config();
+        let starts = crate::config::global_orchestrator_autostart(Some(&config))
+            == crate::config::OrchestratorAutostart::On;
+        let chosen = place.read("config").contains("\norchestrator = ");
+        assert_eq!(starts && chosen, told, "SETUP: {by}");
+        let rows: Vec<&str> = run.out.lines().rev().take(2).collect();
+        assert_eq!(rows[0], "Next, in your project folder: ae <name>", "{by}");
+        assert_eq!(rows[1] == STARTS, told, "{by}: {}", run.out);
+        let count = run.out.matches("The orchestrator starts").count();
+        assert_eq!(count, usize::from(told), "{by}: {}", run.out);
+    }
+}
+
+/// CONTROL: no config was written, so nothing starts.
+#[test]
+fn firsthour_an_init_that_writes_nothing_promises_no_orchestrator() {
+    for (by, older, tail, replies) in [
+        ("a preview", false, &[][..], None),
+        ("a proposal", true, &["--yes"], None),
+        ("no answer", false, &[], Some(&[][..])),
+    ] {
+        let place = Place::new("fh-nothing");
+        if older {
+            fs::write(place.config(), "# mine\n").expect("an older config");
+        }
+        let run = init(&place, &ALL, tail, replies);
+        assert!(
+            !run.out.contains("The orchestrator starts"),
+            "{by}: {}",
+            run.out
+        );
+        let written = place.files().contains(&"config".to_owned());
+        assert_eq!(written, older, "SETUP: {by}");
+    }
+}
