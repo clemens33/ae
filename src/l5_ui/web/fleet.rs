@@ -146,7 +146,7 @@ pub(crate) fn fold(
         .map(|row| {
             use crate::app::fleet::Counts;
             use crate::theme::Mark;
-            let word = match &row.counts {
+            let label = match &row.counts {
                 Counts::Stopped => "stopped",
                 _ if row.needy || row.mark == Mark::NeedsYou => "needs you",
                 Counts::Marks(marks) => match marks
@@ -162,7 +162,7 @@ pub(crate) fn fold(
                 },
                 Counts::Unknown => "unknown",
             };
-            (row.name.as_str(), word)
+            (row.name.as_str(), label)
         })
         .collect();
     let others = || {
@@ -177,10 +177,10 @@ pub(crate) fn fold(
     Count {
         live: others()
             .filter_map(|entry| {
-                let word = *words.get(entry.name.as_str())?;
+                let label = *words.get(entry.name.as_str())?;
                 Some((
                     entry.name.clone(),
-                    (entry.session_uuid.clone()?, word, entry.last_active_epoch),
+                    (entry.session_uuid.clone()?, label, entry.last_active_epoch),
                 ))
             })
             .collect(),
