@@ -2090,6 +2090,11 @@ and this docs site.</p>
 <li>Draw each <code>&lt;pre class="mermaid"&gt;</code> block in <code>site/</code> once with Mermaid 12.4.1, and replace the block with that SVG.
    The sources in <code>docs/</code> stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.</li>
 <li>Remove <code>site/assets/images/favicon.png</code>. No page uses it. <code>site/</code> must hold no binary file and no file above 2 MiB.</li>
+<li>When the Zensical version changes, update <code>docs/assets/site-licences.txt</code>: the versions and the licence texts. The list in
+   <code>site/assets/javascripts/LICENSE</code> is not complete. Find the version of <code>zensical-ui</code> that Zensical installs and read two places at
+   that tag of https://github.com/zensical/ui: <code>package.json</code> with <code>package-lock.json</code>, build packages too, and the ready-built
+   search client <code>src/assets/javascripts/components/search/client/index.js</code>, whose packages stand in no list.
+   The footer of each page links <code>site-licences.txt</code>.</li>
 <li>Add an empty <code>site/.nojekyll</code> and commit the content of <code>site/</code> to the branch <code>gh-pages</code>.</li>
 </ol>
 <h3 id="pinned-versions">Pinned versions<a class="headerlink" href="#pinned-versions" title="Permanent link">&para;</a></h3>
@@ -3767,7 +3772,7 @@ review through its visible, steward-monitored helpers:</p>
       <div class="md-copyright">
   
     <div class="md-copyright__highlight">
-      MIT licence
+      MIT licence. <a href="/ae/assets/site-licences.txt">Licences of the theme and icons</a>
     </div>
   
   
