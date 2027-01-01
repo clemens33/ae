@@ -184,6 +184,8 @@ mod launch_context_spec;
 mod leadfloor_spec;
 #[allow(clippy::pedantic, reason = "frozen leadsolo acceptance spec")]
 mod leadsolo_spec;
+#[allow(clippy::pedantic, reason = "frozen licences191 acceptance spec")]
+mod licenses_spec;
 mod lifecycle;
 mod lifefeed_bound_spec;
 mod lifefeed_spec;

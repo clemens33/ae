@@ -1037,10 +1037,16 @@ fn assert_neutral_tar_headers(mut bytes: &[u8], tool: &str) {
         let field = std::str::from_utf8(field).expect("ASCII tar number");
         usize::from_str_radix(field.trim_matches([' ', '\0']), 8).expect("octal tar number")
     };
-    let mut members = 0;
+    let mut members = Vec::new();
     while let Some((header, contents)) = bytes.split_first_chunk::<BLOCK>() {
         if header.iter().all(|&byte| byte == 0) {
-            assert_eq!(members, 4, "{tool}: tar member count");
+            // The directory and its three files, nothing else: an upgrade refuses another member.
+            members.sort();
+            assert_eq!(
+                members,
+                ["", "SHA256SUMS", "ae-core", "install"],
+                "{tool}: tar members"
+            );
             return;
         }
         assert_eq!(octal(&header[108..116]), 0, "{tool}: uid");
@@ -1051,7 +1057,12 @@ fn assert_neutral_tar_headers(mut bytes: &[u8], tool: &str) {
         bytes = contents
             .get(size.next_multiple_of(BLOCK)..)
             .expect("complete tar member");
-        members += 1;
+        let name = String::from_utf8_lossy(&header[..100]);
+        let (_, inside) = name
+            .trim_end_matches('\0')
+            .split_once('/')
+            .expect("a member below the root");
+        members.push(inside.to_owned());
     }
     panic!("{tool}: missing tar end block");
 }
