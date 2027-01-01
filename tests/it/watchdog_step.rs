@@ -544,6 +544,30 @@ esac
         rig
     }
 
+    /// The same live session stops publishing when its watchdog goes away.
+    #[test]
+    fn cards_alone_doctor_distinguishes_a_watchdog_from_its_session() {
+        let rig = card_session("cardwho", "on");
+        let pane = rig.new_pane("observer", "_watchdog");
+        let pid = rig.pane_fact(&pane, "#{pane_pid}");
+        let file = rig.dir.join(".watchdog.pid");
+        std::fs::write(&file, pid).expect("register the live pane");
+        let check = |expected: &str| {
+            let (_, out, err) = rig.run_top(&rig.main_pane, &["doctor"]);
+            assert!(
+                out.lines()
+                    .any(|line| line.contains(" cards ") && line.contains(expected)),
+                "{out}{err}"
+            );
+        };
+        check("no running bridge found: a session watchdog publishes, alerts wait for a bridge");
+        assert!(rig.tmux(&["kill-pane", "-t", &pane]).0);
+        std::fs::remove_file(file).expect("remove the registration");
+        assert!(rig.tmux(&["has-session", "-t", &rig.session]).0);
+        check("no running publisher found: start a session watchdog or a bridge");
+        assert!(!rig.scratch.join("calls").exists());
+    }
+
     fn launches(home: &std::path::Path) -> String {
         std::fs::read_to_string(home.join("launches")).expect("publisher argv")
     }
