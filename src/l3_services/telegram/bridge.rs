@@ -1222,6 +1222,9 @@ mod tests {
         crate::telegram::remember_ask(&relay.echoes, session_id, id.to_owned());
     }
 
+    #[path = "cards_bridge_spec.rs"]
+    mod cards_bridge_spec;
+
     #[path = "decidebuttons_spec.rs"]
     mod decidebuttons_spec;
 

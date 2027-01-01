@@ -5,6 +5,8 @@ pub mod autoupgrade;
 pub mod board;
 pub mod brief;
 pub mod brief_retry;
+#[cfg(test)]
+pub mod cards;
 pub mod carry;
 pub(crate) mod compact;
 pub mod deliver;

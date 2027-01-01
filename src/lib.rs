@@ -92,6 +92,8 @@ pub use l3_services::autoupgrade;
 pub use l3_services::board;
 pub use l3_services::brief;
 pub use l3_services::brief_retry;
+#[cfg(test)]
+pub use l3_services::cards;
 pub use l3_services::carry;
 pub(crate) use l3_services::compact;
 pub use l3_services::deliver;

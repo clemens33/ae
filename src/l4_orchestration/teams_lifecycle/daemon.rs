@@ -483,6 +483,7 @@ mod tests {
         assert_eq!(slept(200, 100, &[99]), (0, 99));
     }
 
+    mod cards_serve_spec;
     mod reach_step;
 
     /// Driver tests of the lifecycle itself, the parent module: its own test

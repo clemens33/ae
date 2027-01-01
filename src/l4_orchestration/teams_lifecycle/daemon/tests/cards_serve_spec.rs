@@ -1,0 +1,62 @@
+//! The instance cards in the running Teams bridge: the real loop starts the writer.
+
+#![allow(clippy::disallowed_methods, reason = "the test owns its scratch root")]
+
+use std::time::{Duration, Instant};
+
+use super::super::super::tests::plant_settings_files;
+use super::super::Timers;
+use crate::cards::fake_gh::Rig;
+use crate::teams::{Client, Live, Pumps, Worker, load_settings};
+use crate::telegram::bridge::Machine;
+
+/// Run the loop of the daemon on `rig` until `done` or for 20 seconds. Nobody listens at `endpoint`.
+fn serve(rig: &Rig, endpoint: &str, done: impl Fn() -> bool) {
+    assert!(
+        !crate::doors::no_autostart(),
+        "AE_NO_AUTOSTART switches the writer off"
+    );
+    let (cards, config) = (rig.noted("ae/config"), rig.paths().config);
+    let paths = plant_settings_files(&rig.base, endpoint, true);
+    let (_, cards) = cards.split_once("[features]").expect("the cards");
+    let teams = rig.noted("ae/config") + "\n[features]" + cards;
+    std::fs::write(&config, &teams).expect("the config");
+    let running = std::thread::spawn(move || {
+        let state = paths.ae_home.join("teams");
+        std::fs::create_dir_all(&state).expect("the bridge state");
+        let settings = load_settings(&paths.config, &paths.home);
+        let settings = settings.expect("settings").expect("a section");
+        let now = crate::time::Timestamp::now().epoch();
+        let mut worker = Worker::open(Client::new(settings.clone()), &state, now).expect("worker");
+        let mut pumps = Pumps::new(&state, &settings, now - 600).expect("pumps");
+        let timers = Timers::new(now, Duration::from_mins(10));
+        let world = Machine::under(paths.roots());
+        let effects = Live::new(
+            paths.ae_home.clone(),
+            paths.home.clone(),
+            paths.config.clone(),
+        );
+        let parts = (&mut worker, &mut pumps);
+        super::super::serve(timers, parts, (&world, &effects, &paths), &mut Vec::new())
+    });
+    let until = Instant::now() + Duration::from_secs(20);
+    while !done() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_secs(1));
+    let off = teams.replace("enabled = true", "enabled = false");
+    std::fs::write(config.with_extension("stop"), off).expect("the stop");
+    std::fs::rename(config.with_extension("stop"), &config).expect("the stop");
+    assert_eq!(running.join().expect("the loop ends"), 0);
+}
+
+#[test]
+fn cards_list_the_running_loop_starts_the_writer() {
+    let rig = Rig::live();
+    rig.recorder();
+    serve(&rig, "http://127.0.0.1:9/mcp", || {
+        !rig.noted("sent").is_empty()
+    });
+    let (sent, calls) = (rig.noted("sent"), rig.noted("calls"));
+    assert!(sent.contains("name: alpha"), "{calls}");
+}

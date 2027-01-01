@@ -29,7 +29,7 @@ const LAUNCHABLE: &str = "[profiles]\nidle = \"sleep 600\"\n[roster]\nlead = idl
     auto_upgrade = off\n";
 
 /// The names that stay. `store` is retired.
-const KEPT: [&str; 8] = [
+const KEPT: [&str; 9] = [
     "compose",
     "fleet",
     "lean",
@@ -38,6 +38,7 @@ const KEPT: [&str; 8] = [
     "direct",
     "filestate",
     "hookstate",
+    "cards",
 ];
 
 /// A hand-edited config: a CRLF line, odd blanks, a trailing comment, an unknown name, the same
@@ -755,4 +756,40 @@ fn a_switch_beside_an_old_store_row_keeps_it_and_says_once_that_it_is_retired() 
         assert_eq!(said.len(), 1, "{answer:?}");
         assert_eq!(naming(&answer, "store"), said, "{answer:?}");
     }
+}
+
+/// A damaged state of the instance cards is one line in the doctor while the switch is on, and
+/// nothing without it. The doctor reads the saved state only and never starts the program.
+#[test]
+fn cards_list_doctor_names_a_damaged_state_only_when_on_and_asks_nobody() {
+    let rig = Switches::new("cards", None);
+    let (state, program) = (rig.scratch.join("state/cards"), rig.scratch.join("gh"));
+    let script = "#!/bin/sh\n: > \"${0%/*}/called\"\n";
+    for (path, text, mode) in [
+        (state.join("state"), "broken", 0o600),
+        (program.clone(), script, 0o700),
+    ] {
+        let folder = path.parent().map(std::fs::create_dir_all);
+        assert!(matches!(folder, Some(Ok(()))), "{folder:?}");
+        std::fs::write(&path, text).expect("a planted file");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).expect("its rights");
+    }
+    let config = |switch: &str| {
+        format!(
+            "{LAUNCHABLE}[features]\ncards = {switch}\n[cards]\nname = alpha\n\
+             repo = example-owner/example-cards\ninstances = alpha:12, beta:13\n\
+             awake = 08:00-20:00\ngh = {}\n",
+            program.display()
+        )
+    };
+    let (exit, off) = rig.doctor(&config("off"));
+    let (same, on) = rig.doctor(&config("on"));
+    let line = format!(
+        "WARN  {:<14} the file cards/state is damaged; cards stop until you move it away",
+        "cards"
+    );
+    let new: Vec<&String> = on.iter().filter(|line| !off.contains(line)).collect();
+    assert_eq!((same, new, on.len()), (exit, vec![&line], off.len() + 1));
+    let called = rig.scratch.join("called").exists();
+    assert!(!called, "the doctor started the program");
 }
