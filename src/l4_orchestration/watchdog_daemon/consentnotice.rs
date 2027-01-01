@@ -300,9 +300,6 @@ impl Cycle<'_> {
     ) {
         let recipient = format!("{session}:{agent}");
         let untold = |why: &str, err: &mut W| self.untold(action, (&recipient, "main"), why, err);
-        if crate::hookfile::asks(dir, "main") {
-            return untold(HELD, err);
-        }
         let Some(panes) = crate::transport::observe_watch_panes(self.server, session) else {
             return untold("its panes could not be observed", err);
         };
@@ -314,6 +311,9 @@ impl Cycle<'_> {
         };
         let bytes = crate::meta::read_bytes(dir).unwrap_or_default();
         let launch = crate::lifecycle::meta_value(&bytes, "launch_id.main");
+        if crate::hookfile::asks(dir, "main", &launch) {
+            return untold(HELD, err);
+        }
         let request = crate::deliver::Request {
             dir,
             server: self.server,
