@@ -259,6 +259,7 @@ pub(crate) fn renamed(dir: &Path, slot: &str, was: &str, now: &str) -> io::Resul
     change(dir, slot, |proof| {
         if proof.origin.as_deref() == Some(was) {
             proof.origin = Some(now.to_owned());
+            proof.drop_entry(now, &super::Holder::Resume);
         }
     })
 }

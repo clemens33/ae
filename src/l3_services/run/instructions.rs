@@ -120,8 +120,18 @@ pub(crate) fn observe(
     let sent = row(meta, "launch_id", slot)
         .and_then(|launch| crate::meta::instructions_sent(meta, slot, launch))
         .is_some_and(|sent| now.render.as_deref() == Ok(sent));
+    let mut visible = held.clone();
+    if matches!(
+        tool.adapter().launch.context,
+        super::ContextChannel::SystemPromptFlag(_)
+    ) && let OnDisk::Proof(proof) = &mut visible
+        && let Some([Some(render), None]) =
+            crate::meta::instructions_turns(meta, slot, &proof.binding.launch_id)
+    {
+        proof.live_prompt(&render);
+    }
     let observed = Observed {
-        verdict: verdict(held.found(), &now),
+        verdict: verdict(visible.found(), &now),
         sent,
         pointer: now.worker && now.spend.is_some(),
     };

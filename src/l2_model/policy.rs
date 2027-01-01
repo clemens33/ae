@@ -81,8 +81,7 @@ pub struct Proof {
     /// never text the worker was handed.
     spend: Option<String>,
     exposed: Exposed,
-    /// What the bound process has on its argv. No verdict reads it: it says
-    /// which text a compaction of this process brings back.
+    /// The argv text used for compaction and for a confirmed live prompt.
     handed: Handed,
 }
 
@@ -301,12 +300,11 @@ impl Proof {
         self.share(render, Holder::Kept)
     }
 
-    /// Whether the proof says for good that the conversation may have seen
-    /// `render`: an entry that a resume or an attempt can still take back does
-    /// not.
+    /// The origin alone covers a paste only while it matches the argv prompt.
+    /// Otherwise the proof must keep a permanent entry for that text.
     #[must_use]
     pub fn keeps(&self, render: &str) -> bool {
-        self.origin.as_deref() == Some(render)
+        (self.origin.as_deref() == Some(render) && self.handed.render == self.origin)
             || match &self.exposed {
                 Exposed::Overflow => true,
                 Exposed::Named(list) => list
@@ -356,6 +354,19 @@ impl Proof {
         &self.handed
     }
 
+    /// Judge only the running process by its confirmed argv prompt. Keep the
+    /// proof on disk intact: a later resume can restore the first prompt.
+    pub(crate) fn live_prompt(&mut self, render: &str) {
+        if self.origin.is_some()
+            && self.handed.render.as_deref() == Some(render)
+            && let Exposed::Named(entries) = &mut self.exposed
+            && entries.iter().all(|(_, holder)| *holder == Holder::Resume)
+        {
+            self.origin.clone_from(&self.handed.render);
+            entries.clear();
+        }
+    }
+
     /// This proof after a proven compaction of the process that `baseline`, the
     /// proof right after its resume, speaks of. What the conversation has seen
     /// then came from the argv of that process, whose render must still be
@@ -381,10 +392,12 @@ impl Proof {
         Ok(Self::fresh(self.binding.clone(), self.handed.clone()))
     }
 
-    /// Name `render`, unless it is the origin's own text: a second copy of that
-    /// is no other render. Returns whether the record changed.
+    /// A turn that restores the origin after a different resume prompt must
+    /// survive the next resume. Returns whether the record changed.
     fn expose(&mut self, render: &str, holder: Holder) -> bool {
-        if self.origin.as_deref() == Some(render) {
+        if self.origin.as_deref() == Some(render)
+            && (holder == Holder::Resume || self.handed.render == self.origin)
+        {
             return false;
         }
         let Exposed::Named(list) = &mut self.exposed else {

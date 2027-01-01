@@ -908,6 +908,10 @@ running core would hand the seat now. One atom of the form
 | `spend policy changed since start, pointer not verified` | a worker reads the `Spawn instructions` section of `workspace.md` through a pointer, and that section changed since its start |
 | `unknown (<reason>)` | nothing can be compared: `no launch recorded`, `process not readable`, `cannot render: <why>`, `proof file damaged`, `proof of another start`, `no context channel`, `not measured on <tool>`, `conversation id not captured yet` |
 
+A confirmed rename notice covers the new session name. When Claude Code resumes with
+`--system-prompt-snapshot off`, ae checks the prompt of that start. An earlier update turn
+with different text still counts in both cases.
+
 `<age>` is `for <age>` since the watchdog first saw the seat in any of these states
 (`policy_due.<slot>`, see [Instructions update](#instructions-update)), `age not recorded yet`
 before its next cycle, or `age unknown (no watchdog)` for a session without one. When the watchdog
