@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.6] - 2027-01-01
+Release proof: hp whole receipt of 8aecaa265d835484cac31bf075716f81b3e834c0
+- Pin early wakes for relay replies and honest old alerts
+- List the two cells that pin shared helpers on the Mac
+- Close the gaps of the cross-read in the early wake cells
+- Bring an idle orchestrator the first unread relay reply on its next free cycle
+- Date standing box alerts, explain draft refusals and drop superseded wait reminders
+- Pin which relay marks count as a fresh reply
+- Settle the instructions turn before the relay cells of a resting orchestrator
+- Bring the delivery failure trait into scope for draft retry advice
+- Recognize measured agy 1.6.7 dialogs and strip session overrides on managed launches
+- Expect the occupied box advice at a refused chip
+- Rework the public start pages and add the site with text-only pictures
+- Say what Codex does without asking when the bypass flag is gone
+
 ## [v2027.1.5] - 2027-01-01
 Release proof: hp whole receipt of 40c21c09b44b3901b319fe98cccd583ea617ec3d
 - Pin that ae follows a Codex seat into its new chat and takes back what waits for the old one
