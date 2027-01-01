@@ -44,6 +44,10 @@ continues outside the window. If you omit `gh`, ae looks for
 `/opt/homebrew/bin/gh`, then `/usr/bin/gh`. For another installation, give the
 absolute path to a trusted executable. Do not select a program from a checkout.
 
+Check `repo` after each edit. A turn with a wrong `repo` discards the saved state,
+and after the correction ae can refuse your own old card with
+`another machine uses the name alpha`. Then [recover the state](#recover-the-state).
+
 ## What other readers can see
 
 By default the issue holds the name, revision, UTC time, ae version, awake
@@ -86,9 +90,14 @@ A higher revision on your own issue stops writes. Check for a second writer.
 Keep the state when you edit the roster. A peer keeps its age and highest
 revision while its name and issue number stay together in the same repository.
 For a new writer name, issue number or repository, reserve a new blank issue.
-If the state is damaged, stop both bridges and move the file aside only after
-you exclude other writers. Check the issue history and clear your own dedicated
-issue before you restart. A fresh state cannot take over a populated issue.
+
+### Recover the state
+
+Use these steps if the state is damaged, or if ae refuses your own old card after
+you correct `repo`.
+Stop both bridges and move `cards/state` aside only after you exclude other
+writers. Check the issue history and clear your own dedicated issue before you
+restart. A fresh state cannot take over a populated issue.
 The first revision starts at the UTC second. A backward clock can leave old
 peer revisions ahead. Correct the clock before you enrol again.
 
