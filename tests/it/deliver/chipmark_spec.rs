@@ -772,13 +772,14 @@ fn a_busy_refusal_nobody_repeats_says_that_ae_queued_nothing() {
 }
 
 /// The fourth refusal before the paste, a chip ae refused earlier, gives the
-/// same verdict; the watchdog's own notice keeps its promise there too.
+/// verdict of an occupied box; the watchdog's own notice keeps its promise there
+/// too.
 #[test]
 fn a_held_chip_refusal_says_that_ae_queued_nothing() {
     let rig = chip_seat("cmnqc", "muse");
     leave_a_refused_chip(&rig, "sweep-nudge");
     for (action, verdict) in [
-        ("send", " ae queued nothing. Re-send."),
+        ("send", Before::QuietGate.next()),
         (
             "quota-advisory",
             " ae will retry it by itself. Do not send it again.",
