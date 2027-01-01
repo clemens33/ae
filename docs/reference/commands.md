@@ -2202,6 +2202,7 @@ Each command reads the global config again.
   Run `ae features direct on` to enable it. See [delivery receipts](helpers.md#how-send-delivers).
 - `filestate` lets the watchdog compare the newest Claude or Codex turn with the pane each cycle.
   For Grok it compares the newest turn of the live process with the pane title.
+  ae skips a symbolic link at `GROK_HOME`, and we verified the process start time match only on macOS.
   A spinner means busy. A resting title agrees with a completed, cancelled or failed turn.
   An open permission prompt or question contributes no pair.
   Run `ae features filestate on` to enable it globally. The watchdog counts a pair once after

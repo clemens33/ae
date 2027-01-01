@@ -175,8 +175,12 @@ fn failure(bytes: &[u8], id: &str, start: i64) -> Option<Class> {
     let mut class = None;
     for line in super::records(bytes) {
         let row = parse(line)?;
-        let params = row.get("params")?;
-        let update = params.get("update")?;
+        let Some(params) = row.get("params") else {
+            continue;
+        };
+        let Some(update) = params.get("update") else {
+            continue;
+        };
         if params.get_str("sessionId") != Some(id)
             || update.get_str("sessionUpdate") != Some("turn_completed")
         {
