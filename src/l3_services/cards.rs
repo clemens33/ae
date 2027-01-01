@@ -8,13 +8,10 @@ mod cards_spec;
 #[cfg(test)]
 pub(crate) mod fake_gh;
 mod github;
+pub mod observer;
 
 #[cfg(test)]
 mod cardsalone_spec;
-#[cfg(test)]
-mod observer {
-    pub(super) fn publish(_p: &super::Paths, _now: i64) {}
-}
 
 /// The bridge whose loop runs a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -549,29 +546,39 @@ impl State {
     }
 }
 
-pub(crate) fn pass(p: &Paths, from: Bridge, now: i64, tell: &mut dyn FnMut(&str) -> Told) {
+/// One turn of a bridge. `false`: another turn holds the lock, so this one saw nothing.
+pub(crate) fn pass(p: &Paths, from: Bridge, now: i64, tell: &mut dyn FnMut(&str) -> Told) -> bool {
+    turn(p, now, Some((from, tell)))
+}
+
+/// Without a relay the turn keeps what is owed for the bridge and sends nothing.
+fn turn(p: &Paths, now: i64, relay: Option<(Bridge, &mut Notify<'_>)>) -> bool {
     use std::{os::unix::fs::DirBuilderExt as _, time::Duration};
     let Some(Ok(c)) = Setup::load(p) else {
-        return;
+        return true;
     };
     let _ = std::fs::DirBuilder::new().mode(0o700).create(&c.dir);
     if store::prove_real_directory(&c.dir).is_err() {
-        return;
+        return true;
     }
-    let Ok(_lock) = store::lock(&c.dir.join("lock"), Duration::ZERO) else {
-        return;
+    let _lock = match store::lock(&c.dir.join("lock"), Duration::ZERO) {
+        Ok(held) => held,
+        Err(why) => return why.kind() != std::io::ErrorKind::WouldBlock,
     };
     // A killed writer can leave its private PATCH body. Unlink only this leaf.
     let _ = std::fs::remove_file(c.dir.join("input"));
     let Ok(mut state) = State::load(&c) else {
-        return;
+        return true;
     };
+    let tell = relay
+        .filter(|(from, _)| c.telegram == (*from == Bridge::Telegram))
+        .map(|(_, tell)| tell);
     let gap = now.saturating_sub(state.last);
     if state.last == 0 || !(0..300).contains(&gap) {
         let good = std::mem::take(&mut state.good);
         state.last = now;
         if state.save(&c).is_none() {
-            return;
+            return true;
         }
         state.note = match state.exchange(&c, p, now) {
             Err(why) if why == github::UNREACHABLE => {
@@ -587,14 +594,14 @@ pub(crate) fn pass(p: &Paths, from: Bridge, now: i64, tell: &mut dyn FnMut(&str)
             let reset = good == 0 || !(0..=900).contains(&gap);
             state.good = if reset { now } else { good };
         }
-    } else if !matches!(state.phase, "due" | "back") {
-        return;
+    } else if tell.is_none() || !matches!(state.phase, "due" | "back") {
+        return true;
     }
     if state.good != 0 && state.note.is_empty() && c.peer != c.name {
-        let owner = c.telegram == (from == Bridge::Telegram);
-        let _ = state.offer(&c, now, owner.then_some(tell));
+        let _ = state.offer(&c, now, tell);
     }
     let _ = state.save(&c);
+    true
 }
 
 pub(crate) fn board_lines(p: &Paths, now: i64) -> Vec<String> {
@@ -666,21 +673,38 @@ pub(crate) fn doctor_line(p: &Paths, now: i64) -> Option<String> {
 #[derive(Default)]
 pub(crate) struct Pump {
     due: i64,
-    task: Option<std::thread::JoinHandle<()>>,
+    task: Option<std::thread::JoinHandle<bool>>,
+    missed: u8,
 }
 impl Pump {
+    /// Whether a turn starts now. A turn that lost the lock is tried again after 5 seconds, at
+    /// most 48 times in a row: longer than any turn holds it.
+    fn start(&mut self, now: i64) -> bool {
+        if self.task.as_ref().is_some_and(|j| !j.is_finished()) {
+            return false;
+        }
+        match self.task.take().map(std::thread::JoinHandle::join) {
+            Some(Ok(false)) if self.missed < 48 => {
+                self.missed += 1;
+                self.due = self.due.saturating_sub(295);
+            }
+            Some(_) => self.missed = 0,
+            None => {}
+        }
+        let wait = (1..=300).contains(&self.due.saturating_sub(now));
+        if !wait {
+            self.due = now.saturating_add(300);
+        }
+        !wait
+    }
+
     pub(crate) fn tick<F>(&mut self, p: &Paths, from: Bridge, make: impl FnOnce() -> F)
     where
         F: FnMut(&str) -> Told + Send + 'static,
     {
         let now = Timestamp::now().epoch();
-        if (1..=300).contains(&self.due.saturating_sub(now))
-            || self.task.as_ref().is_some_and(|j| !j.is_finished())
+        if self.start(now) && !crate::doors::no_autostart() && matches!(Setup::load(p), Some(Ok(_)))
         {
-            return;
-        }
-        self.due = now.saturating_add(300);
-        if !crate::doors::no_autostart() && matches!(Setup::load(p), Some(Ok(_))) {
             let paths = p.clone();
             let mut tell = make();
             self.task = std::thread::Builder::new()

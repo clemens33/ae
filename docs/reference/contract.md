@@ -626,7 +626,7 @@ after each operation. The transport closes the stream, kills a stalled child and
 | `AE_TEST_WEB_PORT` | the port `ae app` starts `ae web` on instead of 7480 (`transport::test_web_port`, a port in 1..=65535, anything else ignored); test seam, unset in production | CHECKOUT only |
 | `WAYLAND_DISPLAY` | chooses wl-paste rather than xclip on Linux, read by transport | both shapes |
 | `AE_TMUX_SERVER` + `AE_TMUX_SERVER_KIND` | which tmux server a launch lands on; absent → named server `ae` | CHECKOUT only |
-| `AE_NO_AUTOSTART` | start no companion: neither the watchdog, the Telegram bridge nor the orchestrator autostart | both |
+| `AE_NO_AUTOSTART` | start no companion: neither the watchdog, the Telegram bridge, the orchestrator autostart nor a turn of the instance cards | both |
 | `CLAUDE_CONFIG_DIR` | which Claude account a statusline feed belongs to — read by `ae _quota-feed`, as the caller has it (set but empty or relative records nothing; unset means the default account under `HOME`), joined to the same canonical `.claude.json` key the configured scope carries; its payload is the stdin pipe, drained to EOF on every path. Fleet checks the inherited directory against configured client accounts before a Claude job starts. Every other reader judges a seat's recorded command, never this variable | both |
 | `CODEX_HOME` | Fleet checks the inherited Codex directory against the global clients for the requested seat. It clears a foreign configured store before applying the seat settings. | both |
 | `AE_FLEET` | Fleet marks the internal pipe handoff and the resulting job. Any set value prevents a nested run. | both |

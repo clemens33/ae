@@ -7464,6 +7464,9 @@ pub fn run_with(
         cli::Request::ShimsRender { dir, tail } => doctor::shims_render(dir, tail, err)?,
         cli::Request::Install { tail } => install::run(tail, out, err)?,
         cli::Request::Autoupgrade { tail } => autoupgrade::run(tail),
+        cli::Request::CardsPublish { tail } => with_state_root(err, |root, _| {
+            Ok::<_, Error>(cards::observer::run(root, tail))
+        })?,
         cli::Request::OrchestratorIdle { tail } => with_state_root(err, |root, err| {
             let global = doors::config_file(shape::current(), root);
             orchestrator::idle::run(

@@ -1450,6 +1450,14 @@ pub(crate) fn run_autoupgrade_detached(argv: &crate::autoupgrade::DetachedArgv) 
     spawn("nohup", argv.as_args(), &[], Streams::Detached, None).is_some()
 }
 
+/// The cards leg of the existing detached process door: this core and one fixed word. `nohup`
+/// keeps the turn alive when the pane of the watchdog closes.
+pub(crate) fn run_cards_detached(core: &Path, word: &str) {
+    if let Some(core) = core.to_str() {
+        let _ = spawn("nohup", &[core, word], &[], Streams::Detached, None);
+    }
+}
+
 /// How the app's waited seat child ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SeatApplyRun {

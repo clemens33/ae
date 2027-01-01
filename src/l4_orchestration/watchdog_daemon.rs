@@ -2077,6 +2077,7 @@ fn watch(
                     };
                     // The scheduled wake turns read the same global config file.
                     carry.sched.config.clone_from(&global_config);
+                    carry.cards.publish(meta_dir);
                     run_cycle(&cycle, &mut carry, meta, deferred, journal, err)?
                 } else {
                     false
@@ -2396,6 +2397,8 @@ impl Journal<'_> {
 /// Everything this daemon carries between cycles that is scoped to ONE SERVER.
 struct Carry {
     files: crate::board::filestate::Carry,
+    /// When this watchdog last started a turn of the instance cards.
+    cards: crate::cards::Pump,
     /// What the hook state decision keeps of each seat; none once the switch was seen off.
     hooks: Option<crate::hookfile::Memories>,
     /// The seats whose held question the last look presented, each with the start it was read
@@ -2561,6 +2564,7 @@ impl Carry {
     fn new() -> Self {
         Self {
             files: crate::board::filestate::Carry::new(),
+            cards: crate::cards::Pump::default(),
             // The first cycle with the switch off takes away a file of an earlier watchdog.
             hooks: Some(crate::hookfile::Memories::new()),
             asked: std::collections::BTreeMap::new(),

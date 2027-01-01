@@ -907,6 +907,11 @@ pub enum Request {
         /// Must be empty; the checker accepts no caller-controlled input.
         tail: Vec<String>,
     },
+    /// `_cards-publish` — one turn of the instance cards.
+    CardsPublish {
+        /// Must be empty.
+        tail: Vec<String>,
+    },
     /// `_orchestrator-idle <watching session dir> <step> <cause> <basis> <start>`
     /// `<frame> <state> <awake-secs> [<main-rows-and-starts>]`.
     OrchestratorIdle {
@@ -1064,6 +1069,9 @@ impl Request {
                 tail: tail.to_vec(),
             },
             AUTOUPGRADE => Self::Autoupgrade {
+                tail: tail.to_vec(),
+            },
+            crate::cards::observer::COMMAND => Self::CardsPublish {
                 tail: tail.to_vec(),
             },
             ORCHESTRATOR_IDLE => Self::OrchestratorIdle {
@@ -1675,6 +1683,7 @@ impl Request {
             | Self::CheckDeps { .. }
             | Self::Install { .. }
             | Self::Autoupgrade { .. }
+            | Self::CardsPublish { .. }
             | Self::OrchestratorIdle { .. }
             | Self::ShimsRender { .. }
             | Self::PickedRun(..)
@@ -1826,6 +1835,7 @@ impl Request {
             | Self::CheckDeps { .. }
             | Self::Install { .. }
             | Self::Autoupgrade { .. }
+            | Self::CardsPublish { .. }
             | Self::OrchestratorIdle { .. }
             | Self::LaunchCandidate(_)
             | Self::List(_)

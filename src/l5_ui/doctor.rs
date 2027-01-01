@@ -1667,12 +1667,15 @@ pub fn run(
     let mut document = report(&facts);
     let paths = crate::telegram::bridge::Paths::under(root);
     let now = crate::time::Timestamp::now().epoch();
-    if let Some(line) = crate::cards::doctor_line(&paths, now) {
+    if let Some(mut line) = crate::cards::doctor_line(&paths, now) {
         let level = if line.starts_with("own card confirmed ") {
             Level::Ok
         } else {
             Level::Warn
         };
+        if line.contains("own card") {
+            line.push_str(cards_source(root, &facts));
+        }
         document.push(level, "cards", &line);
     }
     watchdog_rows(root, &facts, &mut document);
@@ -1774,6 +1777,25 @@ fn account_copy_rows(global: &Path, out: &mut Report) {
             LABEL,
             &format!("account_copy = {}", policy.listed.join(", ")),
         );
+    }
+}
+
+/// What the `cards` row adds when no bridge runs: who publishes the card then.
+fn cards_source(root: &Path, facts: &Facts) -> &'static str {
+    let telegram = |on: &_| crate::telegram_lifecycle::daemon_running(on) == Some(true);
+    let mut bridges = facts.sessions.iter().map(|s| telegram(&s.server));
+    let dirs = crate::lifecycle::sessions_dir(root);
+    let watched = |s: &SessionFacts| {
+        let seen = crate::watchdog_lifecycle::observe(&s.server, &s.name, &dirs.join(&s.name));
+        matches!(seen, crate::watchdog_lifecycle::Presence::Running(_))
+    };
+    let own = telegram(&crate::instance::own_server());
+    if own || crate::teams_lifecycle::runs(root) || bridges.any(|runs| runs) {
+        ""
+    } else if facts.sessions.iter().any(watched) {
+        "; no running bridge found: a session watchdog publishes, alerts wait for a bridge"
+    } else {
+        "; no running publisher found: start a session watchdog or a bridge"
     }
 }
 

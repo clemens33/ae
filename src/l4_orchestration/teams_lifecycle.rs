@@ -1403,6 +1403,12 @@ pub(crate) fn doctor_row(root: &Path) -> String {
     doctor_verdict(root).1
 }
 
+/// Whether a Teams bridge of this state root is proven to run.
+pub(crate) fn runs(root: &Path) -> bool {
+    let state = state_dir(&Paths::under(root));
+    matches!(runtime(&state), Runtime::Running(_))
+}
+
 /// The doctor's `teams:` row and whether it warns. The warning comes from the
 /// state read, never from the row's words: a state path that is not a real
 /// directory, a missing or damaged source beside existing state, an
