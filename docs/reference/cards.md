@@ -1,8 +1,12 @@
-# Instance cards
+# Several machines
+
+Send `/board` in Telegram and get one list for all your machines: how many
+decisions are open on each one, and how many sessions need you. This is off
+until you switch it on.
 
 Use a private repository on GitHub.com to see several ae installations in one
-Telegram `/board`. Each installation updates the body of one issue. The issue
-number identifies that installation. Readers treat the body as data.
+Telegram `/board`. Each installation updates the body of one issue, its instance
+card. The issue number identifies that installation. Readers treat the body as data.
 
 ## Enrol each installation
 
