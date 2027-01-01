@@ -2800,7 +2800,9 @@ the launcher. Claude Code reads `<effective HOME>/.claude.json` when `CLAUDE_CON
 and `<CLAUDE_CONFIG_DIR>/.claude.json` when it is explicit. Codex reads at most the final 256 KiB of
 the rollout named by each fleet session's ae-recorded harness id below that seat's recorded config
 home. Legacy session metadata without a recorded home uses the profile's configured source. Lookup
-checks only the UUIDv7 UTC day and its two neighbouring local-clock days. Exact rollout files are
+starts with the UUIDv7 UTC day and its two neighbouring local-clock days.
+When you edit a Codex message, ae also checks later days for the newest rollout segment of the same conversation.
+Exact rollout files are
 ordered by mtime before their tails are read so the bounded budget reaches recent activity first;
 mtime never supplies the displayed observation age. Its owner is labelled `<session>:<seat>`, and
 a retained rollout remains attached to its recorded profile and source rather than being relabelled
