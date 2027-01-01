@@ -286,10 +286,7 @@ pub(crate) fn child(request: &Request<'_>, tool: Option<ToolKind>) -> Option<sup
                 return None;
             };
             let child = !names(title.as_deref(), seat.harness_session.as_deref()?)
-                && title
-                    .as_deref()
-                    .and_then(|text| titled(home, text))
-                    .is_some_and(|head| only_str(&head, "thread_source") == Some("subagent"));
+                && only_str(&titled(home, title.as_deref()?)?, "thread_source") == Some("subagent");
             *last = (launch.to_owned(), title, child);
         }
         last.2.then_some(super::DeferHeld::Subagent)
