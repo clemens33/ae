@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::digest::Status;
 use crate::events::Event;
 use crate::harness_state::HarnessState;
-use crate::hookstate::Held;
+use crate::hookstate::{Class, Held};
 use crate::meta::{Meta, RecordedClient, RosterEntry, ServerSelector};
 use crate::procs::{self, Descendancy};
 use crate::quota::QuotaLevel;
@@ -3594,9 +3594,6 @@ impl Cycle<'_> {
                 .and_then(|at| events[at].reference.as_deref())
                 .is_some_and(|booked| !booked.is_empty() && start.as_deref() != Some(booked))
                 && start.is_some();
-            let limit_reset = reads_reset(throttle, carried.limit_since.is_some())
-                .then(|| self.own_reset(&carry.quota, &slot, pin.as_deref(), now))
-                .flatten();
             // ONE effective frame a cycle: a codex status row frozen past its
             // bound reads Unknown to every consumer below (`frozen_step`).
             // A run of another seat, or of a seat whose death is latched or
@@ -3632,7 +3629,7 @@ impl Cycle<'_> {
             let readable = holds::readable(tool);
             let (judged, read_file) = (hooked && readable, measure && readable);
             // A seat without a live process holds nothing.
-            let mut paste_hold = Held::Free;
+            let (mut paste_hold, mut failed, mut ended) = (Held::Free, None, None);
             if judged || read_file {
                 let screen = holds::frame_word(&capture, bin, harness.frame, decayed);
                 if judged {
@@ -3640,7 +3637,7 @@ impl Cycle<'_> {
                     let module = start.clone().filter(|_| tool.names_its_conversation());
                     shown.push((slot.clone(), module, screen));
                     if let Some(start) = start.as_deref() {
-                        paste_hold = crate::hookfile::held(
+                        (paste_hold, failed, ended) = crate::hookfile::held(
                             self.meta_dir,
                             &meta,
                             (&slot, start, tool),
@@ -3655,6 +3652,31 @@ impl Cycle<'_> {
                 .holds
                 .borrow_mut()
                 .insert(slot.clone(), paste_hold);
+            let mut watch = logins
+                .iter()
+                .position(|(held, _)| *held == slot)
+                .map(|at| logins.swap_remove(at).1)
+                .unwrap_or_default();
+            let twice = watch.reports(start.as_deref(), failed);
+            // A limit that the record or the file names latches like the screen's line, after two
+            // cycles and for Claude only with a spent quota of its own, and stands until a newer
+            // turn. A process table that no one could read clears nothing.
+            let latched = carried.limit_since.is_some();
+            let named = failed == Some(Class::Limit)
+                && (latched
+                    || (twice
+                        && (tool == crate::tool::ToolKind::steered()
+                            || self
+                                .own_reset(&carry.quota, &slot, pin.as_deref(), now)
+                                .is_some_and(|reset| reset.at > now))));
+            let throttle = if named || (hooked && latched && table.is_none()) {
+                Some(Throttle::LimitReached)
+            } else {
+                throttle
+            };
+            let limit_reset = reads_reset(throttle, latched)
+                .then(|| self.own_reset(&carry.quota, &slot, pin.as_deref(), now))
+                .flatten();
             let witness = frozen_witness(
                 &pane.pane_id,
                 frozen.as_ref().filter(|_| decayed),
@@ -3719,7 +3741,9 @@ impl Cycle<'_> {
                 identity,
                 is_dead,
                 throttle,
-                limit_notice: crate::watchdog::limit_words(&capture, bin).filter(|_| !superseded),
+                limit_notice: crate::watchdog::limit_words(&capture, bin)
+                    .filter(|_| !superseded)
+                    .or_else(|| named.then(|| "named by the client's own report".to_owned())),
                 limit_reset,
                 limit_woke_journal: limit_wake_in(&events, (self.session, &slot, agent), false),
                 limit_probed: None,
@@ -3837,11 +3861,6 @@ impl Cycle<'_> {
                         .map(|line| waiting_forecast(agent, limit_reset, now).unwrap_or(line));
                 }
             }
-            let mut watch = logins
-                .iter()
-                .position(|(held, _)| *held == slot)
-                .map(|at| logins.swap_remove(at).1)
-                .unwrap_or_default();
             let sight = login::Sight {
                 slot: &slot,
                 agent,
@@ -3849,6 +3868,8 @@ impl Cycle<'_> {
                 tool: bin,
                 capture: capture_ok.then_some(capture.as_str()),
                 start: seen.start.as_deref(),
+                report: (failed == Some(Class::Login)).then_some(twice),
+                ended,
             };
             let login = self.watch_login(&mut watch, &sight, (&events, key), err)?;
             carry.logins.push((slot.clone(), watch));

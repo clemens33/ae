@@ -5,7 +5,8 @@
 use crate::board::filestate;
 use crate::digest::AgentEntry;
 use crate::hookstate::{
-    ASK_AFTER_MS, Held, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide, heard,
+    ASK_AFTER_MS, Class, Held, Memory, Phase, RECORD_CAP, Record, Screen, Source, State, decide,
+    heard,
 };
 use crate::inventory::ServerId;
 use crate::json::Value as V;
@@ -131,17 +132,19 @@ pub(crate) fn asking(dir: &Path, entry: &RosterEntry, start: &str) -> Option<Hum
         .then(|| HumanPrompt::held_ask(record.class))
 }
 
-/// What is held from the seat now, read fresh and decided on a copy of the memory of [`publish`].
+/// What is held from the seat now, the limit or expired login that its record or session file
+/// names, and the end of its newest done turn in ms. Read fresh and decided on a copy of the
+/// memory of [`publish`].
 pub(crate) fn held(
     dir: &Path,
     raw: &[u8],
     (slot, start, tool): (&str, &str, ToolKind),
     (server, pane): (&ServerId, &str),
     (screen, files, memories): (Screen, &mut filestate::Carry, Option<&Memories>),
-) -> Held {
+) -> (Held, Option<Class>, Option<u64>) {
     let meta = Meta::parse(&String::from_utf8_lossy(raw));
     let Some(entry) = meta.roster().iter().find(|entry| entry.slot == slot) else {
-        return Held::Free;
+        return (Held::Free, None, None);
     };
     // A Codex file counts only while the title names its thread: ae does not see `/new`.
     let shows = || {
@@ -159,7 +162,17 @@ pub(crate) fn held(
     let now = millis(SystemTime::now()).unwrap_or_default();
     let launch = meta.launch_id(slot).unwrap_or_default();
     let verdict = decide(launch, record, file, screen, now, &mut memory);
-    crate::hookstate::held(verdict.state, record, file, screen, now)
+    let failed = (verdict.state == State::Failed)
+        .then_some(verdict.class)
+        .filter(|class| matches!(class, Class::Limit | Class::Login));
+    let ended = match (verdict.state, verdict.source) {
+        // A session start writes `ended` with no prompt: that ends no turn.
+        (State::Ended, Source::Hook) => record.filter(|r| !r.prompt.is_empty()).map(|r| r.at),
+        (State::Ended, Source::File) => file.map(|row| row.row_at),
+        _ => None,
+    };
+    let held = crate::hookstate::held(verdict.state, record, file, screen, now);
+    (held, failed, ended)
 }
 
 /// Decide the state of each judged seat of a cycle and publish it with the counts of each source.

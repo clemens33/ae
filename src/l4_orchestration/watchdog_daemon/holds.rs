@@ -80,7 +80,7 @@ impl Cycle<'_> {
             let release = crate::harness_state::Release::Unproven;
             let frame = crate::harness_state::classify_seat(&capture, tool, &release);
             let word = frame_word(&capture, &bin, frame, false);
-            let held = crate::hookfile::held(
+            let (held, ..) = crate::hookfile::held(
                 self.meta_dir,
                 meta,
                 (slot, &start, tool),

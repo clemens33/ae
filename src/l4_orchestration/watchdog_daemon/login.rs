@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use super::{Cycle, Event, Journal, Write, store, tmux, transport};
 use crate::events::SessionKey;
+use crate::hookstate::Class;
 use crate::meta::RosterEntry;
 use crate::watchdog::login::{self, Newest, Standing};
 
@@ -37,6 +38,8 @@ pub(super) struct Watch {
     /// A running turn seen since, and the echo it stood under: what makes a
     /// later finished turn the seat's recovery.
     spinner: Option<Running>,
+    /// The class of a failed turn that last cycle's record or session file named.
+    reported: Option<Class>,
 }
 
 /// A running turn, by the newest echo in view of it.
@@ -55,6 +58,13 @@ impl Watch {
                 ..Self::default()
             };
         }
+    }
+
+    /// Keep the class that this cycle's record or file names, and say whether last cycle of the
+    /// same start named it too.
+    pub(super) fn reports(&mut self, start: Option<&str>, class: Option<Class>) -> bool {
+        self.at(start);
+        std::mem::replace(&mut self.reported, class) == class && class.is_some()
     }
 
     /// Whether `frame`, read on the watched start, is recovery evidence. A frame
@@ -96,6 +106,10 @@ pub(super) struct Sight<'a> {
     pub(super) capture: Option<&'a str>,
     /// The tool start this cycle's process table shows.
     pub(super) start: Option<&'a str>,
+    /// This cycle's record or file names an expired login; `true` when last cycle's did too.
+    pub(super) report: Option<bool>,
+    /// The end of the newest turn that the record or the file names done, in ms.
+    pub(super) ended: Option<u64>,
 }
 
 /// The evidence a release commits on.
@@ -132,7 +146,9 @@ impl Cycle<'_> {
             return self.sight_login(watch, seat, key, err);
         };
         watch.candidate = false;
-        if self.release_login(watch, seat, &found, key, err)? {
+        let onset = u64::try_from(events[found.at].ts.epoch()).unwrap_or_default();
+        let later = seat.ended.is_some_and(|at| at / 1000 > onset);
+        if self.release_login(watch, seat, &found, (key, later), err)? {
             return Ok(false);
         }
         if !login::told(events, found.episode) {
@@ -156,7 +172,9 @@ impl Cycle<'_> {
                     .capture
                     .is_some_and(|text| login::candidate(text, seat.tool)),
         );
-        let Some(start) = seat.start.filter(|_| before && watch.candidate) else {
+        // A login that the record or the file named twice needs no row on the screen.
+        let named = seat.report == Some(true);
+        let Some(start) = seat.start.filter(|_| named || (before && watch.candidate)) else {
             return Ok(false);
         };
         // Tried before the styled read, so a busy lock costs no capture.
@@ -167,11 +185,13 @@ impl Cycle<'_> {
         if self.proven(seat).as_deref() != Some(start) {
             return Ok(false);
         }
-        let drawn = transport::capture_screen(self.server, seat.pane, tmux::Styling::Escapes);
-        if !drawn.is_some_and(|text| login::confirmed(&text, seat.tool))
-            || self.proven(seat).as_deref() != Some(start)
-        {
-            return Ok(false);
+        if !named {
+            let drawn = transport::capture_screen(self.server, seat.pane, tmux::Styling::Escapes);
+            if !drawn.is_some_and(|text| login::confirmed(&text, seat.tool))
+                || self.proven(seat).as_deref() != Some(start)
+            {
+                return Ok(false);
+            }
         }
         // Its own identity, whatever the clock: two episodes of one start never
         // share a chat row or a release.
@@ -200,7 +220,7 @@ impl Cycle<'_> {
         watch: &mut Watch,
         seat: &Sight<'_>,
         found: &Standing<'_>,
-        key: SessionKey<'_>,
+        (key, later): (SessionKey<'_>, bool),
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
         let frame = seat
@@ -214,7 +234,8 @@ impl Cycle<'_> {
                 .and_then(source_of)
                 .is_some_and(|now| now != *onset)
         });
-        let recovered = watch.recovered(frame.as_ref());
+        // While the record or file still names the login, no older turn on the screen is news.
+        let recovered = (watch.recovered(frame.as_ref()) && seat.report.is_none()) || later;
         let evidence = match (moved, seat.start.filter(|_| recovered)) {
             (Some(onset), _) => Evidence::Source(onset),
             (None, Some(start)) => Evidence::Turn(start),
