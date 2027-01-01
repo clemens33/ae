@@ -163,6 +163,12 @@ fn first_rows() -> Vec<String> {
     ]
 }
 
+/// A folder's change time can be one kernel tick coarse: let it pass before a write into a
+/// folder that ae has listed.
+fn tick() {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+}
+
 fn times(rows: &[Row], body: &str) -> usize {
     rows.iter().filter(|row| row.body == body).count()
 }
@@ -360,11 +366,13 @@ fn codexrewind171_edits_on_the_same_day_are_followed_in_their_folder() {
         "bound to the first file"
     );
     let once = edit("2026-09-08", "09-30-00", SAME_DAY);
+    tick();
     rig.write(&once, &[edited_head(E0), started(E1, "b")]);
     assert_eq!(rig.later(&mut carry, Turn::Running), Some(Turn::Running));
     assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running), "fresh");
     let twice = edit("2026-09-08", "09-45-00", SAME_DAY_AGAIN);
     let at = "2026-09-08T09:45:00.000Z";
+    tick();
     rig.write(
         &twice,
         &[edited_head(at), started(at, "c"), completed(at, "c")],
