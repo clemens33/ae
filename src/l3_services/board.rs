@@ -2507,7 +2507,7 @@ fn locate_seat(
             let days = &mut rollouts.days;
             let mut budget = Budget::new();
             days.revalidate(&mut budget);
-            match crate::quota::find_codex_rollout_listed(&root, &id, &mut budget, days, true) {
+            match crate::quota::find_codex_rollout_listed(&root, &id, &mut budget, days) {
                 Ok(Bounded::Ready(Some(rollout))) => {
                     let file = rollouts.file.insert(rollout);
                     Ok((file.path().to_owned(), file.metadata().clone()))

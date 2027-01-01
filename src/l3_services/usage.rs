@@ -19,7 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::meta::{
     RecordedClient, RecordedConfigHome, RecordedConfigHomeBase, RecordedWorkDir, RosterEntry,
 };
-use crate::quota::{Bounded, Budget};
+use crate::quota::{
+    Bounded, Budget, bounded_head_after_lstat, bounded_tail_after_lstat, find_codex_rollout,
+    rollout_segment,
+};
 use crate::tool::{ToolKind, UsageSource};
 
 /// The journal bytes the hourly view reads whole.
@@ -770,6 +773,39 @@ fn read_gap(entry: &RosterEntry, tool: ToolKind, coverage: Coverage, retired: bo
     }
 }
 
+fn rollout_read<T>(result: std::io::Result<Bounded<T>>) -> Result<T, Coverage> {
+    match result {
+        Ok(Bounded::Ready(value)) => Ok(value),
+        Ok(Bounded::Truncated) => Err(Coverage::Truncated),
+        Err(_) => Err(Coverage::Unreadable("rollout unreadable".to_owned())),
+    }
+}
+
+fn codex_part(
+    file: &crate::quota::RolloutFile,
+    edit: bool,
+    transcript: Option<&mut u64>,
+    budget: &mut Budget,
+) -> Result<codex::Parsed, Coverage> {
+    let large = file.len() > CODEX_TAIL_BYTES;
+    let cap = if edit {
+        4 * 1024 * 1024
+    } else {
+        CODEX_HEAD_BYTES
+    };
+    let needed = file.len().min(CODEX_TAIL_BYTES) + u64::from(large) * file.len().min(cap);
+    if !claim_transcript(transcript, needed) {
+        return Err(Coverage::Truncated);
+    }
+    let head = if large {
+        rollout_read(bounded_head_after_lstat(file, cap, budget))?
+    } else {
+        Vec::new()
+    };
+    let (bytes, boundary) = rollout_read(bounded_tail_after_lstat(file, CODEX_TAIL_BYTES, budget))?;
+    Ok(codex::parse_with_head(&head, &bytes, boundary))
+}
+
 fn observe_codex(
     entry: &RosterEntry,
     tool: ToolKind,
@@ -790,60 +826,47 @@ fn observe_codex(
         Ok(root) => root,
         Err(reason) => return unreadable(entry, tool, &reason, retired),
     };
-    let file = match crate::quota::find_codex_rollout(&root, &id, budget) {
-        Ok(Bounded::Ready(Some(file))) => file,
-        Ok(Bounded::Ready(None)) => {
-            return unreadable(entry, tool, "rollout not found", retired);
-        }
-        Ok(Bounded::Truncated) => {
-            return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
-        }
-        Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
+    let file = match rollout_read(find_codex_rollout(&root, &id, budget)) {
+        Ok(Some(file)) => file,
+        Ok(None) => return unreadable(entry, tool, "rollout not found", retired),
+        Err(gap) => return read_gap(entry, tool, gap, retired),
     };
     let observed_at = file.modified().and_then(epoch);
-    let needed = file.len().min(CODEX_TAIL_BYTES)
-        + if file.len() > CODEX_TAIL_BYTES {
-            file.len().min(CODEX_HEAD_BYTES)
-        } else {
-            0
+    let mut transcript = transcript;
+    let mut parsed = codex::Parsed::default();
+    let mut counted = false;
+    for file in file.earlier.iter().chain([&file]) {
+        let edit = rollout_segment(file.path(), &id) != Some("");
+        let part = match codex_part(file, edit, transcript.as_deref_mut(), budget) {
+            Ok(part) => part,
+            Err(gap) => return read_gap(entry, tool, gap, retired),
         };
-    if !claim_transcript(transcript, needed) {
-        return unreadable(entry, tool, "not read (budget)", retired);
-    }
-    let head = if file.len() > CODEX_TAIL_BYTES {
-        match crate::quota::bounded_head_after_lstat(&file, CODEX_HEAD_BYTES, budget) {
-            Ok(Bounded::Ready(head)) => head,
-            Ok(Bounded::Truncated) => {
-                return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
+        if !part.has_token_count() {
+            if part.malformed_token_count() {
+                return unreadable(entry, tool, "malformed token usage", retired);
             }
-            Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
+            if file.len() > CODEX_TAIL_BYTES {
+                return read_gap(entry, tool, Coverage::Truncated, retired);
+            }
+            continue;
         }
-    } else {
-        Vec::new()
-    };
-    let (bytes, boundary) =
-        match crate::quota::bounded_tail_after_lstat(&file, CODEX_TAIL_BYTES, budget) {
-            Ok(Bounded::Ready(found)) => found,
-            Ok(Bounded::Truncated) => {
-                return gap_row(entry, tool, Coverage::Truncated, Some(READ_BUDGET), retired);
-            }
-            Err(_) => return unreadable(entry, tool, "rollout unreadable", retired),
-        };
-    let parsed = codex::parse_with_head(&head, &bytes, boundary);
-    if !parsed.has_token_count() {
-        return if parsed.malformed_token_count() {
-            unreadable(entry, tool, "malformed token usage", retired)
-        } else if head.is_empty() {
-            unreadable(entry, tool, "rollout has no token usage", retired)
+        if edit {
+            let Some(delta) = part.growth() else {
+                return unreadable(entry, tool, "missing edit baseline", retired);
+            };
+            parsed.tokens = parsed.tokens.saturating_add(delta);
         } else {
-            gap_row(
-                entry,
-                tool,
-                Coverage::Truncated,
-                Some("the rollout head and tail held no token usage"),
-                retired,
-            )
-        };
+            parsed.tokens = part.tokens;
+        }
+        parsed.model_changed |= part.model_changed
+            || parsed.last_model.is_some() && parsed.last_model != part.last_model;
+        parsed.last_model = part.last_model.or(parsed.last_model);
+        parsed.approximate |= part.approximate;
+        counted = true;
+        parsed.priority |= part.priority;
+    }
+    if !counted {
+        return unreadable(entry, tool, "rollout has no token usage", retired);
     }
     let Some(model) = parsed.last_model else {
         return unreadable(entry, tool, "rollout has no model", retired);
@@ -2996,13 +3019,16 @@ fn hourly_source(
     let unreadable = || Coverage::Unreadable("unreadable transcript".to_owned());
     match source {
         UsageSource::CodexRollout => {
-            let file = match crate::quota::find_codex_rollout(root, id, &mut budget) {
-                Ok(Bounded::Ready(Some(file))) => file,
-                Ok(Bounded::Truncated) => return Err(Coverage::Truncated),
-                _ => return Err(unreadable()),
-            };
-            let (bytes, boundary, whole) = hourly_tail(file.path(), file.metadata(), left)?;
-            Ok(hourly::parse(&bytes, boundary, whole, now, true))
+            let file =
+                rollout_read(find_codex_rollout(root, id, &mut budget))?.ok_or_else(unreadable)?;
+            let mut scan = hourly::Scan::default();
+            for part in file.earlier.iter().chain([&file]) {
+                let edit = rollout_segment(part.path(), id) != Some("");
+                let (bytes, boundary, whole) = hourly_tail(part.path(), part.metadata(), left)?;
+                let next = hourly::scan(&bytes, boundary, whole, now, true, edit);
+                scan.merge(next, &std::collections::HashSet::new());
+            }
+            Ok(scan)
         }
         UsageSource::ClaudeTranscripts => {
             let found = locate_claude(root, id, &mut budget, true)?;

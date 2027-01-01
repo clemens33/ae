@@ -498,7 +498,7 @@ struct Round {
     broken: BTreeSet<PathBuf>,
     days: DayListings,
     listed_days: BTreeSet<PathBuf>,
-    rollouts: BTreeMap<(PathBuf, String), Result<Option<PathBuf>, GapKind>>,
+    rollouts: BTreeMap<(PathBuf, String), Result<Vec<PathBuf>, GapKind>>,
     located: BTreeMap<Place, PathBuf>,
     with_parent: BTreeSet<Key>,
     marks: BTreeMap<Key, Vec<GapKind>>,
@@ -2081,11 +2081,13 @@ fn queue_locate(round: &mut Round) {
     }
     let mut days = BTreeSet::new();
     for (root, id) in &codex {
-        if let Some(dirs) = crate::quota::codex_rollout_dirs(root, id) {
+        if let Some(dirs) = crate::quota::rollout_days(root, id, true) {
             days.extend(dirs);
         } else {
             // No id day: proven absent.
-            round.rollouts.insert((root.clone(), id.clone()), Ok(None));
+            round
+                .rollouts
+                .insert((root.clone(), id.clone()), Ok(Vec::new()));
         }
     }
     for dir in days {
@@ -2280,22 +2282,15 @@ fn codex_day(round: &mut Round, dir: &Path) {
 fn codex_find(round: &mut Round, root: PathBuf, id: String) {
     // The find only consults day listings its own units cached: a day whose
     // listing failed or was cut is never listed again inside this unit.
-    let cached = crate::quota::codex_rollout_dirs(&root, &id)
+    let cached = crate::quota::rollout_days(&root, &id, true)
         .is_some_and(|dirs| dirs.iter().all(|dir| round.listed_days.contains(dir)));
     let found = if cached {
-        crate::quota::find_codex_rollout_listed(
-            &root,
-            &id,
-            &mut Budget::local(u64::MAX),
-            &mut round.days,
-            false,
-        )
+        crate::quota::rollout_paths(&root, &id, &mut Budget::local(u64::MAX), &mut round.days)
     } else {
         Ok(Bounded::Truncated)
     };
     let outcome = match found {
-        Ok(Bounded::Ready(Some(file))) => Ok(Some(file.path().to_owned())),
-        Ok(Bounded::Ready(None)) => Ok(None),
+        Ok(Bounded::Ready(paths)) => Ok(paths),
         Err(error) if error.to_string().contains("not unique") => Err(GapKind::NotUnique),
         Ok(Bounded::Truncated) | Err(_) => Err(GapKind::Unreadable),
     };
@@ -2345,9 +2340,15 @@ fn found(round: &Round, key: &Key, assoc: &Assoc) -> Found {
                 }
             }
             Adapter::Codex => match round.rollouts.get(&(store.clone(), key.1.clone())) {
-                Some(Ok(Some(path))) => {
-                    found.parent = true;
-                    found.files.push((at(StreamRole::Parent), path.clone()));
+                Some(Ok(paths)) => {
+                    for path in paths {
+                        let mut place = at(StreamRole::Parent);
+                        if crate::quota::rollout_segment(path, &key.1) != Some("") {
+                            place.stream.copy = copy_of(path);
+                        }
+                        found.parent = true;
+                        found.files.push((place, path.clone()));
+                    }
                 }
                 Some(Err(gap)) => found.gaps.push(gap.clone()),
                 _ => {}

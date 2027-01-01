@@ -5224,7 +5224,7 @@ fn locate_rollouts<'a>(
         };
         let source = match sessions {
             Some(sessions) => {
-                match find_codex_rollout_listed(sessions, &rollout.id, budget, &mut listed, true) {
+                match find_codex_rollout_listed(sessions, &rollout.id, budget, &mut listed) {
                     Ok(Bounded::Ready(Some(file))) => RolloutSource::File(Box::new(file)),
                     Ok(Bounded::Ready(None)) => RolloutSource::Missing,
                     Ok(Bounded::Truncated) => {
@@ -6261,7 +6261,7 @@ pub(crate) fn find_codex_rollout(
     id: &str,
     budget: &mut Budget,
 ) -> io::Result<Bounded<Option<RolloutFile>>> {
-    find_codex_rollout_listed(root, id, budget, &mut DayListings::default(), false)
+    find_codex_rollout_listed(root, id, budget, &mut DayListings::default())
 }
 
 /// [`find_codex_rollout`] over day listings the caller keeps across rollouts:
@@ -6272,9 +6272,46 @@ pub(crate) fn find_codex_rollout_listed(
     id: &str,
     budget: &mut Budget,
     listed: &mut DayListings,
-    edits: bool,
 ) -> io::Result<Bounded<Option<RolloutFile>>> {
-    let Some(dirs) = rollout_days(root, id, edits) else {
+    let Bounded::Ready(paths) = rollout_paths(root, id, budget, listed)? else {
+        return Ok(Bounded::Truncated);
+    };
+    let mut files = Vec::new();
+    for path in paths {
+        crate::usage::receipt::stat(1);
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "a door: one budgeted lstat validates and ranks an exact ae-owned Codex rollout"
+        )]
+        let metadata = std::fs::symlink_metadata(&path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "recorded rollout is not a regular file",
+            ));
+        }
+        let modified = metadata.modified().ok();
+        files.push(RolloutFile {
+            earlier: Vec::new(),
+            path,
+            metadata,
+            modified,
+        });
+    }
+    Ok(Bounded::Ready(files.pop().map(|mut file| {
+        file.earlier = files;
+        file
+    })))
+}
+
+/// The tools reader checks these names in separate bounded lstat batches.
+pub(crate) fn rollout_paths(
+    root: &Path,
+    id: &str,
+    budget: &mut Budget,
+    listed: &mut DayListings,
+) -> io::Result<Bounded<Vec<PathBuf>>> {
+    let Some(dirs) = rollout_days(root, id, true) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "recorded Codex id carries no usable start time",
@@ -6289,44 +6326,19 @@ pub(crate) fn find_codex_rollout_listed(
         };
         for name in names {
             if let Some(segment) = rollout_segment(Path::new(name), id)
-                && (edits || segment.is_empty())
+                && found.insert(segment.to_owned(), dir.join(name)).is_some()
             {
-                let path = dir.join(name);
-                crate::usage::receipt::stat(1);
-                #[allow(
-                    clippy::disallowed_methods,
-                    reason = "a door: one budgeted lstat validates and ranks an exact ae-owned Codex rollout"
-                )]
-                let metadata = std::fs::symlink_metadata(&path)?;
-                if !metadata.file_type().is_file() || metadata.file_type().is_symlink() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "recorded rollout is not a regular file",
-                    ));
-                }
-                let modified = metadata.modified().ok();
-                let file = RolloutFile {
-                    earlier: Vec::new(),
-                    path,
-                    metadata,
-                    modified,
-                };
-                if found.insert(segment.to_owned(), file).is_some() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "recorded rollout id is not unique",
-                    ));
-                }
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "recorded rollout id is not unique",
+                ));
             }
         }
     }
     if budget.expired() || budget.files_left == 0 {
         return Ok(Bounded::Truncated);
     }
-    Ok(Bounded::Ready(found.pop_last().map(|(_, mut file)| {
-        file.earlier = found.into_values().collect();
-        file
-    })))
+    Ok(Bounded::Ready(found.into_values().collect()))
 }
 
 /// The original sorts first. A rewind writes a `UUIDv7` segment in local clock time,
@@ -6344,7 +6356,7 @@ pub(crate) fn codex_rollout_dirs(root: &Path, id: &str) -> Option<Vec<PathBuf>> 
     rollout_days(root, id, false)
 }
 
-fn rollout_days(root: &Path, id: &str, edits: bool) -> Option<Vec<PathBuf>> {
+pub(crate) fn rollout_days(root: &Path, id: &str, edits: bool) -> Option<Vec<PathBuf>> {
     if !crate::archive::is_canonical_uuid(id) || id.as_bytes().get(14) != Some(&b'7') {
         return None;
     }

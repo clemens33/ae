@@ -85,7 +85,8 @@ fn first_input(start: &Start) -> Option<u64> {
             else {
                 return None;
             };
-            crate::usage::codex::first_input(&prefix(file.path())?)
+            let original = file.earlier.first().unwrap_or(&file);
+            crate::usage::codex::first_input(&prefix(original.path())?)
         }
         SlimSpec::None => None,
     }

@@ -3375,7 +3375,11 @@ override exact model ids.
 
 Metadata, event and rollout discovery use per-seat bounds of 4,096 filesystem entries, 16 MiB and
 two seconds. Claude transcripts stream line by line under a 512 MiB total cap per seat; a line over
-1 MiB is skipped without buffering the rest. Codex reads a 256 KiB head and 256 KiB tail. This is an
+1 MiB is skipped without buffering the rest. Codex reads the first and last 256 KiB of each file.
+For an edit, ae reads up to 4 MiB from the start to subtract the counters of the turns Codex kept.
+Each request counts once, including turns an edit removed. The search covers the days from the start
+through today and their neighbours. If the search reaches a bound, the total is partial and the hourly
+view marks the seat unknown. This is an
 explicit, transcript-sized report rather than a cheap status probe: a measured 5 GiB local fleet
 took 14.5 seconds wall / 11.6 seconds user per run. The command makes no network request, invokes no
 vendor process and writes no state. A model without a cumulative counter in the bounded tail is

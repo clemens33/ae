@@ -48,13 +48,9 @@ fn oldest(now: i64) -> i64 {
 fn sum(tokens: [u64; 4]) -> u64 {
     tokens.into_iter().fold(0, u64::saturating_add)
 }
-fn counter(value: Option<&Value>) -> Option<[u64; 4]> {
+pub(super) fn counter(value: Option<&Value>) -> Option<[u64; 4]> {
     let value = value?;
-    let required = |key| match value.get(key)? {
-        Value::Num(n) => u64::try_from(*n).ok(),
-        Value::Raw(n) => n.parse().ok(),
-        _ => None,
-    };
+    let required = |key| super::codex::valid_count(value.get(key));
     Some([
         required("input_tokens")?,
         required("output_tokens")?,
@@ -127,7 +123,10 @@ impl Scan {
     pub(crate) fn merge(&mut self, child: Self, parent_ids: &HashSet<String>) {
         for i in 0..6 {
             self.reasons[i] |= child.reasons[i];
+            self.known[i] = self.known[i].saturating_add(child.known[i]);
+            self.approximate[i] |= child.approximate[i];
         }
+        self.unbucketed = self.unbucketed.saturating_add(child.unbucketed);
         for (key, call) in child.calls {
             if !parent_ids.contains(&key.0) {
                 winner(&mut self.calls, key, call);
@@ -231,21 +230,37 @@ fn winner(calls: &mut BTreeMap<(String, String), Call>, key: (String, String), m
 /// Parse a bounded Claude or Codex tail; counters remain in file order.
 #[must_use]
 pub fn parse(bytes: &[u8], boundary: bool, whole: bool, now: i64, codex: bool) -> Scan {
+    scan(bytes, boundary, whole, now, codex, false)
+}
+pub(super) fn scan(
+    bytes: &[u8],
+    boundary: bool,
+    whole: bool,
+    now: i64,
+    codex: bool,
+    edit: bool,
+) -> Scan {
     let records = records(bytes, boundary, codex);
     let witness = records
         .iter()
         .find(|r| r.time.is_some() && (!codex || r.counter.is_some()))
         .and_then(|r| r.time);
-    let zero = whole
-        && (!codex
-            || records
-                .first()
-                .is_some_and(|r| r.counter.is_some() && r.counter == r.last));
+    let first = records.first();
+    let zero = !codex || first.is_some_and(|r| r.counter.is_some() && r.counter == r.last);
     let mut scan = Scan {
         approximate: [codex; 6],
         ..Scan::default()
     };
-    scan.coverage(witness, zero, now);
+    let mut baseline = (whole && zero).then_some([0; 4]);
+    if edit && whole {
+        let Some(first) = first else {
+            return scan;
+        };
+        baseline = first
+            .counter
+            .and_then(|total| super::codex::inherited(total, first.last));
+    }
+    scan.coverage(witness, baseline.is_some(), now);
     let mut next = None;
     let mut after = vec![None; records.len()];
     for (i, record) in records.iter().enumerate().rev() {
@@ -255,7 +270,6 @@ pub fn parse(bytes: &[u8], boundary: bool, whole: bool, now: i64, codex: bool) -
         }
     }
     let mut before = None;
-    let mut baseline = zero.then_some([0; 4]);
     for (i, record) in records.into_iter().enumerate() {
         if codex {
             if let Some(total) = record.counter {

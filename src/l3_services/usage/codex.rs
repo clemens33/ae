@@ -1,7 +1,7 @@
 //! Pure parser for Codex rollout usage records.
 
 use crate::json;
-use crate::usage::{Tokens, claude::count};
+use crate::usage::{Tokens, hourly::counter};
 use std::collections::HashSet;
 
 /// One rollout's last cumulative token event and last turn model.
@@ -21,6 +21,8 @@ pub struct Parsed {
     /// Fast mode): its turns bill at a rate the price book does not carry.
     pub priority: bool,
     counter_state: CounterState,
+    inherited: Option<[u64; 4]>,
+    latest: [u64; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -33,6 +35,10 @@ enum CounterState {
 }
 
 impl Parsed {
+    pub(super) fn growth(&self) -> Option<Tokens> {
+        inherited(self.latest, self.inherited).map(tokens)
+    }
+
     /// Whether at least one valid cumulative token counter was observed.
     #[must_use]
     pub const fn has_token_count(&self) -> bool {
@@ -61,21 +67,25 @@ pub fn parse(bytes: &[u8], starts_at_boundary: bool) -> Parsed {
 /// Parse model context from a bounded rollout head and counters/models from its tail.
 #[must_use]
 pub fn parse_with_head(head: &[u8], tail: &[u8], tail_starts_at_boundary: bool) -> Parsed {
-    let head = parse_tail(head, true);
     let mut parsed = parse_tail(tail, tail_starts_at_boundary);
+    if head.is_empty() {
+        return parsed;
+    }
+    let head = parse_tail(head, true);
+    parsed.inherited = head.inherited;
     let tail_first_model = parsed.models.first().cloned();
     let mut models = head.models;
     for model in parsed.models.drain(..) {
-        if !models.iter().any(|known| known == &model) {
+        if !models.contains(&model) {
             models.push(model);
         }
     }
-    let boundary_changed = head
-        .last_model
-        .as_ref()
-        .zip(tail_first_model.as_ref())
-        .is_some_and(|(left, right)| left != right);
-    parsed.model_changed |= head.model_changed || boundary_changed;
+    parsed.model_changed |= head.model_changed
+        || head
+            .last_model
+            .as_ref()
+            .zip(tail_first_model.as_ref())
+            .is_some_and(|(a, b)| a != b);
     parsed.priority |= head.priority;
     if parsed.last_model.is_none() {
         parsed.last_model = head.last_model;
@@ -124,46 +134,54 @@ fn parse_tail(bytes: &[u8], starts_at_boundary: bool) -> Parsed {
                 if payload.get_str("type") != Some("token_count") {
                     continue;
                 }
-                let total = payload
-                    .get("info")
-                    .and_then(|info| info.get("total_token_usage"));
-                let Some((total, raw_input, output)) = total.and_then(|total| {
-                    Some((
-                        total,
-                        valid_count(total.get("input_tokens"))?,
-                        valid_count(total.get("output_tokens"))?,
-                    ))
-                }) else {
-                    parsed.counter_state = match parsed.counter_state {
-                        CounterState::Valid | CounterState::ValidThenMalformed => {
-                            CounterState::ValidThenMalformed
-                        }
-                        CounterState::Missing | CounterState::Malformed => CounterState::Malformed,
+                let info = payload.get("info");
+                let Some(total) = counter(info.and_then(|v| v.get("total_token_usage"))) else {
+                    parsed.counter_state = if parsed.has_token_count() {
+                        CounterState::ValidThenMalformed
+                    } else {
+                        CounterState::Malformed
                     };
                     continue;
                 };
+                if parsed.counter_state == CounterState::Missing {
+                    let last = counter(info.and_then(|v| v.get("last_token_usage")));
+                    parsed.inherited = inherited(total, last);
+                }
                 parsed.counter_state = CounterState::Valid;
-                let cached = count(total.get("cached_input_tokens")).min(raw_input);
-                let cache_write = count(total.get("cache_write_input_tokens"))
-                    .min(raw_input.saturating_sub(cached));
-                let next = Tokens {
-                    input: raw_input.saturating_sub(cached).saturating_sub(cache_write),
-                    cache_write,
-                    cache_read: cached,
-                    // reasoning_output_tokens is reported as a subset of output_tokens.
-                    output,
-                    ..Tokens::default()
-                };
+                let next = tokens(total);
                 if next.total() < parsed.tokens.total() {
                     parsed.approximate = true;
                 }
                 parsed.tokens = next;
+                parsed.latest = total;
             }
             _ => {}
         }
     }
     parsed.approximate |= matches!(parsed.counter_state, CounterState::ValidThenMalformed);
     parsed
+}
+
+/// A rewind inherits the history it kept, excluding its own first request.
+pub(super) fn inherited(total: [u64; 4], last: Option<[u64; 4]>) -> Option<[u64; 4]> {
+    let last = last?;
+    total
+        .iter()
+        .zip(last)
+        .all(|(a, b)| *a >= b)
+        .then(|| std::array::from_fn(|i| total[i] - last[i]))
+}
+
+fn tokens([raw, output, cached, writes]: [u64; 4]) -> Tokens {
+    let cache_read = cached.min(raw);
+    let cache_write = writes.min(raw - cache_read);
+    Tokens {
+        input: raw - cache_read - cache_write,
+        cache_read,
+        cache_write,
+        output,
+        ..Tokens::default()
+    }
 }
 
 /// The first completed request includes cached tokens in its input count.
@@ -184,7 +202,7 @@ pub(crate) fn first_input(prefix: &[u8]) -> Option<u64> {
         })
 }
 
-fn valid_count(value: Option<&json::Value>) -> Option<u64> {
+pub(super) fn valid_count(value: Option<&json::Value>) -> Option<u64> {
     match value? {
         json::Value::Num(number) => u64::try_from(*number).ok(),
         json::Value::Raw(raw) => raw.parse().ok(),
