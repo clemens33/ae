@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.10] - 2027-01-01
+Release proof: hp whole receipt of 159935612b1626063ae63ae783cd1fc4758cbe75
+- Pin question ages, unread marks and phone controls
+- Show on the phone how long a question waits and keep what is unread
+- Keep unread marks right with a broken store, two tabs and a future turn
+- Count each draft nonce once and hold only its final receipt in web smoke
+- Say exactly which topic can show its unread number again
+- Update the two web fixtures for decision waiting times
+- Read the decision journal through the web fixture store
+- Stop polling when the session of the page is gone
+- Word the comment on unread turns without a colon at a line end
+- Pin the two reads and one write of the unread marks in web storage
+- Close a topic with no pending reply and check the phone controls and decision age line
+- Name the phone size of the topic chip and the waiting line of a decision row
+
 ## [v2027.1.9] - 2027-01-01
 Release proof: hp whole receipt of fe8de2ab87d33fae39b9ce5b4d6e9fad73c99943
 - Check that one silence and one return reach the configured Teams channel
