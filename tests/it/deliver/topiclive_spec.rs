@@ -254,7 +254,12 @@ fn journal(rig: &Rig, name: &str, line: &str) {
 
 /// The listener process for a browser: its unspent startup link.
 pub(crate) fn listener(rig: &Rig) -> (OwnedChild, u16, String) {
-    Web::listen(&rig.scratch, &rig.sock, &rig.scratch.join("no-gate"), None)
+    let (child, port, line) =
+        Web::listen(&rig.scratch, &rig.sock, &rig.scratch.join("no-gate"), None);
+    let url = line
+        .strip_prefix("ae web: ")
+        .unwrap_or_else(|| panic!("missing ae web prefix on the startup line"));
+    (child, port, url.to_owned())
 }
 
 /// The text column of every row of the memo at `dir`.
