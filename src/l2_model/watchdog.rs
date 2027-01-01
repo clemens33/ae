@@ -11603,6 +11603,21 @@ tail line
         assert_eq!(found.keys, "↑/↓ Navigate · enter Confirm");
     }
 
+    #[test]
+    fn agy_167_only_the_measured_lowercase_hint_can_prove_the_folder() {
+        let frame = fixture("agy-trust-lowercase-120x40");
+        let found = classify(&frame, "agy").expect("agy 1.6.7 trust prompt");
+        assert_eq!(found.keys, "↑/↓ navigate · enter confirm");
+        let trust = found.trust.expect("whole measured block");
+        assert_eq!(trust.folder, "/tmp/agy-trust-probe");
+        assert_eq!(trust.toward_yes, None);
+        for changed in ["enter Confirm", "enter accept", "enter confirm · a always"] {
+            let other = frame.replace("enter confirm", changed);
+            assert_ne!(other, frame);
+            assert!(classify(&other, "agy").and_then(|p| p.trust).is_none());
+        }
+    }
+
     /// EVERY other frozen agy frame, including the two DRAFT frames where a
     /// human has already typed. A composer is not a prompt ae may not answer.
     #[test]

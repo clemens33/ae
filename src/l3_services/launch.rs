@@ -151,6 +151,7 @@ pub fn strip_grok_session_flags(cmd: &str) -> String {
         // Attached value, equals form or clap's attached short form.
         let attached = word.starts_with("--session-id=")
             || word.starts_with("--resume=")
+            || word.starts_with("--fork=")
             || word.starts_with("-s=")
             || word.starts_with("-r=")
             || (word.len() > 2 && (word.starts_with("-s") || word.starts_with("-r")));
@@ -162,11 +163,11 @@ pub fn strip_grok_session_flags(cmd: &str) -> String {
             "--session-id" | "-s" => {
                 index += if index + 1 < words.len() { 2 } else { 1 };
             }
-            "--resume" | "-r" => {
+            "--resume" | "-r" | "--fork" => {
                 let eats = index + 1 < words.len() && !words[index + 1].starts_with('-');
                 index += usize::from(eats) + 1;
             }
-            "--continue" | "-c" => index += 1,
+            "--continue" | "-c" | "--fork-session" => index += 1,
             _ => {
                 kept.push(word);
                 index += 1;
@@ -176,14 +177,9 @@ pub fn strip_grok_session_flags(cmd: &str) -> String {
     kept.join(" ")
 }
 
-/// Strip agy's session surface: `--conversation <id>`, `--continue` and `-c`.
-///
-/// agy resumes by a flag NEITHER generic stripper knows — `--conversation`, not
-/// `--resume` — and its `-c` is the short spelling of `--continue`, so the
-/// generic stripper would leave an operator-pinned conversation standing on a
-/// FRESH launch and stack a second `--conversation` on a resume. Measured
-/// against `agy --help` (1.1.25, 2026-09-04): those three are the whole of it,
-/// there is no `-s`/`-r`, and `--conversation` always takes a value.
+/// agy 1.6.7 (`agy --help`): `--conversation`, `--resume` and `-r` take an id.
+/// `--continue` and `-c` pick the newest conversation. Neither choice may
+/// survive a fresh launch or compete with the id ae appends on resume.
 ///
 /// `-i`/`--prompt-interactive` is deliberately NOT stripped: it is the context
 /// channel, not a session flag, and agy's flag parser takes the LAST spelling —
@@ -214,7 +210,10 @@ pub fn strip_agy_session_flags(cmd: &str) -> String {
             kept.extend_from_slice(&words[index..]);
             break;
         }
-        if word.starts_with("--conversation=") {
+        if word.starts_with("--conversation=")
+            || word.starts_with("--resume=")
+            || word.starts_with("-r=")
+        {
             index += 1;
             continue;
         }
@@ -226,7 +225,7 @@ pub fn strip_agy_session_flags(cmd: &str) -> String {
             // `--conversation` that survived would swallow the `--conversation`
             // ae is about to append and resume a conversation named
             // `--conversation`.
-            "--conversation" => {
+            "--conversation" | "--resume" | "-r" => {
                 index += usize::from(index + 1 < words.len()) + 1;
             }
             "--continue" | "-c" => index += 1,
@@ -893,8 +892,7 @@ mod tests {
             strip_grok_session_flags("grok -sUUID -r ID -c --always-approve"),
             "grok --always-approve"
         );
-        // The agy trap: its resume flag is spelled `--conversation`, which
-        // neither stripper above knows, and its `-c` is `--continue`.
+        // agy's canonical resume flag and its short continue flag.
         assert_eq!(
             strip_agy_session_flags("agy --conversation ID -c --dangerously-skip-permissions"),
             "agy --dangerously-skip-permissions"
@@ -933,6 +931,36 @@ mod tests {
             strip_agy_session_flags("agy --conversation OLD -- keep --continue"),
             "agy -- keep --continue"
         );
+    }
+
+    #[test]
+    fn agy_167_resume_aliases_leave_no_conversation_on_a_fresh_start() {
+        for flag in [
+            "-r OLD",
+            "--resume OLD",
+            "-r=OLD",
+            "--resume=OLD",
+            "-r",
+            "--resume",
+        ] {
+            let cmd = format!("agy --model keep {flag}");
+            assert_eq!(inject_session_id(&cmd, PENDING), "agy --model keep");
+        }
+        assert_eq!(
+            strip_agy_session_flags("agy -r OLD -- --resume OLD -r=OLD"),
+            "agy -- --resume OLD -r=OLD"
+        );
+    }
+
+    #[test]
+    fn grok_122_forks_never_choose_the_session_on_a_managed_start() {
+        for flag in ["--fork", "--fork OLD", "--fork=OLD", "--fork-session"] {
+            let cmd = format!("grok {flag} --effort high --rules 'keep --fork here'");
+            assert_eq!(
+                inject_session_id(&cmd, "u"),
+                "grok --effort high --rules 'keep --fork here' --session-id u"
+            );
+        }
     }
 
     #[test]

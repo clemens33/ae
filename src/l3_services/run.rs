@@ -5416,13 +5416,9 @@ mod tests {
 
     #[test]
     fn agy_resumes_by_conversation_and_falls_back_to_a_fresh_start() {
-        // The pair, read directly rather than through a launch: agy has no
-        // `--resume` at all, and its operator-facing session flags are stripped
-        // off BOTH forms so nothing an operator pinned can stack with, or be
-        // read instead of, the id ae is putting on. The fallback names
-        // no conversation at all.
+        // Both forms drop the operator's conversation, including the 1.6.7 aliases.
         let (exact, fallback) = resume_forms(
-            "agy --conversation OLD -c --dangerously-skip-permissions",
+            "agy --conversation OLD -c -r OTHER --resume=STALE --dangerously-skip-permissions",
             ToolKind::Agy,
             "u-9",
             crate::launch::PENDING,
@@ -5433,7 +5429,18 @@ mod tests {
         );
         assert_eq!(fallback, "agy --dangerously-skip-permissions");
         assert!(!exact.contains("OLD") && !fallback.contains("OLD"));
-        assert!(!exact.contains("--resume"), "agy has no --resume: {exact}");
+    }
+
+    #[test]
+    fn grok_exact_resume_and_fresh_fallback_cannot_fork() {
+        let (exact, fallback) = resume_forms(
+            "grok --fork-session --fork OLD --effort high",
+            ToolKind::Grok,
+            "u-9",
+            "fresh",
+        );
+        assert_eq!(exact, "grok --effort high --resume u-9");
+        assert_eq!(fallback, "grok --effort high --session-id fresh");
     }
 
     #[test]

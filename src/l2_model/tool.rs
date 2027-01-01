@@ -32,9 +32,9 @@ pub enum ToolKind {
 pub(crate) enum SessionFlags {
     /// Long `--session-id`, `--resume`, and `--continue` flags.
     Common,
-    /// `--conversation`, `--continue`, and the `-c` alias.
+    /// `--conversation` (also `--resume` or `-r`) and `--continue` (also `-c`).
     Conversation,
-    /// Common flags plus the `-s`, `-r`, and `-c` aliases.
+    /// Common flags plus `-s`, `-r`, `-c`, `--fork` and `--fork-session`.
     ShortAliases,
 }
 
@@ -1442,16 +1442,17 @@ const CODEX_LOGIN: StartupDialog = StartupDialog {
     },
 };
 
+const AGY_LOGIN_ANCHORS: &[&str] = &[
+    "Welcome to the Antigravity CLI. You are currently not signed in.",
+    "Select login method:",
+];
 const AGY_LOGIN: StartupDialog = StartupDialog {
     kind: crate::watchdog::DialogKind::Login,
     question: "Select login method:",
     footer: "↑/↓ Navigate · enter Select",
     window: 16,
     evidence: StartupEvidence::Rows {
-        anchors: &[
-            "Welcome to the Antigravity CLI. You are currently not signed in.",
-            "Select login method:",
-        ],
+        anchors: AGY_LOGIN_ANCHORS,
         choices: Some(('>', &["1. Google OAuth", "2. Use a Google Cloud project"])),
     },
 };
@@ -1868,12 +1869,16 @@ const AGY: ToolAdapter = ToolAdapter {
         wait_for_process: false,
         paste_initial_on_resume: false,
     },
-    // MEASURED on agy 1.2.6: `tests/fixtures/agy-composer/agy-trust-modal-frame.txt`.
+    // agy 1.2.6 and 1.6.7: both trust frames in tests/fixtures/agy-composer/.
     prompt: Some(PromptSpec {
         question: Question::EndsWith("?"),
         title: None,
         selected: '>',
-        keys: &["enter Confirm", "↑/↓ Navigate"],
+        keys: &[
+            "enter Confirm",
+            "↑/↓ Navigate",
+            "↑/↓ navigate · enter confirm",
+        ],
         window: 15,
         hint_last: false,
         also: None,
@@ -1885,9 +1890,12 @@ const AGY: ToolAdapter = ToolAdapter {
             ],
             options: &["Yes, I trust this folder", "No, exit"],
             yes: "Yes, I trust this folder",
-            hints: &["↑/↓ Navigate · enter Confirm"],
+            hints: &[
+                "↑/↓ Navigate · enter Confirm",
+                "↑/↓ navigate · enter confirm",
+            ],
             trailer: 1,
-            measured: "agy 1.2.6",
+            measured: "agy 1.2.6 and 1.6.7",
             home: None,
             compact: false,
             wrap: None,
@@ -2627,9 +2635,19 @@ impl ToolKind {
         }
     }
 
-    /// Claude Code 2.1.358 at 80 columns. Only the owner chooses this setting.
-    pub(crate) const fn autocompact_question(self) -> Option<StartupDialog> {
+    /// A second measured dialog selected by its own footer.
+    pub(crate) const fn alternate_startup(self) -> Option<StartupDialog> {
         match self {
+            // agy 1.6.7 changed both choices along with the hint.
+            Self::Agy => Some(StartupDialog {
+                footer: "↑/↓ navigate · enter select",
+                evidence: StartupEvidence::Rows {
+                    anchors: AGY_LOGIN_ANCHORS,
+                    choices: Some(('>', &["1. Continue with Google", "2. Use enterprise SSO"])),
+                },
+                ..AGY_LOGIN
+            }),
+            // Claude Code 2.1.358 at 80 columns. Only the owner chooses this setting.
             Self::Claude => Some(StartupDialog {
                 kind: crate::watchdog::DialogKind::Autocompact,
                 question: "Autocompact now defaults to 400k tokens",
@@ -3814,7 +3832,11 @@ mod tests {
                         question: Question::EndsWith("?"),
                         title: None,
                         selected: '>',
-                        keys: &["enter Confirm", "↑/↓ Navigate"],
+                        keys: &[
+                            "enter Confirm",
+                            "↑/↓ Navigate",
+                            "↑/↓ navigate · enter confirm"
+                        ],
                         window: 15,
                         hint_last: false,
                         also: None,
@@ -3827,9 +3849,12 @@ mod tests {
                             ],
                             options: &["Yes, I trust this folder", "No, exit"],
                             yes: "Yes, I trust this folder",
-                            hints: &["↑/↓ Navigate · enter Confirm"],
+                            hints: &[
+                                "↑/↓ Navigate · enter Confirm",
+                                "↑/↓ navigate · enter confirm"
+                            ],
                             trailer: 1,
-                            measured: "agy 1.2.6",
+                            measured: "agy 1.2.6 and 1.6.7",
                             home: None,
                             compact: false,
                             wrap: None,

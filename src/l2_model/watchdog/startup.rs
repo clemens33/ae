@@ -69,7 +69,7 @@ pub(super) fn read(buf: &str, adapter: &ToolAdapter) -> Option<HumanPrompt> {
     }
     let spec = adapter
         .kind
-        .autocompact_question()
+        .alternate_startup()
         .filter(|spec| buf.trim_end().ends_with(spec.footer))
         .or(adapter.startup)?;
     let window = bottom_window(buf, spec.window)?;

@@ -29,6 +29,7 @@ const MCP40_NARROW: &str =
     include_str!("../fixtures/dialogseat/claude-2.1.330-mcp40-34x12.history.txt");
 const CODEX_LOGIN: &str = include_str!("../fixtures/dialogseat/codex-0.171.0-login-120x40.txt");
 const AGY_LOGIN: &str = include_str!("../fixtures/dialogseat/agy-1.5.14-login-120x40.txt");
+const AGY_LOGIN_167: &str = include_str!("../fixtures/dialogseat/agy-login-lowercase-120x40.txt");
 const MUSE_TRUST: &str = include_str!("../fixtures/dialogseat/muse-1.4.24-trust-120x40.txt");
 const GROK_LOGIN: &str = include_str!("../fixtures/dialogseat/grok-1.0.92-login-120x40.txt");
 const OPENCODE_IDLE: &str =
@@ -191,6 +192,7 @@ fn dialogseat_measured_login_and_trust_start_dialogs_of_other_harnesses_are_need
             DialogKind::Login,
         ),
         ("agy-1.5.14-login", AGY_LOGIN, "agy", DialogKind::Login),
+        ("agy-1.6.7-login", AGY_LOGIN_167, "agy", DialogKind::Login),
         (
             "muse-1.4.24-trust",
             MUSE_TRUST,
@@ -214,7 +216,7 @@ fn dialogseat_measured_login_and_trust_start_dialogs_of_other_harnesses_are_need
 
 #[test]
 fn dialogseat_every_new_frame_is_read_only_by_its_own_harness() {
-    let own: [(&str, &str); 13] = [
+    let own: [(&str, &str); 14] = [
         ("claude", SETTINGS_80),
         ("claude", MCP40_NARROW),
         ("claude", SETTINGS_40_HISTORY),
@@ -226,6 +228,7 @@ fn dialogseat_every_new_frame_is_read_only_by_its_own_harness() {
         ("claude", PLAIN),
         ("codex", CODEX_LOGIN),
         ("agy", AGY_LOGIN),
+        ("agy", AGY_LOGIN_167),
         ("muse", MUSE_TRUST),
         ("grok", GROK_LOGIN),
     ];
@@ -244,6 +247,27 @@ fn dialogseat_every_new_frame_is_read_only_by_its_own_harness() {
             None,
             "a ready opencode composer is no dialog, read as {bin}"
         );
+    }
+}
+
+#[test]
+fn agy_login_keeps_each_measured_footer_with_its_own_choices() {
+    for (frame, from, to) in [
+        (
+            AGY_LOGIN,
+            "Navigate · enter Select",
+            "navigate · enter select",
+        ),
+        (
+            AGY_LOGIN_167,
+            "navigate · enter select",
+            "Navigate · enter Select",
+        ),
+        (AGY_LOGIN_167, "enter select", "enter proceed"),
+    ] {
+        let mixed = frame.replace(from, to);
+        assert_ne!(mixed, frame);
+        assert_eq!(human_prompt_class(&mixed, "agy"), None);
     }
 }
 
