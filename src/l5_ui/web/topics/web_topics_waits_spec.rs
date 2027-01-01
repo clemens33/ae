@@ -530,3 +530,47 @@ fn other_actors_and_a_console_actor_with_a_relay_stamp_do_not_create_owner_waits
         );
     }
 }
+
+#[test]
+fn phonewait201_only_a_proven_open_question_has_a_since_on_the_wire() {
+    use crate::web::state::{Read, render};
+
+    let fixture = Ledger::new();
+    let publish = |text: &str, at| {
+        let board = crate::desk::parse_input(text.as_bytes()).expect("board");
+        crate::deskstore::set(&fixture.dir, board, Timestamp::from_epoch(at), "lead")
+            .expect("publish board");
+    };
+    let since = || {
+        let read = Read {
+            desk: topics::collect(fixture.root(), &mut Sticky::default()),
+            ..Read::default()
+        };
+        let snapshot = render(std::sync::Arc::new(read), "test", OPENED, &[0; 32]);
+        let wire =
+            crate::json::parse(std::str::from_utf8(&snapshot.body).expect("UTF-8")).expect("state");
+        let Some(Value::Arr(rows)) = wire.get("desk").and_then(|desk| desk.get("decide")) else {
+            panic!("missing decisions: {wire:?}");
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get_str("item"), Some("D1"));
+        rows[0].get("since").cloned()
+    };
+    let journal = fixture.dir.join(crate::store::EVENTS);
+    publish("DECIDE\nD1 | Ship? 1) Yes 2) Wait\n", OPENED - 900);
+    let first = std::fs::read(&journal).expect("the opening");
+    publish("DECIDE\nD1 | Ship now? 1) Yes 2) Wait\n", OPENED - 10);
+    let both = std::fs::read(&journal).expect("the edit");
+    assert_eq!(since(), Some(Value::Num(OPENED - 900)));
+    write(&journal, &first);
+    assert_eq!(since(), None, "unexplained board");
+    write(&journal, &both[first.len()..]);
+    assert_eq!(since(), None, "no addition in view");
+    write(&journal, [b"broken\n".as_slice(), &both].concat());
+    assert_eq!(since(), None, "damaged history");
+    write(&journal, both);
+    let _socket = OwnerSocket::start(&fixture);
+    let _ = fixture.owner_ask(74, "D1 1");
+    assert!(!topics::collect(fixture.root(), &mut Sticky::default()).decide[0].needs_you);
+    assert_eq!(since(), None, "answered");
+}

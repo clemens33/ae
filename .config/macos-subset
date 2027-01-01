@@ -221,6 +221,7 @@ helper tests/it/deliver/web_pe_browser_spec.rs::check_pe = deliver::web_smoke::l
 helper tests/it/deliver/web_pf_browser_spec.rs::check_pf = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pg_browser_spec.rs::check_pg = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_ph_browser_spec.rs::check_ph = deliver::web_smoke::live_web_smoke
+helper tests/it/deliver/web_phonewait_browser_spec.rs::check_phonewait = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pi_browser_spec.rs::check_pi = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pk_browser_spec.rs::check_pk = deliver::web_smoke::live_web_smoke
 helper tests/it/deliver/web_pl_browser_spec.rs::check_pl = deliver::web_smoke::live_web_smoke

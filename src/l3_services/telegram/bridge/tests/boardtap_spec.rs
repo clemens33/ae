@@ -418,3 +418,76 @@ fn boardtap_an_orchestrator_that_takes_no_ask_shows_its_decisions_without_a_comm
     assert!(page.contains("D33 Deploy the fix now?"), "{page}");
     assert!(!names_a_command(&page), "{page}");
 }
+
+/// Only the opening of this incarnation counts, even when the words change.
+/// The live fleet samples its own clock. The inbox takes the injected clock.
+#[test]
+fn phonewait201_board_dates_each_open_decision_from_its_addition() {
+    let mut phone = Phone::new("waiting");
+    let now = phone.clock;
+    phone.clock = now - 2 * 86_400 - 900;
+    phone.board(&[LINE, OPEN, "D7 | First question?"]);
+    phone.clock = now - 3 * 3600 - 300;
+    phone.board(&[LINE, OPEN]);
+    phone.clock = now - 740;
+    phone.board(&[LINE, "D34 | Change the plan?", "D7 | Second question?"]);
+    phone.clock = now - 10;
+    phone.board(&[
+        LINE,
+        "D34 | Change the plan?",
+        "D7 | Second question?",
+        "D8 | Fresh?",
+    ]);
+    let page = phone.page();
+    for (id, age) in [
+        ("D33", "waits 2 days"),
+        ("D34", "waits 2 days"),
+        ("D7", "waits 12 min"),
+    ] {
+        assert!(item(&page, id).join(" ").contains(age), "{id}: {page}");
+    }
+    assert!(!item(&page, "D8").join(" ").contains("waits"), "{page}");
+    phone.clock = now + 60;
+    assert_eq!(phone.sends("D33 1").asked.as_deref(), Some("D33 1"));
+    let page = phone.page();
+    assert!(
+        item(&page, "D33")
+            .join(" ")
+            .to_lowercase()
+            .contains("answered:"),
+        "{page}"
+    );
+    assert!(!item(&page, "D33").join(" ").contains("waits"), "{page}");
+    assert!(
+        item(&page, "D34").join(" ").contains("waits 2 days"),
+        "{page}"
+    );
+}
+
+#[test]
+fn phonewait201_a_board_without_a_proven_opening_shows_no_wait() {
+    let mut phone = Phone::new("lost-age");
+    let now = phone.clock;
+    phone.clock = now - 11_000;
+    phone.board(&[LINE]);
+    phone.clock = now;
+    let journal = phone.dir(ORCH.0).join(store::EVENTS);
+    let first = fs::read(&journal).expect("the addition");
+    let page = phone.page();
+    assert!(item(&page, "D33").join(" ").contains("waits 3 h"), "{page}");
+    phone.board(&[OPEN]);
+    let removed = fs::read(&journal).expect("the removal");
+    phone.clock -= 9; // The newest audit still explains the stamp within one second.
+    phone.board(&[LINE, OPEN]);
+    for history in [removed, first, Vec::new()] {
+        fs::write(&journal, history).expect("lose the latest addition");
+        let page = phone.page();
+        assert!(page.contains("D33 "), "{page}");
+        assert!(!page.contains("waits "), "{page}");
+    }
+    phone.clock = now + 3600;
+    phone.board(&[LINE, OPEN, "D7 | Tomorrow?"]);
+    phone.clock = now;
+    let page = phone.page();
+    assert!(page.contains("D7 ") && !page.contains("waits "), "{page}");
+}

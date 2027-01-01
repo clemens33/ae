@@ -5,19 +5,19 @@ use std::path::{Path, PathBuf};
 
 use super::{Cell, Checked, Failed, PAGE_WAIT, Rig, Tab, Value, ok, smoke_rig, start_listener};
 
-const CELL: Cell = Cell {
+pub(super) const CELL: Cell = Cell {
     width: 1588,
     height: 671,
     dark: true,
 };
 const SETUP: &str = "rs-r1-fixture";
 const CONVERSATION: &str = "0199c0de-7321-4890-abcd-ef0123456789";
-const TOPIC: &str = "[data-role=side-row][data-slug=rs-moving]";
-const ALL: &str = "[data-role=side-all]";
+pub(super) const TOPIC: &str = "[data-role=side-row][data-slug=rs-moving]";
+pub(super) const ALL: &str = "[data-role=side-all]";
 const CARD: &str = "[data-panel=topic][data-slug=rs-moving]";
 const WALK: &str = ".revisit button.rv-walk";
 
-fn seed(rig: &Rig) -> PathBuf {
+pub(super) fn seed(rig: &Rig, opened: i64) -> PathBuf {
     ae::store::open(&rig.dir)
         .append_memo(
             b"2026-11-28T09:59:00Z\ttui\ttopic-rs-moving\ttitle: Earlier frame | state: moving\n\
@@ -34,7 +34,7 @@ fn seed(rig: &Rig) -> PathBuf {
     ae::deskstore::set(
         &rig.dir,
         items,
-        ae::time::Timestamp::from_epoch(1_795_000_000),
+        ae::time::Timestamp::from_epoch(opened),
         "tui",
     )
     .unwrap_or_else(|error| panic!("publish restyle board: {error}"));
@@ -61,7 +61,7 @@ fn seed(rig: &Rig) -> PathBuf {
     transcript
 }
 
-fn add_unread(transcript: &Path) {
+pub(super) fn add_unread(transcript: &Path) {
     let turn = concat!(
         r##"{"type":"assistant","timestamp":"2037-11-28T20:17:00Z","message":{"role":"assistant","content":[{"type":"text","text":"#rs-moving A new transcript turn"}]}}"##,
         "\n",
@@ -74,7 +74,7 @@ fn add_unread(transcript: &Path) {
         .unwrap_or_else(|error| panic!("append restyle transcript turn: {error}"));
 }
 
-const READY: &str = r"
+pub(super) const READY: &str = r"
 const found = ['[data-panel=all] .row', '[data-role=fleet]', '[data-role=version]',
   '.composer textarea', '.msg.you .bub a', '.msg.k-assistant .bub a',
   '[data-item=D91] [data-recommended]:enabled', '[data-item=D92] .link'].map(s =>
@@ -377,7 +377,7 @@ fn check(tab: &mut Tab, name: &'static str, body: &str, cell: Cell, failures: &m
     }
 }
 
-fn ready(tab: &mut Tab, predicate: &str, selector: &str) -> Checked {
+pub(super) fn ready(tab: &mut Tab, predicate: &str, selector: &str) -> Checked {
     tab.until(SETUP, predicate, selector, PAGE_WAIT).map(drop)
 }
 
@@ -506,7 +506,7 @@ fn walk_focus(tab: &mut Tab, failures: &mut Vec<String>) -> Checked {
 
 pub(super) fn check_rs(tab: &mut Tab, out: Option<&Path>) -> Option<String> {
     let rig = smoke_rig();
-    let transcript = seed(&rig);
+    let transcript = seed(&rig, 1_795_000_000);
     let listener = start_listener(&rig.scratch);
     let mut failures = Vec::new();
     let result = (|| {

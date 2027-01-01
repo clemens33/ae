@@ -421,15 +421,17 @@ fn pins_and_close(tab: &mut Tab, rig: &Rig) -> Checked {
     memo(rig, "t2-01", "state: quiet");
     wait(tab, PIN_CHECK, PINNED_STATE, r#"["t2-01","quiet"]"#)?;
     select(tab, PIN_CHECK, "")?;
-    select(tab, PIN_CHECK, "t2-01")?;
 
+    // A turn tagged before its topic was known has no live mark. Read it before reload.
+    select(tab, PIN_CHECK, "t2-future")?;
+    select(tab, PIN_CHECK, "t2-01")?;
     memo(rig, "t2-01", "state: closed | close: T2 pinned close");
     wait(tab, CLOSE, PINNED_STATE, r#"["t2-01","closed"]"#)?;
     script(tab, PIN_CHECK, "window.__aeStale = 1")?;
     tab.call("Page.reload", Value::Obj(Vec::new()));
     wait(tab, PIN_CHECK, READY, "")?;
     wait(tab, PIN_CHECK, SELECTED, "")?;
-    wait(tab, PIN_CHECK, BADGES, r#"[{},"T2 next"]"#)?;
+    wait(tab, PIN_CHECK, BADGES, r#"[{"t2-02":"3"},"T2 next"]"#)?;
     select(tab, PIN_CHECK, "t2-01")?;
     wait(tab, PIN_CHECK, PIN_STATE, pin)?;
     tab.click_selector(PIN_CHECK, PIN)?;

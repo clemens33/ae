@@ -820,7 +820,7 @@ fn phoneboard_board_sends_every_item_and_every_live_row_once() {
 }
 
 /// Item 2 in `/board`. Wrong implementations caught: one age for each line, an age of a line that
-/// changed two hours ago, an age on DECIDE, and an age that no journal proves.
+/// changed two hours ago, a reset of a decision, and an age that no journal proves.
 #[test]
 fn phoneboard_board_tells_an_age_only_with_its_proof() {
     let fixture = Fixture::new();
@@ -843,7 +843,6 @@ fn phoneboard_board_tells_an_age_only_with_its_proof() {
     set_board(&seat, hour - 2 * HOUR, &last);
 
     let items = [
-        ("item-choose", None),
         ("item-coming later", Some(30)),
         ("item-running", Some(70)),
         ("item-young again", None),
@@ -856,6 +855,7 @@ fn phoneboard_board_tells_an_age_only_with_its_proof() {
         text
     };
     let text = ask();
+    assert!(text.contains("item-choose · waits 2 days"), "{text}");
     for (item, want) in items {
         let age = age_of(&text, item);
         // One hour more only when the clock hour turned during the test.
@@ -864,6 +864,7 @@ fn phoneboard_board_tells_an_age_only_with_its_proof() {
     }
     fs::remove_file(seat.join(crate::store::EVENTS)).expect("the journal");
     let text = ask();
+    assert_eq!(age_of(&text, "item-choose"), None, "{text}");
     for (item, _) in items {
         assert_eq!(age_of(&text, item), None, "no journal, no age: {text}");
     }
@@ -1194,4 +1195,24 @@ fn phoneboard_board_under_scope_all_is_the_board_of_the_orchestrator() {
     let count = text.matches("item-of-the-orchestrator").count();
     assert_eq!(count, 1, "{text}");
     assert!(!text.contains("item-of-another-session"), "{text}");
+}
+
+#[test]
+fn phonewait201_the_live_ask_dates_from_the_request() {
+    let fixture = Fixture::new();
+    let seat = session(&fixture, SEAT, SEAT_ID, true, &[]);
+    set_board(&seat, Timestamp::now().epoch() - 70, &["R1 | Work"]);
+    let request = Timestamp::from_epoch(Timestamp::now().epoch() - 3 * HOUR - 300);
+    let row = format!(
+        r#"{{"ts":"{request}","actor":"lead","action":"ask","target":"console:local","ref":"ae-20261124T100000Z-0000abcd","summary":"Please confirm"}}"#
+    );
+    crate::store::open(&seat)
+        .append_event(&format!("{row}\n"))
+        .expect("the owner ask");
+    let posts = ask_phone(&fixture, &[(OWNER, "/board")], &|posts| !posts.is_empty());
+    let page = joined(&posts);
+    let ask = page
+        .lines()
+        .find(|line| line.contains("ask ae-20261124T100000Z-0000abcd from"));
+    assert!(ask.is_some_and(|line| line.contains("waits 3 h")), "{page}");
 }
