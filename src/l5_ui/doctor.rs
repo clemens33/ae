@@ -1655,12 +1655,15 @@ pub fn run(
 
     // The override a launch from here reads, found as every other reader finds
     // it — `--local` names one explicitly.
-    let global = args.global.clone().unwrap_or_else(|| root.join("config"));
+    let declared = args
+        .global
+        .or_else(|| crate::doors::declared_config_file(crate::shape::current()));
+    let global = declared.clone().unwrap_or_else(|| root.join("config"));
     let local = args
         .local
         .clone()
         .or_else(|| crate::doors::local_config(&crate::doors::cwd(), Some(&global)));
-    let facts = gather(root, args.global.as_deref(), local.as_deref());
+    let facts = gather(root, declared.as_deref(), local.as_deref());
     let mut document = report(&facts);
     watchdog_rows(root, &facts, &mut document);
     effort_floor_rows(&global, local.as_deref(), &mut document);
@@ -1710,13 +1713,7 @@ pub fn run(
     teams_row(root, &mut document);
     let blocked = damaged_rows(root, &mut document);
     if let Some(target) = &args.refresh {
-        refresh(
-            root,
-            target,
-            args.global.as_deref(),
-            &blocked,
-            &mut document,
-        );
+        refresh(root, target, declared.as_deref(), &blocked, &mut document);
     }
     let code = document.exit_code();
     crate::error::with_status(code, write!(out, "{}", document.render()))?;
