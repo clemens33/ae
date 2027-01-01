@@ -68,6 +68,7 @@ b-below-a|event_msg|"type":"task_started","turn_id":"b","root_turn_id":"a","turn
 a-ends|event_msg|"type":"task_complete","turn_id":"a","root_turn_id":"a","last_agent_message":"__S__"
 b-ends|event_msg|"type":"task_complete","turn_id":"b","root_turn_id":"a","last_agent_message":"__S__"
 c-starts|event_msg|"type":"task_started","turn_id":"c","root_turn_id":"c","turn_attribution":{"turn_id":"c","parent_turn_id":null,"root_turn_id":"c"}
+c-ends|event_msg|"type":"task_complete","turn_id":"c","root_turn_id":"c","last_agent_message":"__S__"
 aborts|event_msg|"type":"turn_aborted","turn_id":null,"reason":"interrupted"
 "#;
 
@@ -1127,16 +1128,16 @@ fn paircount179_each_time_the_difference_comes_back_is_one_row() {
     let (clock, _) = world.hs_listed();
     assert!(clock > 0, "SETUP: the session has an activity clock");
     std::thread::sleep(Duration::from_millis(1100));
-    talk.write("", "a-starts a-ends b-starts");
+    talk.write("", "a-starts a-ends c-starts");
     watch.step();
     assert!(world.hs_rows().is_empty(), "the first look writes nothing");
     watch.steps(3);
     assert_eq!(world.hs_rows(), [row]);
     assert_eq!(world.hs_listed().0, clock, "the row is no activity");
 
-    talk.write("", "a-starts a-ends b-starts b-ends");
+    talk.write("", "a-starts a-ends c-starts c-ends");
     watch.steps(2);
-    talk.write("", "a-starts a-ends b-starts b-ends c-starts");
+    talk.write("", "a-starts a-ends c-starts c-ends b-starts");
     watch.steps(3);
     assert_eq!(world.hs_rows(), [row, row]);
     assert_eq!(world.hs_count("file"), (2, 3));
