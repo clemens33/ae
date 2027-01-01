@@ -1127,7 +1127,7 @@ mod tests {
 
     /// The DECIDE item `D<number>` of the board: its topics and the choice the
     /// journal proves, and whether it still needs the person.
-    fn item(number: u32, tags: &[&str], answered: Option<usize>, needs_you: bool) -> DecideItem {
+    fn item(number: u8, tags: &[&str], answered: Option<usize>, needs_you: bool) -> DecideItem {
         DecideItem {
             item: crate::desk::Id {
                 section: crate::desk::Section::Decide,
