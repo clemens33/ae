@@ -1010,6 +1010,14 @@ mod brief {
         }
 
         let dir = world.rig.dir(SESSION);
+        let helpers = dir.display();
+        let (_, next) = said
+            .split_once(&format!("{helpers}/retire fresh --drop-owed "))
+            .unwrap_or_else(|| panic!("{said}"));
+        assert!(
+            next.contains(&format!("{helpers}/spawn fresh --using ")),
+            "{said}"
+        );
         let meta = fs::read_to_string(dir.join("meta")).expect("SETUP: the meta");
         let mut seats = meta.lines().filter_map(|row| row.strip_prefix("seat."));
         let slot = seats.find_map(|row| row.strip_suffix("=fresh"));

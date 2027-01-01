@@ -4145,6 +4145,114 @@ mod tests {
         }
     }
 
+    fn refused_brief(tag: &str, token: &str, recovery: BriefRecovery, blocked: bool) -> String {
+        let dir = seat(tag, token);
+        let refusal = super::BriefRefusal {
+            reason: "brief refused".to_owned(),
+            recovery,
+            blocker: blocked.then(|| crate::deliver::PaneBlocker::Question("Continue?".to_owned())),
+        };
+        let mut err = Vec::new();
+        super::report_undelivered(&undelivered(&dir, "lead"), &refusal, &mut err).expect("report");
+        let text = String::from_utf8(err).expect("text");
+        let _ = std::fs::remove_dir_all(&dir);
+        text.replace(&dir.display().to_string(), "/session")
+    }
+
+    fn another_profile(text: &str) {
+        let (before, commands) = text
+            .split_once("/session/retire scribe ")
+            .unwrap_or_else(|| panic!("{text}"));
+        let condition = before.to_ascii_lowercase();
+        assert!(
+            condition.lines().any(|line| line.contains("if ")
+                && line.contains("answer")
+                && [
+                    "nobody",
+                    "no one",
+                    "cannot",
+                    "can't",
+                    "no person",
+                    "no human"
+                ]
+                .iter()
+                .any(|word| line.contains(*word))),
+            "{text}"
+        );
+        let (retire, spawn) = commands
+            .split_once("/session/spawn scribe --using ")
+            .unwrap_or_else(|| panic!("{text}"));
+        let args = crate::words::split(retire.lines().next().expect("retire arguments"), &|_| None)
+            .expect("words");
+        assert!(
+            matches!(args.as_slice(), [flag, reason] if flag == "--drop-owed" && !reason.trim().is_empty()),
+            "{text}"
+        );
+        let command = spawn
+            .lines()
+            .next()
+            .expect("profile and task")
+            .to_ascii_lowercase();
+        assert!(
+            command.contains("task") || command.contains("brief"),
+            "{text}"
+        );
+        assert!(
+            command.contains("profile") && !command.contains("undelivered."),
+            "{text}"
+        );
+        assert!(
+            !spawn.contains("undelivered.") && !spawn.contains("$(cat") && !spawn.contains("$(<"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn leftovers203_a_recorded_question_offers_a_way_out_when_nobody_can_answer() {
+        let text = refused_brief("owed-question", "tok-1", BriefRecovery::Resend, true);
+        assert!(
+            text.contains("RECORDED") && text.contains("brief-gave-up"),
+            "{text}"
+        );
+        another_profile(&text);
+    }
+
+    #[test]
+    fn leftovers203_an_unrecorded_question_keeps_the_pane_step_and_offers_a_way_out() {
+        let text = refused_brief("bare-question", "", BriefRecovery::Resend, true);
+        assert!(
+            text.contains("will NOT be retried") && text.contains("Answer or close it in the pane"),
+            "{text}"
+        );
+        assert!(text.contains("/session/send scribe"), "{text}");
+        another_profile(&text);
+    }
+
+    #[test]
+    fn leftovers203_only_a_blocked_resend_can_suggest_another_profile() {
+        let gone = refused_brief("gone-question", "tok-1", BriefRecovery::Retire, true);
+        assert!(
+            !gone.contains("--using") && !gone.contains("/spawn "),
+            "{gone}"
+        );
+        for (recovery, blocked) in [
+            (BriefRecovery::Inspect, true),
+            (BriefRecovery::InspectKept, true),
+            (BriefRecovery::Superseded, true),
+            (BriefRecovery::Resend, false),
+        ] {
+            for token in ["tok-1", ""] {
+                let text = refused_brief("no-change", token, recovery, blocked);
+                assert!(
+                    !text.contains("/retire ")
+                        && !text.contains("/spawn ")
+                        && !text.contains("--using"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
     /// A record is written only where a retry could ever work, and the reason
     /// is RETURNED whenever one was not — so the advice printed beside it says
     /// the true thing instead of promising a retry nobody will make.

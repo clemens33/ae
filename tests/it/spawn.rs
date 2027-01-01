@@ -2017,6 +2017,47 @@ fn a_dead_agent_with_a_stale_composer_cannot_take_the_brief() {
         !canary.exists(),
         "the brief must never reach the shell: the canary would mean EXECUTION"
     );
+    assert!(
+        !stderr.contains("--using") && !stderr.contains("nobody can answer"),
+        "{stderr}"
+    );
+    retire_as_advised(&rig, &stderr);
+}
+
+/// The assignment still stands even though only the shell is left. Feed the
+/// printed arguments to the real retire guard, without executing pane text.
+fn retire_as_advised(rig: &Rig, report: &str) {
+    let id = spawntask_spec::single_assign_id(&rig.events());
+    let prefix = format!("{}/retire ", rig.dir.display());
+    let line = report
+        .lines()
+        .find_map(|line| line.split_once(prefix.as_str()))
+        .unwrap_or_else(|| panic!("no retire command: {report}"))
+        .1;
+    let args = ae::words::split(line, &|_| None).unwrap_or_else(|why| panic!("{line}: {why}"));
+    let (refused, _, why) = rig.run(ae::cli::RETIRE, &["ocdead"]);
+    assert_eq!(refused, Some(1), "{why}");
+    assert!(
+        why.contains("owes tracked replies") && why.contains(&id),
+        "{why}"
+    );
+    assert!(rig.panes().iter().any(|(_, _, name)| name == "ocdead"));
+    let tail: Vec<_> = args.iter().map(String::as_str).collect();
+    let (code, out, err) = rig.run(ae::cli::RETIRE, &tail);
+    assert_eq!(
+        code,
+        Some(0),
+        "the printed command must work: {line}: {out}{err}"
+    );
+    assert!(
+        matches!(tail.as_slice(), ["ocdead", "--drop-owed", reason] if !reason.trim().is_empty())
+    );
+    assert!(!rig.panes().iter().any(|(_, _, name)| name == "ocdead"));
+    let (_, table, _) = rig.run(ae::cli::REQUESTS, &["all"]);
+    assert!(
+        spawntask_spec::row(&table, "retired", "assign", &id),
+        "{table}"
+    );
 }
 
 /// The same trap when the agent exits LATE: it sees the exit request and lives
