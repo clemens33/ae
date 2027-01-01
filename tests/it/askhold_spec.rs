@@ -3,7 +3,7 @@ use super::asknotice_spec::{SESSION, record, seat};
 use super::unreach::{append, line};
 use super::{
     CLAUDE_IDLE, CONSENT_MAX, Rig, UUID, consent_notice_count, consent_notice_recipients,
-    consent_recipient, heldprompt_step as step, text, write,
+    consent_recipient, hand_frame, heldprompt_step as step, text, write,
 };
 use ae::time::Timestamp;
 
@@ -136,10 +136,7 @@ fn askhold165_h2_h3_one_held_copy_while_asking_but_news_while_running() {
         rig.replace_meta("harness_session.main", SESSION);
 
         rig.repaint(CONSENT_MAX);
-        write(
-            lead.join("repaint"),
-            if phase == "asks" { "unclear" } else { BUSY },
-        );
+        hand_frame(&lead, if phase == "asks" { "unclear" } else { BUSY });
         super::wait_for("recipient screen", || lead.join("repainted").is_file());
         let original = text(rig.root.join("ready"));
         write(rig.root.join("ready"), text(lead.join("ready")));
@@ -154,7 +151,7 @@ fn askhold165_h2_h3_one_held_copy_while_asking_but_news_while_running() {
         if asking {
             write(rig.root.join("ready"), text(lead.join("ready")));
             std::fs::remove_file(lead.join("repainted")).expect("reset screen acknowledgement");
-            write(lead.join("repaint"), CLAUDE_IDLE);
+            hand_frame(&lead, CLAUDE_IDLE);
             super::wait_for("question gone", || lead.join("repainted").is_file());
             record(&rig, 3, "ended", "", MS, SESSION);
             write(rig.root.join("ready"), &original);
