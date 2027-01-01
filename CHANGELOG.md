@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.9] - 2027-01-01
+Release proof: hp whole receipt of fe8de2ab87d33fae39b9ce5b4d6e9fad73c99943
+- Check that one silence and one return reach the configured Teams channel
+- Wrap the two requests to paste on the quick-start page
+- Pin card publication without a bridge and the handoff of owed alerts
+- Check that doctor distinguishes a publishing watchdog from a live session
+- Let a session watchdog publish the instance card without a bridge
+- End the page on several machines with a newline
+- Keep a closed topic open in the web page while its decision waits for you
+
 ## [v2027.1.8] - 2027-01-01
 Release proof: hp whole receipt of c61637cd508fa28d7d1b7c51e36fd591ebd01295
 - Add the acceptance tests for the instance cards and their list
