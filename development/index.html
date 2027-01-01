@@ -167,14 +167,11 @@
     
     <div class="md-header__source">
       
-        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source">
   <div class="md-source__icon md-icon">
-    
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
   </div>
-  <div class="md-source__repository">
-    clemens33/ae
-  </div>
+  <div class="md-source__repository">clemens33/ae</div>
 </a>
       
     </div>
@@ -351,14 +348,11 @@
   </label>
   
     <div class="md-nav__source">
-      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source">
   <div class="md-source__icon md-icon">
-    
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
   </div>
-  <div class="md-source__repository">
-    clemens33/ae
-  </div>
+  <div class="md-source__repository">clemens33/ae</div>
 </a>
     </div>
   
@@ -2031,7 +2025,7 @@ and this docs site.</p>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>                      detail AGENTS.md indexes (module map, helpers, tool notes, doors,
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>                      invariants, config)
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>mkdocs.yml          — docs site config (read by Zensical and by Material for MkDocs)
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>overrides/          — the start page of the site
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>overrides/          — the start page of the site and its repository link
 </code></pre></div>
 <h2 id="toolchain">Toolchain<a class="headerlink" href="#toolchain" title="Permanent link">&para;</a></h2>
 <table>
@@ -2088,7 +2082,9 @@ and this docs site.</p>
 <ol>
 <li>Run <code>zensical build --clean --strict</code>.</li>
 <li>Draw each <code>&lt;pre class="mermaid"&gt;</code> block in <code>site/</code> once with Mermaid 12.4.1, and replace the block with that SVG.
-   The sources in <code>docs/</code> stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.</li>
+   The sources in <code>docs/</code> stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.
+   Put each SVG in this frame. <code>W</code> is three quarters of the <code>viewBox</code> width, rounded up: the 16px letters are then never below 12px.
+   <code>&lt;div class="mermaid" style="--w:Wpx"&gt;&lt;p class="hint" aria-hidden="true"&gt;Scroll sideways to see the whole diagram →&lt;/p&gt;&lt;div class="scroll" tabindex="0" role="group" aria-label="Diagram, scrolls sideways when it is wider than the page"&gt;SVG&lt;/div&gt;&lt;/div&gt;</code></li>
 <li>Remove <code>site/assets/images/favicon.png</code>. No page uses it. <code>site/</code> must hold no binary file and no file above 2 MiB.</li>
 <li>When the Zensical version changes, update <code>docs/assets/site-licences.txt</code>: the versions and the licence texts. The list in
    <code>site/assets/javascripts/LICENSE</code> is not complete. Find the version of <code>zensical-ui</code> that Zensical installs and read two places at
