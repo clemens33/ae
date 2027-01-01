@@ -520,7 +520,10 @@ fn trade_places(desk: &Desk, web: &Web, (works, waits): (&str, &str)) {
         "setup: the same totals"
     );
     let after = web.state(None).header("etag").map(str::to_owned);
-    assert!(tag.is_some() && after != tag, "{tag:?} and {after:?}");
+    assert!(
+        tag.is_some() && after.is_some() && after != tag,
+        "{tag:?} and {after:?}"
+    );
 }
 
 /// Each proven session shows one word of the owner's and the moment of its
