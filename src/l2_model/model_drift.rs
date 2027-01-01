@@ -474,6 +474,20 @@ mod tests {
             ),
             // ...but a baseline with no model never proves equality.
             (opus, Rows::Absent, launched(None, Some(High)), record(true)),
+            // ...and a start that pinned neither has no baseline to drop: its row stays.
+            (opus, Rows::Absent, launched(None, None), record(false)),
+            (
+                opus,
+                Rows::Valid(opus_high.clone()),
+                launched(None, None),
+                ObservedEdit::Keep,
+            ),
+            (
+                fable,
+                Rows::Valid(opus_high.clone()),
+                launched(None, None),
+                retire(false),
+            ),
             // 2. damaged baseline, frame at the pins: undecidable.
             (
                 fable,
@@ -540,6 +554,48 @@ mod tests {
         assert!(matches!(edit, ObservedEdit::Record { .. }), "{edit:?}");
     }
 
+    /// The start of `main` once its model baseline is gone.
+    const LEFT: &str = "launched.main=main:L1:7\nlaunched_model.main=-\nlaunched_effort.main=-\n";
+
+    #[test]
+    fn launched169_the_check_drops_the_model_baseline_and_keeps_the_start() {
+        let pinned = super::Pins {
+            model: Some("claude-opus-5-5".to_owned()),
+            effort: None,
+        };
+        let border = "─".repeat(64);
+        let frame =
+            format!("{border}\n❯\n{border}\n  🧠 Fable 5.1  📁 ae\n  ⏵⏵ bypass permissions on\n");
+        // A pinned seat after a model change, and a seat whose profile pins nothing.
+        for (tag, model, pins) in [
+            ("pinned", "claude-opus-5-5", pinned),
+            ("unpinned", "-", super::Pins::default()),
+        ] {
+            let dir =
+                std::env::temp_dir().join(format!("ae-drift-{tag}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("scratch");
+            let meta = format!(
+                "schema=2\nseat.main=lead\nprofile.main=base\nagent_bin.main=claude\nlaunch_id.main=L1\n\
+                 launched.main=main:L1:7\nlaunched_model.main={model}\nlaunched_effort.main=-\n"
+            );
+            std::fs::write(dir.join("meta"), meta).expect("meta");
+            let observe = || {
+                let seat = ("main", "lead");
+                let claude = crate::tool::ToolKind::Claude;
+                super::observe(&dir, seat, claude, &frame, "L1", &pins).expect("observe");
+                std::fs::read_to_string(dir.join("meta")).expect("read")
+            };
+            let text = observe();
+            assert!(
+                text.contains("observed_model.main=Fable 5.1\n") && text.contains(LEFT),
+                "{tag}: {text}"
+            );
+            assert_eq!(observe(), text, "{tag}: the next cycle writes nothing");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     #[test]
     fn a_followed_pair_left_for_the_pins_and_chosen_again_is_recorded_anew() {
         let dir = std::env::temp_dir().join(format!("ae-drift-round-{}", std::process::id()));
@@ -579,8 +635,8 @@ mod tests {
         assert!(text.contains("launched.main="), "the launch itself: {text}");
         let text = observe("Fable 5.1 (xhigh)");
         assert!(
-            !text.contains("observed_") && !text.contains("launched"),
-            "at the pins, the record and the left baseline go: {text}"
+            !text.contains("observed_") && text.contains(LEFT),
+            "at the pins, the record and the left baseline go, the start stays: {text}"
         );
         let text = observe("Opus 5.5 (high)");
         assert!(

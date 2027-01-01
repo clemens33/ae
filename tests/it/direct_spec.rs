@@ -33,7 +33,7 @@ use ae::json::{Value, parse};
 use ae::tool::{InputModel, ToolKind};
 
 use super::{Rig, ae, helper, pane_command, skip};
-use crate::cli::Runner;
+use crate::cli::{OwnedChild, Runner};
 use crate::support::is_shell;
 
 const PEER: &str = "peer";
@@ -331,10 +331,11 @@ impl Bench {
         }
         let bin = rig.bin.display();
         let direct = if mode == "off" { "off" } else { "on" };
+        let pin = if mode == "unpinned" { "" } else { " -m sol" };
         let config = format!(
             "[clients]\nclaude = {bin}/claude\n\
              cx-work = {bin}/codex config_home=$HOME/.codex-work\n\n\
-             [profiles]\nleadp = \"claude --model fable\"\npeerp = \"cx-work -m sol\"\n\n\
+             [profiles]\nleadp = \"claude --model fable\"\npeerp = \"cx-work{pin}\"\n\n\
              [features]\ndirect = {direct}\n\n[roster]\nlead = leadp\n\n\
              [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\nchat = off\n\
              auto_upgrade = off\nauto_reseat = off\n"
@@ -366,6 +367,19 @@ impl Bench {
         let mut bench = Self::unbound(session);
         bench.bind();
         bench
+    }
+
+    /// The real watchdog of the session: its drift check reads the window of the worker.
+    fn watch(&self) -> OwnedChild {
+        let mut command = self.outside(ae(), &["_watchdog-run"]);
+        let dir = self.rig.dir(self.session);
+        command.arg(dir).args(["--interval", "1", "--stale-secs", "999999"]);
+        command.args(["--tg-supervise-secs", "0", "--idle-nudge-secs", "0"]);
+        command.stdout(std::process::Stdio::null());
+        command.stderr(std::process::Stdio::null());
+        command
+            .spawn()
+            .unwrap_or_else(|why| panic!("the watchdog runs: {why}"))
     }
 
     /// The window, now wide enough for [`WORKING`], shows this, with the words `seen`: see [`SHOW`].
@@ -679,6 +693,29 @@ impl Bench {
         let deadline = Instant::now() + Duration::from_secs(20);
         pane_command(|args| self.rig.tmux(args), &peer, deadline, is_shell);
     }
+}
+
+#[test]
+fn launched169_a_worker_without_a_pinned_model_keeps_the_queue() {
+    if skip() {
+        return;
+    }
+    let mut bench = Bench::profile("cxfree", "unpinned");
+    bench.bind();
+    bench.mark("window", "open");
+    {
+        let _watchdog = bench.watch();
+        let meta = bench.rig.dir(bench.session).join("meta");
+        let read = format!("observed_model.{SLOT}=");
+        bench.until("the drift check read the model", || {
+            fs::read_to_string(&meta).is_ok_and(|text| text.contains(&read))
+        });
+    }
+    bench.send("after the drift check").outcome("sent");
+    assert_eq!(bench.adds().len(), 1, "handed to the queue");
+    assert_eq!(bench.arrived(), bench.adds());
+    assert!(bench.journal().contains("direct-pending"));
+    assert!(!bench.typed("after the drift check"));
 }
 
 #[test]

@@ -702,6 +702,54 @@ mod tests {
         assert!(matches!(seen.header, Header::Mine));
     }
     #[test]
+    #[allow(clippy::disallowed_methods, reason = "a fixture reads the meta it wrote")]
+    fn launched169_the_rollout_is_still_read_after_the_drift_check() {
+        // The time inside this conversation id names its day folder, 2027-01-01.
+        const ID: &str = "01a2ce8b-d400-7000-8000-000000000169";
+        let dir = std::env::temp_dir().join(format!("ae-cx-launched-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let day = dir.join("sessions/2027/01/01");
+        std::fs::create_dir_all(&day).unwrap();
+        let event = |body: &str| {
+            format!(
+                r#"{{"timestamp":"2027-01-01T00:00:01.000Z","type":"event_msg","payload":{{{body}}}}}"#
+            )
+        };
+        let rows = [
+            format!(r#"{{"type":"session_meta","payload":{{"id":"{ID}"}}}}"#),
+            String::from_utf8_lossy(MINE).trim_end().to_owned(),
+            event(
+                r#""type":"task_started","turn_id":"a","turn_attribution":{"turn_id":"a","root_turn_id":"a","parent_turn_id":null}"#,
+            ),
+            event(r#""type":"task_complete","turn_id":"a""#),
+        ];
+        let rollout = day.join(format!("rollout-2027-01-01T00-00-00-{ID}.jsonl"));
+        std::fs::write(rollout, rows.join("\n") + "\n").unwrap();
+        // The start of a seat whose profile pins no model.
+        let meta = format!(
+            "schema=2\nseat.main=lead\nagent_bin.main=codex\nlaunch_id.main=token\n\
+             harness_session.main={ID}\nconfig_home.main={}\nlaunch_time.main=1798761600\n\
+             launched.main=main:token:7\nlaunched_model.main=-\nlaunched_effort.main=-\n",
+            dir.display()
+        );
+        std::fs::write(dir.join("meta"), meta).unwrap();
+        let screen = include_str!("../../../tests/fixtures/harness-state/codex-idle-112x40.txt");
+        let pins = crate::model_drift::Pins::default();
+        let tool = ToolKind::steered();
+        crate::model_drift::observe(&dir, ("main", "lead"), tool, screen, "token", &pins).unwrap();
+        let text = std::fs::read_to_string(dir.join("meta")).unwrap();
+        assert!(text.contains("observed_model.main=gpt-6-astra\n"), "{text}");
+        let meta = Meta::parse(&text);
+        let mut seen = Seen {
+            start: "main:token:7".to_owned(),
+            ..Seen::default()
+        };
+        let word = seen.read(&dir, &meta, &meta.roster()[0], tool);
+        assert_eq!(word, Some("ended"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn a_prefix_cut_keeps_a_clean_miss() {
         let data = [FIRST, &vec![b'x'; 4 * LINE_CAP]].concat();
         let seen = check("cut", &data, "launch");

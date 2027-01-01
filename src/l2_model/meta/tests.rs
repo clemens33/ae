@@ -1826,8 +1826,15 @@ fn the_observed_pair_is_published_and_cleared_as_one_guarded_identity() {
     };
     write("lead", claude, "L1", retire).expect("clear");
     let text = std::fs::read_to_string(dir.join("meta")).unwrap();
-    assert!(
-        !text.contains("observed_") && !text.contains("launched"),
+    assert!(!text.contains("observed_"), "{text}");
+    // The dropped baseline takes the model and the effort, never the start.
+    assert_eq!(
+        super::launched(text.as_bytes(), "main"),
+        Rows::Valid(super::Launched {
+            start: "main:L1:43".to_owned(),
+            model: None,
+            effort: None,
+        }),
         "{text}"
     );
     let _ = std::fs::remove_dir_all(&dir);
