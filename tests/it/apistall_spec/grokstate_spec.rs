@@ -19,7 +19,7 @@ const MONTHS: [&str; 12] = [
 
 /// The rows of `events.jsonl`: a word and the rest of the row.
 const EVENTS: &str = r#"
-start|"type":"turn_started","session_id":"__ID__","turn_number":0,"model_id":"grok-4.6","yolo_mode":false,"conversation_message_count":3,"session_relationship":"primary","schema_version":"1.0"
+start|"type":"turn_started","session_id":"__ID__","turn_number":__N__,"model_id":"grok-4.6","yolo_mode":false,"conversation_message_count":3,"session_relationship":"primary","schema_version":"1.0"
 wait|"type":"phase_changed","phase":"waiting_for_model"
 stream|"type":"phase_changed","phase":"streaming_text"
 end|"type":"turn_ended","outcome":"completed"
@@ -53,6 +53,20 @@ fn ending(word: &str) -> Option<&'static str> {
     }
 }
 
+/// The folder of a working directory below `sessions`, as Grok 1.0.122 names it: measured with a
+/// space, `+`, `@`, `=`, `,`, brackets, `é`, `!`, `'`, `&` and `%`.
+fn folder(cwd: &Path) -> String {
+    let mut name = String::new();
+    for byte in cwd.display().to_string().bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+            name.push(char::from(byte));
+        } else {
+            write!(name, "%{byte:02X}").expect("a byte");
+        }
+    }
+    name
+}
+
 /// One conversation of a Grok process, as files below a home.
 struct Chat {
     id: String,
@@ -62,27 +76,39 @@ struct Chat {
 impl Chat {
     fn new(home: &Path, cwd: &Path, number: usize) -> Self {
         let id = format!("01a2d0b5-0000-7000-8000-{number:012}");
-        let folder = cwd.display().to_string().replace('/', "%2F");
-        let dir = home.join("sessions").join(folder).join(&id);
+        let dir = home.join("sessions").join(folder(cwd)).join(&id);
         fs::create_dir_all(&dir).expect("SETUP: a conversation");
         Self { id, dir }
     }
 
-    /// Both files anew, with the rows of `words` as Grok writes them at `at`.
+    /// Both files anew with the rows of `words`, the first at `at` and each later one a millisecond
+    /// after the one before it.
     fn write(&self, words: &str, at: SystemTime) {
+        for file in ["events.jsonl", "updates.jsonl"] {
+            fs::write(self.dir.join(file), "").expect("SETUP: a file of Grok");
+        }
+        self.append(words, at);
+    }
+
+    /// More rows behind those that stand, so that a turn which ends is still the one that began.
+    fn append(&self, words: &str, at: SystemTime) {
+        let stood = fs::read_to_string(self.dir.join("events.jsonl")).expect("SETUP: the rows");
+        let mut turns = stood.matches(r#""type":"turn_started""#).count();
         let (mut events, mut updates) = (String::new(), String::new());
-        let since = at.duration_since(SystemTime::UNIX_EPOCH).expect("a time");
-        let (secs, micros) = (since.as_secs(), since.as_micros());
-        let head = format!(
-            r#""timestamp":{secs},"timestamp_us":{micros},"method":"_x.ai/session/update""#
-        );
         let id = &self.id;
-        for word in words.split_whitespace() {
+        for (later, word) in (0..).zip(words.split_whitespace()) {
             let mut rows = EVENTS.lines().filter_map(|row| row.split_once('|'));
             let (_, rest) = rows.find(|row| row.0 == word).expect("SETUP: a known row");
-            let at = stamp(at);
-            writeln!(events, r#"{{"ts":"{at}",{rest}}}"#).expect("a row");
+            let at = at + Duration::from_millis(later);
+            let since = at.duration_since(SystemTime::UNIX_EPOCH).expect("a time");
+            let (secs, micros) = (since.as_secs(), since.as_micros());
+            let head = format!(
+                r#""timestamp":{secs},"timestamp_us":{micros},"method":"_x.ai/session/update""#
+            );
+            let rest = rest.replace("__N__", &turns.to_string());
+            writeln!(events, r#"{{"ts":"{}",{rest}}}"#, stamp(at)).expect("a row");
             if word == "start" {
+                turns += 1;
                 writeln!(
                     updates,
                     r#"{{{head},"params":{{"sessionId":"{id}","update":{{"sessionUpdate":"user_message_chunk","content":{{"type":"text","text":"__S__"}}}}}}}}"#
@@ -99,7 +125,9 @@ impl Chat {
         }
         for (file, text) in [("events.jsonl", events), ("updates.jsonl", updates)] {
             let text = text.replace("__ID__", id).replace("__S__", SECRET);
-            fs::write(self.dir.join(file), text).expect("SETUP: a file of Grok");
+            let open = fs::File::options().append(true).open(self.dir.join(file));
+            open.and_then(|mut file| file.write_all(text.as_bytes()))
+                .expect("SETUP: more rows of Grok");
         }
     }
 }
@@ -170,7 +198,8 @@ impl Grok {
             let pid: u32 = pid.trim().parse().expect("SETUP: a process");
             writeln!(
                 meta,
-                "launched.{slot}={slot}:tok-{name}:{pid}\nversion.{slot}={GROK}"
+                "launched.{slot}={slot}:tok-{name}:{pid}\nlaunched_model.{slot}=grok-4.6\n\
+                 launched_effort.{slot}=-\nversion.{slot}={GROK}"
             )
             .expect("SETUP: the rows of a seat");
             seat.write("bottom", BOX);
@@ -402,7 +431,8 @@ fn grokstate187_an_open_question_and_another_title_stay_out_of_the_count() {
 const ENDED: &str = "start end";
 const OPEN: &str = "start stream";
 
-/// Kills: the first or the last entry of a process taken for its chat, a tie that counts, a process
+/// Kills: the first or the last entry of a process taken for its chat, the chat that wrote last taken
+/// for the one that began last, a tie that counts, a process
 /// that is not the one of the seat by its start or its pid, the recorded conversation taken when the
 /// process has no entry, a launch that the record no longer names, a process that is gone and left a
 /// turn open, and a file that is not a plain file of the chat.
@@ -425,12 +455,19 @@ fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
     let grok = Grok::new("gk-bind", &names);
     grok.world.switch(Some("on"));
     let (home, now) = (grok.home(), SystemTime::now());
-    let before = now - Duration::from_millis(500);
+    // Each of these pairs has a chat that wrote its last row after the other one began.
+    let (before, after) = (
+        now - Duration::from_millis(20),
+        now + Duration::from_millis(20),
+    );
     let chat = |number: usize, words: &str, at| grok.chat(&home, number, words, at);
-    let (newer_old, newer_new) = (chat(0, ENDED, before), chat(1, OPEN, now));
+    let (newer_old, newer_new) = (chat(0, OPEN, before), chat(1, OPEN, now));
+    newer_old.append("end", after);
     let (older_new, older_old) = (chat(2, ENDED, now), chat(3, OPEN, before));
+    older_old.append("stream", after);
     let (renewed, empty) = (chat(4, ENDED, before), chat(5, "", now));
-    let (tie_one, tie_two) = (chat(6, OPEN, now), chat(7, ENDED, now));
+    let (tie_one, tie_two) = (chat(6, OPEN, now), chat(7, OPEN, now));
+    tie_two.append("end", after);
     let wrong_birth = chat(8, OPEN, now);
     let other = chat(9, OPEN, now);
     let recorded = chat(10, OPEN, now);
@@ -495,10 +532,12 @@ fn grokstate187_the_chat_is_the_one_of_the_live_process_with_the_newest_turn() {
 }
 
 /// Kills: a chat that is looked for once, a new chat of the process that is never read, a damaged
-/// list of open chats that counts, and a difference of one look.
+/// list of open chats that counts, a running turn that is remembered by its start and never ends, a
+/// folder name unlike Grok's own, and a difference of one look.
 #[test]
 fn grokstate187_each_look_reads_the_chat_anew_and_a_pair_counts_when_both_sides_stand() {
-    let grok = Grok::new("gk-look", &["builder"]);
+    let mut grok = Grok::new("gk-look", &["builder"]);
+    grok.cwd = grok.cwd.join("w +x@y=z,(v)é~.-_!'&%a");
     grok.world.switch(Some("on"));
     let home = grok.home();
     let resting = format!("{SECRET} - grok");
@@ -546,7 +585,7 @@ fn grokstate187_each_look_reads_the_chat_anew_and_a_pair_counts_when_both_sides_
     );
 
     active(&home, &grok.cwd, &both);
-    second.write("start stream end", SystemTime::now());
+    second.append("end", SystemTime::now());
     watch.steps(3);
     assert_eq!(
         grok.world.counts(),
@@ -669,24 +708,38 @@ fn grokstate187_off_counts_nothing_and_the_hook_state_has_no_part_for_grok() {
     );
 }
 
-/// The journal, `ae list` and the files of a session with a difference that stands.
+/// What a person and the other parts of ae see when a difference stands and a message for that
+/// seat is due: its box is empty, so the message goes in, whatever the file says.
 fn seen_of(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
     let (grok, mut watch) = differing(tag, Some(value));
     watch.steps(5);
+    let (rig, dir) = (&grok.world.rig, &grok.world.rig.tool.dir);
+    let seat = &grok.world.seats[0].0;
+    seat.write("answer", "");
+    let mut send = private(helper(&dir.join("send")), rig, Some(&rig.tool.pane));
+    let sent = send.args(["builder", "A due message."]).output();
+    let sent = sent.expect("SETUP: the send helper");
+    assert!(sent.status.success(), "{value}: {sent:?}");
+    wait_for("the due message", || !seat.turns().is_empty());
+    watch.steps(2);
     drop(watch);
     if value == "on" {
         assert_eq!(grok.rows().len(), 1, "SETUP: the file was read");
     }
-    let (rig, dir) = (&grok.world.rig, &grok.world.rig.tool.dir);
+    let turns = seat.turns();
+    assert_eq!(turns.len(), 1, "{value}: {turns:?}");
+    assert!(turns[0].contains("A due message."), "{value}: {turns:?}");
     let plain = |text: &str| {
         let mut text = text.replace(&rig.home, "S");
         text.retain(|ch| !ch.is_ascii_digit());
         text.split_whitespace().collect::<Vec<_>>().join(" ")
     };
-    let said: Vec<_> = journal(dir)
+    let mut said: Vec<_> = journal(dir)
         .into_iter()
         .map(|row| format!("{} {} {:?}", row.actor, row.action, row.target))
         .collect();
+    said.push(plain(&String::from_utf8_lossy(&sent.stdout)));
+    said.push(plain(&String::from_utf8_lossy(&sent.stderr)));
     let mut list = private(ae(), rig, None);
     let list = list.arg("list").output().expect("the list");
     let files = fs::read_dir(dir).expect("the session").flatten();
@@ -696,7 +749,8 @@ fn seen_of(tag: &str, value: &str) -> (Vec<String>, String, BTreeSet<String>) {
     (said, plain(&String::from_utf8_lossy(&list.stdout)), files)
 }
 
-/// Kills: every reader of the verdict beside the counter and `ae doctor`.
+/// Kills: every reader of the verdict beside the counter and `ae doctor`, as a delivery that the
+/// file holds.
 #[test]
 fn grokstate187_nothing_else_changes_with_the_switch() {
     assert_eq!(seen_of("gk-with", "on"), seen_of("gk-sans", "off"));
