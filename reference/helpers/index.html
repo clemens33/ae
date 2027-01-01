@@ -2493,8 +2493,11 @@ The helper records local session identities automatically. It reserves <code>run
 </table>
 <p>If the tool exits during startup and the shell regains the pane, <code>spawn</code> exits 1.
 Read the cause after <code>ae: reason:</code> in the <code>SPAWN INCOMPLETE</code> report.
-The seat stays in the roster. Fix the command, retire the seat and spawn again
-with the preserved brief.</p>
+The seat stays in the roster. Fix the command, retire the seat with the printed
+command and spawn again with your task text. Do not pass the preserved brief file
+on: it can end with the reply command of the assignment that the retire closes.</p>
+<p>If the client shows a question, <code>spawn</code> also says what to do when nobody can answer
+it: retire this seat, then spawn on another profile. The retire cancels the retry.</p>
 <p>With <code>ae features compose on</code> in the global config, a worker can request
 <code>spawn scout --using CLIENT:MODEL[:EFFORT]</code>. The global client selects the
 harness and account. See <a href="../commands/#seat-composition">Seat composition</a>

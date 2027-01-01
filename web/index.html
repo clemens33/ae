@@ -2730,6 +2730,9 @@ never runs the page. <code>just web-smoke</code> does, on demand: it is a requir
 and before each web release, and it is never part of <code>just test</code>, <code>just test-affected</code>, the Mac
 subset, mutants or CI. The test (<code>tests/it/deliver/web_smoke.rs</code>) is <code>#[ignore]</code>d and runs only
 when <code>AE_WEB_SMOKE=1</code>, which only the recipe sets.</p>
+<p>A normal run continues after a failed stage. The log lists all failed stages at the end.
+A stage that cannot run because its page or listener is gone also counts as a failure.
+Any failure makes the command fail. A planted run stops at its first failure.</p>
 <ul>
 <li>The run starts one listener on <code>127.0.0.1</code> over a scratch state root whose orchestrator is the
   delivery tests' fake TUI, and one headless Chrome with a scratch profile and home. Chrome is the
