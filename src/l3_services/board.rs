@@ -22,6 +22,9 @@ pub mod opencode;
 #[cfg(test)]
 mod stream_spec;
 
+#[cfg(test)]
+mod codexrewind171_spec;
+
 use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read as _, Seek as _};

@@ -1,0 +1,435 @@
+//! codexrewind171 C1. When a person edits an earlier message, Codex 0.180.0 keeps the id of the
+//! conversation and writes on in a new file, `rollout-<time>-<id>_<segment>.jsonl`, in the day
+//! folder of the edit. These cells ask the readers of the current conversation for that file.
+//! The id of a segment carries the time of the edit; the name carries local time.
+
+use super::filestate::{Carry, ends_mid_turn, fact_now};
+use super::follow::Follow;
+use super::{Inputs, Replies, Row, follow_poll, launch_cursor, observe, rollout_clients};
+use crate::hookstate::Turn;
+use crate::meta::Meta;
+use crate::tool::ToolKind;
+use crate::usage::SessionInput;
+use std::path::PathBuf;
+
+/// A `UUIDv7` of 2026-09-08, and segment ids that carry the later times of the edits.
+const ID: &str = "01a08046-1974-7352-ade3-81a786200795";
+const SAME_DAY: &str = "01a0805a-59c0-7000-8000-000000000001"; // 2026-09-08 09:30 UTC
+const LATER: &str = "01a099fe-ae80-7000-8000-000000000001"; // 2026-09-13 09:00 UTC
+const LATEST: &str = "01a09a35-9d00-7000-8000-000000000001"; // 2026-09-13 10:00 UTC
+const NEXT_MONTH: &str = "01a0fc0e-7100-7000-8000-000000000001"; // 2026-10-02 10:00 UTC
+const SINCE: i64 = 1_788_858_000; // 2026-09-08 09:00 UTC
+const START: &str = "main:tok:4242";
+const CLIENT: &str = "11111111-2222-4333-8444-555555555555";
+
+const T0: &str = "2026-09-08T09:00:00.000Z";
+const T1: &str = "2026-09-08T09:00:01.000Z";
+const T2: &str = "2026-09-08T09:00:02.000Z";
+const T3: &str = "2026-09-08T09:00:03.000Z";
+const E0: &str = "2026-09-08T09:30:00.000Z";
+const E1: &str = "2026-09-08T09:30:01.000Z";
+const L0: &str = "2026-09-13T10:00:00.000Z";
+const L1: &str = "2026-09-13T10:00:01.000Z";
+
+fn row(at: &str, kind: &str, payload: &str) -> String {
+    format!(r#"{{"timestamp":"{at}","type":"{kind}","payload":{payload}}}"#)
+}
+
+/// The head of a first file, and of a file that an edit of the first message starts.
+fn head(at: &str) -> String {
+    row(at, "session_meta", &format!(r#"{{"id":"{ID}"}}"#))
+}
+
+/// The head of a file that an edit of a later message starts: it refers to the first file.
+fn edited_head(at: &str) -> String {
+    let base = format!(r#"{{"thread_id":"{ID}","end_ordinal_exclusive":5,"end_byte_offset":900}}"#);
+    row(
+        at,
+        "session_meta",
+        &format!(r#"{{"id":"{ID}","history_base":{base}}}"#),
+    )
+}
+
+fn marker(at: &str, launch: &str) -> String {
+    row(
+        at,
+        "response_item",
+        &format!(
+            r#"{{"type":"message","role":"developer","content":[{{"type":"input_text","text":"AE_CODEX_LAUNCH_ID={launch}"}}]}}"#
+        ),
+    )
+}
+
+fn said(at: &str, text: &str) -> String {
+    row(
+        at,
+        "response_item",
+        &format!(
+            r#"{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{text}"}}]}}"#
+        ),
+    )
+}
+
+fn started(at: &str, turn: &str) -> String {
+    row(
+        at,
+        "event_msg",
+        &format!(
+            r#"{{"type":"task_started","turn_id":"{turn}","root_turn_id":"{turn}","turn_attribution":{{"turn_id":"{turn}","root_turn_id":"{turn}","parent_turn_id":null}}}}"#
+        ),
+    )
+}
+
+fn completed(at: &str, turn: &str) -> String {
+    row(
+        at,
+        "event_msg",
+        &format!(r#"{{"type":"task_complete","turn_id":"{turn}","root_turn_id":"{turn}"}}"#),
+    )
+}
+
+fn landed(at: &str, client: &str) -> String {
+    row(
+        at,
+        "event_msg",
+        &format!(
+            r#"{{"type":"item_completed","thread_id":"{ID}","item":{{"type":"UserMessage","client_id":"{client}"}}}}"#
+        ),
+    )
+}
+
+fn model(at: &str) -> String {
+    row(at, "turn_context", r#"{"model":"gpt-5.6-luna"}"#)
+}
+
+/// A token count row: the totals of the conversation so far and the last call.
+fn counted(at: &str, total: u64, last: u64) -> String {
+    let usage = |tokens: u64| {
+        format!(
+            r#"{{"input_tokens":{},"output_tokens":3,"total_tokens":{tokens}}}"#,
+            tokens.saturating_sub(3)
+        )
+    };
+    let info = format!(
+        r#"{{"total_token_usage":{},"last_token_usage":{}}}"#,
+        usage(total),
+        usage(last)
+    );
+    row(
+        at,
+        "event_msg",
+        &format!(r#"{{"type":"token_count","info":{info}}}"#),
+    )
+}
+
+/// The first file of the conversation.
+fn first() -> String {
+    format!("2026/09/08/rollout-2026-09-08T09-00-00-{ID}.jsonl")
+}
+
+/// The file of an edit made on `date` at local `time`.
+fn edit(date: &str, time: &str, segment: &str) -> String {
+    let day = date.replace('-', "/");
+    format!("{day}/rollout-{date}T{time}-{ID}_{segment}.jsonl")
+}
+
+/// A first file with the launch marker and one ended turn.
+fn first_rows() -> Vec<String> {
+    vec![
+        head(T0),
+        marker(T0, "tok"),
+        said(T1, "ONE"),
+        started(T1, "a"),
+        completed(T2, "a"),
+    ]
+}
+
+fn times(rows: &[Row], body: &str) -> usize {
+    rows.iter().filter(|row| row.body == body).count()
+}
+
+/// One session with one Codex seat, over its own Codex home.
+struct Rig {
+    root: PathBuf,
+    meta: String,
+}
+
+impl Rig {
+    fn new(tag: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ae-cxrew-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for dir in ["session", "codex/sessions", "work"] {
+            std::fs::create_dir_all(root.join(dir)).expect("a fixture folder");
+        }
+        let root = std::fs::canonicalize(root).expect("a true path");
+        let meta = format!(
+            "seat.main=lead\nagent_bin.main=codex\nharness_session.main={ID}\n\
+             config_home.main={}/codex\nlaunch_id.main=tok\nlaunched.main={START}\n\
+             launched_model.main=-\nlaunched_effort.main=-\nlaunch_time.main={SINCE}\n",
+            root.display()
+        );
+        std::fs::write(root.join("session/meta"), &meta).expect("a session record");
+        Self { root, meta }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join("codex/sessions").join(name)
+    }
+
+    fn write(&self, name: &str, rows: &[String]) {
+        let path = self.path(name);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("a day folder");
+        std::fs::write(path, rows.join("\n") + "\n").expect("a rollout");
+    }
+
+    fn append(&self, name: &str, line: &str) {
+        use std::io::Write as _;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(self.path(name))
+            .expect("the rollout");
+        writeln!(file, "{line}").expect("a row");
+    }
+
+    fn meta(&self) -> Meta {
+        Meta::parse(&self.meta)
+    }
+
+    fn sessions(&self) -> Vec<SessionInput> {
+        vec![SessionInput {
+            name: "spec".to_owned(),
+            path: self.root.join("session"),
+        }]
+    }
+
+    /// The last turn as the watchdog reads it now.
+    fn turn(&self, carry: &mut Carry) -> Option<Turn> {
+        let meta = self.meta();
+        let dir = self.root.join("session");
+        fact_now(
+            carry,
+            &dir,
+            &meta,
+            &meta.roster()[0],
+            ToolKind::Codex,
+            START,
+        )
+        .map(|fact| fact.turn)
+    }
+
+    /// A few later looks, as the watchdog makes one in each cycle.
+    fn later(&self, carry: &mut Carry, wanted: Turn) -> Option<Turn> {
+        let mut seen = None;
+        for _ in 0..9 {
+            seen = self.turn(carry);
+            if seen == Some(wanted) {
+                break;
+            }
+        }
+        seen
+    }
+
+    fn usage(&self, now: i64) -> (crate::usage::Observation, String) {
+        let sessions = self.sessions();
+        let prices = crate::usage::prices::Book::default();
+        let seats = crate::usage::observe(&crate::usage::Inputs {
+            home: None,
+            sessions: &sessions,
+            prices: &prices,
+            now,
+        });
+        let hourly = crate::usage::observe_hourly(&crate::usage::HourlyInputs {
+            home: None,
+            sessions: &sessions,
+            now,
+        });
+        (seats, crate::usage::hourly::render(&hourly, true))
+    }
+}
+
+impl Drop for Rig {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn board(sessions: &[SessionInput]) -> Inputs<'_> {
+    Inputs {
+        home: None,
+        sessions,
+        replies: Replies::Off,
+    }
+}
+
+#[test]
+fn codexrewind171_a_fresh_reading_takes_the_file_of_the_latest_edit() {
+    // After a watchdog restart nothing is kept: the marker stands only in the first file.
+    let rig = Rig::new("fresh");
+    rig.write(&first(), &first_rows());
+    let newest = edit("2026-10-02", "10-00-00", NEXT_MONTH);
+    rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
+    assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running));
+}
+
+#[test]
+fn codexrewind171_a_bound_reading_moves_to_a_newer_file_and_follows_it() {
+    let rig = Rig::new("bound");
+    rig.write(&first(), &first_rows());
+    let mut carry = Carry::new();
+    assert_eq!(
+        rig.turn(&mut carry),
+        Some(Turn::Ended),
+        "bound to the first file"
+    );
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
+    assert_eq!(rig.later(&mut carry, Turn::Running), Some(Turn::Running));
+    rig.append(&newest, &completed(L1, "b"));
+    assert_eq!(rig.later(&mut carry, Turn::Ended), Some(Turn::Ended));
+}
+
+#[test]
+fn codexrewind171_the_marker_of_an_edit_of_the_first_message_proves_the_launch() {
+    // A resumed seat: the first file names an older start, the new file the present one.
+    let rig = Rig::new("firstedit");
+    let mut rows = first_rows();
+    rows[1] = marker(T0, "old");
+    rig.write(&first(), &rows);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    let edited = [
+        head(L0),
+        marker(L0, "tok"),
+        said(L1, "TWO"),
+        started(L1, "b"),
+    ];
+    rig.write(&newest, &edited);
+    assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running));
+    let meta = rig.meta();
+    assert!(launch_cursor(&meta.roster()[0], "tok").is_some());
+}
+
+#[test]
+fn codexrewind171_a_clock_set_back_does_not_bring_an_older_file_back() {
+    let rig = Rig::new("clock");
+    rig.write(&first(), &first_rows());
+    // The second edit has the later segment id and the earlier local time in its name.
+    let older = edit("2026-09-13", "10-00-00", LATER);
+    rig.write(
+        &older,
+        &[edited_head(L0), started(L1, "b"), completed(L1, "b")],
+    );
+    let newer = edit("2026-09-13", "09-30-00", LATEST);
+    rig.write(&newer, &[edited_head(L0), started(L1, "c")]);
+    assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running));
+}
+
+#[test]
+fn codexrewind171_a_cut_turn_in_the_new_file_counts_as_mid_turn() {
+    let rig = Rig::new("midturn");
+    rig.write(&first(), &first_rows());
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
+    let meta = rig.meta();
+    let dir = rig.root.join("session");
+    let entry = &meta.roster()[0];
+    let world = (dir.as_path(), &meta, None);
+    assert!(ends_mid_turn(world, entry, ToolKind::Codex, SINCE));
+}
+
+#[test]
+fn codexrewind171_a_message_that_lands_in_the_new_file_is_received() {
+    let rig = Rig::new("receipt");
+    rig.write(&first(), &first_rows());
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(
+        &newest,
+        &[edited_head(L0), started(L1, "b"), completed(L1, "b")],
+    );
+    let meta = rig.meta();
+    let entry = &meta.roster()[0];
+    let cursor = launch_cursor(entry, "tok").expect("the first file proves the launch");
+    rig.append(&newest, &landed(L1, CLIENT));
+    let since = rollout_clients(entry, ID, Some(&cursor)).expect("a reading after the add");
+    assert!(since.contains(CLIENT), "after the add: {since:?}");
+    let whole = rollout_clients(entry, ID, None).expect("a whole reading");
+    assert!(whole.contains(CLIENT), "a whole reading: {whole:?}");
+}
+
+#[test]
+fn codexrewind171_the_board_shows_every_turn_once() {
+    let rig = Rig::new("board");
+    let mut rows = first_rows();
+    rows.extend([
+        said(T3, "TWO-EDITED-AWAY"),
+        started(T3, "b"),
+        completed(T3, "b"),
+    ]);
+    rig.write(&first(), &rows);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    let edited = [
+        edited_head(L0),
+        said(L1, "TWO-AGAIN"),
+        started(L1, "c"),
+        completed(L1, "c"),
+    ];
+    rig.write(&newest, &edited);
+    let sessions = rig.sessions();
+    let seen = observe(&board(&sessions), None);
+    let counts = ["ONE", "TWO-EDITED-AWAY", "TWO-AGAIN"].map(|body| times(&seen.rows, body));
+    assert_eq!(counts, [1, 1, 1], "{:?}", seen.coverage);
+}
+
+#[test]
+fn codexrewind171_a_live_board_goes_on_with_the_new_file() {
+    let rig = Rig::new("follow");
+    rig.write(&first(), &first_rows());
+    let sessions = rig.sessions();
+    let inputs = board(&sessions);
+    let seeded = observe(&inputs, None);
+    assert_eq!(times(&seeded.rows, "ONE"), 1);
+    let mut follow = Follow::seeded(&seeded.seeds, &seeded.coverage, None);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(&newest, &[edited_head(L0), said(L1, "TWO-AGAIN")]);
+    let next = follow_poll(&inputs, &mut follow);
+    let counts = ["TWO-AGAIN", "ONE"].map(|body| times(&next.rows, body));
+    assert_eq!(counts, [1, 0], "{:?}", next.coverage);
+}
+
+#[test]
+fn codexrewind171_the_one_conversation_file_is_the_newest_one() {
+    let rig = Rig::new("onefile");
+    rig.write(&first(), &first_rows());
+    let older = edit("2026-09-08", "09-30-00", SAME_DAY);
+    rig.write(&older, &[edited_head(E0), started(E1, "b")]);
+    let newest = edit("2026-09-13", "10-00-00", LATEST);
+    rig.write(&newest, &[edited_head(L0), started(L1, "c")]);
+    let home = rig.root.join("codex");
+    let work = rig.root.join("work");
+    let find = || crate::run::conversation_file(ToolKind::Codex, ID, &home, &work);
+    assert_eq!(find(), Ok(rig.path(&newest)));
+    let copy = format!("2026/09/09/rollout-2026-09-09T09-00-00-{ID}.jsonl");
+    rig.write(&copy, &first_rows());
+    assert!(find().is_err(), "two files without a segment stay two");
+}
+
+/// C1 moves no number. The files of edits are counted from C1b on, which changes this cell.
+#[test]
+fn codexrewind171_the_usage_numbers_stay_as_they_were() {
+    let rig = Rig::new("usage");
+    let mut rows = first_rows();
+    rows.extend([model(T3), counted(T3, 103, 103)]);
+    rig.write(&first(), &rows);
+    let now = SINCE + 3_600;
+    let before = rig.usage(now);
+    assert!(before.0.sessions[0].seats[0].tokens.total() > 0, "counted");
+    let newest = edit("2026-09-08", "09-30-00", SAME_DAY);
+    let edited = [
+        edited_head(E0),
+        model(E1),
+        started(E1, "b"),
+        counted(E1, 206, 103),
+        completed(E1, "b"),
+    ];
+    rig.write(&newest, &edited);
+    assert_eq!(rig.usage(now), before);
+}
