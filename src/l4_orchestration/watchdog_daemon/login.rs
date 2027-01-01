@@ -40,6 +40,9 @@ pub(super) struct Watch {
     spinner: Option<Running>,
     /// The class of a failed turn that last cycle's record or session file named.
     reported: Option<Class>,
+    /// The login row that a done turn left on the screen, as [`Sight::row`] names it: it opens
+    /// no second episode.
+    spent: Option<(String, Option<String>, bool)>,
 }
 
 /// A running turn, by the newest echo in view of it.
@@ -55,6 +58,7 @@ impl Watch {
         if start.is_none() || self.start.as_deref() != start {
             *self = Self {
                 start: start.map(ToOwned::to_owned),
+                spent: self.spent.take(),
                 ..Self::default()
             };
         }
@@ -112,6 +116,17 @@ pub(super) struct Sight<'a> {
     pub(super) ended: Option<u64>,
 }
 
+impl Sight<'_> {
+    /// The login row that stands newest on the screen: this start, the newest echo in view and
+    /// whether a login stands above that echo.
+    fn row(&self) -> Option<(String, Option<String>, bool)> {
+        let (start, text) = (self.start?, self.capture?);
+        let frame =
+            login::transcript(text, self.tool).filter(|_| login::candidate(text, self.tool))?;
+        Some((start.to_owned(), frame.echo, frame.login_before))
+    }
+}
+
 /// The evidence a release commits on.
 enum Evidence<'a> {
     /// A finished turn, on this proven start.
@@ -165,13 +180,10 @@ impl Cycle<'_> {
         key: SessionKey<'_>,
         err: &mut impl Write,
     ) -> crate::error::Result<bool> {
-        let before = std::mem::replace(
-            &mut watch.candidate,
-            seat.start.is_some()
-                && seat
-                    .capture
-                    .is_some_and(|text| login::candidate(text, seat.tool)),
-        );
+        let news = seat
+            .row()
+            .is_some_and(|row| watch.spent.as_ref() != Some(&row));
+        let before = std::mem::replace(&mut watch.candidate, news);
         // A login that the record or the file named twice needs no row on the screen.
         let named = seat.report == Some(true);
         let Some(start) = seat.start.filter(|_| named || (before && watch.candidate)) else {
@@ -271,6 +283,9 @@ impl Cycle<'_> {
         })?;
         if released {
             watch.spinner = None;
+            if later {
+                watch.spent = seat.row();
+            }
         }
         drop(held);
         Ok(released)
