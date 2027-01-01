@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 660" width="440" height="660" role="img" aria-label="The chat with the lead agent in the ae app, with a question and two numbered options.">
+<title>ae app</title>
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace}.a{fill:#ffc66d;font-weight:700}.b{fill:#808080}.c{fill:#ffc66d}.d{fill:#a9b7c6;font-weight:700}.e{fill:#a9b7c6}.f{fill:#6897bb}</style>
+<rect x=".5" y=".5" width="439" height="659" rx="10" fill="#1e1f22" stroke="#3a3d42"/>
+<path d="M1 30V11A10 10 0 0 1 11 1H429A10 10 0 0 1 439 11V30z" fill="#2b2d30"/>
+<text x="220" y="20" text-anchor="middle" style="font:13px system-ui,sans-serif;fill:#9a9fa6">ae app</text>
+<rect x="10" y="38" width="420" height="612" fill="#2b2b2b"/>
+<path d="M186.4 65H413.2M26.8 587H413.2" stroke="#555555" stroke-width="1"/>
+<text class="a" x="26.8" y="51" textLength="50.4">harbor</text>
+<text class="b" x="102.4" y="51" textLength="33.6">lead</text>
+<text class="b" x="161.2" y="51" textLength="8.4">…</text>
+<text class="b" x="169.6" y="51" textLength="75.6">arbor-api</text>
+<text class="b" x="262" y="51" textLength="84">active 50s</text>
+<text class="c" x="362.8" y="51" textLength="50.4">X zoom</text>
+<text class="c" x="26.8" y="69" textLength="8.4">⚠︎</text>
+<text class="c" x="43.6" y="69" textLength="134.4">1 needs you here</text>
+<text class="d" x="26.8" y="195" textLength="25.2">you</text>
+<text class="b" x="68.8" y="195" textLength="42">10:28</text>
+<text class="b" x="127.6" y="195" textLength="58.8">to lead</text>
+<text class="e" x="43.6" y="213" textLength="344.4">Add a rate limit to the public endpoints.</text>
+<text class="e" x="43.6" y="231" textLength="319.2">Let another model review it before you</text>
+<text class="e" x="43.6" y="249" textLength="58.8">commit.</text>
+<text class="f" x="26.8" y="285" textLength="33.6">lead</text>
+<text class="b" x="77.2" y="285" textLength="42">10:28</text>
+<text class="b" x="136" y="285" textLength="58.8">answers</text>
+<text class="e" x="43.6" y="303" textLength="352.8">The rate limit is in. Each API key gets 60</text>
+<text class="e" x="43.6" y="321" textLength="151.2">requests a minute.</text>
+<text class="e" x="43.6" y="339" textLength="327.6">The reviewer found one problem: the 429</text>
+<text class="e" x="43.6" y="357" textLength="344.4">answer had no Retry-After header. I fixed</text>
+<text class="e" x="43.6" y="375" textLength="285.6">it, and the reviewer read the fix.</text>
+<text class="e" x="43.6" y="393" textLength="336">14 tests pass. Nothing is committed yet.</text>
+<text class="f" x="26.8" y="429" textLength="33.6">lead</text>
+<text class="b" x="77.2" y="429" textLength="42">10:28</text>
+<text class="b" x="136" y="429" textLength="67.2">DECISION</text>
+<text class="b" x="211.6" y="429" textLength="8.4">·</text>
+<text class="b" x="228.4" y="429" textLength="100.8">waiting-user</text>
+<text class="e" x="43.6" y="447" textLength="218.4">Commit the rate limit now?</text>
+<text class="e" x="43.6" y="483" textLength="327.6">1. Yes: commit on the branch rate-limit</text>
+<text class="e" x="43.6" y="501" textLength="268.8">2. Wait: you read the diff first</text>
+<text class="e" x="43.6" y="537" textLength="327.6">(recommend 1 because the review and the</text>
+<text class="e" x="43.6" y="555" textLength="134.4">tests are clean)</text>
+<text class="c" x="26.8" y="609" textLength="75.6">to harbor</text>
+<text class="b" x="110.8" y="609" textLength="8.4">·</text>
+<text class="b" x="127.6" y="609" textLength="92.4">lead (auto)</text>
+<text class="b" x="10" y="645" textLength="8.4">◆</text>
+<text class="b" x="26.8" y="645" textLength="100.8">Enter writes</text>
+<text class="b" x="136" y="645" textLength="8.4">·</text>
+<text class="b" x="152.8" y="645" textLength="50.4">? keys</text>
+<text class="b" x="320.8" y="645" textLength="92.4">ae 2027.1.4</text>
+<text class="b" x="421.6" y="645" textLength="8.4">⚙︎</text>
+</svg>

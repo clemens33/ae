@@ -1,0 +1,2111 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/upgrade/">
+      
+      
+      
+      
+        <link rel="prev" href="../reference/helpers/">
+      
+      
+        <link rel="next" href="../troubleshooting/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Upgrades - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Upgrades
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#downgrading-sessions-with-slim-workers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Downgrading sessions with slim workers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-orchestrator-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic orchestrator recovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-moves-after-an-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic moves after an upgrade
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-shape-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The shape row
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The sweep
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The sweep">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-seats-own-orchestratorconfig" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The seat's own <code>orchestrator.config</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-leads-and-coleads" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Running leads and coleads
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-lead-seats-without-a-relay-context-stamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Running lead seats without a relay context stamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-version-sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The version sweep
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-a-live-probe-does-not-go-in-ae-dev" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why a live probe does not go in <code>ae-dev</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#downgrading-sessions-with-slim-workers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Downgrading sessions with slim workers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-orchestrator-recovery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic orchestrator recovery
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-moves-after-an-upgrade" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic moves after an upgrade
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-shape-row" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The shape row
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The sweep
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The sweep">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-seats-own-orchestratorconfig" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The seat's own <code>orchestrator.config</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-leads-and-coleads" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Running leads and coleads
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#running-lead-seats-without-a-relay-context-stamp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Running lead seats without a relay context stamp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-version-sweep" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The version sweep
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#why-a-live-probe-does-not-go-in-ae-dev" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Why a live probe does not go in <code>ae-dev</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/upgrade.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="what-an-upgrade-does-to-your-sessions">What an upgrade does to your sessions<a class="headerlink" href="#what-an-upgrade-does-to-your-sessions" title="Permanent link">&para;</a></h1>
+<p><code>ae upgrade</code> and <code>ae _install</code> are the same publish. Since the migration chain landed it is
+not only a binary swap, and the reasoning behind that is here rather than in
+<a href="https://github.com/clemens33/ae/blob/main/AGENTS.md">AGENTS.md</a>, which carries the rule and not the argument.</p>
+<h2 id="downgrading-sessions-with-slim-workers">Downgrading sessions with slim workers<a class="headerlink" href="#downgrading-sessions-with-slim-workers" title="Permanent link">&para;</a></h2>
+<p>Versions .137 through .139 refuse a <code>slim.&lt;slot&gt;</code> row with <code>+mcp=NAME</code> or <code>+skill=NAME</code> as damaged.
+Before you downgrade, retire these workers or use <code>ae reseat SESSION NAME --no-slim</code> to give them their normal form.</p>
+<p>Versions before .137 ignore <code>slim.&lt;slot&gt;</code> and start that worker with its ordinary instructions and tools.
+Before a downgrade, retire workers whose brief depends on the slim form.</p>
+<h2 id="automatic-orchestrator-recovery">Automatic orchestrator recovery<a class="headerlink" href="#automatic-orchestrator-recovery" title="Permanent link">&para;</a></h2>
+<p>By default, the watchdog of another session can restart a silent or
+stuck orchestrator and start one that crashed. A restart discards unsent
+text. A changing turn, visible background work or a Codex service wait
+keeps the session running. After three observed awake hours of continuous
+work without an entry from the orchestrator, ae asks one watching lead
+to check the window. Only a turn with its own elapsed counter and an
+unchanged frame for 15 awake minutes can count as frozen.</p>
+<p>To disable <a href="../reference/commands/#automatic-orchestrator-recovery">automatic recovery</a>,
+set <code>auto_restart_orchestrator = off</code> under <code>[workspace]</code> in the global config.</p>
+<h2 id="automatic-moves-after-an-upgrade">Automatic moves after an upgrade<a class="headerlink" href="#automatic-moves-after-an-upgrade" title="Permanent link">&para;</a></h2>
+<p>If your global config omits <code>auto_reseat</code>, the watchdog can now move the
+orchestrator's main seat to another profile at a usage limit. Other seats
+stay where they are. A missing global config file keeps automatic moves off.</p>
+<p>By default, ae can change the orchestrator's model and effort level even
+on the same login. Under <code>[workspace]</code>, <code>auto_reseat_orchestrator = same-model</code>
+keeps the model, but the effort level can still change. Set <code>auto_reseat = off</code>
+to stop all automatic moves.</p>
+<p>To let ae derive a destination on another login, list both global clients in <code>[workspace]</code>
+<code>account_copy</code>. You can also name a destination explicitly in the
+<a href="../getting-started/config/#auto-reseat"><code>[auto_reseat]</code> map</a>.</p>
+<p>With <code>auto_reseat = all</code>, open requests no longer delay an automatic move.
+The watchdog waits for an active send to finish. The continuation tells
+the agent to check the journal before acting on open requests.</p>
+<h2 id="the-shape-row">The shape row<a class="headerlink" href="#the-shape-row" title="Permanent link">&para;</a></h2>
+<p>Every session meta carries <code>meta_version=&lt;N&gt;</code>, written at launch. The current N is
+<code>src/l4_orchestration/migrate.rs::CURRENT</code>; the chain steps a meta from N to N+1, and also holds the version
+check and the refusals. Each shape change is a step with a fixture beside it, not a rewrite
+of every reader.</p>
+<p>The row is younger than the sessions. On the machine this was written for, 28 of 28 live
+sessions had none — what they had was <code>schema=2</code>, which is the same statement about the same
+shape in the word ae used before the chain existed. So a meta with <code>schema=2</code> and no row is
+PLACED at 2 and the row is stamped in silently on first touch. Only a meta that says neither
+has told us nothing, and that one is refused. Getting this backwards would have made the
+release that added the chain the release that made every running session unresumable.</p>
+<p><code>src/l4_orchestration/migrate.rs::placed</code> owns the rule, and both readers call it — the chain, which acts on
+the answer, and <code>ae list</code>, which only reports it. One question, one answer.</p>
+<h2 id="the-sweep">The sweep<a class="headerlink" href="#the-sweep" title="Permanent link">&para;</a></h2>
+<p>Between the new version directory and the repointed command link, the publish asks every
+session whether the chain can place it, and only then writes. Every placeable session gets the
+chain, the core rows rewritten as one locked document, all helper links re-rendered, and for a
+running session a live watchdog restarted on the new core, while a missing enabled watchdog is
+started there. An explicitly disabled watchdog stays absent. The Telegram bridge is restarted
+once per server. Agent panes are never touched — they run the agent tool, not ae. Their launch
+lines survive too: on an installed machine a seat's pane line names the command
+link, so a re-run after the prune lands on the new core.</p>
+<p>Nothing is written until every session has been asked, and ONE census of every root answers it:
+the default root and each named instance root are read once, and the sweeps act on those
+verdicts. A stopped ordinary session the chain cannot place has no live helpers to protect, so
+the publish reports it and skips its directory untouched. An unplaceable running session still
+aborts the publish by name with the old link intact.</p>
+<p>The orchestrator seat is the one session whose helpers must move with the command, so it is
+never skipped. A session whose meta is present but cannot be read, is not UTF-8 or has a
+malformed line, and a session that records the orchestrator role (<code>meta_agent</code>, damaged or not)
+and cannot be placed or relinked, stop the whole upgrade in any root, running or not, before the
+first repoint and before the command link moves. The refusal names the session and says to
+repair the record, run <code>ae end &lt;name&gt; --keep-history</code> with the instance’s own command,
+or finish the pending rename. A named root that a doubt about an ordinary session holds stays held, unless
+the hold would strand a planned orchestrator session: then the publish refuses. A change to a
+planned orchestrator session's meta between the census and its repoint is a late refusal naming
+the sessions that already moved.</p>
+<h3 id="the-seats-own-orchestratorconfig">The seat's own <code>orchestrator.config</code><a class="headerlink" href="#the-seats-own-orchestratorconfig" title="Permanent link">&para;</a></h3>
+<p>The publish reconciles each root's <code>orchestrator.config</code> once it is committed (the journal is
+gone, so a publish that rolled back changes no seat file and reports none), with or without an
+orchestrator session, for the default root and every named root it did not hold. ae keeps a ledger of every released seat template
+(<code>src/l4_orchestration/migrate/seat_config.rs</code>, <code>LEDGER</code>: the SHA-256 of the whole file and of its
+<code>[prompt]</code> stanza, one row per distinct template, the current one last). A file byte-equal to an
+earlier template is replaced by the current template, even when that template shares its
+<code>[prompt]</code> stanza with the current one. That replacement keeps the earlier file's explicit
+<code>[workspace] sweep</code> row, so a seat keeps the overview spacing it ran with. A file whose <code>[prompt]</code> stanza is
+byte-equal to an earlier stanza gets only its prompt row replaced, so the owner's other edits
+stay. Either way the old file is kept first at <code>orchestrator.config.pre-v&lt;new version&gt;</code> (then
+<code>-2</code>, <code>-3</code> when a name is taken, and nothing is overwritten), and ONE <code>ae:</code> line names both paths.
+When the replacement raises the charter, the line names <code>ae stop orchestrator</code> and then
+<code>ae orchestrator</code>, which load the whole file now. It says that without a restart the watchdog can
+hand the running seat a <code>CHARTER UPDATE</code> turn only once the seat declares <code>done</code> or <code>waiting-user</code>
+at an input box ae reads as idle, never that the turn will come, and that <code>ae list</code> marks a seat
+whose instructions are stale or unverified and gives the recovery command. Otherwise it says to
+restart the seat with those two commands. Charter version 6 adds the <code>## Focus</code> and <code>## Owner standing rules</code>
+sections of the seeded prompt; its <code>CHARTER UPDATE</code> turn's first line says that an
+<code>OWNER STANDING RULES</code> block the seat holds stays in force, because the rules file
+(<code>&lt;state root&gt;/orchestrator-rules.md</code>, never touched by an upgrade) reaches the seat through its launch
+context and its own <code>RULES UPDATE</code> turn, not through the charter. Charter version 7 adds the topic
+<code>progress:</code> and <code>running:</code> sentences and the reseat of another session's seat at a vendor usage limit;
+its <code>CHARTER UPDATE</code> turn is subject to the same delivery conditions as version 6's. Charter version 8 teaches the owner-configured
+wake turn (<code>⟦ae:wake &lt;row&gt;⟧</code> inside a watchdog peer turn) and retires the sentence that a timer never
+wakes the seat; its update turn is subject to the same delivery conditions. Charter version 9 teaches the maintenance turn: an
+overview turn that opens with <code>⟦ae:changes &lt;n&gt;⟧</code> names the fleet changes since the last one, and the seat
+updates its topics and desk. Charter version 10 introduces the verbatim board item in the
+TASK for an answer such as <code>D&lt;n&gt; &lt;option&gt;</code>. Charter version 11 permits local session creation
+in one turn for one exact unused name after the project origin and effective profiles pass
+their checks. Charter version 12 introduced a stored-ask requirement that version 14 retires.
+Charter version 13 allows one relay in response to the maintenance line
+<code>&lt;session&gt;:&lt;agent&gt; needs an orchestrator ruling: run ae brief &lt;session&gt;</code>. The overview line
+<code>waiting on you:</code> alone triggers no relay.</p>
+<p>Charter version 14 accepts a clear owner instruction once, subject to its scope and conditions,
+including when a lead or the orchestrator passes it to another session. The orchestrator uses
+<code>--owner-input</code> for a stored ask and <code>--quote</code> for other owner words. The owner need not
+repeat an instruction.</p>
+<p>Charter version 15 teaches the orchestrator to drop a running session's colead once per named
+session on the owner's stored request with <code>ae &lt;name&gt; --solo --expect-uuid &lt;uuid&gt; --owner-input &lt;ask-id&gt;</code>.
+Charter version 16 teaches the orchestrator to write the whole drop and every session name
+in one decision option and to act on the owner's tap before the next board change.
+The watchdog uses the same delivery conditions as for earlier charters.
+The upgrade never stops or starts a seat.</p>
+<p>The upgrade preserves a personal prompt. A prompt with the current charter needs no repair.
+For an older one the upgrade gives one warning with a repair command. The new sentence counts
+for both versions 12 and 14, and all other earlier sentences must still be present. The
+watchdog sends no <code>CHARTER UPDATE</code> while the prompt lacks the current charter. At the next
+launch that delivers context, the shared owner rules take precedence over older proof or
+channel requirements in that prompt. A stale prompt does not block a relay.</p>
+<p>For an unrecognised prompt or a file that is irregular, larger than 1 MiB or not UTF-8,
+the upgrade also leaves the file alone and prints a repair. The <code>sh -c</code> command checks that
+the backup name is free, moves the file aside and runs <code>ae stop orchestrator</code> and
+<code>ae orchestrator</code>. The launch seeds the current template. For a directory the command uses
+<code>mkdir</code> to reserve the backup name and <code>mv</code> to move the directory into it. If the name
+exists, <code>mkdir</code> fails before the move.</p>
+<p>A change to
+<code>contrib/aeorchestrator/orchestrator.config</code> appends its row to the ledger in the same commit; a
+guard test fails otherwise. A named instance's lines carry its name and give no command of the default instance
+(<code>ae stop orchestrator</code>, <code>ae orchestrator</code>), because the one on the path starts the default root:
+they send the owner to that instance's own <code>ae</code> command, for <code>ae list</code> too. After an automatic upgrade (<code>ae _autoupgrade</code>),
+the warning and repair for an old prompt appear only in the upgrade log.</p>
+<h3 id="running-leads-and-coleads">Running leads and coleads<a class="headerlink" href="#running-leads-and-coleads" title="Permanent link">&para;</a></h3>
+<p>Only the <code>lean</code> default changes. A lead can now work alone or delegate.
+Without a global setting for <code>lean</code>, <code>ae features</code> shows <code>lean on default</code>.
+An invalid value such as <code>lean = false</code> now falls back to <code>on</code>. It used to fall back to <code>off</code>.
+Both <code>ae features</code> and <code>ae doctor</code> warn about it. Run <code>ae features lean off</code> to keep the earlier rules.
+ae restarts no session for this change. Each seat gets the new text at its next start.
+Idle Claude Code or Codex workers can also get it through <code>ae refresh</code>.
+On Claude Code or Codex, the orchestrator can get an update only after <code>done</code> or <code>waiting-user</code>.
+It must also pass the same checks as a lead or colead.</p>
+<p>When an upgrade changes the instructions for a lead or colead on Claude Code or Codex,
+the watchdog compares the new text with the fingerprint recorded for that seat. It can send an
+<a href="../reference/commands/#instructions-update">instructions update</a> once per change,
+even if the seat declared <code>working</code> or has never declared a state. Before the claim
+and again before the paste, ae must see an idle tool, an empty input box and no prompt.
+The saved body starts with the order to keep the orchestrator running.
+This update leaves the relay context stamp unchanged.</p>
+<h3 id="running-lead-seats-without-a-relay-context-stamp">Running lead seats without a relay context stamp<a class="headerlink" href="#running-lead-seats-without-a-relay-context-stamp" title="Permanent link">&para;</a></h3>
+<p>A lead seat's <code>context.&lt;slot&gt;</code> row records the version of the relay context turn its conversation
+was handed. After the sweeps of all roots ONE <code>ae:</code> line lists every running lead seat of the
+default root and of every named root (its session exists and a pane stamped with its slot is
+alive, not dead and not at a shell) whose row is absent, malformed or older than this core's
+<code>CONTEXT_VERSION</code>. The line has one entry per session and a remedy for each affected slot,
+because the two lead seats of a pair can run different tools. A seat whose tool keeps the
+conversation on resume needs a stop and resume: <code>ae stop &lt;session&gt;; ae &lt;session&gt; --resume</code>
+(<code>--resume</code> also resumes a stopped session whose name looks like an <code>ae</code> command), the session name
+single-quoted when it is outside the ordinary grammar. A seat whose exact resume carries no context
+turn (Muse) needs a fresh conversation, since a resume records no stamp for it. A session name that
+cannot go through both commands (<code>all</code>, which makes <code>ae stop</code> stop the whole fleet, a name that
+starts with <code>-</code>, which neither command reads as a name, or one with a control character) is shown
+escaped, with "by hand" in place of a command. A named instance's entries read
+<code>instance &lt;name&gt;/&lt;session&gt;</code> and name no <code>ae</code> command. A tool with no context channel is not listed.
+The line repeats on each upgrade while a seat lacks a current stamp. The stamp records
+the context version for diagnosis. A missing, malformed or old stamp does not block a relay.</p>
+<p>An abort later than that names the sessions that did move rather than claiming none did.</p>
+<p><code>ae upgrade</code> hands the publish to the DOWNLOADED core, as the <code>install</code> bootstrap already
+does. The steps for versions N..M belong to the core being installed; a publish run in-process
+by the old core would migrate with the rules of the release it is replacing, and on the first
+real schema change would have no step to run. One consequence is unavoidable and one-time:
+upgrading FROM a core older than the chain runs that core's publish, which has no sweep, so
+those sessions arrive unmigrated.</p>
+<h2 id="the-version-sweep">The version sweep<a class="headerlink" href="#the-version-sweep" title="Permanent link">&para;</a></h2>
+<p>After the journal is removed — not before, because the journal's <code>link_old</code> names the
+directory a rollback would relink to — every <code>versions/&lt;V&gt;</code> no session records is deleted.
+One installed version is the consequence, and so is the loss of relink-to-yesterday.</p>
+<p>Three things guard it. A publisher lock is held from before the first mutation until after
+the sweep: the journal is rollback state and is gone by then, so exclusion cannot rest on it,
+and without the lock one publisher could prune another's freshly published version out from
+under the live command link. The session census is TYPED as well as fallible: a state root
+with no <code>sessions/</code> directory answers "none", every other failure — including one entry that
+vanished mid-walk — is an error that skips the whole sweep with a warning, because a keep-set
+built from a partial reading authorises deleting the core a session is running on.</p>
+<p>And the sweep never deletes the directory the command link resolves into, read immediately
+before the deletions rather than with the rest of the keep-set. That floor is there for the
+one publisher the lock cannot exclude: a core older than the lock does not take it, so during
+the release that introduces it a second, older publish could repoint the command in the
+middle of this one. Everything else a stale keep-set gets wrong costs disk space. That would
+cost the command.</p>
+<h2 id="why-a-live-probe-does-not-go-in-ae-dev">Why a live probe does not go in <code>ae-dev</code><a class="headerlink" href="#why-a-live-probe-does-not-go-in-ae-dev" title="Permanent link">&para;</a></h2>
+<p>A publish is <code>$HOME</code>-pinned end to end: the version directories are <code>$HOME/.ae/versions</code>, the
+command link is <code>$HOME/.local/bin/ae</code>, and the sessions it migrates are <code>$HOME/.ae/sessions</code>.
+<code>AE_HOME</code> does not move any of that, and it cannot — the command link has to be the one on
+<code>PATH</code>.</p>
+<p>So there is no <code>ae-dev</code>-scoped publish, and a checkout build whose state root points
+elsewhere now REFUSES <code>ae upgrade</code> before it downloads anything, naming both roots. Before
+that refusal existed, <code>ae-dev upgrade</code> would have reached straight past its own namespace and
+migrated, repointed and pruned the real fleet.</p>
+<p>A live upgrade probe therefore runs against a sandboxed <code>$HOME</code> — its own <code>HOME</code>, its own
+<code>AE_HOME</code> pointing at that home's <code>.ae</code>, and its own tmux socket. That is the same isolation
+<code>ae-dev</code> gives for everything else, arranged so the one door <code>ae-dev</code> cannot close stays shut.</p>
+<h2 id="automatic-checks">Automatic checks<a class="headerlink" href="#automatic-checks" title="Permanent link">&para;</a></h2>
+<p>The release that introduces this updater must be installed manually once; every later
+auto-capable release can hand its own publication to the next downloaded core.</p>
+<p>An installed core schedules quiet automatic checks during validated use and after a
+watchdog verdict cycle. Checkout and displaced cores never do. The machine-wide policy is
+global <code>[workspace] auto_upgrade = on|off</code>; absence means <code>on</code>, project-local config gets no
+vote, and an invalid explicit value disables scheduling and is reported by <code>ae version</code> and
+<code>ae doctor</code>. <code>AE_NO_AUTOSTART=1</code> suppresses scheduling. Status reads never trigger a check.</p>
+<p>A running installed <code>ae app</code> follows the command link without starting a check. With each
+fleet read (every 5 s) it compares the version the link names with its own; any other valid
+version, newer or older, counts. A checkout or displaced app never looks. Under the policy
+above, an app restarts itself once idle: no draft in any composer, nothing queued or held,
+not writing, Settings closed, no turn marked, no armed key and no key for 5 s. How depends
+on its own pane's <code>@ae_console</code> stamp:</p>
+<ul>
+<li>A stamped pane is a chat window. Proven its session's chat window — stamped with the
+  session's uuid, the meta agreeing, the session still <code>chat = app</code> — the app restores the
+  terminal, releases its writer lease, and has tmux respawn its own pane with the argv
+  <code>prefix h</code> starts, so the pane and its stamp stay. A chat window whose proof fails only
+  hints, and never execs.</li>
+<li>An unstamped pane, or no tmux at all — an app you started by hand — replaces its own
+  process with the command link: <code>&lt;link&gt; app [session]</code>, your operands as typed, the
+  environment and working directory unchanged. Exec keeps the pid, so the shell that started
+  it is still its parent and gets its prompt back when the new app quits. The terminal is put
+  back exactly as on quit first. An exec that fails takes the same terminal back, says
+  <code>could not restart into ae &lt;V&gt; - &lt;why&gt;</code> on the hint row, and never tries that version again.
+  An app whose first look already finds the link naming another version did not start from
+  that link: an exec would land in this same core again, so it never execs into that version
+  and only hints.</li>
+<li>A pane tmux does not answer for only hints.</li>
+</ul>
+<p>ae's own app starts carry the internal <code>--app-own</code> marker (the landings, an exec restart
+with no view), a view carrier, or a stamped chat pane; only a human-typed <code>ae app</code> prints
+its one-line stderr hint.</p>
+<p>Until then the hint row says <code>ae &lt;V&gt; installed - restarts when idle</code>; an app that will not
+restart, and any app under <code>auto_upgrade = off</code> or <code>AE_NO_AUTOSTART</code>, says <code>ae &lt;V&gt; installed - restart ae app to use it</code>.</p>
+<p>Scheduling only starts a fixed detached <code>_autoupgrade</code> argv through the existing process
+door. It has null standard streams, clears inherited <code>AE_VERSION</code>, and is reaped by a small
+wait thread; a direct <code>_autoupgrade</code> ignores any pin because only manual <code>ae upgrade</code> reads
+one. The child takes <code>.ae-upgrade.lock</code> without waiting, rechecks policy and cadence under
+that lock, and stamps <code>upgrade.check</code> before its one manifest request. Successful/current
+checks wait 900 seconds; failed or interrupted attempts back off 3600 seconds. Bounded
+<code>upgrade.check</code> and <code>upgrade.log</code> are the diagnostic surface.</p>
+<p>Manual <code>ae upgrade</code> shares the outer lock for its whole operation and waits for it. The
+automatic latest manifest request has a 20-second global deadline, under the one minute that
+a manual upgrade waits for that lock; manual latest and exact pins retain the normal transfer
+budget. Latest is only discovery: archives are fetched from
+their immutable <code>releases/download/v&lt;V&gt;/...</code> route and verified before delegation. An unpinned
+manual upgrade whose latest resolves not-newer than the installed version stops after the
+manifest: it prints provenance and installs nothing.</p>
+<p>Only automatic publication carries the internal newer-only flag. The downloaded core takes
+the existing install lock, recovers an interrupted publish, then repeats the numeric
+strictly-newer comparison before it creates a journal or mutates anything. A PINNED manual
+upgrade still permits an explicit reinstall or downgrade. The publisher then migrates and relinks
+every placeable session before moving the public command pointer, reports and skips stopped
+unplaceable sessions, and prunes only afterward. Running agent harnesses stay alive; helpers
+and companion daemons move to the new core, subject to the same partial-failure diagnostics as
+a manual publish.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../reference/helpers/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Session helpers">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Session helpers
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../troubleshooting/" class="md-footer__link md-footer__link--next" aria-label="Next: Troubleshooting">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Troubleshooting
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

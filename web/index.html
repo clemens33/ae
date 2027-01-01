@@ -1,0 +1,2989 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/web/">
+      
+      
+      
+      
+        <link rel="prev" href="../reference/teams/">
+      
+      
+        <link rel="next" href="../board/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Web view (early) - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Web view (early)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-and-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Start and stop
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-link-and-the-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The link and the session
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The link and the session">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-link-from-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A link from the app
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#started-by-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Started by the app
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#kept-sign-ins" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Kept sign-ins
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-page-shows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the page shows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour-schemes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour schemes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#formatting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Formatting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#links" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Links
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#topic-side-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Topic side panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#column-widths" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Column widths
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#revisit-and-the-walk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Revisit and the walk
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sending" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sending
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-lines-from-the-desk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Owner lines from the desk
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Security
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-smoke" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Browser smoke
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#start-and-stop" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Start and stop
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-link-and-the-session" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The link and the session
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The link and the session">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-link-from-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A link from the app
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#started-by-the-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Started by the app
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#kept-sign-ins" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Kept sign-ins
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-page-shows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the page shows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour-schemes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour schemes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#formatting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Formatting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#links" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Links
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#topic-side-panel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Topic side panel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#column-widths" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Column widths
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#revisit-and-the-walk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Revisit and the walk
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sending" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sending
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#owner-lines-from-the-desk" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Owner lines from the desk
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Security
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-smoke" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Browser smoke
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/web.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="web">Web<a class="headerlink" href="#web" title="Permanent link">&para;</a></h1>
+<p><code>ae web</code> shows the orchestrator's chat in a browser tab on the same machine. It is the app's chat
+panel read the same way, not a second implementation: the page shows the same turns, the same
+coverage lines as <code>ae app</code> shows for the orchestrator session. The standing line under the topic
+list says when a send cannot work. While the orchestrator's codex busy steer is off, a line above
+the composer says why (<a href="../troubleshooting/#the-codex-busy-steer-is-off">what each reason means</a>).</p>
+<h2 id="start-and-stop">Start and stop<a class="headerlink" href="#start-and-stop" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>$ ae web
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>ae web: http://127.0.0.1:7480/#c=&lt;32 hex&gt;
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>ae web: open it in a browser on this machine; Ctrl-C stops it
+</code></pre></div>
+<ul>
+<li><code>ae web</code> runs in the foreground and listens on <code>127.0.0.1</code> only. <code>--port N</code> picks another port
+  (1..=65535). A busy port refuses the start: <code>ae web: port 7480 in use; not starting</code>, exit 1.</li>
+<li>One <code>ae web</code> runs per state root. A second one refuses with
+  <code>ae web: another ae web runs for this state root</code>, exit 1. The lock is <code>&lt;state root&gt;/web/lock</code>.
+  When <code>&lt;state root&gt;/web</code> is a link, the lock is taken through it, at <code>lock</code> in the directory the
+  link leads to, and no sign-in is kept. <code>--sign-out</code> refuses before it enters that directory.</li>
+<li>Ctrl-C stops it. The listener's key and every link end with it. Recorded browser sessions do not:
+  an open tab stays signed in when <code>ae web</code> starts again on the same port. A restarted <code>ae web</code>
+  prints a new link for a tab that has no session (<a href="#kept-sign-ins">Kept sign-ins</a>).</li>
+<li><code>ae web --sign-out</code> forgets every kept session, then starts. No old tab is signed in afterwards.</li>
+</ul>
+<h2 id="the-link-and-the-session">The link and the session<a class="headerlink" href="#the-link-and-the-session" title="Permanent link">&para;</a></h2>
+<p>The printed link carries a one-time code in its fragment (<code>#c=</code>), which the browser never sends in
+a request. The page takes the code, removes it from the address bar and trades it once for a
+session secret, which it keeps in the tab's <code>sessionStorage</code>.</p>
+<ul>
+<li>A code is good for 10 minutes and for one exchange.</li>
+<li>A session lives while it is used: 12 idle hours end it, the hours <code>ae web</code> is not running
+  included. At most 8 sessions live at once; a ninth ends the least recently used one. A recorded
+  session outlives a restart and an upgrade (<a href="#kept-sign-ins">Kept sign-ins</a>).</li>
+<li>A page without a live session shows <code>Sign in: open the newest link from ae web</code>, and the
+  terminal that runs <code>ae web</code> prints a fresh link (<code>ae web: new link …</code>). The listener prints at
+  most one fresh link per 10 s, and none while the code of an earlier fresh link is unredeemed and
+  unexpired. The code printed at start never holds a fresh link back. So a client that keeps
+  asking cannot fill the set of kept codes and push out the code the owner is about to use. An
+  owner who lost both links waits up to 10 minutes for the next one, or restarts <code>ae web</code>.</li>
+<li>A page that gets a <code>401</code> on its poll stops asking: the refusal that told it already printed the
+  link. It asks again only after a code is redeemed in that tab, by a link opened in the tab's
+  address bar (the page takes the code from the fragment without a reload) or by a reload that
+  carries the link. A tab opened with no session asks once. A tab opened with a code the listener
+  refuses asks nothing more. A tab that an older <code>ae web</code> loaded keeps asking until it is
+  reloaded once.</li>
+</ul>
+<h3 id="a-link-from-the-app">A link from the app<a class="headerlink" href="#a-link-from-the-app" title="Permanent link">&para;</a></h3>
+<p><code>W</code>, or a click on <code>ae web</code> in the orchestrator panel header of <code>ae app</code>, asks the running <code>ae web</code>
+of the app's state root to open the web view in your default browser, signed in
+(<a href="../app/#orchestrator-panel">App</a>). The app never holds a link or a code, and it takes none from
+you. On macOS it starts <code>ae web</code> first when none runs (<a href="#started-by-the-app">Started by the app</a>).</p>
+<ul>
+<li><code>ae web</code> serves a socket at <code>&lt;state root&gt;/web/link.sock</code>, mode 0600, in the directory that gives
+  its group and others no access. One connection is one ask, and the asker sends nothing. The
+  answer is one line: <code>opened</code>, <code>refused</code> or, from an <code>ae web</code> the app started, <code>quiet</code>. No link,
+  no code and no port leave on that socket.</li>
+<li>On macOS <code>ae web</code> itself makes a one-time code and hands the link to <code>/usr/bin/osascript</code> on its
+  standard input (<code>open location "…"</code>). The code has the same life as a printed one: 10 minutes
+  and one exchange. It is in no argument list, file, journal, log or terminal. <code>ae web</code> opens at
+  most once per 10 s, a failed opening included. A new code replaces an earlier one that nobody
+  used, so asks never push out the code of a printed link. An opener that is still running after
+  5 s counts as opened.</li>
+<li>On other systems <code>ae web</code> opens nothing: the opener there takes the link only as an argument,
+  and other processes can read an argument list.</li>
+<li><code>ae web</code> answers <code>refused</code> there, within 10 s of its last opening, and when the opener fails.
+  An <code>ae web</code> that you started then prints a fresh link (<code>ae web: new link …</code>) in its own
+  terminal, under the rule of <a href="#the-link-and-the-session">The link and the session</a>: at most one
+  per 10 s, and none while the code of an earlier fresh link is unredeemed and unexpired. An
+  <code>ae web</code> that the app started answers <code>quiet</code> instead and prints nothing.</li>
+<li>The app says on its hint row what happened: <code>ae web opened in your browser</code>,
+  <code>ae web is not running · start it with `ae web`</code>,
+  <code>open the newest link from the ae web terminal</code> or, from an <code>ae web</code> the app started,
+  <code>ae web opened no browser · press W again in 10 s</code>. On macOS, with no <code>ae web</code> running, the app
+  starts one first (<a href="#started-by-the-app">Started by the app</a>).</li>
+<li>A state root whose <code>web</code> directory is a link gets no socket, as it keeps no sign-in. A state
+  root whose path is too long for a socket address gets none either, and <code>ae web</code> says
+  <code>ae web: the app cannot ask it to open a browser: …</code> once. An <code>ae web</code> that the app started
+  stops there instead, as the app reaches it only through the socket.</li>
+</ul>
+<h3 id="started-by-the-app">Started by the app<a class="headerlink" href="#started-by-the-app" title="Permanent link">&para;</a></h3>
+<p>On macOS, <code>W</code> or a click on <code>ae web</code> in the app starts <code>ae web</code> when none runs for the app's state
+root, and then asks it as above. A running <code>ae web</code> is reused: the app never starts a second one,
+restarts it or changes its port.</p>
+<ul>
+<li>The app runs <code>ae web --from-app &lt;attempt&gt; --port 7480</code> in its own detached tmux session <code>ae-web</code>
+  on the app's tmux server, through <code>/usr/bin/env</code> with the app's <code>HOME</code>. A checkout core also gets
+  the app's <code>AE_HOME</code>, <code>CONFIG_FILE</code>, <code>AE_TMUX_SERVER</code> and <code>AE_TMUX_SERVER_KIND</code>, so it serves the
+  same state root, and any of them the app does not have is unset. <code>&lt;attempt&gt;</code> is 16 random hex
+  digits for this one start. The argument list holds paths, names and the port, never a link or a
+  code.</li>
+<li>An <code>ae web --from-app</code> prints no link and no code anywhere: its startup line is
+  <code>ae web: serving for ae app on 127.0.0.1:&lt;port&gt;; Ctrl-C stops it</code>, a page without a session
+  prints no fresh link, and an ask it cannot open answers <code>quiet</code> instead of printing one. A tab
+  without a session shows its no-session line: press <code>W</code> in the app again. It keeps
+  <code>--from-app &lt;attempt&gt;</code> when it follows an upgrade. Everything else is <code>ae web</code> as usual: the lock,
+  the port, the kept sign-ins and the socket.</li>
+<li>Before it starts anything, the app checks the state root's lock and the port. It then waits at
+  most 10 s for a new socket at <code>&lt;state root&gt;/web/link.sock</code>, without connecting to it, because a
+  connection is an ask. A start that ends before it serves writes its last line, without a link,
+  to <code>&lt;state root&gt;/web/app-start-&lt;attempt&gt;</code> (mode 0600). The app reads only the file of its own
+  attempt and removes it. The hint row then shows <code>ae web did not start: &lt;that line&gt;</code>.</li>
+<li>The started <code>ae web</code> outlives the app. It runs until it is stopped: attach to its session
+  (<code>tmux -L ae attach -t '=ae-web'</code>) and press Ctrl-C, or end the session
+  (<code>tmux -L ae kill-session -t '=ae-web'</code>). One <code>ae web</code> per state root still holds: a start by
+  hand while it runs refuses as usual.</li>
+<li>A checkout core honours <code>AE_TEST_WEB_PORT</code> (a port in 1..=65535) for the port the app starts on,
+  as a test seam. A published core always uses 7480.</li>
+<li>Linux starts nothing: its <code>ae web</code> could only print the link in its terminal, where other
+  processes can read it.</li>
+</ul>
+<h3 id="kept-sign-ins">Kept sign-ins<a class="headerlink" href="#kept-sign-ins" title="Permanent link">&para;</a></h3>
+<p><code>ae web</code> records its browser sessions in <code>&lt;state root&gt;/web/sessions</code>, so a tab whose session is
+recorded survives a restart and an upgrade. A link code never does: a code that nobody used ends
+with its listener.</p>
+<ul>
+<li>The file holds one line of header and at most 8 records of 76 bytes. A record is the HMAC-SHA256
+  of the session secret under a fixed key and the second of the last use. The secret is 256 random
+  bits, so the file signs nobody in, and neither the secret nor a link code is ever in it.</li>
+<li>The file has mode 0600 from before its first byte. The directory <code>&lt;state root&gt;/web</code> gives its
+  group and others no access: <code>ae web</code> sets mode 0700 on a directory that does, and it keeps a
+  stricter mode such as 0500. <code>ae web</code> writes a new file beside the old one, syncs it and renames it into place, so the
+  file is the old set or the new set, never a part.</li>
+<li>A new session is written before the page gets its secret. A use is written at most every 290 s,
+  and an upgrade writes the uses up to that moment before it replaces the process. A use after that
+  write counts at the next one, and a sign-in that the replacement cuts off may be lost. Neither
+  gives a session authority it lost. While these writes succeed, the wall clock is not stepped and
+  the machine does not sleep, a restart ends a session at most 5 minutes early and never late. A
+  use whose write fails is lost at a restart until a later write succeeds.</li>
+<li><code>ae web</code> uses the file only as one whole: a regular file of mode 0600, owned by the user that owns
+  the state root, at most 626 bytes, each record in shape. Any other file keeps nobody signed in,
+  and one line says why, without a byte of the file:
+  <code>ae web: kept sign-ins not used: &lt;path&gt; &lt;why&gt;</code>. A missing file says nothing. The same line tells a
+  <code>web</code> directory that is a link, is owned by another user or cannot be made 0700, and a state root
+  that others may write. A state root its group may write is accepted.</li>
+<li>When a new session cannot be written, <code>ae web</code> removes the old file. If it proves the file gone, it
+  signs the tab in without a record and prints once
+  <code>ae web: sign-ins are not kept: &lt;operation&gt;: &lt;path&gt;: &lt;why&gt;</code>. Such a session ends at a restart,
+  except that a later write that succeeds records it with the others. If <code>ae web</code> cannot prove the
+  file gone, the exchange answers <code>503</code> with <code>the sign-in cannot be recorded, retry</code>, the terminal
+  shows <code>ae web: sign-in refused: &lt;operation&gt;: &lt;path&gt;: &lt;why&gt;</code>, the link stays good and every session
+  lives on in this run. The page shows its no-session line then: open the same printed link again.</li>
+<li><code>ae web --sign-out</code> removes the file and proves it gone before it listens:
+  <code>ae web: every kept sign-in is forgotten</code>. A busy port after that still exits 1, and the sign-ins
+  stay forgotten. When it cannot hold the directory (<code>open the directory</code>), take the lock
+  (<code>take the lock</code>) or prove the file gone (for example <code>unlink</code> or <code>sync the directory</code>), it prints
+  <code>ae web: cannot forget the kept sign-ins: &lt;operation&gt;: &lt;path&gt;: &lt;why&gt;</code>, exits 1 and listens to
+  nothing. While another <code>ae web</code> runs for the state root, it prints
+  <code>ae web: no kept sign-in was forgotten: stop that ae web first</code> and exits 1.</li>
+<li>The first upgrade from a core that keeps no sessions signs every tab out, because that core wrote
+  no file.</li>
+</ul>
+<h2 id="what-the-page-shows">What the page shows<a class="headerlink" href="#what-the-page-shows" title="Permanent link">&para;</a></h2>
+<p>The page has no page-level header row. The standing line at the bottom of the left column, under
+the topic list and always in view, says nothing about the orchestrator while a send can work.
+<code>connecting</code> shows until the first state arrives. When the page has no route to send to, the line
+shows one of four sentences in the need colour, and its tooltip adds what ae knows:</p>
+<ul>
+<li><code>Cannot send: there is no orchestrator.</code> No session holds the role, and the tooltip reads
+  <code>No ae session is the orchestrator.</code> The empty chat says
+  <code>There is no orchestrator. To choose one, add orchestrator = &lt;profile&gt; under [roster] in ~/.ae/config, with a profile from [profiles]. Then run in a terminal: ae orchestrator</code></li>
+<li><code>Cannot send: the orchestrator is stopped.</code> The session that holds the role does not run, and
+  the tooltip names that session with ae's reason: <code>Session &lt;name&gt; does not run: &lt;reason&gt;.</code></li>
+<li><code>Cannot send: ae cannot check the orchestrator.</code> ae cannot read the role or its session, and the
+  tooltip gives ae's reason, after the session's name when ae knows it.</li>
+<li><code>Cannot send: the orchestrator is not ready.</code> The session runs but ae finds no route to it, and
+  the tooltip reads <code>ae cannot send to &lt;name&gt; now.</code></li>
+</ul>
+<p>Then come the version as <code>ae &lt;version&gt;</code> and the fleet line. On a narrow screen the line shows in
+the <strong>Topics</strong> view.</p>
+<p>The fleet line reads <code>Sessions S · Agents N · Working W</code>. If background seats
+are present, it appends <code>· Background B</code>.
+<code>S</code> is the sessions that the fleet read proves running, each counted once, even with no live
+agent. The orchestrator, a stopped session and a session whose liveness is unknown are not
+counted. <code>N</code>, <code>W</code> and <code>B</code> count the agents the way the <code>ae app</code> sidebar summary does
+(<a href="../app/#layout">Layout</a>). <code>N</code> is the live agents of the running sessions; the orchestrator, a
+stopped session's saved seats and a dead seat are not counted. <code>W</code> counts working seats and
+<code>B</code> counts background seats. <code>+?</code> follows each displayed count while a running session's agents
+or a session's liveness are unknown. The line's title adds the remaining live agents and how many
+sessions need you, with <code>at least</code> while the counts are partial. From a
+topic panel of 336 px (<a href="#column-widths">Column widths</a>) the line and the version share one row with
+known counts at today's scale when there are no background seats. In a narrower panel, the default 232 px included, the version takes
+a row of its own, and the line breaks only between its counts. A partial line or a three-digit count
+may move the version to a second row in any width, and nothing is cut. <code>Sessions ?</code> means
+that the listener has no fresh fleet counts: no read has finished yet, a source of the read
+failed, or the newest read is older than 15 s. <code>ae web</code> reads the fleet every 5 s, but only while
+a signed-in page has asked for <code>/api/state</code> within the last minute, and no answer waits for the
+read. <code>GET /api/state</code> carries the counts as <code>fleet</code> (<code>sessions</code>, <code>agents</code>, <code>working</code>, <code>background</code>, <code>needy</code>,
+<code>partial</code>, <code>dead</code>, <code>dead_total</code>), or <code>null</code>. <code>dead</code> names the first 20 dead seats of the running
+sessions (<code>session</code>, <code>seat</code>), by the rule <code>ae list</code> marks them with, and <code>dead_total</code> counts them
+all; a seat whose name <code>relaunch</code> would refuse is not among them. The <code>ae app</code> sidebar summary shows no session count; the <code>≡ N sessions</code> of
+its orchestrator panel header is another count (every running session <code>ae list</code> reads, the
+orchestrator included), so the two can differ.</p>
+<p>The chat column in the middle shows turns oldest first. The <strong>ae</strong> row's chat shows the
+newest 500 turns, then every message that stands paused
+(<a href="../chat/#waiting-lines">waiting lines</a>), and adds one line per coverage gap. A topic's chat shows the newest 500 turns
+tagged with the topic (see <a href="#topic-side-panel">Topic side panel</a>) and no coverage gap. Those turns
+can be older than all the turns of the <strong>ae</strong> row's chat. When older turns are left out, a
+line at the top of the chat counts them. The page asks for changes every 2 s while it is visible
+and every 30 s while it is hidden; an unchanged answer is a <code>304</code> and costs no render. One failed
+poll shows nothing; the second in a row shows why at the top of the page. A poll with no answer
+after 5 s is not waited for: the page says <code>no answer from ae since &lt;HH:MM&gt;</code> at once and keeps
+polling. A poll that ae web
+answers with a <code>401</code> breaks the run of failed polls, and a <code>401</code> for this tab's session shows the
+no-session line at once. A card read that fails or has no answer in 10 s keeps the topic, its tag
+and the draft, and says why there until a good read; while a poll's line shows, that note does not
+show, and it does not come back by itself when the line goes. After a failed card read, each good
+poll, even a <code>304</code>, reads the card again. Only a <code>404</code> shows All; its note says that the topic is
+gone and shows also while a poll's line shows.</p>
+<p>No text from an agent is ever shown as markup: an agent's turn shows a safe subset of Markdown
+(<a href="#formatting">Formatting</a>) and every other text shows as it is written. Control characters are removed,
+a turn's text is capped at 64 KiB and a speaker or qualifier at 200 characters. An <code>ae web</code> one-time
+code in any served text, <code>#c=</code> followed by 32 or more hex digits, is shown as <code>#c=…</code>, so neither
+<code>GET /api/state</code> nor <code>GET /api/topic/&lt;slug&gt;</code> carries it. The journals, transcripts and memos keep
+their text unchanged.</p>
+<p>While the chat shows its newest turn, it stays at the newest turn when a turn arrives, the window
+is resized or a narrow screen switches views. Scrolled up, it stays where it is. When turns arrive
+while it is scrolled up, a <code>↓ N new</code> button at the bottom of the chat, above the composer, counts
+them, and nothing else moves. Pressing it shows the newest turn and hides the button; scrolling to
+the bottom hides it too. Pressed from the keyboard, it gives the focus to the draft. In a topic's
+chat only turns that the state brings are counted, not older turns that arrive with the topic's
+card.</p>
+<h2 id="colour-schemes">Colour schemes<a class="headerlink" href="#colour-schemes" title="Permanent link">&para;</a></h2>
+<p>The page shows <strong>Auto</strong> and offers no choice of colours: light on a light system, dark on a dark
+one, also when the system changes while the page is open.</p>
+<p><code>app.css</code> also holds three named schemes, which the <code>data-scheme</code> attribute of the root element
+selects. The page sets no such attribute: they exist for a later settings entry.</p>
+<ul>
+<li><strong>Light</strong> and <strong>Dark</strong> keep one of Auto's two looks, whatever the system says.</li>
+<li><strong>Darcula</strong> takes its colours from the JetBrains Darcula editor theme, with the same editor
+  background. In an agent's formatted turn the headings are yellow, bold text and list markers
+  orange, italic text purple, code green and links blue. Your own turns have a blue background, and
+  decision and needs-you turns a brown one.</li>
+</ul>
+<p>As it loads, the page removes the <code>localStorage</code> entry <code>ae-web-scheme</code> and does not read it.</p>
+<p>In every scheme each text and background pair of a chat role reaches 4.5:1. A control's edge on a
+field and on the side columns, the focus ring on the side columns and the need bar of a board turn
+reach 3:1 (<a href="https://www.w3.org/TR/WCAG22/#contrast-minimum">WCAG 2.2</a>). The gate computes these
+ratios from <code>app.css</code>.</p>
+<h2 id="formatting">Formatting<a class="headerlink" href="#formatting" title="Permanent link">&para;</a></h2>
+<p>An agent's turn (a transcript turn, an answer, a decision card, a <code>say</code>) shows a subset of
+Markdown. Your own lines and ae's notices show as they are written. The subset:</p>
+<ul>
+<li>bold, italic and inline code;</li>
+<li>code blocks, fenced or indented;</li>
+<li>bullet lists and numbered lists, nested ones included; a numbered list keeps its first number;</li>
+<li>links to <code>http://</code> and <code>https://</code> addresses, written <code>[label](address)</code> or <code>&lt;address&gt;</code>;</li>
+<li>headings of levels 1 to 3, each shown as one emphasized line;</li>
+<li>paragraphs, every line break kept.</li>
+</ul>
+<p>Everything else shows as the text it is: headings of levels 4 to 6, headings underlined with <code>===</code>
+or <code>---</code>, quotes, tables, strikethrough, rules, HTML, images, reference-style links and a link to
+any other destination, a relative path or a <code>javascript:</code> address among them. A refused link, image
+or reference definition shows its whole source, and nothing in it is a link. A list or a quote that
+holds a reference definition shows as its source too, and nothing in it is a link. A bare path or
+web address elsewhere in the turn stays a link as <a href="#links">Links</a> says.</p>
+<p>The server reads the Markdown with the parser of the file reader (<code>pulldown-cmark</code>) and sends a
+closed tree beside the row's text, in <code>md</code>. The page builds its own elements from that tree, puts
+every string in as text and checks each address again, so no HTML of an agent reaches the page. A
+turn shows as plain text instead when it uses nothing of the subset, when it nests deeper than 32
+levels or makes more than 20 000 parts, or when its formatted strings would spell a one-time code
+that the text masks. <code>GET /api/state</code> and <code>GET /api/topic/&lt;slug&gt;</code> each read, per answer, at most the
+newest 4 MiB of agent turns that may hold Markdown; an older one shows as plain text, and shows no
+link at all when it holds <code>](</code>, <code>]:</code> or <code>![</code>.</p>
+<p>Telegram and the terminal chat show no formatting. They print an agent's turn without the marks of
+the subset: the delimiters of bold, italic and code, the fence lines, the <code>#</code> of a heading and the
+brackets of a link, so <code>[label](address)</code> reads <code>label (address)</code>. List markers and everything
+outside the subset stay as written. <code>ae app</code> draws Markdown its own way
+(<a href="../app/#reading-a-linked-file">app</a>).</p>
+<h2 id="links">Links<a class="headerlink" href="#links" title="Permanent link">&para;</a></h2>
+<p>A chat turn links what the <code>ae app</code> lane links (<a href="../app/#links">Links</a>): a web URL (<code>http://</code> or
+<code>https://</code>) and a path: <code>src/…</code>, <code>docs/…</code>, <code>tests/…</code> or <code>.local/…</code> against the work dir that the
+orchestrator session's meta records, <code>~/…</code> against your home, and an absolute <code>/…</code> with at least
+two segments. A <code>:line</code> or <code>:line:col</code> suffix stays in the text and out of the link. The server
+finds the links with the app's own scanner in the text it serves, and <code>GET /api/state</code> and
+<code>GET /api/topic/&lt;slug&gt;</code> carry them per row as <code>links</code>: each with its range in the row's text
+(<code>from</code>, <code>to</code>, in UTF-16 code units) and its <code>href</code>. A turn with <a href="#formatting">formatting</a> carries
+the same links inside <code>md</code>. A link inside a refused Markdown link, image or reference definition is
+not offered, nor one in a list or quote that holds such a definition.</p>
+<p>A click opens the link in a new tab (<code>target="_blank"</code>, <code>rel="noopener noreferrer"</code>). The new tab
+has no opener and no copy of the page's <code>sessionStorage</code>, so it never holds the session secret,
+and its address carries no code. A file link opens <code>GET /file/&lt;path&gt;</code>, the absolute path
+percent-encoded. That route needs no session and serves a path only when all of this holds:</p>
+<ul>
+<li>the path is, exactly, a path the scanner finds in a chat turn that the listener serves now, in
+  the <strong>ae</strong> row's chat or in a topic's chat: a path that only turns outside all of those
+  hold, or one that no turn holds, is refused (<code>404</code>);</li>
+<li>its folder, proven by its real path, lies under the work dir that the meta of a placed ae session
+  of this state root records; your home and the folders above it never count, and a listener that
+  cannot prove your home serves no file (<code>403</code>);</li>
+<li>the file is a regular file and at most 16 MiB: a symlink, a folder, a FIFO, a socket, a device,
+  a missing or unreadable file gets <code>404</code>, a larger one <code>413</code>.</li>
+</ul>
+<p>An <code>.html</code> or <code>.htm</code> file renders as a page with its own scripts and styles, without the content
+security policy of every other answer. An image (<code>.png</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.gif</code>, <code>.webp</code>, <code>.svg</code>)
+shows as itself. Any other file shows as raw text when it is UTF-8 without a NUL byte: Markdown is
+not rendered. A PDF or any other file gets <code>415</code>. A refusal is one line of plain text that names
+the path and the reason. The real-path proof and the read are two steps: a process of your user
+that swaps the file or a folder between them can still change what the tab shows.</p>
+<h2 id="topic-side-panel">Topic side panel<a class="headerlink" href="#topic-side-panel" title="Permanent link">&para;</a></h2>
+<p>A panel on the left lists the topics. Its first row, <strong>ae orchestrator</strong> with a small chat-bubble icon in front, is the whole orchestrator chat without
+a topic and is selected when the page loads. Below it come the heading <strong>Topics</strong> and these groups;
+a topic is in the first one that fits, and an empty group is not shown:</p>
+<ol>
+<li><strong>Needs you:</strong> the state <code>needs</code>, or a DECIDE item that still needs you tags the topic: one
+   without an answer, or whose answer did not reach the orchestrator. The topic leaves the group
+   when no such item is left, unless its state is <code>needs</code>. A row under the topics says
+   <code>1 decision without a topic</code> or <code>N decisions without a topic</code> for the ones that tag none; a press
+   opens the <strong>ae</strong> row's panel. Dead seats stand here too,
+   one row each: <code>&lt;seat&gt; · &lt;session&gt;</code>, then the way back, <code>ae @&lt;session&gt; relaunch &lt;seat&gt;</code>. The page
+   runs no command: the row's text selects whole, so you can copy it. Past twenty, a line says
+   <code>and N more</code>.</li>
+<li><strong>Waiting for a reply:</strong> your own open ask tags the topic and nothing in it needs you.
+   The orchestrator owes you a reply.</li>
+<li><strong>Moving:</strong> the state <code>moving</code>.</li>
+<li><strong>Pinned:</strong> a pinned topic that fits no group above.</li>
+<li><strong>Unreadable:</strong> a filed topic (one with a title, a state or a review) whose state word cannot
+   be read.</li>
+<li><strong>Quiet, parked:</strong> every other topic but a closed one.</li>
+</ol>
+<p>A closed topic that is not pinned and that nothing waits on is in no group: the panel leaves it
+out, and <strong>All topics</strong> lists it.</p>
+<p>Inside a group the topic with the newest activity comes first: the later of its last review and the
+newest chat turn that tags it. The last group starts folded. Its heading opens or folds it, and a
+reload folds it again; while folded, it still shows the selected topic. A row shows the state dot,
+the title in at most two lines (the row's tooltip has the whole title, the slug, the state and the
+counts), the unread number and the number of DECIDE items that tag the topic and still need you
+("1 decision").
+The count is at the right of the title's first line, under the unread number when the row shows
+both. It is in the need colour, and in the text colour on a selected or hovered row. Opening the
+last group scrolls it into view when it is cut off: whole when it fits, else its heading at the top.</p>
+<p>Selecting a row shows the topic's chat, tags the draft and shows its card on the right. A topic in
+the last group also opens from the <strong>ae</strong> row's panel, the Revisit line or the strip. A
+selected topic stays selected when it moves to another group, also into the last one, for example
+when its last wait ends. Closing is the exception (see <strong>Closed topics</strong>). The panel and the card
+panel on the right have the same top edge, and the chat column takes the rest of the window (see
+<a href="#column-widths">Column widths</a>).
+An agent's turn has no box: its text stands on the chat's own surface under its name. On a desktop
+that text starts where the draft's text and the chip's name start, and the turn and the composer bar
+share both edges. Your own turn is a box of at most 720 px at the right edge under its label, a line
+of text is at most about 800 px long, and a short chat sits at the bottom, next to the composer. A
+new day starts under its date between two thin rules, a decision that waits for you has a warm tint
+with a mark at its left, and a receipt is one small line over the bar. The panel scrolls on its own.
+A narrow screen (up to 759 px) shows one view at a time, chosen at the bottom: <strong>Topics</strong> (the
+panel), <strong>Chat</strong> or <strong>Overview</strong> (with a topic selected, <strong>Topic</strong>). The page opens on Chat, and a
+row press shows the chat.</p>
+<p>The <strong>Topics</strong> navigation region gives each group a list named by its heading and marks the
+current row. Tab and Shift+Tab move through the controls. Up and Down on a row move focus
+between visible rows, including across groups. Enter and Space select a focused row or toggle the
+last group when its button has focus.</p>
+<ul>
+<li><strong>Pins.</strong> <strong>☆ Pin</strong> beside a topic's title on its card pins it, and <strong>★ Pinned</strong> unpins it. A
+  pinned topic is marked with a star and stays out of the last group, whatever its state, until
+  you unpin it. When you unpin the selected topic and no group above fits it, it stays selected
+  until you select another one or it closes. At most 32 topics are pinned: then the button of
+  another topic is disabled and the card says why. Your browser keeps the pins (see
+  <a href="#security">Security</a>). A pin can outlive its topic: when the limit is reached and no pinned
+  topic shows, clearing the site's data in the browser frees the pins.</li>
+<li><strong>Closed topics.</strong> A closed topic leaves the panel unless it is pinned or something waits on it
+  (see <strong>Needs you</strong> and <strong>Waiting for a reply</strong>); <strong>All topics</strong> still lists it. When the selected topic closes with
+  neither, the page shows <strong>ae</strong>, also when you had opened it from the last group. It also
+shows <strong>ae</strong>
+  when the last wait of a selected closed topic ends and the topic is not pinned. A topic that is
+  already closed when you open it from <strong>All topics</strong> stays selected until you select another one.</li>
+<li><strong>Unread.</strong> A row shows the number of turns with its tag that arrived since you last had the
+  topic selected in this page; selecting it clears the number. Your own turns do not count. A tag
+  that a turn gets after it arrived does not count either: a new topic can tag older turns. A turn
+  that first shows up more than 120 s older than the newest one already seen is taken for an old
+  one that came back and does not count, even when it is new. The counts live in the page: after a
+  reload every topic starts at zero, and the turns the page reads first are not unread. The folded
+  group shows no total.</li>
+<li><strong>Scrolling.</strong> The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
+  select scrolls into view, and stays in view when rows move around it. When you scroll away from
+  it, the panel does not pull you back. With many topics, <strong>All topics</strong> and its search reach
+  every one.</li>
+<li><strong>ae</strong> shows the whole chat. Its panel holds the new-topic line first, then every DECIDE
+  item under <strong>Decisions</strong>, then the Revisit line, <strong>All topics</strong> with a search over slug and title,
+  and the desk's gaps. The new-topic line never moves; a decision that arrives moves the Revisit
+  line down. <strong>All topics</strong> lists every topic: the side panel's topics in its order (its groups, the
+  folded one too, each newest activity first) and also each closed topic that the panel leaves
+  out. A decision that tags no topic is answered there. A tagged one shows its question when it
+  offers options, else its text without the trailing tags, and a link to each tag's topic. A topic
+  row there says <code>#&lt;slug&gt; · waits on you (N)</code> for the decisions that need you, else
+  <code>#&lt;slug&gt; · waiting for a reply (N)</code> for your open asks. The suffix is absent if both counts are zero.</li>
+<li>A selected topic shows the chat turns tagged with it, and the right panel its card with the
+  decisions that wait on it. A turn is tagged with each <code>#&lt;slug&gt;</code> of a desk topic in the first 512
+  bytes of its text, read as the board reads tags; a tag cut off by that limit does not count.
+  <code>GET /api/state</code> names them in each row's <code>tags</code>. The topic's chat shows its newest 500 tagged
+  turns among all turns that <code>ae web</code> reads for the orchestrator chat (the journal and the
+  conversations of the lane, so not every turn there ever was), oldest first. <code>GET /api/topic/&lt;slug&gt;</code> carries them as <code>turns</code>: <code>rows</code> as in the state and <code>cut</code>, the number of
+  older tagged turns left out. When <code>cut</code> is above zero, the chat says <code>&lt;n&gt; older turns with #&lt;slug&gt; are not shown.</code> A topic with no tagged turn says <code>No messages with #&lt;slug&gt;.</code> Until the
+  card arrives, the chat shows the tagged turns of the state. Every tagged turn of the state shows
+  beside the card's turns, so a new turn shows also while the card cannot be read again. A turn
+  that starts with the selected topic's tag shows its text without the tag and a colon right
+  after it (<code>#&lt;slug&gt;:</code>), unless the tag is its whole text; under <strong>ae</strong> a leading tag is
+  dim on an agent's turn. A turn's label leaves out the words its kind already says ("answers",
+  "said", "to orchestrator") and keeps what follows them, and its time is on a 24-hour clock. While
+  the card loads, the panel shows the topic's title and <code>#&lt;slug&gt; · &lt;group&gt;</code>.</li>
+<li>A legacy <code>#reserved</code> word at the end of a DECIDE item's text is inert: it names no topic and the page does not show it. <code>#reserved</code> anywhere else is an ordinary tag, and <code>reserved</code> is an ordinary topic slug.</li>
+<li>
+<p>A tag of digits only, such as <code>#1</code> or <code>#42</code>, names a topic only when a memo record files that
+  slug.</p>
+</li>
+<li>
+<p>A topic is a memo checkpoint under <code>topic-&lt;slug&gt;</code>, the slug <code>[a-z0-9][a-z0-9-]{0,47}</code>. One
+  checkpoint line reads <code>title: Web UI | state: moving | what: … | last: … | next: … | src: … | close: …</code>; <code>\|</code> is a literal pipe and <code>\\</code> a backslash, other names are ignored. The states are
+  <code>needs</code>, <code>moving</code>, <code>quiet</code>, <code>parked</code> and <code>closed</code>.</p>
+</li>
+<li>Two more optional fields show how far a topic is and what runs for it now. <code>progress: 42</code> or
+  <code>progress: 42%</code> is a whole number from 0 to 100 with at most one <code>%</code> after it; any other value
+  (a sign, a space, a fraction, a number above 100, words) is no progress, and it never breaks the
+  rest of the line. <code>running: webprogress (aedev); release train (aedev)</code> is a list of items
+  separated by <code>;</code>, each trimmed, empty ones dropped. The card keeps the first 6 items and counts
+  the rest. A value that is no value is treated as not written: a newer checkpoint with it leaves
+  the older value in place.</li>
+<li>Progress and running work are a checkpoint's own: like every field, each shows the newest
+  record that carries it, and a newer checkpoint without the field leaves the older value in
+  place. The age shown is the time of the record that carried the field, not of the topic's newest
+  record: <code>as of 12 min</code>, then hours (<code>as of 3 h</code>) and days. A Moving topic shows a thin bar with
+  its percent and that age under its row in the side panel; the card of any topic shows the bar,
+  the percent and the age under <strong>Progress</strong>, and the list with its age and <code>+N more</code> under
+  <strong>Running</strong>. A value older than 2 hours is muted and marked <strong>stale</strong>. The items are text, never
+  markup. The page draws the age from its own clock and redraws it every 30 s without asking
+  ae web for anything; a new value shows with the next poll, as every other field does, with no
+  reload.</li>
+<li>The memos come from the orchestrator seat's session and from every kept archive that the seat
+  published, renamed or not. Each field shows the newest record that carries it; later
+  incarnations rank above earlier ones and, within one memo, later lines above earlier ones. The
+  other records are the card's history, <strong>Earlier records</strong>, folded with their count until you
+  open it, each shown as its fields, one <code>name: value</code> line per field.</li>
+<li>The card's title is its heading, and under it <code>#&lt;slug&gt; · &lt;group&gt; · &lt;time&gt;</code>. The time is that of
+  the topic's newest record, on a 24-hour clock; its tooltip names that record's session and
+  incarnation uuid. The title is no field again, and the state is a field only when it differs
+  from the group (<code>needs</code> matches <strong>Needs you</strong>). A field or an earlier record shows its own time,
+  muted, only when its record has another origin than the header's; its tooltip names the session.</li>
+<li>The card has sections, not boxes. Its title is 17 px in the strong ink, and each field's heading
+  is a small muted word in sentence case. <strong>Pin</strong> is muted until the topic is pinned, then it has
+  the link colour. <strong>Earlier records</strong> opens under a chevron, and a thin rule parts its records.
+  A decision's question has no bar beside it. An ordinary option has a 1 px edge and no fill, the
+  recommended one has the accent fill, and a thin rule parts one decision from the next.</li>
+<li><strong>Last reviewed</strong> is the time of the topic's newest record, whatever it carries.</li>
+<li>A topic needs you when its state is <code>needs</code> or when a DECIDE item on the orchestrator's board
+  that tags it with <code>#&lt;slug&gt;</code> has no answer, or an answer that did not reach the orchestrator. Your
+  own open ask from <code>ae chat</code> that tags it makes it wait for a reply.
+  The card of a tagged topic shows each DECIDE item that tags it with its answer (see
+  <a href="#owner-lines-from-the-desk">Owner lines</a>).</li>
+<li>A checkpoint without a readable state is shown as an unreadable checkpoint with its raw text.</li>
+<li>A memo over 8 MiB shows none of its topics, and the column names it until <code>ae web</code> restarts.
+  Archives that are being written, damaged or not proven to come from the seat are not read.
+  While at least one is damaged, a line under <strong>All topics</strong> counts all three kinds.</li>
+</ul>
+<p>Clicking a row in <strong>All topics</strong> selects the topic. <code>GET /api/topic/&lt;slug&gt;</code> serves its card from
+the same snapshot as the chat.</p>
+<h2 id="column-widths">Column widths<a class="headerlink" href="#column-widths" title="Permanent link">&para;</a></h2>
+<p>From 1100 px the topic panel is 232 px wide and the right panel 24% of the window between 280 and
+360 px. A handle on the inner edge of each of the two resizes it: drag it with the mouse or a
+finger, or move the focus to it and press Left or Right, which move the handle 16 px, or 64 px
+with Shift. A double click on the handle, or Home on it, gives the column its default again. While
+you drag a handle, its keys, a double click and other presses on it change nothing. The topic panel
+takes 180 to 480 px and the right panel 240 to 560 px, and the chat column keeps at least 360 px.
+On a window too narrow for both widths the right panel gives way first, and the widths come back
+when the window has room. Below 1100 px both side columns are 240 px and have no handle, and below
+760 px the page shows one view at a time. There the <strong>Topics</strong> tab at the bottom carries the number
+of open needs, as does the <strong>Overview</strong> tab: the decisions that need you, the topics in state
+<code>needs</code> without one and the dead seats. Your browser keeps each width you set (see
+<a href="#security">Security</a>).</p>
+<h2 id="revisit-and-the-walk">Revisit and the walk<a class="headerlink" href="#revisit-and-the-walk" title="Permanent link">&para;</a></h2>
+<p>The <strong>ae</strong> row's panel holds the Revisit line: one quiet topic by name, with its next step
+(else its last state, else what it is), its last review time, <strong>Open topic</strong>, <strong>Next</strong> and <strong>Walk
+the quiet topics (n)</strong>. On a narrow screen the same line also sits above the chat while
+<strong>ae</strong> is selected. The shown topic lives only in the browser tab, and one that stops
+being quiet falls back to the first. The Revisit line is a section of the panel with a small
+heading, not a box. The walk is a dialog in the rail colour with a thin step bar in the moving
+colour.</p>
+<ul>
+<li>Quiet topics are ordered by last review, the oldest first. A review time that is no
+  <code>YYYY-MM-DDTHH:MM:SSZ</code> (empty or hand-edited) counts as the oldest, and equal times go by slug.
+  <code>desk.revisit</code> of <code>GET /api/state</code> lists them in that order and each entry's <code>next</code> names the
+  following slug, the last one pointing at the first, so Next wraps and a single topic points at
+  itself.</li>
+<li>The walk shows one quiet topic at a time with its what, last and next, and <strong>Keep</strong>, <strong>Ask for a
+  next step</strong>, <strong>Close with one line</strong>, <strong>Skip</strong> (only when the topic is no longer quiet) and
+  <strong>Stop</strong>. A card has <strong>Close with one line</strong> too, the same dialog for one topic, for every Quiet,
+  Moving or Parked topic. A topic under <strong>Needs you</strong> or <strong>Waiting for a reply</strong> (a request waits for you or for the
+  orchestrator, or its state says it needs you), a closed one and an unreadable one cannot be
+  closed. <code>GET /api/topic/&lt;slug&gt;</code> carries <code>verdict</code>: <code>null</code> for those, else the lines
+  <code>keep</code>, <code>ask</code> and <code>close</code> (the start of the closing line, <code>#&lt;slug&gt; close</code>, ending in a space) and
+  <code>reason_max</code>. The page reads the card again before each send; a topic that left the quiet group
+  shows <code>no longer quiet</code> with Skip and Stop only.</li>
+<li>A verdict is one ordinary owner ask in the composer's own path (cap of ten open asks not yet accepted, claim,
+  receipt): <code>#&lt;slug&gt; keep</code>, <code>#&lt;slug&gt; ask</code> or <code>#&lt;slug&gt; close &lt;reason&gt;</code>. The page holds no store
+  of its own and the server never validates a verdict. The reason is trimmed and has 1 to
+  <code>reason_max</code> (200) Unicode scalar values, with no control character and no line break, so a
+  verdict stays one line. The page checks every input and cancels a paste with a line break.</li>
+<li>The orchestrator seat turns a verdict into a topic record and answers the ask: <code>review: keep</code> or
+  <code>review: ask</code> moves the review time and nothing else, and <code>state: closed</code> with <code>close: &lt;reason&gt;</code>
+  (and <code>review: close</code>) closes the topic. The record comes first, so the topic moves in one step.
+  Until the ask is answered the topic shows under <strong>Waiting for a reply</strong> with an <strong>Owed to you</strong> wait, and
+  it is not offered a second verdict. A reason that tags another topic (<code>#other</code>) also makes that
+  topic wait until the answer.</li>
+<li><strong>This page does nothing visible until the orchestrator's charter teaches the topic records and
+  the verdict lines.</strong> The charter is not part of <code>ae web</code>. A seat that writes <code>status:</code> or prose
+  in <code>state:</code> leaves every topic unreadable, so no topic is Quiet: the Revisit line, the strip
+  above the chat and the walk do not appear. A seat without the verdict rule reads
+  a verdict line as a plain chat message and writes no record.</li>
+<li>A server receipt settles a step. <code>sent</code> and <code>unknown: may have landed, not resent</code> are final:
+  the walk shows the outcome and moves on, and the end screen lists each topic. A <code>refused</code>
+  receipt stays on its topic with <strong>Try again</strong>, which sends a new draft; the owner may edit the
+  reason first. A refusal is a definite answer of the server for that draft: nothing was sent. An
+  absent answer is not one, see <strong>Check again</strong> below. A single close from a card dismisses its
+  dialog on a <code>sent</code> receipt and leaves the result, <code>Closing line sent for #&lt;slug&gt;: …</code>, on that
+  card as a status line. When the orchestrator changes while a step is open, the walk sends no new
+  line: the open attempt still checks its own receipt with its first body, and every later step
+  waits until the walk is opened again. With ten asks open the console refuses with
+  <code>cap-full: 10/10 …</code> and the walk waits at that step: answer or withdraw one open ask, then press
+  <strong>Try again</strong>.</li>
+<li>Without any receipt (about two minutes, or ae web not reachable) the step shows <strong>Check again</strong>,
+  which posts the same body and draft id once more; when every post of that draft id was a <code>503</code>
+  (see Sending), nothing was sent and the button reads <strong>Send again</strong>. Until a receipt arrives, <strong>Stop</strong>, Escape and a
+  click outside the dialog do nothing. Reloading the page is the only other way out; it ends the
+  walk and the page can no longer say what happened to that draft.</li>
+</ul>
+<h2 id="sending">Sending<a class="headerlink" href="#sending" title="Permanent link">&para;</a></h2>
+<p>The composer under the chat sends one owner ask to the orchestrator's main seat, the same ask <code>ae chat</code> opens: it passes the console's own admission, so the cap of ten open asks not yet accepted holds, and a draft past it
+waits <code>cap-full</code> until one is accepted or closed. Its opening also records <code>origin</code> as <code>web:local</code>, and the actor stays
+<code>console:local</code>. The label grants nothing: no authority check reads it, and only
+<code>requests --verify</code> prints it, as its <code>origin:</code> line
+(<a href="../internals/events/">origin on an event</a>).</p>
+<p>With a topic selected, a chip names the tag, and the draft is sent as <code>#&lt;slug&gt;: &lt;draft&gt;</code>; the
+chip's <strong>×</strong> sends that one draft without it. While an attempt is open the chip shows the tag that
+attempt carries. One draft is the exception: an exact selection of an offered option of a
+board decision of this topic, such as <code>D12 1</code>, is sent bare with the decision's bind, as the answer
+controls send it, because a tagged line is conversation and no seat can prove it as a board
+answer. A decision that is already answered is sent bare without the bind: that line changes the
+answer. Any other draft, a near miss such as <code>D12 1 please</code>, keeps its tag. The chip, the draft, <strong>Attach image</strong> and <strong>Send</strong> sit in one bar. The bar shows a
+1 px focus ring while any of them has focus, and a halo only while the draft has it. Under keyboard
+focus, the chip's <strong>×</strong> and <strong>Send</strong> also show their own 2 px ring. Tab from the draft reaches
+<strong>Send</strong>, then <strong>Attach image</strong>. The draft grows with its lines up to 40%
+of the window and then scrolls. Enter or <strong>Send</strong> sends; Alt+Enter
+or Shift+Enter starts a new line. On a touch screen whose keyboard is open, Return starts a new line
+and <strong>Send</strong> sends: the page takes the keyboard as open when more than 150 px of its height is gone.
+A floating or split keyboard takes none, so Return sends there. No hint line names the keys. The placeholder names the route:
+<code>Message ae</code> when the orchestrator's seat has its session's name, else
+<code>Message &lt;seat&gt; in &lt;session&gt;</code>.
+The bar has two rows: the draft over its full width, and under it the chip at the left, and
+<strong>Attach image</strong> and <strong>Send</strong> at the right. An empty draft is one line and a long placeholder ends
+in an ellipsis. On a desktop the bar is as wide as the messages and a slug longer than about 24
+characters ends in an ellipsis; on a narrow screen it wraps, so the whole name shows. While the
+draft is tagged, the name of <strong>Send</strong> is <code>Send to #&lt;slug&gt;</code>.
+An Enter that confirms an input method's candidate never sends, a held Enter sends once, and Ctrl
+or Cmd with Enter sends like Enter.</p>
+<p>A draft belongs to the topic it was typed in, and <strong>ae</strong> has its own: selecting another topic
+shows that one's draft and keeps the focus, and a reload keeps them all. While an attempt is open
+or an image is being saved, the composer stays on that draft and its chip. A receipt that stays
+over another topic's draft names its own first, <code>#&lt;slug&gt; ·</code>. A draft whose topic was renamed or
+removed, or closed after you began it, moves below the <strong>ae</strong> draft, and a note there says so.</p>
+<p>A paste (Cmd+V or Ctrl+V) of a clipboard image into the draft works like <code>^V</code> in the TUI chat
+(<a href="../chat/">chat</a>, "Input"). A paste that carries an image is the image, also when it carries
+text as well; a paste without an image is an ordinary text paste. The page posts the image to
+<code>POST /api/paste</code>, and ae web saves it with the TUI chat's own store: a PNG of at most 20 MiB,
+mode 0600, under the orchestrator session's <code>messages/</code>. The draft then shows <code>[Image #N]</code> at
+the caret, with a space where needed; N counts on from the highest image the draft holds. Only
+the label the page put in is an image: a <code>[Image #N]</code> typed by hand stays text. The label is one
+unit: Backspace at its end or Delete at its start erases it whole, Left and Right pass it, and a
+caret put inside it moves after it. A send carries <code>[Image #N: "/abs/path"]</code>, so the seat reads
+the absolute path, and the chat shows the label <code>[Image #N]</code> only.</p>
+<p><strong>Attach image</strong> (a paperclip) opens a file picker for PNG, JPEG, GIF and WebP images, several at a
+time. Image files dropped on the composer go the same way; while files are dragged over it, the bar
+shows a dashed accent border. A PNG goes up as it is. The page draws a JPEG, a GIF (its first
+frame) or a WebP on a canvas and sends that PNG, so the 20 MiB limit applies to the PNG that is
+sent. Each image gets its own label at the caret, in the order given, and the draft gets the focus
+back. Any other file is refused with <code>&lt;name&gt; is not a PNG, JPEG, GIF or WebP image</code>. An image the
+browser cannot read gives <code>&lt;name&gt; could not be read as an image</code>, and one over the limit
+<code>&lt;name&gt; is over 20 MiB as a PNG</code>. A refused file does not stop the images after it. A file dropped
+anywhere else on the page does nothing, and dragged text still drops into the draft as text. While
+a send is open, while no orchestrator route is known and while an image is being saved, the button
+is disabled and a drop does nothing.</p>
+<p>An image erased from the draft before a send is removed at once (<code>POST /api/paste/drop</code>, which
+removes only an image this listener saved and still remembers, the last 256); a sent one stays,
+and so does one the listener no longer remembers. Another edit that breaks a label leaves its
+rest as plain text and removes the image, and an undo brings back the text only. A draft holds
+at most 32 images. A paste that is not a PNG, is over 20 MiB or would be the 33rd image shows
+its reason (<code>clipboard image is not a PNG</code>, <code>clipboard image over 20 MiB</code>,
+<code>draft already holds 32 attachments</code>), and the draft stays as it was. A paste is never
+converted: a clipboard image that is not a PNG is refused. A pick or drop that would be the 33rd
+image shows <code>draft already holds 32 attachments</code>, and no image after it goes in. One image is
+saved at a time, and <strong>Send</strong> waits for it.</p>
+<ul>
+<li>Every request has a deadline: a state poll 5 s, a paste 60 s, every other request 8 s. A send
+  with no answer in time is posted once more with the same body, and only then does the page say
+  <code>no receipt yet: it may still land</code> and offer <strong>Check again</strong>.</li>
+<li>Every draft gets one draft id from <code>GET /api/nonce</code>. The page posts the text, the draft id and
+  the route it shows (<code>POST /api/send</code>) and repeats that same post until it gets a receipt, so a
+  lost answer or a restarted listener never sends the draft twice. While the server answers that
+  the draft waits, the page keeps asking. When no answer at all comes in about two minutes, or ae
+  web is not reachable, <strong>Check again</strong> posts the same body once more; the draft cannot change
+  until an answer settles it. A <code>503</code> refuses a draft before the listener accepts it, so nothing
+  was queued, claimed or typed, and it names its cause in <code>why</code> (<code>error</code> stays <code>busy, retry</code>):
+  <code>ae web is switching to a new version</code>, <code>ae web is overloaded</code> (the acceptor's queue was full),
+  <code>50 messages wait</code>, <code>1 MiB of messages wait</code>, <code>512 drafts and kept answers fill ae web, wait for room</code> or
+  <code>an earlier message to &lt;seat&gt; waits and ae cannot read &lt;seat&gt;, withdraw it first</code>. The page
+  shows the cause while it retries. If about two minutes of answers were <code>503</code> and every post of
+  that draft id so far was a <code>503</code>, it ends with <code>not sent: &lt;why&gt;; nothing was typed; Send again sends it now</code> and the button reads <strong>Send again</strong>: the next press sends the same body and draft
+  id, so the draft still goes at most once. If any post of that draft id drew a receipt, a <code>202</code>,
+  another status or no answer at all (the network, a timeout), the draft may have been accepted:
+  the page says <code>no receipt yet: it may still land</code> and keeps <strong>Check again</strong>.</li>
+<li>The receipt names the request id and one outcome: <code>sent</code>, <code>refused</code> with the console's words,
+  or <code>unknown: may have landed, not resent</code> when input may have reached the seat. A sent or
+  unknown draft leaves the composer; a refused one stays to be edited and sent as a new draft.
+  The first key you press in the draft after a send clears a <code>Delivered</code> receipt or a waiting
+  line; a refused or unknown receipt and an error line stay.</li>
+<li>The route is the orchestrator session, its lead pair and each seat's launch, signed with the
+  listener's key. A draft is carried only to the route it was written against: when the role or
+  the pair changed, the answer is <code>the orchestrator changed, reload</code> and nothing is sent.</li>
+<li>A draft id is good for 24 hours. An older one, or one from a stopped listener that never sent it,
+  answers <code>expired draft id: send it as a new message</code>.</li>
+<li>A draft whose seat is not ready waits in the listener's memory, in post order per seat, as the
+  owner chat's lines do (<a href="../chat/#waiting-lines">waiting lines</a>). The answer while it waits is
+  <code>202</code> with <code>state</code>, <code>id</code> (its request id) and <code>words</code>, and the page shows the words:</li>
+<li><code>queued (&lt;n&gt; ahead, waiting: &lt;why&gt;)</code>: nothing was typed for this attempt yet; after a
+    confirmed Retry, the earlier paste may still have landed. <code>&lt;why&gt;</code> is what holds the seat
+    (<code>busy</code>, <code>draft</code>, <code>prompt</code>, <code>held</code>, <code>cap-full</code>, to which the page adds <code>: ten lines have no answer</code>, and the other words of
+    <a href="../troubleshooting/#a-chat-line-stays-queued-or-paused">A chat line stays queued or paused</a>),
+    <code>ready</code> before the first look, or <code>paused</code> behind a paused draft. For <code>draft</code>, the row
+    asks you to check the pane and send or clear the unsent text. A <code>held</code> row adds
+    <code>· held at &lt;session&gt;:&lt;window&gt;</code> (<code>queued (0 ahead, waiting: held) · held at work:0</code>) when the
+    session's writer lease is the lock held and its holder left a record that reads: a session
+    name and a window number of at most 5 digits, never any other text. Only the
+    writer lease's own refusal names it. A held admission alone, a record that does not read and
+    the record that a free lease keeps from a holder that is gone leave the row bare, and the
+    next attempt's outcome replaces any name.</li>
+<li><code>sending…</code>: this draft is being delivered now.</li>
+<li><code>Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.</code>
+    Inspect the pane. Choose Withdraw to release the queue. ae never repeats this paste automatically.</li>
+<li><code>paused: the message before may have landed (unknown|uncertain) — check &lt;seat&gt;; Withdraw or Retry</code>: its outcome is not proven, so it and every draft behind it wait for you.</li>
+</ul>
+<p>A waiting draft is tried again each time its seat reads ready: one empty, idle input box, never
+  a press of Enter on text the box already holds. At most 50 drafts or 1 MiB wait in one listener,
+  and with the answers it keeps for drafts that left without a claim at most 512; past that a
+  send answers <code>busy, retry</code> with the cap in <code>why</code>, and the page retries it. A draft that waits 30 minutes,
+  or whose seat changed state under delivery 20 times, is refused with those words, and so is
+  every draft behind it (<code>not sent: an earlier message to &lt;seat&gt; failed</code>). A seat replaced,
+  retired or relaunched before the draft reached it refuses it with
+  <code>&lt;seat&gt; changed while waiting (&lt;what&gt;)</code>. A seat whose input box ae cannot read gets one attempt
+  per draft, as before, and never waits: while a draft to it waits, a send to it answers
+  <code>busy, retry</code>. A seat that cannot be found at the post refuses the draft at once, with no id.
+- <strong>Withdraw</strong> (<code>POST /api/withdraw</code> with <code>{"nonce":"&lt;draft id&gt;"}</code>) takes back a queued or paused
+  draft. The receipt is <code>refused</code> <code>withdrawn</code> when no attempt typed it, or <code>unknown</code>
+  <code>withdrawn: it may have landed, not resent</code> when an earlier attempt may have typed it. A
+  draft being delivered answers <code>being delivered now</code>. Every later post of that draft id
+  answers the same receipt, and so does a later Withdraw or Retry of a draft that no longer
+  waits.
+- <strong>Retry</strong> (<code>POST /api/retry</code> with <code>{"nonce":"&lt;draft id&gt;","step":"ask"}</code>) asks first:
+  <code>retry may paste a second copy if the first landed</code>. <strong>Confirm</strong> (<code>"step":"confirm"</code>) queues the
+  draft again at its seat's head with the same request id; <strong>Keep</strong> (<code>"step":"keep"</code>) leaves it
+  paused. A draft whose ask row exists but whose submit is not confirmed (<code>uncertain</code>) refuses a
+  retry: if it did not arrive, send it again as a new message. Only a retry you confirm can paste
+  twice; ae never does on its own. A retried draft that ends without <code>sent</code> is <code>unknown</code> and
+  says <code>&lt;what happened&gt;: it may have landed, not resent</code>.
+- Right before the first input, the send worker writes a claim for the draft id under
+  <code>&lt;state root&gt;/web/claims/</code> (mode 0600, synced to disk) and settles it with the outcome
+  afterwards. A draft that only waited has no claim. A claim without an outcome is never carried
+  again by another listener: its retry answers unknown. When no claim can be written, nothing is
+  sent and the next retry answers <code>refused</code> with the reason. Claims older than 7 days are
+  removed.
+- <strong>Kept lines.</strong> Before the listener answers that it accepted a draft, it writes the posted body
+  to <code>&lt;state root&gt;/web/lines/&lt;sha256 of the draft id&gt;</code> (mode 0600, synced to disk). If it cannot,
+  or if 512 records are kept already, it refuses the post with <code>not sent: ae web could not keep this line: &lt;why&gt;</code> and the text stays in the box. The record goes when the line is proven sent and
+  on <strong>Withdraw</strong> or <strong>Clear</strong>. A record that can be read also goes after 7 days, and a damaged one
+  stays until <strong>Clear</strong>. Known limit: a record that someone edits by hand while its line waits
+  shows the edited text beside the controls of the queued one, and it goes when that one is sent.
+  <code>GET /api/lines</code> lists the records, and the page shows them above the
+  composer, each with its time and one of: the waiting words (with <strong>Withdraw</strong>, and <strong>Retry</strong> for
+  a paused line); <code>queued, never sent</code>, only when no claim was ever written; <code>may already have been sent</code>; <code>not sent: &lt;why&gt;</code>; or <code>this kept line cannot be read</code>. <code>POST /api/clear</code> with
+  <code>{"line":"&lt;name&gt;"}</code> removes a record that does not wait (<code>409</code> while it waits). Nothing is sent
+  again by itself.
+- A listener that stops sends no waiting draft later. The next listener answers <code>expired draft id: send it as a new message</code>, or <code>unknown</code> for a draft that had a claim, and the kept line says
+  what is true of it.
+- An installed <code>ae web</code> follows a change of the command link. When the link changes to another
+  core and automatic upgrades are on, it replaces itself with that core on the same port once no
+  draft is queued, paused or carrying. While a draft waits for its seat or is paused, the listener
+  keeps serving and admitting sends, checks again every few seconds and does not replace itself,
+  so withdraw or retry a paused draft to let the switch go on. With nothing queued or paused it
+  turns sends away (<code>busy, retry</code>, <code>ae web is switching to a new version</code>) from that moment: while
+  a sole carry in flight, which ends in seconds, finishes (a carry that ends paused makes it give
+  up and admit sends again at once), and then through the replacement itself, until the new
+  process serves or a failed replacement reopens admission. A different version that
+  the link already named when the listener started is never followed. The new core has a new
+  key, so it prints a new link, and a draft that was sent is answered from its claim. An open tab
+  stays signed in (<a href="#kept-sign-ins">Kept sign-ins</a>); an open walk says
+  <code>The orchestrator changed since this opened</code>, because the key signs the routes. A failed
+  switch is printed once per version
+  (<code>ae web: cannot follow version &lt;v&gt;: &lt;why&gt;; still serving &lt;old&gt;</code>) and the old core keeps serving.</p>
+<h2 id="owner-lines-from-the-desk">Owner lines from the desk<a class="headerlink" href="#owner-lines-from-the-desk" title="Permanent link">&para;</a></h2>
+<p>Two more lines go to the orchestrator's main seat through the same send path, the same draft id and
+the same admission as the composer, so the cap of ten open asks not yet accepted holds and a line past
+it waits <code>cap-full</code>.</p>
+<ul>
+<li><strong>Answer a decision.</strong> A DECIDE item is answered on the card of each topic it tags, or in the
+  <strong>ae</strong> row's panel when it tags none. The page sends one chat line, <code>D&lt;n&gt; &lt;answer&gt;</code>: for
+  example the item <code>D67</code> and the answer <code>1</code> send <code>D67 1</code>.</li>
+<li>A text <code>Question? 1) a 2) b (recommend 2) #slug</code> offers the options as one choice. The options
+    are numbered <code>1)</code> to at most <code>9)</code> in order, each at the start of a word, and <code>(recommend N)</code> or
+    <code>(Empfehlung N)</code> may follow the last one. Trailing <code>#slug</code> words belong to no option. The
+    answer is the chosen number. Each option is a button: one click on it sends it, and the
+    recommended one is filled. There is no second step.</li>
+<li>Any other text takes a typed answer of 1 to 120 Unicode scalar values, with no control
+    character, line break or paragraph break, and no space at either end (the page trims it as
+    Rust's <code>str::trim</code> does). Enter or <strong>Answer</strong> sends it; <strong>Answer</strong> stays off while nothing
+    valid is typed.</li>
+<li><code>GET /api/state</code> names each item's <code>choices</code> (<code>null</code> for a typed answer); it carries no reserved field.</li>
+<li><strong>Talk it over</strong> sends a question or objection instead, as the ordinary chat line
+    <code>#&lt;slug&gt; D&lt;n&gt;: &lt;text&gt;</code> (without <code>#&lt;slug&gt;</code> there), with no decision proof.
+    It does not answer the item.</li>
+<li><strong>Answered decisions.</strong> A decision for which the journal proves a choice shows <code>Answered: 2) Wait</code> in place of its options. A post with its bind gets <code>409 D1 is answered: 2) Wait. Type D1 &lt;other number&gt; to change it.</code>, the words of the Telegram bridge, and a post while another answer
+  for it waits gets <code>409 D1 has a waiting answer: withdraw it first</code>. <code>D1 &lt;n&gt;</code> typed in the
+  composer goes as that bare line, which changes the answer. An answer the orchestrator did not get,
+  one pasted and held or discarded, still needs you: the card says so and the decision counts.</li>
+<li><strong>No orchestrator to send to.</strong> Without a route to a proven orchestrator, the options, <strong>Talk it
+  over</strong>, the talk line's <strong>Send</strong> and a card's <strong>Close with one line</strong> are off, and they say the
+  composer's words, <code>No orchestrator to send to</code>. An open attempt keeps <strong>Check again</strong>.</li>
+<li><strong>Ask for a new topic.</strong> The box at the top of the <strong>ae</strong> row's panel takes a title of 1 to
+  80 scalar values and suggests a slug: umlauts folded, lowercase, every other run of characters one
+  hyphen, at most 48 characters. <strong>Edit slug</strong> turns the slug into a field of its own, and it stays
+  one. The line is <code>#&lt;slug&gt; new &lt;title&gt;</code>, shown before it is sent; Enter or <strong>Ask</strong> sends it. A slug
+  that does not fit <code>[a-z0-9][a-z0-9-]*</code> or that is a topic already cannot be sent. After a receipt
+  the page shows <code>asked for #&lt;slug&gt;</code> until the orchestrator has filed that topic (a row with a
+  title, a state or a review; the bare row that the open ask itself makes does not count), or for 10
+  minutes at most.</li>
+<li><strong>One action sends.</strong> One click or Enter asks for a draft id and posts at once; there is no
+  countdown and no Undo. A mis-click sends too: <strong>Talk it over</strong> or the orchestrator pane corrects
+  it. The press is checked against the board as the page holds it (the decision with that text,
+  the option offered, a route, a new topic's slug that has no row) and keeps the route it was made
+  against; it never retargets. From the press until a receipt or a refusal the line's controls are
+  off and a second press does nothing, so one press is one draft. The line's status shows
+  <code>sending</code>, then the server's waiting words (<code>queued (&lt;n&gt; ahead, waiting: &lt;why&gt;)</code>, <code>sending…</code> or
+  <code>paused: …</code>) or <code>busy, retrying</code>, then the receipt or the refusal verbatim. A queued or paused
+  line shows <strong>Withdraw</strong>, and a paused one also <strong>Retry</strong>, as for the composer.</li>
+<li><strong>Keys in a line.</strong> In the answer, talk, new-topic and closing-reason lines Enter sends. These
+  lines hold one line only, so Alt+Enter and Shift+Enter do nothing there, and the browser never
+  submits a line on its own.</li>
+<li><strong>Proof against the board.</strong> The state names each decision with a <code>bind</code>, an HMAC under the
+  listener's key over the item and its stored text. The post carries <code>decide:{item,bind}</code> and the
+  line must be exactly <code>&lt;item&gt; &lt;answer&gt;</code>. The server refuses with <code>409 the decision changed, reload</code> and claims nothing when the board no longer holds the item with that text. The send
+  worker proves it again beside the route, so a board replaced while the draft waited settles as
+  changed and nothing reaches the seat. Both are point-in-time proofs: the board can still change
+  between the last proof and the seat reading the line. A card whose text differs from the
+  board's shows its text with its controls off until the next refresh. When the board changes while
+  an answer is on its way, the new text shows no status of the old answer. An answer whose draft id
+  arrives after the change is not posted. Each answer that was posted warns, on the new text, that
+  an earlier answer may have reached the orchestrator, until the server refuses that answer; a
+  refusal of one answer never ends another's warning.</li>
+<li><strong>Check again.</strong> A lost receipt keeps the body and the draft id. <strong>Check again</strong> posts the same
+  body once more and the claim answers with the outcome that landed.</li>
+</ul>
+<p>The orchestrator charter now teaches these lines; that change waited for the owner's decision D20.
+A web <code>sent</code> receipt confirms delivery to the orchestrator. The orchestrator removes a DECIDE item
+only when its relay reports sent. On not-delivered or uncertain, it keeps the item, reports the
+outcome, and does not resend automatically. An older charter may still read the lines as plain chat.</p>
+<h2 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The listener binds <code>127.0.0.1</code> alone and answers only the <code>Host</code> values <code>127.0.0.1:&lt;port&gt;</code>,
+  <code>localhost:&lt;port&gt;</code> and <code>[::1]:&lt;port&gt;</code> (anything else: <code>421</code>). Each <code>POST</code> must carry the matching
+  <code>Origin</code> (<code>403</code>). Every <code>/api/</code> route but the code exchange needs the session secret as a bearer
+  header (<code>401</code>); no cookie exists, so another site's page cannot ride on a session. The file route
+  <code>GET /file/&lt;path&gt;</code> needs no session; <a href="#links">Links</a> says what it serves.</li>
+<li>The app's socket (<a href="#a-link-from-the-app">A link from the app</a>) takes an ask from whoever may
+  connect to it: your user and the superuser. Any such process can make <code>ae web</code> open a signed-in
+  tab in your browser on macOS, or print a fresh link in its own terminal, which is the fallback
+  on Linux. The answer is <code>opened</code>, <code>refused</code> or <code>quiet</code> and nothing else, so the socket gives the
+  asker nothing to sign in with. A printed link is only as private as the terminal that runs
+  <code>ae web</code>: a process that can read that terminal, as a tmux client can read a pane, reads the
+  link. An <code>ae web</code> that the app started prints no link, so its tmux pane holds none.</li>
+<li>The page keeps four things in the browser. The session secret is in the tab's <code>sessionStorage</code>,
+  as above. A composer draft that <code>ae web</code> does not hold, or an attempt with no answer, is there
+  too, under <code>ae-web-draft</code>, until the listener has it or the tab closes. The listener keeps a line
+  it accepted and has not proven sent on disk, readable by you only
+  (<a href="#sending">Sending</a>). The column widths you set (<a href="#column-widths">Column widths</a>) are in <code>localStorage</code> under
+  <code>ae-web-left-width</code> and <code>ae-web-right-width</code>, whole pixels in decimal digits and nothing else.
+  The page reads them as untrusted: another value counts as none, one outside a column's limits
+  shows as the nearer limit, and loading the page never rewrites them. The pins are in
+  <code>localStorage</code> under the key <code>ae-web-pins</code>: a JSON list of topic slugs
+  and nothing else, no chat, card or memo text. The browser keeps it for this profile and this
+  address (host and port), also after <code>ae web</code> stops, so a later page served at the same address
+  can read it, and a slug can give away what a topic is about. Clearing the site's data in the
+  browser removes it. The page reads the list as untrusted: it takes only valid slugs, each once,
+  at most 32. When the browser refuses to store the list, the pins live in that page only until
+  it is reloaded, and the page stops reading and writing the stored list.</li>
+<li>The kept sign-ins (<a href="#kept-sign-ins">Kept sign-ins</a>) have these limits:</li>
+<li>Another process of this machine that binds the port while <code>ae web</code> is down receives the session
+    secret of an open tab that polls, and it can use that secret against the next <code>ae web</code> for up to
+    12 idle hours. <code>ae web --sign-out</code> ends that.</li>
+<li>When <code>web</code> is a link, <code>ae web</code> takes <code>&lt;state root&gt;/web/lock</code> through it: in the directory the link
+    leads to, whoever owns it, it creates an empty <code>lock</code> when there is none, and it locks a regular
+    <code>lock</code> that is there in place and leaves its bytes alone. The link, that
+    directory and its path are trusted as before, for compatibility with the older core: whoever may
+    write them can hold that lock or remove it. The risk is inherited, not new. <code>ae web</code> reads and
+    writes no session record there, and <code>--sign-out</code> takes no lock there.</li>
+<li>The path of the state root and its ancestors are trusted, as they are for all of ae. Whoever may
+    write one of them can delete, rename or roll back <code>web</code>, also past a <code>--sign-out</code>, and the group
+    of a group-writable state root is trusted the same way. <code>ae web</code> proves that the path names the
+    directory it opened before and after each step, and it does not judge the ancestors.</li>
+<li>"Owner" is the user that owns the state root. An <code>ae web</code> that another user runs, root with
+    <code>sudo</code> included, therefore judges the files of the state root's owner, not its own.</li>
+<li>Access control lists are not checked. A restored backup of <code>web</code> signs in the sessions it holds
+    until their 12 idle hours end.</li>
+<li>A running listener counts idle time on its monotonic clock, which does not count the time the
+    machine sleeps, and a restart counts on the wall clock. A wall clock set forward ends kept
+    sessions earlier. One set back, or a sleep before a write, extends them by that time. A record
+    from the future is dropped.</li>
+<li>Agent text is never markup in the page: <a href="#formatting">Formatting</a> names the closed subset, and
+  the page makes no HTML from a string.</li>
+<li>Every answer carries <code>Cache-Control: no-store</code>, a content security policy without inline script
+  or style, <code>nosniff</code>, <code>no-referrer</code> and same-origin opener and resource policies, and closes its
+  connection. The one exception: an HTML file of the file route has no content security policy, so
+  its scripts run in this origin. They have no session secret, so <code>/api/</code> refuses them, but they can
+  read other files that the chat links.</li>
+<li>A request must arrive whole within 10 s and an answer must leave whole within 10 s; a slow
+  client costs one of four readers for that long, and a full queue of 16 answers <code>503</code>.</li>
+<li>The listener reads only a target that is <code>/</code> followed by visible ASCII. That is close to
+  <a href="https://www.rfc-editor.org/rfc/rfc9112#section-3.2.1">origin-form</a>, but a raw <code>#</code> passes. An
+  absolute-form target such as <code>GET http://127.0.0.1:7480/ HTTP/1.1</code> gets <code>400</code>: a deliberate
+  deviation from <a href="https://www.rfc-editor.org/rfc/rfc9112#section-3.2.2">RFC 9112 §3.2.2</a>, which
+  asks a server to accept it, because no browser sends absolute-form to an origin. A <code>GET</code> whose
+  <code>Content-Length</code> is positive gets <code>400</code>, or <code>413</code> when the length is over the 64 KiB body limit.
+  Only <code>POST /api/paste</code> takes a body up to 20 MiB, and the listener reads such a body only after
+  its <code>Host</code>, <code>Origin</code> and bearer passed.</li>
+<li>The page's icon is <code>/assets/icon.svg</code>, a static image served like the other files, so the
+  browser asks for no <code>/favicon.ico</code> and logs no error for it. A <code>data:</code> icon would break the
+  content security policy (<code>img-src 'self'</code>). Every form field has a name.</li>
+<li>The page's three library files (Preact 11.2.0, its hooks and htm 3.1.1) are vendored and pinned
+  by SHA-256 in <code>src/l5_ui/web/assets/VENDOR.md</code>; there is no build step. Their licence texts
+  (MIT for Preact, Apache-2.0 for htm) are served unchanged at <code>/assets/licenses.txt</code>, which needs
+  no session.</li>
+</ul>
+<h2 id="browser-smoke">Browser smoke<a class="headerlink" href="#browser-smoke" title="Permanent link">&para;</a></h2>
+<p>The gate has no JavaScript engine, so it proves the wire and pins the page's sources, but it
+never runs the page. <code>just web-smoke</code> does, on demand: it is a required receipt at a web freeze
+and before each web release, and it is never part of <code>just test</code>, <code>just test-affected</code>, the Mac
+subset, mutants or CI. The test (<code>tests/it/deliver/web_smoke.rs</code>) is <code>#[ignore]</code>d and runs only
+when <code>AE_WEB_SMOKE=1</code>, which only the recipe sets.</p>
+<ul>
+<li>The run starts one listener on <code>127.0.0.1</code> over a scratch state root whose orchestrator is the
+  delivery tests' fake TUI, and one headless Chrome with a scratch profile and home. Chrome is the
+  absolute path in <code>AE_WEB_SMOKE_CHROME</code>, else <code>/usr/bin/google-chrome</code> on Linux and
+  <code>/Applications/Google Chrome.app/Contents/MacOS/Google Chrome</code> on macOS; the recipe never looks
+  it up through <code>PATH</code>.</li>
+<li>It drives one tab over the DevTools protocol. Every click is a real pointer press and release
+  at the control's centre, after a hit test proves the press lands on that control.</li>
+<li>Four cells, each a fresh load: 1440x900 light, 360x740 light, 360x740 dark and 1440x900 dark.
+  Each cell checks that
+  the modules load under the strict CSP header with no exception, console error, dialog or CSP
+  violation (<code>modules</code>); that a topic titled <code>&lt;img src=x onerror=alert(1)&gt; &amp; &lt;/p&gt;</code> shows that
+  literal text and the page holds no <code>img</code> and no inline script (<code>hostile-literal</code>); the scheme's
+  page background (<code>theme</code>); and no horizontal scroll with the draft box inside the viewport
+  (<code>fits</code>).</li>
+<li>A wide cell types a draft under All, clicks a topic row and checks that the card opens with that
+  topic's own draft while All keeps the typed text (<code>draft-kept</code>), and that the composer keeps the
+  focus (<code>focus-kept</code>). A narrow cell takes the same way through Overview, the topic and back to
+  Chat (<code>draft-kept</code>).</li>
+<li>Every cell checks the Revisit line: the oldest quiet topic shows, Next cycles through the
+  fixture's three quiet topics and wraps (<code>revisit</code>), and on a narrow screen the walk dialog fits
+  the viewport with the focus on Keep (<code>walk-fits</code>).</li>
+<li>The 1440x900 dark cell selects <strong>ae</strong>, clicks Send and waits for the <code>Delivered</code> receipt with
+  its request id in its tooltip;
+  the fake TUI must have received the draft once (<code>sent</code>). It then walks the three quiet topics,
+  each verdict reaching the fake TUI once as the exact line (<code>walk-keep</code>, <code>walk-ask</code>,
+  <code>walk-close</code>), and runs the edge cases against a held send endpoint: no dismissal while a
+  carry is open, an unknown receipt advancing, a cap refusal with Try again (<code>walk-dismissal</code>,
+  <code>walk-cap</code>), the card's close button for ineligible topics (<code>walk-card</code>) and the reason's
+  bounds, 200 accepted and 201, blank, line break and pasted line break refused (<code>walk-reason</code>).</li>
+<li>The same cell then checks three guards in one page (<code>guard-skip</code>, <code>guard-selection</code>,
+  <code>guard-route</code>): a step without a receipt keeps <strong>Check again</strong> and its draft id when its topic
+  leaves Quiet, so Skip, Escape and a click outside do nothing; the Revisit line keeps its topic
+  when another one leaves and returns; and a changed orchestrator route stops new sends while the
+  open attempt checks its receipt with its first body. The checks replace only the replies of
+  <code>/api/send</code> and the route id of <code>/api/state</code>.</li>
+<li>After the four cells, one signed-out stage runs in the same tab. Each load is a full document
+  load, and the page's own requests are counted by a script that runs first in each new document
+  and counts the fetches the page makes to <code>/api/state</code> (the browser's resource timing does not
+  list a refused fetch). A tab that
+  holds a dead session secret asks <code>/api/state</code> once, shows the refusal and clears the secret, and
+  then asks nothing for 12 s although three <code>visibilitychange</code> events wake it
+  (<code>signed-out-quiet</code>). A tab with no session asks once, and one with a refused code asks nothing
+  (<code>signed-out-bare</code>, <code>signed-out-code</code>). The three loads made the listener print exactly one
+  fresh link (<code>signed-out-links</code>). That link's code, set in the halted tab's address bar as a
+  fragment move, signs the tab in without a reload and brings the poll back
+  (<code>signed-out-resume</code>).</li>
+<li>After the signed-out stage, a compose cell runs the owner lines on a second scratch listener, on
+  the two phone sizes and then in 1440x900 dark (<code>s3a-*</code> checks): touch targets of at least 44 px
+  and 16 px inputs, the line and slug rules against the same cases as the server, one press that
+  sends once, a card that is behind the board, a board and a route that change while an answer is
+  on its way to the listener, a lost receipt and Check again, the chip of a new topic and a cap
+  refusal. While the
+  new topic waits, the rows its open ask adds appear without moving its form or <strong>Check again</strong>.</li>
+<li>After the compose cell, the topic selection cases run on listeners of their own in 1440x900
+  dark (<code>t1-*</code> and <code>tab-focus-kept</code>): which topics have a row, the chat each one shows, a row
+  press that keeps the draft and its focus, choices with and without a recommendation, a legacy <code>#reserved</code>
+  marker hidden from the text with live controls, an answer by one click on the recommended option beside a discussion, a
+  board that changes under a choice,
+  and tagged, untagged and verdict-like drafts as the fake TUI receives them.</li>
+<li>After the selection cases, the lifecycle cases run on a listener of their own, in 1440x900 dark
+  and 360x740 dark (<code>t2-*</code>): the mouse wheel over the panel, the selected row in view and a
+  scrolled panel left alone, unread counts across a new conversation, pins across a reload and
+  another tab's write, a closed topic's row, and a damaged or hostile stored pin list.</li>
+<li>The side panel cases run on a listener of their own (<code>t4-*</code>): the groups (also under open
+  asks and after one closes), their order and the fold, newest activity first, a long hostile title
+  in two lines, the need colour and its contrast in both schemes, a topic opened from the folded
+  group, the columns at 1440, 1000 and 760 px, and the three views at 360x740. The <code>t4c-*</code> cases
+  end them: the selected topic that closes shows <strong>ae</strong>, and the one whose last wait ends stays
+  selected in the folded group.</li>
+<li>The Topics accessibility cases follow (<code>t5-*</code>). They check the landmark and named
+  lists in Chrome's accessibility tree, the fold and current row, and keyboard navigation and
+  activation. They check focus when a row moves or leaves and when the draft has focus.</li>
+<li>The desktop polish cases finish the run on a listener of their own (<code>p1-*</code>): the chat's newest
+  turn across a resize and a view switch, the opened last group in view, <strong>All topics</strong> in the
+  panel's order with the one closed topic the panel leaves out, earlier records as fields, the
+  card's provenance once, a name on every form field, and the send controls off without a proven
+  orchestrator. Every cell's console check counts a <code>/favicon.ico</code> error like any other, and each
+  wide cell checks the page's icon (<code>favicon</code>).</li>
+<li>The layout fit cases follow on a listener of their own (<code>p7-*</code>). At 360 and 759 px the three
+  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip stays
+  32 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
+  window, the agent's bubble shares both edges with the composer bar and the owner's its right
+  edge, and under a long draft a 16-character tag shows whole with its <strong>×</strong> inside the chip. The
+  chip has the draft's font and sits under the draft at the left, <strong>Send</strong> sits under the draft
+  at the right, and no hint line shows at any width.</li>
+<li>The chat cases follow on a listener of their own (<code>pa-*</code>), with a journal ask, answer and said
+  line, a two-turn topic and a long owner and agent turn. The words a kind already says and the
+  selected topic's leading tag with its colon stay in the page but are not shown, so the turn
+  starts with its first word, a leading tag under <strong>ae</strong> is dim on
+  an agent's turn, and times read <code>20:15</code> and <code>00:14</code> under a 12-hour locale. At 1920 px a line
+  holds 80 to 125 characters and the owner's bubble is at most 812 px wide. At 1588 x 671 the
+  owner's bubble sits at the bar's right edge beside its label, the agent's keeps both edges and
+  the topic's last turn ends at most 24 px above the composer. At 759 px the owner's bubble keeps
+  its width. A topic without a turn names the newest-turn limit.</li>
+<li>The owner feedback cases follow (<code>p2-*</code>): the default side columns with one top edge that reach
+  the window's edges, the chat between them, no header row, the standing line in view with <code>ae &lt;version&gt;</code>, Enter and the new-line keys in the composer, which names no keys, and in every
+  one-line field, one press that sends once, and the composer bar with its chip and <strong>Send</strong> under
+  the draft, its focus ring and growth.</li>
+<li>The file link cases follow on a listener of their own (<code>p5-*</code>): a chat turn with a file path, a
+  web address and hostile markup shows two links and literal text (<code>p5-chat-file-link</code>), a click
+  on the file link opens the report in a new tab that runs its own script and has no opener and
+  no session (<code>p5-report-new-tab</code>), and of three closed topics the side panel shows only the
+  pinned one and the waited-on one, while <strong>All topics</strong> lists all three (<code>p5-closed-topics</code>).</li>
+<li>The list and frame cases follow on a listener of their own (<code>pc-*</code>). At 1588 x 671 the
+  <strong>ae</strong> row's panel shows the new-topic line, then two decisions, the first at most 140 px below the panel's top,
+  then the Revisit line. A tagged decision shows its question or its text without the trailing
+  tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
+  up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
+  Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
+  high, its count in the need colour at rest and in the text colour when hovered or selected.</li>
+<li>The plain label cases follow on a listener of their own (<code>pe-*</code>). At 1588 x 671 the side
+  panel starts with the <strong>ae</strong> row, which is selected and shows the whole chat, then the
+  <strong>Topics</strong> heading above the groups. The rows below the heading keep their size and sit at most
+  40 px lower than without it, and the <strong>ae</strong> row does not move. The standing line says nothing
+  about the orchestrator while a send can work, and
+  a sent message shows <strong>Delivered</strong> with its request id only in the tooltip. A stopped and an
+  absent orchestrator each show one <code>Cannot send:</code> sentence. At 360x740 the three views stay.</li>
+<li>The composer cases follow on a listener of their own (<code>pd-*</code>), with a 24-character tag
+  and one agent turn. At 1588 x 671 and 1440 x 900 px dark and light and at 760 px, the empty
+  composer is at most 100 px high: the draft is one line over the bar's full width, and under it
+  the chip at the left and <strong>Send</strong> at the right share one centre. The bar keeps the agent turn's
+  edges, and no hint line shows. At 760 px the tag and an enabled <strong>Send</strong> share that row. At 759
+  and 360 px the draft takes the first row and the chip and <strong>Send</strong> the row under it, the field
+  keeps its one-line minimum and its padding, the placeholder names the route, and no hint line
+  shows. A three-line draft grows the field with the row under it kept in the bar, and a resize from 759 to 760 px and back
+  keeps the one field, its draft, caret and focus.</li>
+<li>The restyle cases follow on a listener of their own (<code>rs-*</code>), at 1588 x 671 dark and light.
+  The side columns have the rail colour and the chat and composer the reading colour, with no
+  column border; the selected row has the selection tint and no left bar. The side column, the
+  <strong>All topics</strong> panel and the draft use at most six font sizes, among them 12.5, 14 and 15 px;
+  the group heads are in sentence case without letter spacing, and counts use tabular numbers.
+  Each named colour pair reaches 4.5:1 for text and 3:1 for edges, focus and the moving dot, and
+  so do the sampled labels, links, placeholders and disabled controls. Buttons and links show one
+  2 px focus ring without a halo, the search field and the draft's bar a 1 px ring with a 3 px
+  halo, and every ring reaches 3:1. The empty composer is at most 100 px high. A hovered
+  <strong>All topics</strong> row has the soft fill and its time keeps 4.5:1.</li>
+<li>The chat restyle cases follow on a listener of their own (<code>rs-r2-*</code>), at 1588 x 671 dark and
+  light, with a two-day transcript, a journal system line and a waiting decision. An agent's and
+  a system turn have no border, shadow or fill of their own, and your own turn keeps its tinted
+  10 px box at the bar's right edge. Each day label sits between two 1 px rules, and a waiting
+  decision has the need tint with a 2 px mark. The empty composer is at most 100 px high with a
+  1 px edge and a 10 px radius. The agent's text, its name, the draft and the chip's name start
+  13 px in from the bar's edge, and the chip and <strong>Send</strong> have a 6 px radius with 14 px text on
+  <strong>Send</strong>. A real send leaves a <code>Delivered</code> receipt, and a draft over the size limit a terminal
+  error. Both receipts are 12.5 px lines without a bar, muted and in the need colour.</li>
+<li>The card restyle cases follow on a listener of their own (<code>rs-r3-*</code>), at 1588 x 671 dark and
+  light, with two quiet topics, two option decisions and a text decision. The card's title is
+  17 px, its field headings and the <strong>Earlier records</strong> count 12.5 px in sentence case, <strong>Pin</strong>
+  is muted and borderless and has the link colour once pressed, the disclosure is a CSS chevron,
+  and <strong>Close with one line</strong> has the soft fill and a 6 px radius. A question is 15 px without a
+  bar, an option has a 1 px edge and a clear fill, the recommended one the accent fill, both
+  14 px with a 6 px radius, and <strong>Talk it over</strong> is a 12.5 px link. A 1 px rule parts two
+  decisions, a decision line in <strong>All</strong> is 14 px without a bar, and the blocked card's note is a
+  12.5 px muted line. The Revisit line has no box, border or fill. The walk dialog has the rail
+  colour, a 12 px radius and a 3 px step bar; its reason field has the field colour, 15 px text
+  and a 1 px focus ring with a 3 px halo. At 360 and 759 px the selected view button has a 2 px
+  stripe in the link colour, and the decision targets stay 44 px high with a 16 px answer field.</li>
+<li>The Markdown cases go on to the colour schemes (<code>webtheme-*</code>), at 1440 x 900 on a light and on a
+  dark system: a fresh store shows <strong>Auto</strong> with no colour selector. The test then sets the root
+  element's <code>data-scheme</code> itself: Light and Dark match Auto's colours on their own system, Darcula
+  differs from Dark, and the rendered text of every chat role reaches 4.5:1. A stored
+  <code>ae-web-scheme</code> value, a scheme's name or not, is gone after a reload while another key stays,
+  and the page shows <strong>Auto</strong>. The 360 px <strong>Topics</strong> view has no selector. Screenshots of each
+  scheme go to the run's <code>schemes/</code> directory.</li>
+<li>The session count cases follow on a listener of their own (<code>pf-*</code>), at 1588 x 671 dark with a
+  kept 360 px topic panel, each with one fleet object in the state reply. Known counts read
+  <code>Sessions 5 · Agents 28 · Working 9</code> in one row with the version, no taller than the old
+  <code>Agents 28 · Working 9</code> line; one session, zero, partial (<code>+?</code> on all three) and three-digit
+  counts read as the line above says, the fleet text on one line and nothing cut; a missing,
+  failed or malformed count reads <code>Sessions ?</code>. A double click on the handle then gives the
+  default 232 px: known, partial and three-digit counts keep each name on its number's line, the
+  version sits below them and nothing is cut.</li>
+<li>The column width cases (<code>widths-*</code>) follow on a listener of their own, at 1440 x 900 px unless
+  named: the default widths and the handles' roles and values; a press that does not move; mouse
+  drags of both handles, a reload, and a double click that forgets one width and keeps the other;
+  the arrow keys and Home; a drag that a second finger, another pointer's end, the keys and a
+  double click leave alone; the limits at 1600 px; one page resized between 1600 and 1100 px with
+  both kept widths at their most; stored values outside the limits or unreadable; kept widths at
+  900, 760, 759 and 360 px; and one touch drag. Screenshots go to the run's <code>widths/</code> directory.</li>
+<li>Each cell leaves a screenshot, and the run its log, in <code>.local/web-smoke/&lt;UTC stamp&gt;/</code>.</li>
+</ul>
+<p><code>just web-smoke plant</code> serves <code>app.mjs</code> without the topic row's mousedown <code>preventDefault</code>, the
+guard that keeps the focus in the draft. The recipe passes only when that run fails at
+<code>focus-kept (1440x900 light)</code> and at no other check. <code>just web-smoke plant-walk</code> serves <code>app.mjs</code>
+with the walk's Keep sending the Ask line and passes only when the run fails at <code>walk-keep (1440x900 dark)</code> and at no other check. <code>just web-smoke plant-pick</code> serves <code>app.mjs</code> with the
+recommended option sending nothing, and passes only when the run fails at <code>t1-pick-recommended (1440x900 dark)</code> and at no other check. <code>just web-smoke plant-tab</code> serves <code>app.mjs</code> without the side panel row's mousedown <code>preventDefault</code> and passes
+only when the run fails at <code>tab-focus-kept (1440x900 dark)</code> and at no other check.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../reference/teams/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Teams">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Teams
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../board/" class="md-footer__link md-footer__link--next" aria-label="Next: Message board">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Message board
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

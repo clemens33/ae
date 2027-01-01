@@ -1,0 +1,2025 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/board/">
+      
+      
+      
+      
+        <link rel="prev" href="../web/">
+      
+      
+        <link rel="next" href="../reference/everyday-commands/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Message board - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Message board
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#source" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Source
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scope
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-drops" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it drops
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-never-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it never reads
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Output
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Follow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phases" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Phases
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#non-goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Non-goals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#source" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Source
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scope
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-drops" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it drops
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-never-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it never reads
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Output
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Follow
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#phases" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Phases
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#non-goals" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Non-goals
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/board.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="the-message-board">The message board<a class="headerlink" href="#the-message-board" title="Permanent link">&para;</a></h1>
+<p><code>ae board</code> shows the filtered cross-fleet record: the user turns of every ae
+seat's harness transcript that no known ae turn and no known harness note
+accounts for, oldest first. It answers "what did the humans actually say" at
+review-after, handoff, and brief-writing time. It never asserts that a person
+typed a row: see <a href="#what-it-drops">What it drops</a>.</p>
+<h2 id="source">Source<a class="headerlink" href="#source" title="Permanent link">&para;</a></h2>
+<p>Harness transcripts, derived on read. The board opens the transcript files the
+agents' own CLIs wrote — no hooks, no writer, no board database. Each seat is
+located through the conversation identity and config home ae recorded at
+first start. Claude Code, Codex, Grok, Muse, Antigravity and OpenCode seats read
+today; every other seat renders an explicit coverage row, never a silent subset.
+A seat whose journal holds its starts and no use of it has no transcript yet: a
+missing transcript or conversation id leaves no coverage row for it.
+OpenCode is the one seat without a transcript file: its conversation lives in
+SQLite, which ae never opens, so the board runs the CLI's own
+<code>opencode session export &lt;sessionID&gt;</code> through the existing process door and
+reads the one JSON document it prints on stdout. One export runs per OpenCode
+conversation — the current one and each recorded predecessor — per board read;
+a failed or unusable export is a coverage row, never a silent gap.</p>
+<h2 id="scope">Scope<a class="headerlink" href="#scope" title="Permanent link">&para;</a></h2>
+<p>Current conversations plus each seat's recorded predecessors (phase 8b):
+every seat reads its current conversation and, newest first, the up-to-4
+abandoned conversations its <code>harness_session_prior.&lt;slot&gt;</code> row records —
+nothing is inferred from time. A predecessor that cannot be read becomes a
+coverage row prefixed <code>predecessor n:</code> with the reason the current seat would
+print. After a resume fallback the current id may be <code>pending</code>: then the
+current read yields its coverage row as today and the predecessors still read.
+Under <code>--follow</code> predecessors read ONCE, on the first pass — an abandoned
+conversation never grows, so no poll revisits one and the follow holds no
+offsets for them. Every row carries its <code>generation</code> (0 = current, n = nth
+predecessor); text headers read <code>## HH:MM:SS &lt;session:seat&gt; · prior n</code> for
+n ≥ 1, composed with <code>· assistant</code> as <code>· prior 1 · assistant</code>. Turns written
+before provenance shipped (<code>v2026.9.79</code>) read as human — an accepted gap,
+never a shim. Row identity is the source record (<code>file</code>, <code>offset</code>): a
+file-backed seat names <code>path#dev:ino</code> and the record's byte offset, while an
+OpenCode row names its own message (<code>opencode:&lt;session id&gt;#&lt;message id&gt;</code>,
+offset 0), because an export is regenerated per read and has no stable byte
+offsets — the message id is immutable and repeats across exports.</p>
+<h2 id="what-it-drops">What it drops<a class="headerlink" href="#what-it-drops" title="Permanent link">&para;</a></h2>
+<p>A Claude user turn is not a row when it is:</p>
+<ul>
+<li>ae's own, by the provenance markers on its first line or by the #171 paste
+  wrapper around one, or the guided compaction dispatch seat compaction pastes
+  (<code>/compact checkpoint &lt;ask id&gt; saved; …</code>), recognised only when the WHOLE untouched record content is exactly that text.
+  The wrapper and the dispatch are hidden and counted per seat; a marked first
+  line is dropped by the reader itself.</li>
+<li>a Claude harness note: a compaction summary, a command caveat, a task
+  notification, a <code>&lt;command-name&gt;</code> or <code>&lt;local-command-stdout&gt;</code> echo, a
+  <code>&lt;bash-stdout&gt;</code> record (the output of <code>!</code> mode; <code>&lt;bash-input&gt;</code> stays), a
+  <code>[Request interrupted</code> note, a usage-limit reset note, or an <code>isMeta</code> record
+  that opens <code>[Usage limit reached</code> or <code>[Earlier usage-limit</code>.</li>
+<li>a tool result, or an array turn marked <code>isMeta</code>.</li>
+</ul>
+<p>An array turn of text and images is a row: its <code>text</code> parts are joined with a
+line feed and each <code>image</code> part reads <code>[image]</code>. Any other part counts into one
+<code>&lt;n&gt; structured parts not read</code> coverage row. Complete lines that are not UTF-8
+or not JSON count into one <code>&lt;n&gt; lines not JSON</code> coverage row in every read mode.</p>
+<p>In the reply window of <code>ae chat</code> an array turn still closes the window, as it
+did before the board read it: its row shows and the reply that follows does not
+(<a href="../chat/">docs/chat.md</a>).</p>
+<h2 id="what-it-never-reads">What it never reads<a class="headerlink" href="#what-it-never-reads" title="Permanent link">&para;</a></h2>
+<ul>
+<li>The OpenCode SQLite store at all — not its <code>credential</code> table, not its
+  <code>message</code>/<code>session</code> tables: the board reads only the <code>opencode session export</code>
+  stdout the CLI itself prints</li>
+<li>Any <code>auth.json</code> or token file</li>
+<li>Live <code>~/.ae</code> session state beyond the roster (meta only)</li>
+</ul>
+<h2 id="output">Output<a class="headerlink" href="#output" title="Permanent link">&para;</a></h2>
+<p>Text (default): the scope line, coverage rows, then one <code># YYYY-MM-DD UTC</code>
+date divider and <code>## HH:MM:SS &lt;session:seat&gt;</code> headers with bodies; every body
+line is indented two spaces, and one blank line closes each row. The divider
+prints before the first row and again only when the UTC day moves past the
+previously printed row's — within one board and across <code>--follow</code> batches.
+Times are UTC, stated once in the divider, never on the row. Text output is
+neutralised: every C0 control except the row structure's newline and tab, DEL
+and every C1 control renders as U+FFFD, so a hostile transcript can never
+drive the terminal; <code>--json</code> is unchanged:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>scope: current conversations plus each seat's recorded predecessors (up to 4, newest first) — nothing is inferred from time
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>coverage incomplete: demo:colead — gemini: out of scope
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a># 2026-09-16 UTC
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>## 09:00:00 demo:lead
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>  ship the slice today
+</code></pre></div>
+<p><code>--lines &lt;n&gt;</code> clips each text body to its first <code>&lt;n&gt;</code> lines; the dropped
+remainder prints one indented marker, <code>… +k lines</code> (k = dropped line count). A
+body of at most <code>&lt;n&gt;</code> lines prints whole and gets no marker. <code>--lines</code> is
+text-only: with <code>--json</code> it is a usage error, because NDJSON always carries the
+whole body.</p>
+<p>The board also shows your own messages from chat, the app or the phone.
+It checks that the session journal records a direct console ask to this seat.
+The turn must match the stored message in full, or the exact notice ae sent
+for a long message. The board prints your words from the stored message.
+A missing record, a missing body or a mismatch keeps the turn hidden.
+Relays and forwarded messages stay hidden. If the transcript arrives before
+the record, <code>--follow</code> checks up to 16 hidden console turns again at the next
+poll. Later proof needs a new board read.</p>
+<p>For other turns that ae injects, the board uses the following filter. A row whose body's FIRST
+line is one of the four provenance markers (<code>msg</code>, <code>ctx</code>, <code>brief</code>, <code>interrupt</code> —
+the spellings and their recognizer live in <code>src/l0_base/provenance.rs</code>) is hidden, and so
+is the Codex passive launch turn (<code>src/l3_services/launch.rs::initial_prompt_for</code>, whose
+marker line that harness does not persist). A Claude row whose whole body is a
+harness-wrapped ae turn (exact same-id <code>&lt;pasted_content&gt;</code> tags, marker on the
+first inner line — the shape Claude 2.1.280 stores) hides too; only that
+measured shape is recognized, and a byte-faithful human copy collides into it.
+Outside that wrapper, a marker pasted below line 1 is
+prose and stays, and assistant rows are never hidden — a model may legitimately
+quote a marker. Hidden turns are counted, never silent: a seat that hid at least
+one prints ONE line between the coverage lines and the first divider,
+<code>hidden: &lt;actor&gt; — &lt;n&gt; ae-injected turns</code>; JSON carries
+<code>{"kind":"hidden","actor":…,"count":n}</code> after the coverage lines. A seat that
+hid none prints none, and <code>--since</code> applies before counting. There is no flag to
+show them back: the board's premise is the human's own words, and the harness
+transcript is where the rest is read.</p>
+<p><code>--assistant</code> (off by default) adds the model's replies beside the human turns:
+one row per transcript record, <code>· assistant</code> after the actor in the text header
+and <code>"role":"assistant"</code> in JSON, body joined from the record's TEXT parts alone
+in order. <code>thinking</code>, <code>tool_use</code>, reasoning parts and every tool call are never
+read, an empty body drops silently, and an unstamped record counts into the
+same missing-timestamp coverage. Claude Code excludes <code>isApiErrorMessage == true</code> records whole and reads <code>type=="assistant"</code> records only; Codex reads
+<code>response_item</code>/<code>message</code>/<code>role=="assistant"</code> and its <code>output_text</code> parts only,
+never the <code>reasoning</code>, call or <code>event_msg</code> twins. Grok joins the
+<code>agent_message_chunk</code> deltas of one turn into a single row at the run's first
+chunk — a user chunk, a <code>turn_completed</code> or EOF ends the turn, and a message
+boundary inside one turn fuses (the store carries no separator). Muse reads
+the whole text of each <code>assistant_message_committed</code> event. OpenCode reads the
+<code>text</code> parts of each <code>role == "assistant"</code> message — one row per message, so a
+tool-only step drops silently — never its <code>reasoning</code> parts (which carry a
+<code>text</code> field too), its <code>tool</code> parts or its <code>step-*</code> frames. Antigravity reads
+each <code>MODEL</code>/<code>PLANNER_RESPONSE</code>/<code>DONE</code> record's <code>content</code> field from the seat's
+own transcript — <code>GENERIC</code> is the untyped tool-result record and drops with
+every tool type, and <code>thinking</code>/<code>tool_calls</code> never reach a body. A seat with no
+transcript store prints one coverage line saying so. Under
+<code>--follow</code> a grok stream ending mid-turn holds its commit point at the open
+run's first chunk, so the next poll re-reads and joins the whole turn instead
+of printing a fragment. The first pass still prints an open run as-is, and the
+next poll prints the completed turn again at the same offset — loud,
+dedup-able by <code>file</code>+<code>offset</code>. Markers classify human rows only — a reply may
+legitimately quote one. Without the flag the stream is byte-identical to the
+human-only board.</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>scope: current conversations plus each seat's recorded predecessors (up to 4, newest first) — nothing is inferred from time
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a># 2026-09-16 UTC
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>## 09:00:00 demo:lead
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>  ship the slice today
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>## 09:00:01 demo:lead · assistant
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>  drafted it; the review is open
+</code></pre></div>
+<p><code>--json</code> prints NDJSON — one scope line, coverage lines, then row lines:</p>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="s2">"scope"</span><span class="p">,</span><span class="nt">"scope"</span><span class="p">:</span><span class="s2">"current-and-recorded-predecessors"</span><span class="p">,</span><span class="nt">"phase"</span><span class="p">:</span><span class="s2">"8b"</span><span class="p">}</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="p">{</span><span class="nt">"kind"</span><span class="p">:</span><span class="s2">"row"</span><span class="p">,</span><span class="nt">"ts"</span><span class="p">:</span><span class="mi">1789549200500000</span><span class="p">,</span><span class="nt">"actor"</span><span class="p">:</span><span class="s2">"demo:lead"</span><span class="p">,</span><span class="nt">"role"</span><span class="p">:</span><span class="s2">"human"</span><span class="p">,</span><span class="nt">"body"</span><span class="p">:</span><span class="s2">"ship the slice today"</span><span class="p">,</span><span class="nt">"source"</span><span class="p">:</span><span class="s2">"claude"</span><span class="p">,</span><span class="nt">"file"</span><span class="p">:</span><span class="s2">"/tmp/demo.jsonl#1:2"</span><span class="p">,</span><span class="nt">"offset"</span><span class="p">:</span><span class="mi">0</span><span class="p">,</span><span class="nt">"generation"</span><span class="p">:</span><span class="mi">0</span><span class="p">}</span>
+</code></pre></div>
+<h2 id="follow">Follow<a class="headerlink" href="#follow" title="Permanent link">&para;</a></h2>
+<p><code>--follow</code> prints the one-shot board, then keeps printing NEW human rows and
+coverage changes every 5 seconds until Ctrl-C ends the process. The selection
+is fixed at start: the running sessions (or the named ones) are chosen once,
+and a session started later is not picked up — restart the follow. Every poll
+does re-read each selected session's roster and re-locate each seat's
+transcript, so a re-launched seat or a rotated file is caught immediately.</p>
+<p>Offsets bind to the transcript file's identity — dev+inode, never the path —
+and per seat the follow holds the identity, the commit point after the last
+complete line, and the mtime it last saw:</p>
+<ul>
+<li><strong>append</strong> — same identity, more bytes: stream from the commit point; only
+  the new rows print, with absolute offsets.</li>
+<li><strong>rescan</strong> — a new identity, a shrunken file, or the same length rewritten
+  with different bytes (mtime changed): stream from zero and print EVERY row
+  again, behind one coverage line, <code>transcript replaced — rescanned</code> or
+  <code>transcript rewritten — rescanned</code>. Rescans are loud and complete; nothing
+  is silently deduplicated across generations. A torn last record holds the
+  commit point at the last newline and is retried next poll.</li>
+<li><strong>hold</strong> — nothing new: no read, no output. A touch — same length, only
+  the mtime moved — verifies the committed bytes it reads: identical bytes
+  emit no rows and no rewrite gap, while the content warnings those bytes
+  carry stand again as steady coverage.</li>
+</ul>
+<p>OpenCode does not follow: an export is one child process per seat per tick and
+carries no append or offset semantics, so the one-shot read stands and every
+poll prints ONE steady coverage line, <code>opencode: read once, not followed</code>.
+A seat with no conversation id yet and no use on record prints none.</p>
+<p>Antigravity follows its human rows from <code>history.jsonl</code> and reads its replies
+once: the transcript leg runs on the first pass only, so whenever the store
+exists every poll prints ONE steady coverage line, <code>agy: assistant replies read once, not followed</code>.</p>
+<p>After the first pass, coverage prints on CHANGE only: a seat that becomes
+readable prints nothing, a seat that becomes unreadable prints its new reason
+once. Rescan lines always print. Batches are sorted internally by
+<code>(ts, file, offset)</code> but never merged across batches — a late seat's older row
+prints later. Every batch prints its rows through the same renderer as the
+one-shot — same indented shape, same <code>--lines</code> clip, same divider rule: a
+batch on the printed day opens with no divider, a new day opens with one.
+Every row keeps its
+durable identity (<code>file</code> = <code>path#dev:ino</code> plus <code>offset</code>, or the OpenCode
+message identity above), so a consumer that wants dedup across generations can
+have it.</p>
+<h2 id="phases">Phases<a class="headerlink" href="#phases" title="Permanent link">&para;</a></h2>
+<p>1b Claude CLI · 2 codex · 3a grok · 3b muse · 4 <code>--follow</code> · 5 agy · 6 OpenCode
+(export reader) · 7a assistant rows (Claude Code, Codex) · 7b assistant
+rows (grok, muse, agy coverage) · 8 predecessors (done: 8a records, 8b reads).</p>
+<p>Codex reads the seat's current rollout only, and only the <code>response_item</code>
+record of each user turn — never its older <code>event_msg</code> twin — and, with
+<code>--assistant</code>, only the <code>output_text</code> parts of its <code>role=="assistant"</code> message.
+The project-doc turn Codex injects is harness plumbing, excluded: by its
+<code>agents_md.instructions</code> kind when the rollout carries one, else by its
+<code># AGENTS.md instructions</code> first line.</p>
+<p>Grok reads the seat's current <code>updates.jsonl</code> only, one <code>user_message_chunk</code>
+per turn, time from <code>_meta.agentTimestampMs</code> millis when present.</p>
+<p>Muse reads the seat's current <code>session.jsonl</code> only — each accepted intent's
+model text, never its materialized twin, <code>recorded_at</code> micros native.</p>
+<p>Antigravity reads the seat's own <code>history.jsonl</code> records only. One file per home
+carries every agy conversation, so attribution is by the captured conversation
+id alone — a record of another conversation is skipped silently, <code>workspace</code> is
+never consulted, and a pre-field CLI record can never match. <code>display</code> is the
+typed prompt (<code>"type":"slash_command"</code> included), <code>timestamp</code> integer millis.</p>
+<p>Antigravity assistant rows come from the seat's own
+<code>brain/&lt;id&gt;/.system_generated/logs/transcript_full.jsonl</code>, falling back to
+<code>transcript.jsonl</code> — never both, never the <code>chunks/</code> mirror. Identity is the
+conversation id plus the record's <code>step_index</code>, so a rewrite that reorders
+records keeps every row's name; <code>created_at</code> is second-precision UTC. The
+truncated sibling clips <code>content</code> past ~4 K chars and names it in
+<code>truncated_fields</code>; a clipped reply renders and counts once per seat.</p>
+<p>OpenCode 2 is required. The board reads one <code>opencode session export &lt;sessionID&gt;</code> document per conversation — the current one and each recorded
+predecessor — and never the SQLite store. OpenCode 1's <code>opencode export &lt;sessionID&gt;</code> is no longer run and its JSON is not read: a V1 host's OpenCode
+seats show a coverage row instead of turns (V1 behaviour on the new command is
+unverified), so migrate that host to OpenCode 2; other hosts' migration status
+is unverified. The capture goes through a scratch FILE, never a pipe: the V1
+<code>opencode export</code> exited before its stdout pipe drained (measured on 1.18.31,
+2026-09-18: 131072 of 3949726 bytes through a pipe, the whole document to a
+regular file), so a pipe capture would truncate the document and cover the
+whole conversation as unreadable; V2 pipe truncation is unmeasured and the file
+capture stays. Human rows are <code>type == "user"</code> messages, whose body is the
+message's <code>text</code>; with <code>--assistant</code>, <code>type == "assistant"</code> messages join their
+<code>content</code> parts of <code>type == "text"</code>. Row identity is the message <code>id</code>;
+<code>time.created</code> is integer milliseconds. Bodies are trimmed, empties dropped;
+other string types (<code>idle</code>, <code>agent-switched</code>, …) skip silently, and a message
+with no string <code>type</code>, or one that cannot be named or stamped, is counted into
+the same coverage vocabulary the other seats use. A whole export
+over 16 MiB is refused, and at most 4096 rows come out of one — both covered
+as <code>export exceeds the read budget</code>, the row cap naming what was left unread.
+The door hands the reader at most one byte more than that cap; the child's
+disk spill into the scratch file is unbounded by nature, so a runaway
+<code>opencode</code> fills the temp filesystem before any cap is consulted. A malformed
+document or one naming another session is <code>export unreadable</code> / <code>export names another session</code>; a failed or missing binary is <code>export failed</code>; a session id
+that fails the <code>ses_</code> + alphanumerics grammar is refused before any argv with
+<code>invalid or missing conversation id</code>.</p>
+<h2 id="non-goals">Non-goals<a class="headerlink" href="#non-goals" title="Permanent link">&para;</a></h2>
+<ul>
+<li>A two-file follow. An agy seat's replies read once on the first pass while
+  its human rows stream from <code>history.jsonl</code>; following the transcript file
+  too would key a second held offset per actor in <code>follow::Follow</code>, which is
+  a separate slice, not a part of this one.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../web/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Web view (early)">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Web view (early)
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../reference/everyday-commands/" class="md-footer__link md-footer__link--next" aria-label="Next: Everyday commands">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Everyday commands
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

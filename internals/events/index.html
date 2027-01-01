@@ -1,0 +1,2781 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/internals/events/">
+      
+      
+      
+      
+        <link rel="prev" href="../watchdog/">
+      
+      
+        <link rel="next" href="../reseat/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Events - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Events
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#producers-and-consumers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Producers and consumers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-while-a-writer-appends" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading while a writer appends
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Schema">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#routing-key-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routing-key fields
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#incarnation-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Incarnation fields
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#body-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Body file
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#direct-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Direct delivery
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Actions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orchestrator-restarts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Orchestrator restarts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-peer-moves-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A peer moves the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session notices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-requests-reads-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How <code>requests</code> reads events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-_agent_done_epoch-reads-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How <code>_agent_done_epoch</code> reads events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-events-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading events live
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema-stability" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema stability
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Schema stability">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#schema-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema version
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-resume-trim-keeps-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a resume trim keeps open
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#worker-birth-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Worker birth records
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#task-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Task records
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consuming-the-stream-snapshot--cursor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consuming the stream: snapshot + cursor
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disk-footprint" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Disk footprint
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#producers-and-consumers" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Producers and consumers
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-while-a-writer-appends" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading while a writer appends
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Schema">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#routing-key-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Routing-key fields
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#incarnation-fields" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Incarnation fields
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#body-file" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Body file
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#direct-delivery" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Direct delivery
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#actions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Actions
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#orchestrator-restarts" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Orchestrator restarts
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-peer-moves-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A peer moves the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-notices" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session notices
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-requests-reads-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How <code>requests</code> reads events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-_agent_done_epoch-reads-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How <code>_agent_done_epoch</code> reads events
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reading-events-live" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reading events live
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema-stability" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema stability
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Schema stability">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#schema-version" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Schema version
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-a-resume-trim-keeps-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What a resume trim keeps open
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#worker-birth-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Worker birth records
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#task-records" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Task records
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#consuming-the-stream-snapshot--cursor" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Consuming the stream: snapshot + cursor
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#disk-footprint" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Disk footprint
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/internals/events.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="events">Events<a class="headerlink" href="#events" title="Permanent link">&para;</a></h1>
+<p><code>~/.ae/sessions/&lt;name&gt;/events.jsonl</code> is ae's single durable record of what happened. Mutating helpers and ae internals write structured events; inspection helpers (<code>peek</code>, <code>agents</code>, <code>requests</code>, <code>events-tail</code>, <code>watchdog status</code>) read but don't write. The watchdog reads events to enforce its done-invalidation contract; <code>requests</code> derives <code>pending</code> (annotated <code>accepted</code> by an <code>accept</code>), <code>replied</code>, <code>cancelled</code> and <code>retired</code> state from them. Append-only, one JSON object per line.</p>
+<h2 id="producers-and-consumers">Producers and consumers<a class="headerlink" href="#producers-and-consumers" title="Permanent link">&para;</a></h2>
+<p>Single writer, single file, multiple readers. The writer is the ae core, reached through whichever helper link the agent called. Writes are lock-serialized and append-only; readers take no lock, so each one follows <a href="#reading-while-a-writer-appends">the contract for a read during an append</a>.</p>
+<div class="mermaid"><svg id="diagram1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" style="max-width: 927.09375px;" viewBox="0 0 927.09375 1014" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#diagram1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#333;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#diagram1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#diagram1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#diagram1 .error-icon{fill:#552222;}#diagram1 .error-text{fill:#552222;stroke:#552222;}#diagram1 .edge-thickness-normal{stroke-width:1px;}#diagram1 .edge-thickness-thick{stroke-width:3.5px;}#diagram1 .edge-pattern-solid{stroke-dasharray:0;}#diagram1 .edge-thickness-invisible{stroke-width:0;fill:none;}#diagram1 .edge-pattern-dashed{stroke-dasharray:3;}#diagram1 .edge-pattern-dotted{stroke-dasharray:2;}#diagram1 .marker{fill:#333333;stroke:#333333;}#diagram1 .marker.cross{stroke:#333333;}#diagram1 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#diagram1 p{margin:0;}#diagram1 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#333;}#diagram1 .cluster-label text{fill:#333;}#diagram1 .cluster-label span{color:#333;}#diagram1 .cluster-label span p{background-color:transparent;}#diagram1 .label text,#diagram1 span{fill:#333;color:#333;}#diagram1 .node rect,#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node polygon,#diagram1 .node path{fill:#ECECFF;stroke:#9370DB;stroke-width:1px;}#diagram1 .rough-node .label text,#diagram1 .node .label text,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-anchor:middle;}#diagram1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#diagram1 .rough-node .label,#diagram1 .node .label,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-align:center;}#diagram1 .node.clickable{cursor:pointer;}#diagram1 .root .anchor path{fill:#333333!important;stroke-width:0;stroke:#333333;}#diagram1 .arrowheadPath{fill:#333333;}#diagram1 .edgePaths .path{stroke:#333333;stroke-width:1px;}#diagram1 .flowchart-link{stroke:#333333;fill:none;}#diagram1 .edgeLabel{background-color:rgba(232,232,232, 0.8);text-align:center;}#diagram1 .edgeLabel p{background-color:rgba(232,232,232, 0.8);}#diagram1 .edgeLabel rect{opacity:0.5;background-color:rgba(232,232,232, 0.8);fill:rgba(232,232,232, 0.8);}#diagram1 .labelBkg{background-color:rgba(232, 232, 232, 0.5);}#diagram1 .cluster rect{fill:#ffffde;stroke:#aaaa33;stroke-width:1px;}#diagram1 .cluster text{fill:#333;}#diagram1 .cluster span{color:#333;}#diagram1 .node .collapsed-indicator{fill:#aaaa33;stroke:none;opacity:0.6;}#diagram1 .node .collapsed-separator{stroke:#aaaa33;stroke-width:0.75px;}#diagram1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(80, 100%, 96.2745098039%);border:1px solid #aaaa33;border-radius:2px;pointer-events:none;z-index:100;}#diagram1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#333;}#diagram1 rect.text{fill:none;stroke-width:0;}#diagram1 .icon-shape,#diagram1 .image-shape{background-color:rgba(232,232,232, 0.8);text-align:center;}#diagram1 .icon-shape p,#diagram1 .image-shape p{background-color:rgba(232,232,232, 0.8);padding:2px;}#diagram1 .icon-shape .label rect,#diagram1 .image-shape .label rect{opacity:0.5;background-color:rgba(232,232,232, 0.8);fill:rgba(232,232,232, 0.8);}#diagram1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#diagram1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#diagram1 .node .neo-node{stroke:#9370DB;}#diagram1 [data-look="neo"].node rect,#diagram1 [data-look="neo"].cluster rect,#diagram1 [data-look="neo"].node polygon{stroke:#9370DB;filter:none;}#diagram1 [data-look="neo"].swimlane.cluster rect{filter:none;}#diagram1 [data-look="neo"].node path{stroke:#9370DB;stroke-width:1px;}#diagram1 [data-look="neo"].node .outer-path{filter:none;}#diagram1 [data-look="neo"].node .neo-line path{stroke:#9370DB;filter:none;}#diagram1 [data-look="neo"].node circle{stroke:#9370DB;filter:none;}#diagram1 [data-look="neo"].node circle .state-start{fill:#000000;}#diagram1 [data-look="neo"].icon-shape .icon{fill:#9370DB;filter:none;}#diagram1 [data-look="neo"].icon-shape .icon-neo path{stroke:#9370DB;filter:none;}#diagram1 .katex{color:inherit;}#diagram1 [filter*="drop-shadow"],#diagram1 [style*="drop-shadow"]{filter:none!important;}#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node path,#diagram1 .node polygon,#diagram1 .node rect,#diagram1 .node[data-look="neo"] .neo-line path,#diagram1 .node[data-look="neo"] circle,#diagram1 .node[data-look="neo"] ellipse,#diagram1 .node[data-look="neo"] path,#diagram1 .node[data-look="neo"] polygon,#diagram1 .node[data-look="neo"] rect{fill:var(--md-mermaid-node-bg-color);stroke:var(--md-mermaid-node-fg-color);}#diagram1 .node path[fill="none"],#diagram1 .node[data-look="neo"] path[fill="none"]{fill:none;}#diagram1 .node [stroke="none"],#diagram1 .node[data-look="neo"] [stroke="none"]{stroke:none;}#diagram1 .marker,#diagram1 .marker path,#diagram1 .marker polygon{fill:var(--md-mermaid-edge-color);stroke:var(--md-mermaid-edge-color);}#diagram1 .marker circle{fill:var(--md-mermaid-label-bg-color);stroke:var(--md-mermaid-edge-color);}#diagram1 .marker path[fill="none"],#diagram1 .marker.cross path{fill:none;}#diagram1 .edgeLabel .label rect{fill:rgba(0, 0, 0, 0);}#diagram1 .flowchartTitleText{fill:var(--md-mermaid-label-fg-color);}#diagram1 .label{color:var(--md-mermaid-label-fg-color);font-family:var(--md-mermaid-font-family);}#diagram1 .label foreignobject{overflow:visible;line-height:normal;}#diagram1 .label div .edgeLabel{color:var(--md-mermaid-label-fg-color);}#diagram1 .classLabel .box,#diagram1 .edgeLabel,#diagram1 .edgeLabel p,#diagram1 .label div .edgeLabel{background-color:var(--md-mermaid-label-bg-color);}#diagram1 .edgeLabel,#diagram1 .edgeLabel p{color:var(--md-mermaid-edge-color);fill:var(--md-mermaid-label-bg-color);}#diagram1 .edgePath .path,#diagram1 .flowchart-link{stroke:var(--md-mermaid-edge-color);}#diagram1 .edgePath .arrowheadPath{fill:var(--md-mermaid-edge-color);stroke:none;}#diagram1 .cluster rect,#diagram1 .cluster[data-look="neo"] rect{fill:var(--md-default-fg-color--lightest);stroke:var(--md-default-fg-color--lighter);}#diagram1 .cluster span{color:var(--md-mermaid-label-fg-color);font-family:var(--md-mermaid-font-family);}#diagram1 g #flowchart-circleEnd,#diagram1 g #flowchart-circleStart,#diagram1 g #flowchart-crossEnd,#diagram1 g #flowchart-crossStart,#diagram1 g #flowchart-pointEnd,#diagram1 g #flowchart-pointStart{stroke:none;}#diagram1 .classDiagramTitleText,#diagram1 g.classGroup text{fill:var(--md-mermaid-label-fg-color);}#diagram1 g.classGroup line,#diagram1 g.classGroup rect{fill:var(--md-mermaid-node-bg-color);stroke:var(--md-mermaid-node-fg-color);}#diagram1 .cardinality,#diagram1 .classLabel .label,#diagram1 .labelText,#diagram1 .labelText&gt;span,#diagram1 .nodeLabel,#diagram1 g.classGroup text,#diagram1 g.stateGroup .state-title,#diagram1 text.actor,#diagram1 text.actor&gt;tspan{font-family:var(--md-mermaid-font-family);}#diagram1 .classLabel .box{opacity:1;fill:var(--md-mermaid-label-bg-color);}#diagram1 .cardinality,#diagram1 .classLabel .label,#diagram1 .statediagramTitleText{fill:var(--md-mermaid-label-fg-color);}#diagram1 .node .divider{stroke:var(--md-mermaid-node-fg-color);}#diagram1 .relation{stroke:var(--md-mermaid-edge-color);}#diagram1 .cardinality text{fill:inherit!important;}#diagram1 defs marker.marker.composition.class path,#diagram1 defs marker.marker.composition.classDiagram path,#diagram1 defs marker.marker.dependency.class path,#diagram1 defs marker.marker.extension.class path{fill:var(--md-mermaid-edge-color)!important;stroke:var(--md-mermaid-edge-color)!important;}#diagram1 defs marker.marker.aggregation.class path,#diagram1 defs marker.marker.aggregation.classDiagram path,#diagram1 defs marker.marker.extension.classDiagram path,#diagram1 defs marker.marker.extension.classDiagram polygon{fill:var(--md-mermaid-label-bg-color)!important;stroke:var(--md-mermaid-edge-color)!important;}#diagram1 defs marker.marker.dependency.classDiagram path{fill:none!important;stroke:var(--md-mermaid-edge-color)!important;}#diagram1 g.stateGroup rect{fill:var(--md-mermaid-node-bg-color);stroke:var(--md-mermaid-node-fg-color);}#diagram1 g.stateGroup .state-title{fill:var(--md-mermaid-label-fg-color)!important;}#diagram1 g.stateGroup .composit{fill:var(--md-mermaid-label-bg-color);}#diagram1 .nodeLabel,#diagram1 .statediagram-note .nodeLabel{color:var(--md-mermaid-label-fg-color);}#diagram1 a .nodeLabel{text-decoration:underline;}#diagram1 .node circle.state-end,#diagram1 .node circle.state-start,#diagram1 .node[data-look="neo"] circle.state-end,#diagram1 .node[data-look="neo"] circle.state-start,#diagram1 .start-state{fill:var(--md-mermaid-edge-color);stroke:none;}#diagram1 .end-state-inner,#diagram1 .end-state-outer{fill:var(--md-mermaid-edge-color);}#diagram1 .end-state-inner,#diagram1 .node circle.state-end,#diagram1 .node[data-look="neo"] circle.state-end{stroke:var(--md-mermaid-label-bg-color);}#diagram1 .transition{stroke:var(--md-mermaid-edge-color);}#diagram1 .statediagram-state&gt;g:not([class])&gt;path,#diagram1 [id^="state-fork"] rect,#diagram1 [id^="state-join"] rect{fill:var(--md-mermaid-edge-color)!important;stroke:none!important;}#diagram1 .statediagram-cluster.statediagram-cluster .inner{fill:var(--md-default-bg-color);}#diagram1 .statediagram-cluster rect,#diagram1 .statediagram-cluster[data-look="neo"] rect{fill:var(--md-mermaid-node-bg-color);stroke:var(--md-mermaid-node-fg-color);}#diagram1 .statediagram-state rect.divider,#diagram1 .statediagram-state[data-look="neo"] rect.divider{fill:var(--md-default-fg-color--lightest);stroke:var(--md-default-fg-color--lighter);}#diagram1 .statediagram-note text{fill:var(--md-mermaid-label-fg-color);}#diagram1 defs [id$="-barbEnd-margin"] path,#diagram1 defs [id$="-barbEnd"],#diagram1 defs [id$="-barbEnd"] path{fill:var(--md-mermaid-edge-color);stroke:var(--md-mermaid-edge-color);}#diagram1 .node[id*="-entity-"] path,#diagram1 .node[id*="-entity-"] rect,#diagram1 [id^="entity"] path,#diagram1 [id^="entity"] rect{fill:var(--md-default-bg-color);}#diagram1 .node[id*="-entity-"] path[fill="none"],#diagram1 defs .marker.er path{fill:none;}#diagram1 .relationshipLine{stroke:var(--md-mermaid-edge-color);}#diagram1 defs .marker.oneOrMore.er *,#diagram1 defs .marker.onlyOne.er *,#diagram1 defs .marker.zeroOrMore.er *,#diagram1 defs .marker.zeroOrOne.er *{stroke:var(--md-mermaid-edge-color)!important;}#diagram1 defs .marker.er circle{fill:var(--md-default-bg-color);}#diagram1 text:not([class]):last-child{fill:var(--md-mermaid-label-fg-color);}#diagram1 .actor,#diagram1 .actor circle,#diagram1 .actor line,#diagram1 .actor path,#diagram1 .actor rect,#diagram1 rect.actor[data-look="neo"]{fill:var(--md-mermaid-sequence-actor-bg-color);stroke:var(--md-mermaid-sequence-actor-border-color);}#diagram1 text.actor,#diagram1 text.actor&gt;tspan{fill:var(--md-mermaid-sequence-actor-fg-color);}#diagram1 .actor-line{stroke:var(--md-mermaid-sequence-actor-line-color);}#diagram1 .actor-man circle,#diagram1 .actor-man line,#diagram1 .actor-man path{fill:var(--md-mermaid-sequence-actorman-bg-color);stroke:var(--md-mermaid-sequence-actorman-line-color);}#diagram1 .messageLine0,#diagram1 .messageLine1{stroke:var(--md-mermaid-sequence-message-line-color);}#diagram1 .note,#diagram1 rect.note[data-look="neo"]{fill:var(--md-mermaid-sequence-note-bg-color);stroke:var(--md-mermaid-sequence-note-border-color);}#diagram1 .loopText,#diagram1 .loopText&gt;tspan,#diagram1 .messageText,#diagram1 .noteText&gt;tspan{font-family:var(--md-mermaid-font-family)!important;stroke:none;}#diagram1 .messageText{fill:var(--md-mermaid-sequence-message-fg-color);}#diagram1 .loopText,#diagram1 .loopText&gt;tspan,#diagram1 .sectionTitle{fill:var(--md-mermaid-sequence-loop-fg-color);}#diagram1 .noteText&gt;tspan{fill:var(--md-mermaid-sequence-note-fg-color);}#diagram1 [id$="-arrowhead"] path,#diagram1 [id$="-filled-head"] path,#diagram1 [id$="-solidBottomArrowHead"] path,#diagram1 [id$="-solidTopArrowHead"] path{fill:var(--md-mermaid-sequence-message-line-color);stroke:none;}#diagram1 [id$="-crosshead"] path,#diagram1 [id$="-stickBottomArrowHead"] path,#diagram1 [id$="-stickTopArrowHead"] path{fill:none;stroke:var(--md-mermaid-sequence-message-line-color);}#diagram1 .loopLine{fill:var(--md-mermaid-sequence-loop-bg-color);stroke:var(--md-mermaid-sequence-loop-border-color);}#diagram1 .labelBox{fill:var(--md-mermaid-sequence-label-bg-color);stroke:none;}#diagram1 .labelText,#diagram1 .labelText&gt;span{fill:var(--md-mermaid-sequence-label-fg-color);}#diagram1 .sequenceNumber{fill:var(--md-mermaid-sequence-number-fg-color);}#diagram1 rect.rect{fill:var(--md-mermaid-sequence-box-bg-color);stroke:none;}#diagram1 rect.rect+text.text{fill:var(--md-mermaid-sequence-box-fg-color);}#diagram1 [id$="-sequencenumber"],#diagram1 defs #sequencenumber{fill:var(--md-mermaid-sequence-number-bg-color)!important;}#diagram1 [class^="activation"]{fill:var(--md-mermaid-label-bg-color);stroke:var(--md-mermaid-label-fg-color);stroke-width:1.5px;}#diagram1 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="diagram1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="diagram1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="diagram1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"><g class="cluster" id="diagram1-Readers" data-look="neo"><rect style="" x="717.09375" y="242" width="202" height="410"></rect><g class="cluster-label" transform="translate(788.453125, 242)"><foreignObject width="59.28125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Readers</p></span></div></foreignObject></g></g><g class="cluster" id="diagram1-Writers" data-look="neo"><rect style="" x="8" y="8" width="202" height="998"></rect><g class="cluster-label" transform="translate(82.984375, 8)"><foreignObject width="52.03125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5;"><span class="nodeLabel"><p>Writers</p></span></div></foreignObject></g></g></g><g class="edgePaths"><path d="M185,67L189.167,67C193.333,67,201.667,67,210,67C218.333,67,226.667,67,245.439,123.688C264.212,180.376,293.423,293.751,308.029,350.439L322.635,407.127" id="diagram1-L_SH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 385.3928527832031 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_SH_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo2N30seyJ4IjoyMTAsInkiOjY3fSx7IngiOjIzNSwieSI6Njd9LHsieCI6MzIzLjYzMjY1MzA2MTIyNDUsInkiOjQxMX1d" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,165L189.167,165C193.333,165,201.667,165,210,165C218.333,165,226.667,165,244.702,205.37C262.737,245.739,290.474,326.478,304.342,366.848L318.211,407.217" id="diagram1-L_RLH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 292.253662109375 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RLH_EE_0" data-points="W3sieCI6MTg1LCJ5IjoxNjV9LHsieCI6MjEwLCJ5IjoxNjV9LHsieCI6MjM1LCJ5IjoxNjV9LHsieCI6MzE5LjUxMDIwNDA4MTYzMjY1LCJ5Ijo0MTF9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,263L189.167,263C193.333,263,201.667,263,210,263C218.333,263,226.667,263,243.239,287.074C259.811,311.148,284.622,359.296,297.028,383.37L309.433,407.444" id="diagram1-L_AKH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 201.55947875976562 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_AKH_EE_0" data-points="W3sieCI6MTg1LCJ5IjoyNjN9LHsieCI6MjEwLCJ5IjoyNjN9LHsieCI6MjM1LCJ5IjoyNjN9LHsieCI6MzExLjI2NTMwNjEyMjQ0OSwieSI6NDExfV0=" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,361L189.167,361C193.333,361,201.667,361,210,361C218.333,361,226.667,361,238.943,368.869C251.22,376.738,267.44,392.476,275.55,400.345L283.66,408.215" id="diagram1-L_RPH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 111.17571258544922 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_RPH_EE_0" data-points="W3sieCI6MTg1LCJ5IjozNjF9LHsieCI6MjEwLCJ5IjozNjF9LHsieCI6MjM1LCJ5IjozNjF9LHsieCI6Mjg2LjUzMDYxMjI0NDg5Nzk1LCJ5Ijo0MTF9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,459L189.167,459C193.333,459,201.667,459,210,459C218.333,459,226.667,459,234.333,459C242,459,249,459,252.5,459L256,459" id="diagram1-L_MDH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 67 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MDH_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo0NTl9LHsieCI6MjEwLCJ5Ijo0NTl9LHsieCI6MjM1LCJ5Ijo0NTl9LHsieCI6MjYwLCJ5Ijo0NTl9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,557L189.167,557C193.333,557,201.667,557,210,557C218.333,557,226.667,557,238.943,549.131C251.22,541.262,267.44,525.524,275.55,517.655L283.66,509.785" id="diagram1-L_MEH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 111.17571258544922 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_MEH_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo1NTd9LHsieCI6MjEwLCJ5Ijo1NTd9LHsieCI6MjM1LCJ5Ijo1NTd9LHsieCI6Mjg2LjUzMDYxMjI0NDg5Nzk1LCJ5Ijo1MDd9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,655L189.167,655C193.333,655,201.667,655,210,655C218.333,655,226.667,655,243.239,630.926C259.811,606.852,284.622,558.704,297.028,534.63L309.433,510.556" id="diagram1-L_SPH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 201.55953979492188 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_SPH_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo2NTV9LHsieCI6MjEwLCJ5Ijo2NTV9LHsieCI6MjM1LCJ5Ijo2NTV9LHsieCI6MzExLjI2NTMwNjEyMjQ0OSwieSI6NTA3fV0=" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,801L189.167,801C193.333,801,201.667,801,210,801C218.333,801,226.667,801,245.115,752.639C263.564,704.279,292.128,607.557,306.41,559.197L320.692,510.836" id="diagram1-L_LP1_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 337.6342468261719 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_LP1_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo4MDF9LHsieCI6MjEwLCJ5Ijo4MDF9LHsieCI6MjM1LCJ5Ijo4MDF9LHsieCI6MzIxLjgyNDU2MTQwMzUwODc3LCJ5Ijo1MDd9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M185,947L189.167,947C193.333,947,201.667,947,210,947C218.333,947,226.667,947,245.876,874.319C265.085,801.639,295.17,656.278,310.212,583.597L325.255,510.917" id="diagram1-L_IH_EE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 478.0825500488281 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_IH_EE_0" data-points="W3sieCI6MTg1LCJ5Ijo5NDd9LHsieCI6MjEwLCJ5Ijo5NDd9LHsieCI6MjM1LCJ5Ijo5NDd9LHsieCI6MzI2LjA2NTU3Mzc3MDQ5MTgsInkiOjUwN31d" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M412,459L416.167,459C420.333,459,428.667,459,436.333,459C444,459,451,459,454.5,459L458,459" id="diagram1-L_EE_FILE_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 42 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_EE_FILE_0" data-points="W3sieCI6NDEyLCJ5Ijo0NTl9LHsieCI6NDM3LCJ5Ijo0NTl9LHsieCI6NDYyLCJ5Ijo0NTl9XQ==" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M580.078,418.025L593.656,404.521C607.234,391.017,634.391,364.008,657.227,350.504C680.063,337,698.578,337,711.336,337C724.094,337,731.094,337,734.594,337L738.094,337" id="diagram1-L_FILE_LP2_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_FILE_LP2_0" data-points="W3sieCI6NTgwLjA3ODI0MTA4NTQxOTksInkiOjQxOC4wMjUxOTQ1OTY1Njk3fSx7IngiOjY2MS41NDY4NzUsInkiOjMzN30seyJ4Ijo3MTcuMDkzNzUsInkiOjMzN30seyJ4Ijo3NDIuMDkzNzUsInkiOjMzN31d" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M606,465.774L615.258,466.645C624.516,467.516,643.031,469.258,661.547,470.129C680.063,471,698.578,471,711.336,471C724.094,471,731.094,471,734.594,471L738.094,471" id="diagram1-L_FILE_REQ_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_FILE_REQ_0" data-points="W3sieCI6NjA2LCJ5Ijo0NjUuNzczOTgwMTU0MzU1fSx7IngiOjY2MS41NDY4NzUsInkiOjQ3MX0seyJ4Ijo3MTcuMDkzNzUsInkiOjQ3MX0seyJ4Ijo3NDIuMDkzNzUsInkiOjQ3MX1d" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path><path d="M580.078,499.975L593.656,513.479C607.234,526.983,634.391,553.992,657.227,567.496C680.063,581,698.578,581,711.336,581C724.094,581,731.094,581,734.594,581L738.094,581" id="diagram1-L_FILE_ET_0" class="edge-thickness-normal edge-pattern-dotted edge-thickness-normal edge-pattern-solid flowchart-link" style="stroke-dasharray: 0 0 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 4; stroke-dashoffset: 0;;" data-edge="true" data-et="edge" data-id="L_FILE_ET_0" data-points="W3sieCI6NTgwLjA3ODI0MTA4NTQxOTksInkiOjQ5OS45NzQ4MDU0MDM0MzAzfSx7IngiOjY2MS41NDY4NzUsInkiOjU4MX0seyJ4Ijo3MTcuMDkzNzUsInkiOjU4MX0seyJ4Ijo3NDIuMDkzNzUsInkiOjU4MX1d" data-look="neo" marker-end="url(#diagram1_flowchart-v2-pointEnd-margin)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_SH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_RLH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_AKH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_RPH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_MDH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_MEH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_SPH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_LP1_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_IH_EE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_EE_FILE_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(661.546875, 337)"><g class="label" data-id="L_FILE_LP2_0" transform="translate(-30.546875, -12)"><foreignObject width="61.09375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>tac scan</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(661.546875, 471)"><g class="label" data-id="L_FILE_REQ_0" transform="translate(-30.546875, -12)"><foreignObject width="61.09375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>tac scan</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(661.546875, 581)"><g class="label" data-id="L_FILE_ET_0" transform="translate(-20.828125, -12)"><foreignObject width="41.65625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>tail -F</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="diagram1-flowchart-SH-0" data-look="neo" transform="translate(109, 67)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>send</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-RLH-1" data-look="neo" transform="translate(109, 165)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>relay</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-AKH-2" data-look="neo" transform="translate(109, 263)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>ask / review</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-RPH-3" data-look="neo" transform="translate(109, 361)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>reply</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-MDH-4" data-look="neo" transform="translate(109, 459)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>mark-done</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-MEH-5" data-look="neo" transform="translate(109, 557)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>memo</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-SPH-6" data-look="neo" transform="translate(109, 655)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>spawn / retire</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-LP1-7" data-look="neo" transform="translate(109, 801)"><rect class="basic label-container" style="" x="-76" y="-72" width="152" height="144"></rect><g class="label" style="" transform="translate(-60, -60)"><rect></rect><foreignObject width="120" height="120"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>watchdog<br>nudge / alert /<br>throttled / limit /<br>throttle-cleared / recover</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-IH-8" data-look="neo" transform="translate(109, 947)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>interrupt / focus</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-EE-9" data-look="neo" transform="translate(336, 459)"><rect class="basic label-container" style="" x="-76" y="-48" width="152" height="96"></rect><g class="label" style="" transform="translate(-60, -36)"><rect></rect><foreignObject width="120" height="72"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>ae core emit<br>(JSON escape,<br>lock + append)</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-FILE-10" data-look="neo" transform="translate(534, 459)"><path d="M0,13.382899628252789 a72,13.382899628252789 0,0,0 144,0 a72,13.382899628252789 0,0,0 -144,0 l0,61.38289962825279 a72,13.382899628252789 0,0,0 144,0 l0,-61.38289962825279" class="basic label-container outer-path" style="" transform="translate(-72, -44.07434944237918)"></path><g class="label" style="" transform="translate(-60, -2)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>events.jsonl</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-LP2-11" data-look="neo" transform="translate(818.09375, 337)"><rect class="basic label-container" style="" x="-76" y="-60" width="152" height="120"></rect><g class="label" style="" transform="translate(-60, -48)"><rect></rect><foreignObject width="120" height="96"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>watchdog<br>done epoch,<br>throttle detection</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-REQ-12" data-look="neo" transform="translate(818.09375, 471)"><rect class="basic label-container" style="" x="-76" y="-24" width="152" height="48"></rect><g class="label" style="" transform="translate(-60, -12)"><rect></rect><foreignObject width="120" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>requests helper</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-ET-13" data-look="neo" transform="translate(818.09375, 581)"><rect class="basic label-container" style="" x="-76" y="-36" width="152" height="72"></rect><g class="label" style="" transform="translate(-60, -24)"><rect></rect><foreignObject width="120" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: nowrap; line-height: 1.5; max-width: 120px; text-align: center; width: 120px;"><span class="nodeLabel"><p>_events pane<br>events-tail</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="diagram1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="diagram1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs></svg></div>
+<p>Inspection helpers (<code>peek</code>, <code>agents</code>, <code>requests</code>, <code>events-tail</code>, <code>watchdog status</code>) read but don't write. Mutating helpers and the watchdog write through the core's single emit choke point.</p>
+<h2 id="reading-while-a-writer-appends">Reading while a writer appends<a class="headerlink" href="#reading-while-a-writer-appends" title="Permanent link">&para;</a></h2>
+<p>A writer holds <code>&lt;events.jsonl&gt;.lock</code> and appends whole LF-terminated lines. A reader takes no lock, so a read can end inside the line being written, also when those bytes already parse as JSON or stop inside a UTF-8 character. <strong>An unterminated last line is not yet written.</strong> <code>event_text::complete_prefix</code> is the one cut and <code>event_text::unterminated</code> the one test. Cut before parsing: <code>event_text::reversed</code>, the <code>tac</code> order, keeps a remainder and joins it to the newest complete line.</p>
+<ul>
+<li><strong>A reader that reports what it finds</strong> reads the complete prefix: <code>state</code>, <code>requests</code>, the reply and request lookups, <code>events-tail</code>, the session views, the usage and task reports and the archive preview. The next read takes the new line.</li>
+<li><strong>A reader that must prove an absence before something is permitted</strong> treats an unterminated journal as unknown and holds or refuses, unless the complete lines already settle the question: nothing owed at a retire, nothing inbound before an effort restart, a relay claim or request that reads as absent, no owner exchange before a move. The handover preflight holds on every unterminated journal, also behind a recorded request, because each route from it appends.</li>
+<li><strong>A strict reader whose refusal is the safe answer</strong> keeps it: console admission, stored owner words, relay verification, the auto-trust and dismissal proofs, and the desk check.</li>
+<li><strong>Under the journal lock</strong> no ae writer can be inside a line, so an unterminated one there is crash residue, and nothing about it changes. The append checks that refuse it still do (close, the relay claim, the auto-trust reservation, send recovery). A plain append still writes at the end of the file and can join the next line onto it. Only the writes that already end a torn line before they add one repair it (the effort episode's end record, the fleet journal's bounded append).</li>
+<li><strong>Unchanged without the lock:</strong> reply admission still reads the journal as it is, and so does a first <code>accept</code> with the asker's journal of another session. Neither treats an unterminated journal as unknown. Their retirement check parses complete lines only, so a <code>retire</code> in an unterminated last line does not refuse. The readers that already skipped an unterminated line without turning that into a permission keep doing so (the End, rename and restore session reads, the watchdog's fact readers).</li>
+<li><strong>A damaged complete line</strong> makes the session's seat states unknown. <code>list</code>, <code>next</code> and
+  <code>brief</code> warn once per journal on stderr. The <code>requests</code> table warns and uses the other
+  records. <code>ae doctor</code> gives the first physical line number and the parser's reason.
+  Blank lines still count toward line numbers. Other readers keep their own rules.</li>
+<li><strong>A followed journal</strong> (<code>events::Cursor</code>, <code>events::Held</code>) stops before the tail.</li>
+<li><strong>Copies keep bytes.</strong> Archive publication copies the journal as it is. The statistics store counts the unterminated last line of an ended archive, which no writer can finish.</li>
+</ul>
+<h2 id="schema">Schema<a class="headerlink" href="#schema" title="Permanent link">&para;</a></h2>
+<p>Every event has these keys; <code>target</code>, <code>ref</code>, and <code>summary</code> are optional and omitted when empty.</p>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="p">{</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="w">  </span><span class="nt">"ts"</span><span class="p">:</span><span class="w">      </span><span class="s2">"2026-05-19T07:29:45Z"</span><span class="p">,</span><span class="w">        </span><span class="c1">// ISO 8601 UTC, second precision</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="w">  </span><span class="nt">"actor"</span><span class="p">:</span><span class="w">   </span><span class="s2">"lead"</span><span class="p">,</span><span class="w">                        </span><span class="c1">// bare name of the emitter (or 'watchdog', 'human')</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="nt">"action"</span><span class="p">:</span><span class="w">  </span><span class="s2">"done"</span><span class="p">,</span><span class="w">                        </span><span class="c1">// event type — see below</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="w">  </span><span class="nt">"target"</span><span class="p">:</span><span class="w">  </span><span class="s2">"coworker"</span><span class="p">,</span><span class="w">                    </span><span class="c1">// bare name of the recipient when applicable</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="nt">"ref"</span><span class="p">:</span><span class="w">     </span><span class="s2">"ae-20260519T072100Z-abc123"</span><span class="p">,</span><span class="w">  </span><span class="c1">// polysemous — see action table</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="nt">"summary"</span><span class="p">:</span><span class="w"> </span><span class="s2">"action-specific payload view"</span><span class="p">,</span><span class="w"> </span><span class="c1">// optional; usually flattened and truncated</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span><span class="nt">"schema_version"</span><span class="p">:</span><span class="w"> </span><span class="mi">1</span><span class="w">                        </span><span class="c1">// journal schema, written last; absent reads as v0</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>ref</code> carries different correlation values depending on <code>action</code>:</p>
+<ul>
+<li><code>ask</code> / <code>review</code> / <code>assign</code> / <code>reply</code> — the request id pairing an opening with its reply.</li>
+<li><code>memo</code> — the topic the memo was filed under.</li>
+<li><code>recover</code> — the captured session id (Codex/Gemini/OpenCode UUID).</li>
+<li>Other actions — usually absent.</li>
+</ul>
+<p>String values are JSON-escaped: <code>\"</code> <code>\\</code> <code>\n</code> <code>\t</code> <code>\r</code>, and every control character (C0, DEL, C1) is written as a <code>\u00XX</code> escape. Rendering is the core's (<code>src/l0_base/json.rs</code>); the flat schema stays cheap for any reader to parse a line at a time.</p>
+<h3 id="routing-key-fields">Routing-key fields<a class="headerlink" href="#routing-key-fields" title="Permanent link">&para;</a></h3>
+<p>Messaging events (<code>send</code> / <code>relay</code> / <code>ask</code> / <code>review</code> / <code>reply</code>) also carry the sender's and recipient's <strong>slot</strong> and <strong>session</strong> when known — the churn-proof routing key that survives a display-name change (see <a href="../../reference/helpers/#slot-identity">slot identity</a>). A refused <code>relay</code> row keeps the full exact text, in the caller only; a claimed relay's text is its <code>relay-attempt</code> body file:</p>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="p">{</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="nt">"actor_slot"</span><span class="p">:</span><span class="w">     </span><span class="s2">"main"</span><span class="p">,</span><span class="w">         </span><span class="c1">// sender's slot: main | worker.&lt;n&gt; | spawned.&lt;n&gt;</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nt">"actor_session"</span><span class="p">:</span><span class="w">  </span><span class="s2">"my-feature"</span><span class="p">,</span><span class="w">   </span><span class="c1">// sender's session</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nt">"target_slot"</span><span class="p">:</span><span class="w">    </span><span class="s2">"worker.0"</span><span class="p">,</span><span class="w">     </span><span class="c1">// recipient's slot</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span><span class="nt">"target_session"</span><span class="p">:</span><span class="w"> </span><span class="s2">"my-feature"</span><span class="w">    </span><span class="c1">// recipient's session</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
+</code></pre></div>
+<p>Each is optional and omitted when empty. Readers that don't understand them ignore them; readers that do (<code>reply</code>, <code>requests</code>) prefer slot + session over the display name for pairing and delivery.</p>
+<p><code>ask</code>, <code>review</code> and <code>reply</code> also pin each routed end by its session's meta <code>session_id</code>: <code>actor_session_id</code> and <code>target_session_id</code>, written only beside a slot. A reader that knows its own session's id judges a pinned end BY THAT ID, so a request survives <code>ae rename</code> and a session that later takes the old name never answers it; against a legacy record the name is all the two share. A present but non-canonical id names nobody (<code>Identity::Unassociated</code>) and never falls back to the name. Every request reader takes the two ids through the strict event parser, never a scrape: a wrong type, a duplicate, or any line the schema refuses whose decoded JSON object names either key (escaped or not), is unusable; the older routing members keep their scrape. <code>reply</code> finds a pinned asker in the one session recording its id and refuses, naming the id, when none or several do. <code>ae rename</code> refuses while a pending request has an end matched by name alone in the renamed session. Named residual: the watchdog's done and wait folds and the chat's open asks stay name-only, because the records they judge carry no id — so a reply to an ask the seat opened BEFORE a rename does not end that seat's <code>waiting-agent</code> quiet.</p>
+<h3 id="incarnation-fields">Incarnation fields<a class="headerlink" href="#incarnation-fields" title="Permanent link">&para;</a></h3>
+<p>Additive facts that prove a pane's session across servers and tmux incarnations. Older events omit them; older readers ignore them. Empty values are unwritten.</p>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="p">{</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nt">"target_server"</span><span class="p">:</span><span class="w">        </span><span class="s2">"/tmp/tmux-501/default"</span><span class="p">,</span><span class="w">  </span><span class="c1">// #{socket_path} of the admitted target</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nt">"target_pane"</span><span class="p">:</span><span class="w">          </span><span class="s2">"%9"</span><span class="p">,</span><span class="w">                     </span><span class="c1">// pane id of the admitted target</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nt">"target_session_uuid"</span><span class="p">:</span><span class="w">  </span><span class="s2">"1b4e28ba-2fa1-11d2-883f-0016d3cc4321"</span><span class="p">,</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nt">"caller_server"</span><span class="p">:</span><span class="w">        </span><span class="s2">"/tmp/tmux-501/default"</span><span class="p">,</span><span class="w">  </span><span class="c1">// #{socket_path} of the calling pane</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nt">"caller_pane"</span><span class="p">:</span><span class="w">          </span><span class="s2">"%3"</span><span class="p">,</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nt">"caller_session_uuid"</span><span class="p">:</span><span class="w">  </span><span class="s2">"1b4e28ba-2fa1-11d2-883f-0016d3cc4321"</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="p">}</span>
+</code></pre></div>
+<p><code>ask</code> / <code>review</code> write the <strong>target</strong> triple after proving pane UUID == target meta, re-observed after delivery. <code>reply</code> and <code>memo</code> write the <strong>caller</strong> triple, re-observed after the durable cut (<code>memo.tsv</code> append or reply delivery). If identity cannot be proved, or changes across the cut, the triple fields are omitted. When a session identity existed and correlation failed, the durable record names the failed leg in <code>identity_gap</code> (<code>CorrelationOutcome::name</code>: unreadable, vacant, mismatch, meta gaps). When there was <strong>no session identity to correlate against</strong> — the caller has no pane context, or neither the pane nor the <code>meta</code> records one — <strong>no <code>identity_gap</code> key is written at all</strong>: the question never arose, and an absent context is not a failed correlation. Nothing about identity is ever written to stderr — RECORD, DO NOT BROADCAST; the writer boundary has no error stream. This is plumbing for later consumers (<code>compactseats</code>, request waiters); it does not change <code>ae reboot</code>.</p>
+<p><code>requests</code> exposes the opening target triple as <code>recorded_target</code>. Two questions, never collapsed:</p>
+<ul>
+<li><code>caller_matches_live</code> — is this record from the incarnation that is here NOW?</li>
+<li><code>caller_matches_recorded_target</code> — is the responder the incarnation this request opened against?</li>
+</ul>
+<p>Every <code>ask</code> / <code>review</code> also records <code>actor_launch_id</code> and <code>target_launch_id</code> when that endpoint has a seat token. Each token must be present and unchanged across delivery in the endpoint's UUID-matching meta; slotless actors and missing or damaged tokens get no guessed or empty key. The same opening line is mirrored. The strict reader retains absent, empty and valued tokens distinctly, rejects wrong types and duplicate keys, and older cores ignore these additive keys. A reply into an orchestrator role consumes one unique Pending opening, equal in both participant ledgers, and requires both current UUID/slot/launch bindings. Accept, withdraw and mirror repair share that strict fold; a repair exempts only its original closing line. Reseat/retire changes the binding; relaunch preserves it.</p>
+<p>At rollout, legacy role-opened requests without both launch keys refuse with a report-to-own-lead instruction; ask again. An ordinary request also refuses accept with "asker session unproven" after its recorded asker UUID no longer belongs to any session, including after the asker session ends. Older cores ignore the additive launch keys. Plain-terminal or unstamped role-directed helpers (including goal writes, compact and spawn) refuse; owners use the role pane, ae chat, ae app or Telegram. Same-session monitor families still land by physical session membership. This is helper policy: raw tmux access, same-user meta/journal writes and a forged new session alias targeting a real role pane are named residuals.</p>
+<p><strong>Acceptance and retirement.</strong> A first <code>accept</code> of a pending request reads retirement from the helper's own journal. When the asker has a recorded seat in another session, it also reads that asker's journal. A journal proves a retirement only when its newest opening of the id matches the request and a later <code>retire</code> there ends the asker's or the target's seat. Both reads come before any write. When the journal of an asker in another session is missing, unreadable or invalid, the accept refuses and records nothing. A readable one with no opening line records here and copies nothing (exit 0). One with another request as the newest opening records here and reports the copy error (exit 1). The asker's own helper reads no target journal, so it does not see a retire recorded only there. A repeat skips the retirement check and records nothing new here. Where the other journal holds the request without the acceptance, the repeat writes the copy. It exits 1 when that journal cannot be read, holds another request under the id or refuses the write. Older openings have limits: without a recorded asker seat only the helper's journal is read, and without an asker session id the session is found by name.</p>
+<h3 id="body-file">Body file<a class="headerlink" href="#body-file" title="Permanent link">&para;</a></h3>
+<p><code>body_file</code> is the path of the text a delivery stored under the session's <code>messages/</code> (<code>&lt;ref&gt;.&lt;action&gt;.&lt;6 hex&gt;.txt</code>, mode 0600), when it stored one: a <code>send</code> / <code>ask</code> / <code>review</code> / <code>interrupt</code> delivery, and a <code>reply</code> to <code>console:local</code>, which keeps its whole body (at most 65536 bytes) there. A string key, policed for duplicates like every known key; an older core steps over it as unknown data and keeps the record, summary included. <code>ae chat</code> reads it by NAME from its own session's <code>messages/</code>, never through the recorded directory, a link or a separator, and a body it cannot read shows as a named gap beside the 600-character summary.</p>
+<p>A new <code>withdraw</code> can store <code>messages/&lt;ref&gt;.withdraw.&lt;6 hex&gt;.txt</code> before it tries the target lock.
+The <code>cancel</code> record closes the request and carries no <code>body_file</code> for the notice.
+ae reports the notice outcome on stderr and adds no <code>send</code> row.
+An address refusal can leave a <code>refused</code> row.
+If ae cannot confirm submission to a modelled composer, ae may write a <code>paste-receipt</code> in the target session's journal.
+<code>resubmit</code> refuses this receipt because the notice lacks a delivery record that names the stored body.</p>
+<p><code>unverifiable</code> is a string reason why a delivery's submit could not be verified.
+Its presence, even an empty string, makes a console ask's receipt <code>Uncertain</code>
+and keeps its recovery draft. A wrong type or duplicate key invalidates the
+record; an older core steps over the additive key as unknown data.</p>
+<p><code>outcome</code> is a <code>relay-result</code>'s transport word, as written: <code>sent</code>, <code>uncertain</code>
+or <code>not-delivered</code>, judged by its reader. A wrong type or duplicate key
+invalidates the record; an older core steps over the additive key.</p>
+<p><code>reason</code> is a not-delivered <code>relay-result</code>'s reason, as written:
+<code>&lt;class&gt;: &lt;sentence&gt;</code>, the same text the relay's receipt prints last, one line
+and at most 600 scalars. <code>relay --status</code> prints it with its controls
+flattened and chooses no class again. Absence or an empty string prints
+nothing. A wrong type or duplicate key invalidates the record; an older core
+steps over the additive key.</p>
+<p><code>relay_origin</code> is the emitting orchestrator session's <code>session_id</code>, as written,
+on a <code>console:local</code> ask. On its own it is audit data: the open-ask count, the
+cap and <code>/close</code> ignore it. <code>ae chat</code> and <code>ae app</code> badge the ask
+<code>via orchestrator &lt;name&gt;</code>, the name read at render time from the session whose
+meta <code>session_id</code> equals it; no such session, or more than one, reads
+<code>(name unavailable)</code>, and a value that is not a canonical UUID, the empty string
+included, reads <code>(origin unreadable)</code>. The UUID itself is never shown. Presence
+is kept as written; a wrong type or duplicate key invalidates the record, and an
+older core steps over the additive key as unknown data.</p>
+<p><code>origin</code> is the label an <code>ae web</code> owner line records on its opening, exactly
+<code>web:local</code>; the actor stays <code>console:local</code>. It is LENIENT and outside the
+policed key set: a missing, repeated, non-string or other value reads as no
+label and never costs the record. No authority check reads it; only
+<code>requests --verify</code> prints it as its <code>origin:</code> line. An older core steps over
+it as unknown data.</p>
+<p><code>forwarded</code> on an ask opening means the text cannot authorize an owner action.
+The Telegram bridge writes <code>"forwarded":"telegram"</code> for another person's words and for text sent through a bot.
+Any occurrence counts, even a repeated key or a damaged value. The ask still needs an answer.
+Older writers omit the key. Authority checks read the opening, so typing the warning line has no effect on them.</p>
+<p><code>overview</code> is the key of the fleet overview a watchdog <code>sweep-nudge</code> or
+<code>auto-reseat-notice</code> row carried: <code>&lt;semantic hash&gt;:&lt;occurrence&gt;</code>. It is LENIENT
+and outside the policed key set like <code>origin</code>. The watchdog alone reads it, to
+book an overview it left in the composer instead of pasting it again and to owe
+its one note (<code>chat</code>, <code>ref</code> = <code>overview-unconfirmed:&lt;key&gt;</code>). An older core steps
+over it as unknown data.</p>
+<p><code>relay_mode</code> is how the relay's opening named its owner section: <code>bound</code>,
+<code>attested</code> or <code>interim</code>, as written. A reader of this core shows the sender of
+a row that has both <code>relay_origin</code> and <code>relay_mode</code>, whatever the mode word, as
+<code>ae/orchestrator</code> and never as the human; a row with <code>relay_origin</code> alone is a
+legacy relay and keeps its old display. Only <code>bound</code> can verify
+(<code>requests --verify</code>); an unknown word never does. <code>owner_input</code> is the id of
+the human-opened ask a <code>bound</code> relay copied its quoted words from, and the
+<code>relay-attempt</code> claim carries both keys. Presence is kept as written; a wrong
+type or duplicate key invalidates the record, and an older core steps over both
+additive keys as unknown data.</p>
+<p>When a board choice approves a colead drop, the orchestrator writes <code>solo-approval</code> in its journal
+before checking whether the colead can leave. The actor session UUID, <code>owner_input</code>, target session
+name and target session UUID identify the approval. A retry can use it after a board edit. A newer
+tap on the same decision supersedes it. Only the dispatch request spends the ask.</p>
+<p>A bound colead drop records <code>solo &lt;name&gt;</code> in the orchestrator's <code>dispatch-request</code> and its outcome
+in the paired <code>dispatch-result</code>. Both carry <code>owner_input</code> and <code>target_session_uuid</code>. The request
+spends the ask for this session, even on failure. Only solo requests for distinct sessions may share it.</p>
+<h3 id="direct-delivery">Direct delivery<a class="headerlink" href="#direct-delivery" title="Permanent link">&para;</a></h3>
+<p>Before a Codex queue add, ae appends one <code>direct-pending</code> row in the recipient session.
+The <code>outcome</code> field holds the generated client message id. The <code>summary</code> holds the conversation id.
+<code>target_session_id</code>, <code>target_slot</code> and <code>target_launch_id</code> identify the seat at submission.
+<code>ref</code> identifies the request when present. Older cores must ignore the row. It records ownership
+and gives no proof of acceptance or delivery.</p>
+<p>Before the same conversation resumes, ae matches the listed client ids to these rows.
+Only a positive delete can close a pending request through <code>retire-request</code>.
+A <code>direct-cleanup</code> row tells the lead which message ae removed or which one can still arrive.
+A row missing from the queue can already have reached the conversation.</p>
+<p>For Claude Code, ae writes <code>direct-pending</code> before it publishes a message in the recipient inbox.
+<code>outcome</code> holds <code>&lt;start uuid&gt;:&lt;message id&gt;:&lt;transcript byte offset&gt;:&lt;absolute account directory&gt;</code>.
+The directory can contain colons. The summary identifies the conversation. These fields let
+ae check the original transcript even after the seat changes accounts or tools.
+A matching plugin record proves delivery. A refusal or an unclaimed file after restart proves
+loss. Only a proved loss closes the request. If the client claimed the message and proof is
+missing at restart, the result is <code>uncertain</code>. The request stays open.
+Claude Code cleanup writes one <code>direct-cleanup</code> row in the sender session for a loss or
+an uncertain result. It addresses the sending seat or the lead if that seat has retired.
+The recorded session id follows the sender through a rename. If a complete search proves
+the sender has ended, ae skips the notice. A proved loss still closes the recipient's copy
+of the request. An incomplete search defers cleanup to the next cycle.</p>
+<h2 id="actions">Actions<a class="headerlink" href="#actions" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Action</th>
+<th>Emitted by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>send</code></td>
+<td><code>send</code> helper</td>
+<td>One-way message between agents (or from human / watchdog). A <code>send</code> with <code>target</code> = <code>ae/orchestrator</code> and a <code>report-YYYYMMDDTHHMMSSZ-&lt;8 hex&gt;</code> <code>ref</code> is a report to the orchestrator: actor = the reporting seat of the lead pair, <code>summary</code> = the text as every summary is capped, <code>body_file</code> = its whole text, no paste. The watchdog's change pulse and <code>ae brief</code> take the first such row of each <code>ref</code> in the whole journal (<code>tracked::report_rows</code>), then keep those of the last 24 hours.</td>
+</tr>
+<tr>
+<td><code>relay</code></td>
+<td><code>relay</code> helper</td>
+<td>A relay refused before its claim, in the caller ledger: target + full text, no <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>relay-attempt</code></td>
+<td><code>relay</code> helper</td>
+<td>Caller ledger: the claim, durable before any target key; <code>ref</code> = the target ask's id, <code>body_file</code> the exact text.</td>
+</tr>
+<tr>
+<td><code>relay-result</code></td>
+<td><code>relay</code> helper</td>
+<td>Caller ledger: the claim's <code>outcome</code>, and for <code>not-delivered</code> its <code>reason</code>; the target journal holds the <code>console:local</code> ask with <code>relay_origin</code> and <code>relay_mode</code>.</td>
+</tr>
+<tr>
+<td><code>relay-cap-waiting</code></td>
+<td><code>relay</code> helper, actor <code>ae:relay</code></td>
+<td>Target ledger: the full ask cap refused a relay of the owner's words (<code>--owner-input</code> or <code>--quote</code>, never <code>--interim-ruling</code>). <code>target</code> + <code>target_slot</code> = the addressed lead-pair seat; summary = the ids that filled the cap, oldest first, joined with <code>,</code>, and never a word of the relay. The same set in a row is recorded once.</td>
+</tr>
+<tr>
+<td><code>relay-cap-told</code></td>
+<td>watchdog</td>
+<td>That seat was told of the set its summary repeats. Written once the turn was, or may have been, submitted. The same set is never told twice, and a seat hears of another set at the earliest 900 seconds after its last receipt. A resume trim keeps both rows by action alone.</td>
+</tr>
+<tr>
+<td><code>ask</code></td>
+<td><code>ask</code> helper; <code>ae chat</code> input as <code>console:local</code> (stored; agents see it rendered as <code>human:chat</code>)</td>
+<td>Tracked request expecting a reply. Carries <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>review</code></td>
+<td><code>review</code> helper</td>
+<td>Like <code>ask</code>, with the critical-review prompt template. Carries <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>assign</code></td>
+<td><code>spawn</code> helper, inside the seat write</td>
+<td>A spawn brief's tracked request: the spawner (<code>actor</code>, <code>actor_slot</code>, <code>actor_session</code>, <code>actor_session_id</code>, <code>actor_launch_id</code>) asks the new seat (<code>target</code>, <code>target_slot</code>, <code>target_session</code>, <code>target_session_id</code>) to do the task in <code>summary</code>. Carries <code>ref</code> (an <code>ae-</code> id). Appended before the roster row, the pane and the launch prompt exist. <code>assign_launch</code> names the new seat's first launch id, the <code>worker-birth</code> it joins, and <code>assign_role</code> / <code>assign_size</code> the class <code>spawn --role</code> / <code>--size</code> gave the task, each only when given (see <a href="#task-records">Task records</a>). An older core steps over the unknown action and keeps the journal.</td>
+</tr>
+<tr>
+<td><code>reply</code></td>
+<td><code>reply</code> helper</td>
+<td>Reply to an <code>ask</code> / <code>review</code> / <code>assign</code>. Same <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>state</code></td>
+<td><code>state</code> helper</td>
+<td>Agent declares its work state — <code>working</code> / <code>waiting-user</code> / <code>waiting-agent</code> / <code>blocked</code> / <code>done</code> (in <code>ref</code>). The watchdog honors quiet states; a <code>waiting-agent</code> past its ceiling reads as <code>blocked</code>. A declaration also records <code>actor_launch_id</code>, the seat's <code>launch_id.&lt;slot&gt;</code>, on the <code>state</code> line and on the <code>done</code> line that follows it, once the caller is proved to be that seat: the meta's server, the seat's roster name and its <code>launch_id.&lt;slot&gt;</code> are pinned before the observation and read again after it (one record), the calling pane carries the session uuid of the meta, the caller's <code>@ae_slot</code>, session name and <code>@ae_agent</code> (the actor the line names, which is the roster name) in every sighting, and the same pane read from the server the meta records is the same pane (server socket, pane id and uuid). The member is optional: an older row without it is dated by the seat's <code>launch_time</code> baseline, as before, and a caller outside the session's server, a pane with another or no uuid, slot, session or agent, a roster that does not name the actor in that slot, a record that moved during the call, a launch id that is missing, empty, doubled or damaged, or an unreadable meta or doubtful roster writes none. <code>desk check</code> binds a <code>waiting-user</code> row by it, and <code>ae &lt;name&gt; --solo</code> reads the declaration of the colead by it. It changes no desk tick key: a display-only actor still keys by name.</td>
+</tr>
+<tr>
+<td><code>done</code></td>
+<td><code>mark-done</code> helper</td>
+<td>Completion / pause signal. <code>mark-done</code> is an alias for <code>state done</code>; both are read as <code>done</code>.</td>
+</tr>
+<tr>
+<td><code>chat</code></td>
+<td><code>say</code> helper</td>
+<td>Agent's free-text line to the human, forwarded by the Telegram bridge when a lead-pair seat (or the watchdog) wrote it. Text in <code>summary</code>.</td>
+</tr>
+<tr>
+<td><code>memo</code></td>
+<td><code>memo add</code> helper</td>
+<td>Append to shared session memory.</td>
+</tr>
+<tr>
+<td><code>desk</code></td>
+<td><code>desk set</code> and <code>desk backlog set</code> helpers</td>
+<td>The orchestrator seat replaced its board, or its backlog. <code>summary</code> holds the changed ids and the item count, as <code>+D3 -D1 ~R2 (12 items)</code> for the board and <code>backlog +B4 -B2 ~B1 (2 items)</code> for the backlog, never an item's text, link or parked date. Informational: the seat's own <code>desk</code> event ends no quiet state.</td>
+</tr>
+<tr>
+<td><code>spawn</code></td>
+<td>ae internal</td>
+<td>A new agent joined the workspace. <code>summary</code> is its task text. A modern record carries <code>birth</code>, the link to its certificate.</td>
+</tr>
+<tr>
+<td><code>worker-birth</code></td>
+<td>ae internal</td>
+<td>The durable birth certificate of one committed new worker. No summary; see <a href="#worker-birth-records">Worker birth records</a>.</td>
+</tr>
+<tr>
+<td><code>worker-fact</code></td>
+<td>ae internal</td>
+<td>A later fact about a birth: <code>brief-failed</code> from <code>spawn</code> (actor the caller), <code>start-attempted</code> and <code>start-failed</code> from <code>_run</code> (actor <code>watchdog</code>). No summary; see <a href="#worker-birth-records">Worker birth records</a>.</td>
+</tr>
+<tr>
+<td><code>seat-launch</code></td>
+<td><code>reseat</code>, inside the move</td>
+<td>The configured facts of the launch a move published, chained to the launch it replaced. No summary; see <a href="#task-records">Task records</a>.</td>
+</tr>
+<tr>
+<td><code>retire</code></td>
+<td>ae internal</td>
+<td>A spawned agent was removed.</td>
+</tr>
+<tr>
+<td><code>retire-request</code></td>
+<td><code>retire --drop-owed</code> helper</td>
+<td>The retiring caller closed one open request. <code>ref</code> names the request, <code>target_slot</code> and <code>target_session</code> route to the retired seat, and <code>target_session_id</code> pins its session when known. <code>summary</code> carries the reason. The target's journal records the closure before its <code>retire</code> event. A cross-session closure is also copied to the asker's journal when its opening still matches.</td>
+</tr>
+<tr>
+<td><code>focus</code></td>
+<td><code>focus</code> helper</td>
+<td>tmux focus switch (informational).</td>
+</tr>
+<tr>
+<td><code>interrupt</code></td>
+<td><code>interrupt</code> helper</td>
+<td>Cancel signal sent.</td>
+</tr>
+<tr>
+<td><code>nudge</code></td>
+<td>watchdog</td>
+<td>Stale-agent status check.</td>
+</tr>
+<tr>
+<td><code>target-moved</code></td>
+<td>watchdog</td>
+<td>A <code>waiting-agent --on B</code> seat was told B declared <code>done</code>/<code>blocked</code> or was retired. <code>target</code> = the waiter, <code>ref</code> = the decimal ordinal of B's transition within that wait, summary fixed <code>target done\|blocked\|retired</code> (B's reason is never journaled). One per ordinal; an <code>[unconfirmed]</code> or pre-paste-refused attempt counts toward <code>undelivered_max</code>. Ends no declaration; <code>src/l2_model/wait_on.rs::moved</code> folds it.</td>
+</tr>
+<tr>
+<td><code>host-suspended</code></td>
+<td>watchdog</td>
+<td>The wall clock ran at least <code>3 × interval_secs</code> further than the monotonic clock between two verdict cycles: the host was suspended. No target, no ref; <code>ts</code> = the wake cycle; summary <code>suspended &lt;S&gt;s: wall clock +&lt;W&gt;s, monotonic clock +&lt;M&gt;s</code>. <code>watchdog::Suspensions</code> reads <code>S</code> (ASCII digits, at most 30 days; anything else subtracts nothing) as the span <code>[ts − S, ts]</code> and subtracts it from the wait clocks and the idle-nudge clock. A stalled watchdog advances both clocks and writes none.</td>
+</tr>
+<tr>
+<td><code>alert</code></td>
+<td>watchdog / ae internal</td>
+<td>Attention required (dead, max-nudges, persistent throttle, missing pane). A dead alert (<code>agent process dead — dropped to shell</code>, optionally followed by <code>: &lt;reason&gt;</code> when the tool ends at startup, or <code>pane missing — agent no longer visible in session</code>) is written once per death episode: the journal fold that tells the spawner once also latches the human alert, across both legs and daemon restarts. It carries the seat's routing key (<code>target_slot</code> and <code>target_session</code>), as do <code>dead-cleared</code> and <code>pane-back</code>, so a display name that a different slot takes over later (the roster never holds one name twice at once) never inherits the old seat's episode, and the record pins the session id, so a session rename keeps the episode; an older dead alert without a key routes by display name and latches every seat of that name.</td>
+</tr>
+<tr>
+<td><code>throttled</code></td>
+<td>watchdog</td>
+<td>First cycle of an upstream throttle streak.</td>
+</tr>
+<tr>
+<td><code>limit</code></td>
+<td>watchdog</td>
+<td>First sight of a vendor limit or a changed account or billing refusal when the watchdog restarts. Reads as <code>attn:limit</code> (rank 3). The optional <code>ref</code> names the proven tool start (<code>&lt;slot&gt;:&lt;launch&gt;:&lt;pid&gt;</code>) for a drawn limit menu or a quote different from the seat's last <code>limit</code>. The first quote qualifies. See <a href="../reseat/#automatic-reseat">Automatic reseat</a>.</td>
+</tr>
+<tr>
+<td><code>alert-cleared</code></td>
+<td>watchdog</td>
+<td>Retraction of a standing watchdog alert (a limit episode's release, a recovered stale alert, …).</td>
+</tr>
+<tr>
+<td><code>throttle-cleared</code></td>
+<td>watchdog</td>
+<td>Throttle pattern no longer present.</td>
+</tr>
+<tr>
+<td><code>dead-cleared</code></td>
+<td>watchdog</td>
+<td>The dead agent's process is positively back (re-run in place); retracts the <code>alert</code>.</td>
+</tr>
+<tr>
+<td><code>slim-notice-missed</code></td>
+<td>watchdog</td>
+<td>Three attempts to tell the lead failed before submission. The summary keeps the worker name and count. The conversation id in <code>ref</code> closes the retries.</td>
+</tr>
+<tr>
+<td><code>slim-notice</code></td>
+<td>watchdog (via the <code>send</code> helper)</td>
+<td>A slim worker's first request exceeded 30,000 input tokens for Claude or 20,000 for Codex. The lead receives the name and count. The conversation id in <code>ref</code> prevents a repeat across watchdog restarts.</td>
+</tr>
+<tr>
+<td><code>dead-notice</code></td>
+<td>watchdog (via the <code>send</code> helper)</td>
+<td>The watchdog told the spawner of a dead seat (#211), or the other lead when a lead had no spawner. <code>target</code> = the recipient, <code>ref</code> = the dead seat's name, summary starts with <code>lead</code> for a lead. For a worker the summary is <code>worker &lt;name&gt; is DEAD — process dropped to shell</code> or <code>worker &lt;name&gt; is DEAD — pane gone</code>. One per death episode: the journal holds the episode TOLD from this record until a record ends it (<code>pane-back</code>, <code>dead-cleared</code>, the seat's own record, or a <code>spawn</code>, <code>reseat</code> or <code>_run</code> start record (<code>conversation-*</code>) addressed to it), so a restarted watchdog never repeats it. A refused paste books nothing; only a refusal the helper proves came before the paste (the <code>ae-send: retryable-before-submit</code> marker) is retried, to three tries in all. No alert meaning.</td>
+</tr>
+<tr>
+<td><code>dead-owner-notice</code></td>
+<td>watchdog</td>
+<td>Receipt in the affected session after the watchdog appends a <code>chat</code> row as <code>ae:dead-lead</code> to the running orchestrator or the affected session. The summary repeats the row. When either lead's death episode ends, a new episode can trigger another row.</td>
+</tr>
+<tr>
+<td><code>owner-receipt</code></td>
+<td>watchdog</td>
+<td>Receipt in the source session for one targetless owner <code>chat</code> in the proven orchestrator. The source keeps the episode ref. The destination key includes the source session id, the number of earlier receipts for that ref and the ref. A restart can recognize a delivered line even if the source append failed. The bridge forwards only the chat.</td>
+</tr>
+<tr>
+<td><code>pane-back</code></td>
+<td>watchdog</td>
+<td>A seat the journal holds as told (<code>dead-notice</code>) stands live again: its foreground command is no shell, or its harness runs under the pane. Also booked when the human's standing dead alert for the episode is the pane-missing one and the harness runs under a pane of the seat again. <code>target</code> = the seat. It ends the death episode, so a later death is told again, and has NO alert meaning: unlike <code>dead-cleared</code> it retracts nothing, so a pane-missing alert stays as it was. A <code>dead-cleared</code> the daemon books itself writes no <code>pane-back</code>.</td>
+</tr>
+<tr>
+<td><code>dialog-stuck</code></td>
+<td>watchdog</td>
+<td>A seat whose screen no frame grammar and no recognized-dialog reader can read opened a dialog-stuck episode: three consecutive unknown readings of one start of a Claude seat (<code>ToolKind::unknown_streak_counts</code>), a dispatched or automatic reseat refused on that unknown frame, silence past the seat's declared bound, or the orchestrator's own self-reseat held on it. On a Claude seat whose checked screen proves its live composer drawn or clipped (<code>deliver::region::composer_drawn</code>, <code>clipped</code>), busy or not, the streak and the bound open nothing; a refusal still opens. The full Stable target route (<code>target</code>, <code>target_slot</code>, <code>target_session</code>, <code>target_session_id</code>, <code>target_pane</code>); <code>ref</code> = the episode <code>dg-&lt;YYYYMMDDTHHMMSSZ&gt;-&lt;8 hex&gt;</code>; summary <code>cause=&lt;unknown-3\|reseat-refused\|past-bound&gt; start=&lt;slot&gt;:&lt;launch&gt;:&lt;pid&gt; start_at=&lt;lstart&gt; frame=&lt;64 hex&gt; profile=&lt;key\|&lt;long&gt;\|&lt;unreadable&gt;\|-&gt;</code>. The frame is the SHA-256 of the visible rows, never their words. <code>src/l2_model/dialog.rs</code> folds it; a row breaking the grammar opens nothing.</td>
+</tr>
+<tr>
+<td><code>dialog-stuck-cleared</code></td>
+<td>watchdog</td>
+<td>That episode closed: summary <code>why=recovered</code> (a known frame of the same start, or for an <code>unknown-3</code> or <code>past-bound</code> episode that drawn-composer proof of the same start; a <code>reseat-refused</code> episode stands on it) or <code>why=boundary</code> (another start). Same route; <code>ref</code> = the episode. Tells nobody.</td>
+</tr>
+<tr>
+<td><code>reseat-unknown-frame</code></td>
+<td><code>reseat</code>, actor <code>ae/orchestrator</code></td>
+<td>A dispatched move refused because both readings of the running tool read unknown, in the target's journal with the full target route; <code>ref</code> = the judged start, summary <code>start_at=&lt;lstart&gt; frame=&lt;64 hex\|-&gt;</code>. The dialog fold opens a <code>reseat-refused</code> episode from it for that very start and frame.</td>
+</tr>
+<tr>
+<td><code>dialog-stuck-notice</code></td>
+<td>watchdog</td>
+<td>A lead-pair seat of this session was told of the orchestrator seat's own episode in another session (the orchestrator cannot hear its own). <code>target</code> + <code>target_slot</code> = the lead; <code>ref</code> = <code>&lt;episode&gt;#&lt;slot&gt;</code>; summary <code>source=&lt;uuid&gt; name=&lt;name&gt; agent=&lt;agent&gt;</code>. Written on a delivered or possibly delivered notice only, so a lead on a human prompt hears it later and a possibly submitted one is never retried. A resume trim keeps it while the source episode stands or its journal cannot be read. The owner hears of the same episode through one targetless <code>chat</code> row of the source's own watchdog, <code>ref</code> = the episode, text <code>dialog stuck: …</code>, which the bridges mirror.</td>
+</tr>
+<tr>
+<td><code>capture-refused</code></td>
+<td>capture</td>
+<td>Another seat records the candidate id. The summary names the holder and id. ae records one refusal per slot and launch token.</td>
+</tr>
+<tr>
+<td><code>recover</code></td>
+<td>watchdog</td>
+<td>Post-launch session id captured for a previously-pending slot.</td>
+</tr>
+<tr>
+<td><code>conversation-resumed</code> / <code>-unproven</code> / <code>-new</code> / <code>-lost-no-id</code> / <code>-lost-not-found</code> / <code>-lost-unreadable</code> / <code>-lost-taken</code></td>
+<td><code>_run</code>, actor <code>watchdog</code></td>
+<td>Which conversation one tool start CHOSE, written before the exec: an exact resume the store probe proved, one no probe could check, a first start, or a fresh start passing over no recorded id, an id its store lacks, a store it could not read, or an id another seat records. <code>target</code> = the agent; <code>ref</code> = <code>&lt;slot&gt;:&lt;launch_id&gt;:&lt;pid&gt; &lt;prior\|-&gt; &lt;id\|pending&gt;</code>, the <code>_run</code> pid, the passed-over id (losses with an id only) and the id launched (<code>pending</code> until captured). A decision, never proof of context; <code>src/l2_model/conversation.rs</code> decodes it, a ref breaking the grammar is damage. A failed append is said on stderr and the tool still starts. The chat lane shows each loss; <code>ae list</code> shows the running start's choice (<code>conv:</code> cell, JSON <code>conversation</code>). A loss also ends the seat's own launch context with one <code>CONVERSATION:</code> line, except for a tool with no context channel and a failed opencode instruction-file write.</td>
+</tr>
+<tr>
+<td><code>instructions-proof</code></td>
+<td><code>_run</code>, <code>_watchdog</code></td>
+<td>From <code>_run</code>: a start could neither write nor remove its proof file <code>policy.&lt;slot&gt;</code>, so the file on disk may speak of an earlier start. The start goes on and warned on stderr. From <code>_watchdog</code>: the claim of an update turn could not be settled. The summary names the receipt, the digest of the render and the start that the turn was claimed for. A start that took the seat meanwhile may read <code>current</code> although its conversation saw that render. <code>target</code> = the seat. Neutral to <code>alert_meaning</code>.</td>
+</tr>
+<tr>
+<td><code>seat-refresh</code></td>
+<td><code>ae refresh</code>, actor <code>human</code> or <code>ae/orchestrator</code></td>
+<td>One step of a refresh of one seat. <code>ref</code> and <code>run</code> name the run, <code>target_slot</code>, <code>target_session</code>, <code>target_session_id</code>, <code>launch</code>, <code>start</code> and <code>conversation</code> the seat and its start, <code>handed</code> the digest of the instructions the resumed start got. <code>phase</code> is <code>stopping</code>, <code>resumed</code>, <code>compacting</code>, or an end: <code>done</code>, <code>refused</code> (nothing was stopped), <code>resume-failed</code> (the tool does not run) or <code>failed</code>, with <code>reason</code> = <code>&lt;word&gt;: &lt;detail&gt;</code>. A run without an end row was cut off; the next run of the seat names it and never continues it. The <code>seat-compact</code> rows of the refresh carry the same <code>run</code>.</td>
+</tr>
+<tr>
+<td><code>legacy-reap</code></td>
+<td>watchdog</td>
+<td>At daemon start, the pre-rename reap's outcome: every legacy pane it found (reaped, or refused with why), or that the panes could not be listed. No <code>target</code>; neutral to <code>alert_meaning</code>.</td>
+</tr>
+<tr>
+<td><code>watchdog-start</code></td>
+<td><code>ae watchdog start</code> or repair on reattach</td>
+<td>Audit: <code>started</code>, <code>already running (pid …)</code> or <code>refused: …</code>. The actor is the agent name in its own session, <code>session:agent</code> across sessions or <code>human</code> for a caller without an agent stamp. ae uses <code>ae:upgrade</code> and <code>ae:rename</code> for restarts and <code>ae:reattach</code> for an automatic repair that attempts a start. No <code>target</code>; neutral to <code>alert_meaning</code>. Activity hides actors with the <code>ae:</code> prefix for these two actions.</td>
+</tr>
+<tr>
+<td><code>watchdog-stop</code></td>
+<td><code>ae watchdog stop</code></td>
+<td>Audit: <code>stopped</code>, <code>not running</code> or <code>refused: …</code>. A refusal can follow a successful pane removal if the stop still needs a retry. Same caller and restart actors as <code>watchdog-start</code>. No <code>target</code>. Neutral to <code>alert_meaning</code>. Activity hides ae-driven stops.</td>
+</tr>
+<tr>
+<td><code>goal</code></td>
+<td><code>goal</code> helper</td>
+<td>The goal was set or cleared (<code>goal cleared</code>); an unchanged goal writes none. Carries <code>actor_slot</code>/<code>actor_session</code>/<code>actor_session_id</code> when the setter's pane was proven. Setters are serialized from the unchanged check through this record, so the newest names the published goal. Arms a goal notice.</td>
+</tr>
+<tr>
+<td><code>rename</code></td>
+<td><code>ae rename</code> (actor <code>ae:rename</code>)</td>
+<td><code>&lt;old&gt; -&gt; &lt;new&gt;</code>, in the renamed journal. A live rename writes one, after <code>workspace.md</code> is published. A stopped rename of a watched session writes one for each seat that still holds the text of the old name, with <code>target_slot</code>. Arms a rename notice.</td>
+</tr>
+<tr>
+<td><code>session-notice-attempt</code></td>
+<td>watchdog (notice leg)</td>
+<td>One notice attempt to <code>target</code>/<code>target_slot</code>, summary <code>&lt;rename\|goal&gt; &lt;launch_id&gt;</code>, <code>ref</code> <code>sn-&lt;stamp&gt;-&lt;hex&gt;</code>. Journaled BEFORE the text is read from meta.</td>
+</tr>
+<tr>
+<td><code>session-notice</code></td>
+<td>watchdog (notice leg)</td>
+<td>That attempt landed (<code>[unconfirmed]</code> prefix when the submit was not proven). Same <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>session-notice-failed</code></td>
+<td>watchdog (notice leg)</td>
+<td>That attempt failed, <code>&lt;kind&gt; &lt;reason&gt;</code>: <code>storage</code>, <code>busy</code>, <code>paste</code>, <code>refused</code>, or <code>meta-unread</code> (the goal could not be read, nothing pasted). Same <code>ref</code>.</td>
+</tr>
+<tr>
+<td><code>session-notice-gave-up</code></td>
+<td>watchdog (notice leg)</td>
+<td>The third failure of one kind since its source, on the third failed attempt's <code>ref</code>, <code>&lt;kind&gt; &lt;launch_id&gt;</code>; booked by a later leg if lost, never with a paste. Nothing more until a newer source.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="orchestrator-restarts">Orchestrator restarts<a class="headerlink" href="#orchestrator-restarts" title="Permanent link">&para;</a></h2>
+<p>The orchestrator's journal records each order as <code>orchestrator-restart</code> and
+its outcome as <code>orchestrator-restart-result</code> with the same <code>ref</code>. An owner's
+order uses the source input id. A peer order names the caller as
+<code>&lt;session&gt;:&lt;seat&gt;</code> at the start of its summary, followed by the reason.
+Its <code>ts</code> is the UTC second of the order. The peer forms of <code>ref</code> are</p>
+<ul>
+<li><code>peer:&lt;session uuid&gt;:&lt;server pid&gt;:&lt;server start&gt;:&lt;$session id&gt;:&lt;session created&gt;:&lt;order uuid&gt;</code> for a live orchestrator.</li>
+<li><code>peer:stopped:&lt;order uuid&gt;</code> for a stopped orchestrator.</li>
+</ul>
+<p>The live form uses the orchestrator's uuid and tmux's <code>#{pid}</code>,
+<code>#{start_time}</code>, <code>#{session_id}</code> (including <code>$</code>) and <code>#{session_created}</code>.
+Both times are epoch seconds. Each order has a fresh uuid. The newest order
+for that live start claims it until its matching result or 180 seconds,
+whichever comes first. Future timestamps do not block a restart. The stop
+checks the claim again while it holds both the lifecycle lock and the journal
+lock. A missing or replaced claim cannot authorize a stop.</p>
+<p>A damaged or unfinished row can hide an order. It blocks admission unless
+a readable row over 180 seconds old follows it or the journal's last write
+is over 180 seconds old or in the future. After admission the stop checks
+for new damage after its own order.</p>
+<p>The result of a successful peer restart of a live seat has <code>outcome=restarted</code>.
+The <code>chat</code> notice by <code>ae:restart</code> counts these results in the last hour.
+If the session starts but ae cannot prove the tool runs, the result records
+<code>outcome=no-tool:peer:&lt;session uuid&gt;:&lt;server pid&gt;:&lt;server start&gt;:&lt;$session id&gt;:&lt;session created&gt;:</code>
+for the <strong>new</strong> start. An immediate retry checks that order's tool again
+under both locks. A tool that started late gets the usual age protection.</p>
+<h2 id="a-peer-moves-the-orchestrator">A peer moves the orchestrator<a class="headerlink" href="#a-peer-moves-the-orchestrator" title="Permanent link">&para;</a></h2>
+<p>When a lead or colead moves the orchestrator at its usage limit, the
+orchestrator's journal records a <code>reseat</code> row with actor <code>&lt;session&gt;:&lt;seat&gt;</code>
+and one <code>chat</code> notice by <code>ae:reseat</code>. Both name the caller, the limit,
+the destination and the result. If the move fails after the tool stops,
+ae writes both even when the pane never returns to an idle shell. A refusal
+before the stop sends no notice.</p>
+<h2 id="session-notices">Session notices<a class="headerlink" href="#session-notices" title="Permanent link">&para;</a></h2>
+<p><code>src/l4_orchestration/session_notice.rs</code> owns them. The pure fold judges each seat in journal ORDER: its
+boundary is its newest <code>spawn</code> (by <code>target</code>), <code>reseat</code> or <code>relaunch</code> (by <code>target_slot</code>). A
+reseat or relaunch counts only when its start opened a new conversation: <code>_run</code> journals its
+conversation record before the launch record, so a <code>conversation-resumed</code> or
+<code>conversation-unproven</code> record of the slot, the nearest one back to the previous launch record,
+means the same conversation went on, with the text it opened under, and the launch is no
+boundary. A conversation record is never a boundary itself, because <code>_run</code> captures its context
+before it journals the record. With no boundary and one kept start journaled for the slot,
+every source counts, because the <code>launch_time.&lt;slot&gt;</code> the resume stamped dates nothing. With
+neither, a source counts only when STRICTLY newer than <code>launch_time.&lt;slot&gt;</code>. An attempt counts
+only for the seat's current <code>launch_id</code>. A stopped rename's record reaches only the seat it
+names, and only while the short line proves that seat's text under the old name: any other
+seat holds the new text or gets the whole one. At a resume the full update waits for an owed
+short line only while the session's watchdog is on. A rename is owed after the newest told rename
+attempt; a goal (main and the lead-pair colead only, never to the seat that set it) after the
+newest told attempt of either kind, because the rename text carries the goal. An attempt with
+no ending is in flight for two daemon intervals, then retried (at-least-once). The daemon
+triggers the send helper with <code>_AE_EVENT_ACTION=session-notice-due</code>; the leg folds again under
+the target lock (tried without waiting), skips a busy, drafted, prompted or non-idle seat
+writing nothing, and pastes a <code>⟦ae:ctx⟧</code> turn. Residual: a source landing between the
+attempt and the paste is pasted next cycle, not this one.</p>
+<h2 id="how-requests-reads-events">How <code>requests</code> reads events<a class="headerlink" href="#how-requests-reads-events" title="Permanent link">&para;</a></h2>
+<p><code>requests [mine|inbox|all] [--limit N]</code> walks <code>events.jsonl</code> backward via <code>tac</code> and collects:</p>
+<ul>
+<li>The latest <code>ask</code> / <code>review</code> / <code>assign</code> event per <code>ref</code> → request row. The archive digest's pending count still reads <code>ask</code> / <code>review</code> only: its fold has no <code>retire</code> or <code>retire-request</code> terminal, so it does not list assignments yet.</li>
+<li>The latest <code>reply</code> or authorized <code>cancel</code> event per <code>ref</code> → terminal row.</li>
+<li>The ledger's forward closure reading → whether an otherwise-pending valid row is <code>retired</code>. A <code>retire</code> closes by seat and a <code>retire-request</code> closes by request ID and target route. A reasoned closure displays the reason in the summary cell.</li>
+</ul>
+<p>A request is <code>replied</code> only when the reply's <code>actor</code> equals the request's <code>target</code> AND the reply's <code>target</code> equals the request's <code>actor</code>. Stray reply events (wrong actor / wrong target) leave the request <code>pending</code>. An authorized withdrawal is <code>cancelled</code>; a request closed by either party's seat retirement is <code>retired</code>, not <code>replied</code>. Without the reply check a misrouted or manual reply could falsely close a request. A close whose opening is missing hides the row: a journal a past trim cut shows neither. <code>relay --status</code> of a claim that is missing says so (<code>no relay-attempt record names it</code>), and names the resume trim as the likely cause only when the journal holds at least 1000 parsed records.</p>
+<p><code>requests mine</code> and <code>requests inbox</code> use the last valid <code>retire</code> of the reader's slot in the local journal.
+A retirement can carry just the slot. If it names a session, the session must match the journal's session.
+The newest opening of each request id decides which seat sent or received it, in append order.
+A rename, reseat or resume keeps the seat's history.
+A foreign journal or a trim that removed the retirement leaves the rows visible as before.</p>
+<p>Both views keep every pending row with its recorded names and mark work from an earlier seat in the summary.
+They omit closed rows of earlier seats before counting the newest 10 closed rows of the current seat.
+The footer counts each group of hidden rows and gives the command for the full history.
+<code>--limit N</code> changes the closed count. <code>--limit 0</code> shows every row and marks earlier seats even on closed rows.
+<code>requests all</code> uses the session history with the same default limit and no seat markers.</p>
+<p>When the table cuts a summary, it prints one command after the rows.
+<code>requests --show &lt;id&gt;</code> reads the newest opening and the closing record that the table selected.
+It looks for each file by its request id, action and six hex digits in this session's <code>messages/</code>
+and in the two sessions on that record. It ignores the recorded directory and refuses links.
+If ae cannot read a stored text, it prints the journal summary and a note.
+For a file above 65,536 bytes, it prints the summary and a <code>cat</code> command for the file.
+If the table has no row for that id, <code>--show</code> exits 1 with empty stdout.
+A damaged journal can hide a request. In that case the error on stderr includes
+the same warning as the table. A successful lookup stays quiet about other lines.</p>
+<p>The memory pack omits closed requests of earlier seats and marks their pending requests on the heading line.
+The compaction checkpoint lists pending ids after the same retirement checks.
+Session totals in <code>ae list</code> and <code>ae brief</code> still cover the whole journal.</p>
+<p>The core's request lookup returns the matched request as a tab-separated row. When the event carries routing-key fields the row is seven columns — <code>action  actor  target  actor_slot  actor_session  target_slot  target_session</code> — and <code>reply</code> verifies the responder's live slot against <code>target_slot</code> + <code>target_session</code> before delivering, so identity survives a name change. An event without those fields yields a three-column row (<code>action  actor  target</code>) and pairing falls back to the display name. The sensor also carries the opening <code>target_server</code> / <code>target_pane</code> / <code>target_session_uuid</code> when present (<code>Request::recorded_target</code>); those members are not printed on the seven-column table.</p>
+<h2 id="how-_agent_done_epoch-reads-events">How <code>_agent_done_epoch</code> reads events<a class="headerlink" href="#how-_agent_done_epoch-reads-events" title="Permanent link">&para;</a></h2>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>_agent_done_epoch<span class="w"> </span>&lt;agent&gt;
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1"># Returns the epoch (unix seconds) of the agent's most recent done event,</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># IF that done is the latest "relevant" event for the agent — meaning the</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1"># agent is the actor or target of no newer event. Otherwise empty.</span>
+</code></pre></div>
+<p>"Relevant" = <code>actor == agent</code> OR <code>target == agent</code> OR <code>target == @&lt;this-session&gt;:&lt;agent&gt;</code> (cross-session targeting). Scan is newest-first via <code>tac</code> and stops at the first relevant match. Unbounded by design so a <code>done</code> event stays valid however many unrelated events follow it.</p>
+<h2 id="reading-events-live">Reading events live<a class="headerlink" href="#reading-events-live" title="Permanent link">&para;</a></h2>
+<p>The hidden <code>ae-monitor</code> window has an <code>_events</code> pane running the <code>events-tail</code> helper. It prints a formatted column view with <code>MM-DDTHH:MM:SS</code> UTC timestamps:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>05-19T07:29:14  nudge    watchdog               → claude:lead          idle 90m, no recent ae activity
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>05-19T07:29:45  done     claude:lead                                   All ae streamline + throttle detection...
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>05-19T09:05:14  nudge    watchdog               → claude:lead          idle 95m, no recent ae activity
+</code></pre></div>
+<p><code>peek _events [n]</code> for a snapshot from any pane.</p>
+<h2 id="schema-stability">Schema stability<a class="headerlink" href="#schema-stability" title="Permanent link">&para;</a></h2>
+<p>Adding new optional keys is fine — readers ignore unknown ones. Renaming or removing keys is breaking and needs its own migration story, not a version bump. The keys above are the stable surface.</p>
+<h3 id="schema-version">Schema version<a class="headerlink" href="#schema-version" title="Permanent link">&para;</a></h3>
+<p>Every record ae appends ends in <code>"schema_version":1</code>. A record without it is <strong>v0</strong>, written before the field existed. Existing records are never migrated: a resume's trim only drops older lines (re-terminating each kept one with LF, never dropping a <a href="#worker-birth-records">worker birth record</a>, and keeping, for every seat whose meta still holds an <code>effort.&lt;slot&gt;</code> record, every line the effort fold reads for that seat from the first <code>effort-episode</code> opening the record's episode on, or all of them when a shorter cut would fold differently, plus every damaged line the strict resume reader would doubt; so the resume and the watchdog fold the same episode the record was written under. Those lines survive every trim until the meta record clears, and a meta that exists but cannot be read skips the trim; the state of <a href="#what-a-resume-trim-keeps-open">open requests and relays</a> stays too) and the archive copies bytes. One journal therefore holds v0 and v1 side by side, and every reader, ae's or a bridge's, accepts both.</p>
+<ul>
+<li><strong>One writer.</strong> The store's two append functions stamp each complete LF-terminated record that is one JSON object without the member, by inserting it before the closing brace; every other byte passes through unchanged (torn tail, blank or non-object line, a record that already has it). A mirror repair copies a persisted original into the other ledger verbatim, unstamped, so both ledgers keep the same bytes.</li>
+<li><strong>Absent or <code>0</code> is v0.</strong> One integer in <code>0..=4294967295</code> is that version. A string, float, negative, larger number, <code>null</code>, array, object, a repeated key or a non-object line reads <em>unreadable</em>. None of these costs the record: <code>schema_version</code> is not part of <code>Event</code>, no ae reader routes on it, and its presence or value never changes what a record means or whether a strict reader accepts the journal (<code>events::schema_version</code> is the reference reader).</li>
+<li><strong>A newer number is read, not rejected.</strong> Within a version, changes are additive. A consumer that meets a version it does not know keeps reading the keys it knows and reports the version as unsupported instead of guessing.</li>
+<li><strong>Not the digest's number.</strong> <code>ae list --json</code> has its own <code>schema_version</code> (the snapshot's shape, currently 2); the two move independently.</li>
+</ul>
+<h2 id="what-a-resume-trim-keeps-open">What a resume trim keeps open<a class="headerlink" href="#what-a-resume-trim-keeps-open" title="Permanent link">&para;</a></h2>
+<p>A resume caps the journal at its newest 1000 lines (<code>store::EVENTS_KEEP</code>). Besides the carve-outs above, the trim keeps the state of every open request and relay from the dropped region, in append order (<code>session::trimhold</code>, pure; the readers' own folds decide what is open).</p>
+<ul>
+<li><strong>Open request.</strong> Pending for <code>requests</code>, or still in the chat's open asks. An open <code>assign</code> counts like an open <code>ask</code>. Its newest opening stays whatever its age, with every reply, cancel and accept after it. An opening that stays keeps the older openings of its id, so a reader that refuses a duplicated id still refuses it.</li>
+<li><strong>Open relay.</strong> No <code>relay-result</code>, or a bound claim whose cited ask is open in the same journal. Its <code>relay-attempt</code> and its result stay, so <code>relay --status</code> and <code>requests --verify</code> still read it; the cited ask, without a result also an answered one, is one unit with the relay.</li>
+<li><strong>State pair.</strong> A closed request is the newest opening plus the records its readers judge it by (the first reply or cancel, else the first accept; the first admitted answer, the first valid withdrawal). When one of them lies in the window, the others stay. A closed relay follows the same rule. A closed unit that lies whole in the dropped region may go, and so may extra replies.</li>
+<li><strong>Retire.</strong> A dropped <code>retire</code> that ends a request whose opening the rule holds stays with it. A matching <code>retire-request</code> is a terminal record for that request's thread.</li>
+<li><strong>Damage.</strong> A line that does not parse opens, closes and holds nothing. A journal that is not UTF-8 is a failed read: no trim runs.</li>
+<li><strong>Cap.</strong> At most 4000 records (<code>EVENTS_HOLD_MAX</code>). Above it, follow-up replies and <code>relay-result</code> records go first, oldest first; then whole units, by their oldest held record. Records of another carve-out neither count nor go. A limit: an overflow can take an old duplicate opening while its twin stays in the window, so the refusal of a duplicated ask is not guaranteed past the cap.</li>
+<li><strong>Accepted asks (cap B).</strong> The chat's cap counts open asks minus those their seat accepted (<code>chatasks::accepted_asks</code>: the first accept to the console after the newest console ask of the id that the chat's lane admits). With one opening per id the trim keeps that accept beside its ask, so a retained ask counts as before the trim. A limit: the 4000-record cap above can drop whole units, unaccepted asks included, and a dropped ask no longer counts. Another limit: when a seat <code>ask</code> or <code>review</code> of the same id follows the console ask and its accept, and all three lie in the dropped region, the trim keeps the openings and sheds the accept that precedes the newest opening, so the cap counts the console ask as not accepted. For a retained ask the count is more, never fewer, than before the trim, and the trim itself frees no slot wrongly. Only a hand-written journal holds one id twice.</li>
+<li><strong>Task history.</strong> A second pass (<code>taskrec::hold</code>) spends only the room under the cap that the rules above left. First it keeps the start attempts of the producer's route inside the window of every task whose <code>assign</code> survives, a task at a time: the activations and every unmatched or competing start, the witnesses its attribution was judged by. Then it keeps whole closed tasks of the dropped region (opening, closure and witnesses), newest first. It adds a task only whole and unmarks nothing. A limit: without room for a task's witnesses the cut takes them, and a task they made incomplete can then read complete, because no other record marks that gap. <code>worker-birth</code>, <code>worker-fact</code> and <code>seat-launch</code> stay by action alone.</li>
+<li><strong>Busy steers.</strong> A rule of its own (<code>trimhold::steers</code>), outside the cap and without a notice. An id of either origin keeps every <code>steer-input</code>, <code>steer-withdrawn</code> and <code>steer-closed</code> row, and its ask with the records that answered or closed it, while the fold (<code>tracked::steer_states</code>) reads it live or conflicting; while it is sent or closed and a waiting copy on disk has one of its digests; or while one of its steer rows lies in the window. A marker that names no id, or whose origin is malformed, stays. So does a line that is no record while a waiting copy exists or the copies cannot be read: it may be a marker, and while it stands no reader offers a copy. A row counts by its decoded action, whatever its spelling. The copies are read under the draft guard, taken before the journal lock and held until the cut is published. When the guard, the listing or one copy cannot be read, every sent and closed id stays.</li>
+<li><strong>Wake claims.</strong> Every watchdog <code>scheduled-wake-due</code> and <code>scheduled-wake-skip</code> record with a <code>ref</code> stays while its own <code>ts</code> is at most 54 hours old, however many lines follow it, outside the cap and without a notice. A row can still pick a slot up to one local day old, and the server offset can move from +14:59 to -14:59, so 54 hours covers that span as long as the UTC clock does not step back. A clock that steps back after a record aged out can deliver its slot again. The hold has no count limit: a row due every minute can keep about 3240 records, and each kept record adds to every read of the journal.</li>
+<li><strong>Notice.</strong> One line on the resume's error stream when something was held: <code>ae: resume kept &lt;n&gt; record(s) of open requests and relays that the trim would have cut</code>, plus <code>; the 4000-record cap dropped &lt;k&gt; older record(s)</code> when this publication dropped any. When the second pass kept records, the line ends <code>; it also kept &lt;h&gt; record(s) of task history</code>, or reads <code>ae: resume kept &lt;h&gt; record(s) of task history that the trim would have cut</code> alone.</li>
+<li><strong>Publication.</strong> Under the journal lock: a new, exclusively created <code>events.jsonl.trim.&lt;pid&gt;</code>, then one rename. Any failure, a taken name included, leaves the journal as it was. So does a last line without its LF: the rewrite would end it and make a record of it. A second trim of an unchanged journal changes no byte while the same holds apply; a wake claim older than 54 hours no longer holds.</li>
+</ul>
+<p>An older trim is not repaired: the records it cut stay gone.</p>
+<h2 id="worker-birth-records">Worker birth records<a class="headerlink" href="#worker-birth-records" title="Permanent link">&para;</a></h2>
+<p><code>spawn</code> carries the task and ages out of the trim like any other line. <code>worker-birth</code> is what stays: one short record per committed new worker, written right after the launch is dispatched, where no rollback can follow.</p>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="p">{</span><span class="nt">"ts"</span><span class="p">:</span><span class="s2">"2026-11-01T10:00:00Z"</span><span class="p">,</span><span class="nt">"actor"</span><span class="p">:</span><span class="s2">"lead"</span><span class="p">,</span><span class="nt">"action"</span><span class="p">:</span><span class="s2">"worker-birth"</span><span class="p">,</span><span class="nt">"target"</span><span class="p">:</span><span class="s2">"scout"</span><span class="p">,</span><span class="nt">"target_slot"</span><span class="p">:</span><span class="s2">"spawned.3"</span><span class="p">,</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w"> </span><span class="nt">"target_session_id"</span><span class="p">:</span><span class="s2">"&lt;session uuid&gt;"</span><span class="p">,</span><span class="nt">"birth_v"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"birth"</span><span class="p">:</span><span class="s2">"&lt;first launch_id&gt;"</span><span class="p">,</span><span class="nt">"birth_tool"</span><span class="p">:</span><span class="s2">"claude"</span><span class="p">,</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w"> </span><span class="nt">"birth_client"</span><span class="p">:</span><span class="s2">"claude-work"</span><span class="p">,</span><span class="nt">"birth_model"</span><span class="p">:</span><span class="s2">"sonnet"</span><span class="p">,</span><span class="nt">"birth_effort"</span><span class="p">:</span><span class="s2">"high"</span><span class="p">,</span><span class="nt">"birth_profile"</span><span class="p">:</span><span class="s2">"sonnet5h"</span><span class="p">,</span><span class="nt">"schema_version"</span><span class="p">:</span><span class="mi">1</span><span class="p">}</span>
+</code></pre></div>
+<ul>
+<li><strong><code>birth</code></strong> is the seat's first <code>launch_id</code>. A journal record never rotates it, and a reseat's new launch id matches no birth.</li>
+<li><strong>Three flag states.</strong> Model and effort are each independent: a value as written (<code>birth_model</code>, <code>birth_effort</code>), so an alias stays an alias; a fixed reason it is unproved (<code>birth_model_unproved</code>, <code>birth_effort_unproved</code>), when the command proves neither a value nor its absence; or neither member, which is proved absence.</li>
+<li><strong>Proved absence means no FLAG.</strong> It never means a harness default or no model: a vendor default is never filled in, and an environment prefix with no flag stays absent for the model. No <code>birth_client</code> means no <code>[clients]</code> label expanded.</li>
+<li><strong><code>birth_profile</code> is diagnostic.</strong> Profiles are presets that change; they are not an identity to aggregate on.</li>
+<li><strong>Facts about the seat at birth, not today.</strong> Later config edits, reseats and <code>/model</code> changes do not touch the record.</li>
+<li><strong>No task text.</strong> No summary, body file, command, argv or path, ever.</li>
+</ul>
+<p>Reason words are a closed v1 list, <code>birth::UNPROVED_WORDS</code>: <code>unsupported</code>, <code>not-simple</code>, <code>ambiguous-model</code>, <code>model-missing-value</code>, <code>ambiguous-effort</code>, <code>effort-missing-value</code>, <code>unknown-effort</code>, <code>env-effort</code>. A harness with no flag ae reads and a command that is no simple command are unproved, not absent. The words are fixed, so no value or command text reaches the wire.</p>
+<p><code>worker-fact</code> shares the frozen identity members and adds <code>fact</code> (<code>brief-failed</code>, <code>start-attempted</code>, <code>start-failed</code>, <code>observed</code>), <code>start</code>, <code>observed_source</code>, <code>observed_model</code> and <code>observed_effort</code>. Three kinds have writers. A spawn whose brief is never delivered appends <code>brief-failed</code> after its <code>spawn-failed</code>. <code>_run</code> appends <code>start-attempted</code> right before it execs the tool of a worker's first start (<code>Create</code> on a <code>spawned.*</code> slot whose launch id is a birth id), and <code>start-failed</code> when that exec returns; both carry <code>start</code>, <code>&lt;slot&gt;:&lt;launch_id&gt;:&lt;pid&gt;</code>. A reseat's <code>Create</code> carries its new launch id, so its facts match no birth and stay inert. A failed append is said on stderr, naming the kind, and never stops the spawn or the start. <code>observed</code> has no writer yet; <code>ae stats tasks</code> reads one (see <a href="#task-records">Task records</a>).</p>
+<p><code>birth_v</code> is the family's own version. <code>birth_v</code>, <code>birth</code>, <code>target_session_id</code>, <code>target</code> and <code>target_slot</code> are frozen across versions; additive optional members keep <code>birth_v=1</code>, unknown members are inert, and a change of meaning bumps it. <code>events::schema_version</code> is not consulted.</p>
+<table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Reads as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Supported version</td>
+<td><code>Birth</code> / <code>Fact</code></td>
+</tr>
+<tr>
+<td>Higher <code>birth_v</code>, valid <code>birth</code></td>
+<td><code>Unsupported</code>, its identity usable</td>
+</tr>
+<tr>
+<td>Absent, non-integer, below 1 or repeated <code>birth_v</code>; a repeated, wrong-typed, oversized or control-character member on either shape; an unknown v1 <code>fact</code>; an unknown reason word; a value and a reason for one flag</td>
+<td><code>Damage</code>, with whatever identity it still proves</td>
+</tr>
+<tr>
+<td><code>spawn</code> with a malformed <code>birth</code></td>
+<td><code>Damage</code>, not legacy</td>
+</tr>
+<tr>
+<td><code>spawn</code> with no <code>birth</code></td>
+<td>not classified: legacy</td>
+</tr>
+</tbody>
+</table>
+<p>The resume trim keeps every parsed record of the family by action alone (the family is not the only carve-out: see <a href="#what-a-resume-trim-keeps-open">what a resume trim keeps open</a>), so a newer core's record survives an older core's trim. The family is not activity: <code>last_active</code> steps over it, and it is not news against a quiet state.</p>
+<h2 id="task-records">Task records<a class="headerlink" href="#task-records" title="Permanent link">&para;</a></h2>
+<p><code>ae stats tasks</code> folds one task record per <code>assign</code> id from records that already exist, plus a few additive members and one action. Nothing stores the task record itself; the journal is its only source.</p>
+<ul>
+<li><strong><code>assign_launch</code></strong> on <code>assign</code> is the new seat's first <code>launch_id</code>, the same value as its <code>worker-birth</code> <code>birth</code>. It is a member an older core does not know, so it steps over it. <code>target_launch_id</code> is not used: it carries role authorization.</li>
+<li><strong><code>assign_role</code></strong> and <strong><code>assign_size</code></strong> on <code>assign</code> are the task's class: one of <code>build</code>, <code>review</code>, <code>navigate</code>, <code>chore</code>, <code>research</code>, <code>judge</code>, and one of <code>S</code>, <code>M</code>, <code>L</code>. <code>spawn</code> writes each only when its flag names it. The two are read independently: a missing, repeated, non-string or unknown value is <code>unclassified</code> on its own axis and never costs the record. An older core steps over both.</li>
+<li><strong><code>seat-launch</code></strong> is appended by a <code>reseat</code> before it tries to publish the move, one per attempt. It can therefore name a move that never landed, and a landed move can lack it, because a failed append only warns. It names the move, never the task.</li>
+</ul>
+<div class="language-json highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="p">{</span><span class="nt">"ts"</span><span class="p">:</span><span class="s2">"2026-12-03T10:00:00Z"</span><span class="p">,</span><span class="nt">"actor"</span><span class="p">:</span><span class="s2">"lead"</span><span class="p">,</span><span class="nt">"action"</span><span class="p">:</span><span class="s2">"seat-launch"</span><span class="p">,</span><span class="nt">"target"</span><span class="p">:</span><span class="s2">"scout"</span><span class="p">,</span><span class="nt">"target_slot"</span><span class="p">:</span><span class="s2">"spawned.3"</span><span class="p">,</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w"> </span><span class="nt">"target_session"</span><span class="p">:</span><span class="s2">"&lt;session&gt;"</span><span class="p">,</span><span class="nt">"target_session_id"</span><span class="p">:</span><span class="s2">"&lt;session uuid&gt;"</span><span class="p">,</span><span class="nt">"seat_v"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"seat_launch"</span><span class="p">:</span><span class="s2">"&lt;new launch_id&gt;"</span><span class="p">,</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w"> </span><span class="nt">"seat_prior_launch"</span><span class="p">:</span><span class="s2">"&lt;replaced launch_id&gt;"</span><span class="p">,</span><span class="nt">"seat_tool"</span><span class="p">:</span><span class="s2">"codex"</span><span class="p">,</span><span class="nt">"seat_profile"</span><span class="p">:</span><span class="s2">"gpt55h"</span><span class="p">,</span><span class="nt">"seat_model"</span><span class="p">:</span><span class="s2">"gpt-5.5"</span><span class="p">,</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w"> </span><span class="nt">"seat_effort_unproved"</span><span class="p">:</span><span class="s2">"unsupported"</span><span class="p">}</span>
+</code></pre></div>
+<table>
+<thead>
+<tr>
+<th>Member</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>seat_v</code></td>
+<td>The member set's version, 1.</td>
+</tr>
+<tr>
+<td><code>seat_launch</code></td>
+<td>The launch id the move minted to publish.</td>
+</tr>
+<tr>
+<td><code>seat_prior_launch</code></td>
+<td>The launch id the reseat proved for the seat before the stop; absent when the seat recorded none, and <code>ae stats tasks</code> does not use a record without it. It shows which launch the move set out to replace, not that the move landed.</td>
+</tr>
+<tr>
+<td><code>seat_tool</code>, <code>seat_client</code>, <code>seat_profile</code></td>
+<td>The tool class, <code>[clients]</code> label and profile of the command <code>_run</code> starts.</td>
+</tr>
+<tr>
+<td><code>seat_model</code>, <code>seat_effort</code> or <code>seat_model_unproved</code>, <code>seat_effort_unproved</code></td>
+<td>The CONFIGURED flags of that command, in the three flag states of <a href="#worker-birth-records">worker birth records</a>. Never the served model.</td>
+</tr>
+</tbody>
+</table>
+<p>The fact is appended before the move publishes the new launch id, so no start of that launch, by the move or by any other path, precedes it. A skipped or failed publication leaves the fact in place, and that move starts nothing. A later start of its launch is possible only when ae wrote the update but could not make it durable. It names the command the move resolved at admission, and every move starts on exactly that command (<code>reseat::start_seat</code>): a config edit made during the move's own stop applies at the next launch. The move holds the session's lifecycle lock from before the publish through the start, so no <code>relaunch</code> or session launch starts the launch in between. Retry boundary: when the move's start fails and a later <code>relaunch</code> starts the same launch, that relaunch reads the config again, and a config edited since the admission runs a command the fact does not name. A failed append prints one <code>ae: warning:</code> line and never stops the move; the view then reads the new launch's start as unmatched.</p>
+<p><strong>Segments.</strong> A task's first segment is the <code>worker-birth</code> whose <code>birth</code> equals the <code>assign</code>'s <code>assign_launch</code>, in the same session id (the birth id is unique, so the slot is not compared). An <code>assign</code> without the member (an older core) has one segment of unknown profile, model and effort; the view never guesses by slot. A later segment is a <code>seat-launch</code> whose <code>seat_prior_launch</code> is the previous segment's launch, ACTIVATED by a start attempt (<code>conversation-*</code> from <code>_run</code>, its <code>ref</code> slot and the record's <code>target_slot</code>, <code>target_session</code> and <code>target_session_id</code> all naming the producer) of its <code>seat_launch</code> inside the task window (after the opening, before the closure). Positions decide, never timestamps.</p>
+<ul>
+<li>When several facts name one prior launch (a failed publish and its retry), the uniquely activated one wins. Zero or several activated ones end the chain and mark the task <code>attribution_incomplete</code>.</li>
+<li>Each next fact must lie after the previous activation, and a launch id the chain already admitted ends it as incomplete, so a reordered or cyclic journal cannot loop.</li>
+<li>A start attempt of the producer inside the window whose launch the chain does not hold marks the task incomplete.</li>
+<li>A limit: when neither the <code>seat-launch</code> fact nor any start attempt of the new launch reached the journal, nothing witnesses the move, and the view keeps the earlier segment for the rest of the task.</li>
+</ul>
+<p><strong>Served model.</strong> A segment gets a served model only from a supported <code>worker-fact</code> of kind <code>observed</code> with an <code>observed_model</code> that meets all of these:</p>
+<ul>
+<li>its <code>target_session_id</code> is the opening's, its <code>target_slot</code> the task's and its <code>birth</code> the opening's <code>assign_launch</code>;</li>
+<li>it lies inside the task window (after the opening, before the closure);</li>
+<li>it carries a <code>start</code> key (<code>&lt;slot&gt;:&lt;launch_id&gt;:&lt;pid&gt;</code>) of that slot, whose launch is the launch of the segment in force at the fact's position.</li>
+</ul>
+<p>A segment is in force from where it begins (the first from the opening, each later one from its activating start) until a start attempt of any other launch. That start is the next segment's, or one after which the running launch is unknown: competing moves that both started, or a start no record names. What was observed before it stands.</p>
+<p>So a fact never backfills a later launch, none counts after its launch was replaced, and a fact without <code>start</code> counts for no segment: the birth id outlives every reseat, so only the start key proves which launch was seen. The latest counting fact of a segment wins, with its <code>observed_source</code>. <code>observed_effort</code> is not read. A fact that fails a condition changes nothing, the attribution included. No ae command writes <code>observed</code> yet.</p>
+<p><strong>Outcomes.</strong> The first closure of the request (<code>requests::ledger::request_closures</code>) decides: <code>reply</code> is <code>done</code>; <code>cancel</code> and <code>retire-request</code> are <code>cancelled</code>, with the closure's summary as the reason; a <code>retire</code> of either end is <code>unfinished</code>, naming <code>producer-retired</code> or <code>spawner-retired</code>. With no closure the task is <code>open</code> in a registered session and <code>unfinished</code> (<code>session-ended</code>, censored, no terminal time) in an ended archive. A closure stamped before its opening is clock-skewed: the outcome stands, the duration is unknown.</p>
+<p><strong>Visibility.</strong> A task is visible while its <code>assign</code> is. The resume trim's second pass (see <a href="#what-a-resume-trim-keeps-open">what a resume trim keeps open</a>) keeps closed tasks only within the room the operational hold left, so an old task can still age out; a core before task records trims without that pass. Older cores read the journal unchanged. A core with task records and without the class reads <code>assign_launch</code> and <code>seat-launch</code> and steps over <code>assign_role</code> and <code>assign_size</code>. A core before task records also steps over <code>assign_launch</code> and the unknown <code>seat-launch</code> action, and its trim keeps the <code>seat-launch</code> record only as an ordinary line.</p>
+<h2 id="consuming-the-stream-snapshot--cursor">Consuming the stream: snapshot + cursor<a class="headerlink" href="#consuming-the-stream-snapshot--cursor" title="Permanent link">&para;</a></h2>
+<p>An external consumer reads two things and writes nothing: a <strong>snapshot</strong> for where things stand and the <strong>journal from a cursor</strong> for what happened since. Mutations go through the session helpers (<code>send</code>, <code>ask</code>, <code>reply</code>, <code>state</code>, …), which verify their caller and write the journal themselves. There is no socket and no daemon.</p>
+<ul>
+<li><strong>Snapshot.</strong> <code>ae list --json</code> (the <a href="../../reference/commands/">digest</a>) carries <code>generated_at</code> and per-field epochs. <code>generated_at</code> stamps when the document was built, not when each fact was observed: watchdog facts may be up to one interval <em>ahead</em> of it and others come from earlier samples, each under its own freshness rule. A fact ae cannot prove reads <code>unknown</code>. There is no per-fact observed-at and no journal cursor in the digest.</li>
+<li><strong>Cursor.</strong> A position is the file's identity plus a byte offset just past the last <em>complete</em> LF-terminated record; never count a torn tail, the next append finishes it. <code>events::Cursor{generation, offset}</code> is the in-process form (generation 0 today). To follow, keep the bytes already consumed and prove on each read that the file still starts with exactly those (<code>events::Held</code>). Identity alone proves nothing: a same-inode rewrite keeps the inode.</li>
+<li><strong>Resync from a fresh snapshot</strong> when the file is shorter than the offset, its identity changed, or the prefix differs. A resume trims an over-long journal by writing a new file and leaves a short one alone, so identity changes only when a trim succeeds; decide from the identity, size and prefix evidence, never from "a resume happened". A trim re-terminates every kept line with LF, so retained CRLF framing is not preserved.</li>
+<li><strong>Weak consumers.</strong> One that keeps no prefix can compare a tail hash or suffix, but that only <em>detects</em> some rewrites; a match cannot show the bytes before it are unchanged. Treat it as incomplete detection: when continuity cannot be proven, take a fresh snapshot and replay, or accept that records may be missing and claim no continuity.</li>
+<li><strong>No atomicity.</strong> The two are read at different instants. Read the cursor, then the snapshot, then replay from the cursor, and expect the replay to repeat facts the snapshot already shows.</li>
+<li><strong>Position, not key.</strong> A record is identified by its byte range in a known file, never by <code>ts</code> and <code>ref</code>: <code>ts</code> has one-second precision and <code>ref</code> is polysemous (above), shared by <code>ask</code>, <code>accept</code> and <code>reply</code> on one request. Because the snapshot carries no cursor, overlap cannot be removed by a key. Refold from the journal, or apply an explicitly idempotent projection (for example the newest declared <code>state</code> per actor); never a blanket last-record-wins fold.</li>
+</ul>
+<h2 id="disk-footprint">Disk footprint<a class="headerlink" href="#disk-footprint" title="Permanent link">&para;</a></h2>
+<p>On resume, ae keeps the newest 1000 lines of <code>events.jsonl</code> plus the records listed under <a href="#what-a-resume-trim-keeps-open">What a resume trim keeps open</a>. Between resumes the file can grow by several megabytes.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../watchdog/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Watchdog">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Watchdog
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../reseat/" class="md-footer__link md-footer__link--next" aria-label="Next: Moving an agent">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Moving an agent
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

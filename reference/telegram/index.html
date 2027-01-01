@@ -1,0 +1,2336 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/reference/telegram/">
+      
+      
+      
+      
+        <link rel="prev" href="../delegation/">
+      
+      
+        <link rel="next" href="../teams/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Telegram - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Telegram
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../internals/architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dependencies
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Setup
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sending-a-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sending a report
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inbound-commands-chat--ae" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Inbound commands (chat → ae)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#talking-to-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Talking to the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-your-message-is-not-delivered" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When your message is not delivered
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-orchestrator-goes-quiet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When the orchestrator goes quiet
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restarting-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Restarting the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-board-message" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The board message
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-and-auto-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Lifecycle and auto-start
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#state-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        State files
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Troubleshooting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-do-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does NOT do (yet)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../internals/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dependencies" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dependencies
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#setup" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Setup
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#sending-a-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sending a report
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inbound-commands-chat--ae" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Inbound commands (chat → ae)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#talking-to-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Talking to the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-your-message-is-not-delivered" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When your message is not delivered
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#when-the-orchestrator-goes-quiet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When the orchestrator goes quiet
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#restarting-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Restarting the orchestrator
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#decision-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Decision commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-board-message" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The board message
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-and-auto-start" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Lifecycle and auto-start
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#state-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        State files
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshooting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Troubleshooting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-do-yet" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does NOT do (yet)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/reference/telegram.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="telegram-bridge">Telegram bridge<a class="headerlink" href="#telegram-bridge" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Machine-global daemon that connects ae shared chat to one Telegram chat. By default it forwards the proven orchestrator's chat; with no proven orchestrator seat it forwards every running session's chat (<a href="#what-it-does">What it does</a>). When <code>allowed_user_ids</code> is set, the bridge routes phone messages into shared chat.</p>
+</blockquote>
+<h2 id="what-it-does">What it does<a class="headerlink" href="#what-it-does" title="Permanent link">&para;</a></h2>
+<p><strong>Outbound (ae → chat):</strong></p>
+<ul>
+<li>In the default <code>scope = orchestrator</code>, each pass checks the same role census as inbound routing. If the census proves a seat, the bridge forwards its chat by canonical session directory and includes any running session listed in <code>also</code>. A stopped but proven seat still sets the scope. Without a proven seat, or with <code>scope = all</code>, the bridge forwards every running session's chat. A session needs a lead pair to forward.</li>
+<li>Forwarded rows carry the label <code>[session] &lt;speaker&gt;</code>. They include asks typed in chat or <code>ae app</code>, answers, and chat lines from the lead pair, watchdog or ae itself. The global <code>[workspace] relay_replies = on</code> adds the orchestrator's raw relay answer lines to its forwarded chat. Telegram and Teams skip a relay receipt only for the outcome <code>sent</code>. <a href="../../chat/#telegram">Chat forwarding</a></li>
+<li>The bridge sends a seat's plain <code>say</code> without sound, even when the report is urgent. It uses the same rule on every retry. Every other message keeps the chat's usual sound settings.</li>
+<li>A reply to an ask sent from Telegram can reach the phone from any session while this bridge process remembers the ask. Phone asks stay out of Telegram echoes while the bridge remembers them. After a bridge restart, a pending answer from a session outside the configured scope can stay in ae chat and the app.</li>
+<li>Persists a per-session byte cursor, so a restart does not replay what was sent; see <a href="#lifecycle-and-auto-start">Restarts</a> for the cutoff a start applies.</li>
+<li>Runs as a background tmux session named <code>ae-telegram</code>.</li>
+<li><strong>Reply to a forwarded message in Telegram</strong> to ask the shared chat it came from — the two-way loop.</li>
+</ul>
+<p><strong>Inbound (chat → ae):</strong> enabled only when <code>allowed_user_ids</code> is set (see <a href="#inbound-commands-chat--ae">Inbound commands</a>). The bridge submits each authorized message as an ask in the session's shared chat. It never pastes a message directly into a seat. With no <code>allowed_user_ids</code>, the bridge stays outbound-only.</p>
+<p>See the <a href="../../internals/bridge-protocol/">bridge protocol</a> for the substrate it builds on.</p>
+<h2 id="dependencies">Dependencies<a class="headerlink" href="#dependencies" title="Permanent link">&para;</a></h2>
+<p>The bridge needs <strong>only a configured ae core</strong> — it <em>is</em> the ae core binary, run in a background tmux session. There are no extra CLI dependencies. On a machine with no usable core, the public command refuses every operational command — <code>ae telegram start</code>, <code>ae &lt;name&gt;</code>, <code>ae list</code>, and <code>ae stop</code> alike — before any operational code runs, naming <code>ae upgrade</code> as the repair path. <code>ae upgrade</code> and <code>ae version</code> remain available so repair and version queries survive breakage.</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>ae<span class="w"> </span>doctor<span class="w">              </span><span class="c1"># reports telegram.core OK/WARN when telegram is configured</span>
+</code></pre></div>
+<h2 id="setup">Setup<a class="headerlink" href="#setup" title="Permanent link">&para;</a></h2>
+<p>There is no setup command. Do these steps once, after you create a bot with <a href="https://t.me/BotFather">@BotFather</a>:</p>
+<ol>
+<li>Create the token file and restrict it while it is still empty:</li>
+</ol>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>mkdir<span class="w"> </span>-p<span class="w"> </span>~/.config/ae
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>touch<span class="w"> </span>~/.config/ae/telegram-bot.token
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>~/.config/ae/telegram-bot.token
+</code></pre></div>
+<ol>
+<li>Put the bot token into that file with your editor. ae refuses a token file that the group or other users can access.</li>
+<li>Add a <code>[telegram]</code> block to <code>~/.ae/config</code> with your numeric Telegram chat id. Add <code>allowed_user_ids</code> only if you want to send messages from the phone.</li>
+</ol>
+<div class="language-toml highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">[telegram]</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">token_file</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"~/.config/ae/telegram-bot.token"</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="n">chat_id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">123456789</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="n">allowed_user_ids</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"123456789"</span>
+</code></pre></div>
+<ol>
+<li>Run <code>ae telegram start</code>. If <code>token_file</code> or <code>chat_id</code> is missing, or the token file is unusable, it refuses before it records anything. Otherwise it records <code>enabled = true</code> and then tries to start the bridge. The start can still fail, and <code>enabled = true</code> stays recorded. <code>ae telegram status</code> shows the intent and the runtime state.</li>
+</ol>
+<p>Optional keys:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scope</code></td>
+<td><code>orchestrator</code></td>
+<td><code>orchestrator</code> forwards the proven seat's chat and any <code>also</code> sessions. <code>all</code> forwards eligible chat from every running session.</td>
+</tr>
+<tr>
+<td><code>also</code></td>
+<td>Empty</td>
+<td>Comma-separated exact session names or full UUIDs. Names are case-sensitive and UUIDs are case-insensitive. Each entry must match one running session to add it.</td>
+</tr>
+<tr>
+<td><code>allowed_user_ids</code></td>
+<td>Empty</td>
+<td>Comma/space list of Telegram numeric user ids permitted to send <strong>inbound commands</strong>. Empty → inbound disabled (outbound-only).</td>
+</tr>
+</tbody>
+</table>
+<p>Restart the bridge to apply <code>scope</code> or <code>also</code> changes. Invalid settings and repeated keys refuse startup with the file and line. Rows skipped by scope stay in the session journal and advance its outbound cursor.</p>
+<p>Set <code>enabled = false</code> (or remove the block) to disable autostart without uninstalling.</p>
+<h2 id="sending-a-report">Sending a report<a class="headerlink" href="#sending-a-report" title="Permanent link">&para;</a></h2>
+<p>The owner permits each topic in the global <code>[telegram]</code> section, for example <code>allowed_file_topics = "#ae-research"</code>.
+The <a href="../commands/#send-a-telegram-report">report command</a> sends one silent document to that section’s chat.
+Only the recorded lead or colead in that session on its own server can use it. Teams has no file delivery.
+Telegram must be enabled. A proven stop refuses the file. Unknown daemon status alone does not decide access.
+The default scope requires one proven orchestrator and admits its session and running sessions selected by <code>also</code>.
+Explicit <code>scope = all</code> admits every session with a proven sender. Only the explicit topic gives permission.</p>
+<p>Choose a self-contained <code>.html</code> or <code>.md</code> report of at most 10,000,000 bytes. Use nonempty UTF-8 text.
+The caption, including the session, speaker and topic, must fit in 1,024 UTF-16 units.
+Use a regular file with one link. Avoid links, <code>..</code>, hidden names, credential stores and Library.
+A checkout may contain <code>.local</code> for reports. Your home directory’s <code>.local</code> stays private.
+ae scans the name, caption and file for obvious secrets. The scan can miss secrets. Review the report before sending.</p>
+<p>Before upload, ae records the text, topic, safe filename, byte count and SHA-256 in the session journal.
+The entry records an attempt. Neither bridge forwards it. Telegram receives the same bytes ae scanned and hashed.
+Each invocation makes at most one upload. A refusal can include the delay Telegram requested on HTTP 429.
+The entire request has 30 seconds. A timeout leaves delivery unknown.
+The text bridge keeps its own retry schedule. Files have no background retry or replay.
+If delivery is unknown, check the chat before another attempt. Exit zero means Telegram accepted the document.</p>
+<h2 id="inbound-commands-chat--ae">Inbound commands (chat → ae)<a class="headerlink" href="#inbound-commands-chat--ae" title="Permanent link">&para;</a></h2>
+<p>Inbound is active <strong>only when <code>allowed_user_ids</code> is non-empty</strong>. With no allow-list, the bridge is outbound-only.</p>
+<p><strong>Trust boundary.</strong> Every incoming message must satisfy <strong>all</strong> of:</p>
+<ul>
+<li><code>from.id</code> is numeric and listed in <code>allowed_user_ids</code>,</li>
+<li><code>chat.id</code> equals the configured <code>chat_id</code> (the 1:1 control channel),</li>
+<li>the chat is <code>private</code>.</li>
+</ul>
+<p>Anything else is silently dropped. Commands are never accepted from groups or any other chat, even from an allow-listed user.</p>
+<p><strong>Forwards and bots.</strong> If you forward someone else's words or send text through a bot, ae quotes every line as data.
+The selected chat receives the question. With no selection, the orchestrator receives it.
+The bridge ignores routing prefixes, replies and commands in that text. It refuses a restart order in every forward, including your own.
+The seat can answer questions about the quote. To give an order, write a separate message yourself.
+ae treats a forward as your words only when Telegram identifies your account as the original author and the sender details agree.
+Older journal records lack this distinction.</p>
+<p><strong>Send a new message to correct a question.</strong> The bridge never acts on an edit.
+If an admitted edit includes text or a caption, the bridge asks you to send a new message.
+This applies even if the original predates startup. A metadata change can trigger the reminder even when the words stay the same.
+The bridge silently ignores edits without text or a caption.
+The same confirmation and retry rules apply as for an addressed refusal. A replay can repeat this reminder.</p>
+<p><strong>Send text.</strong> For example, if you send a photo, the bridge replies <code>Your message (photo) was not passed on. Please send it as text.</code>
+The bridge mentions the caption if any item has one. Each album gets one reply per poll.
+The same rule covers voice, audio, video, video notes, documents, stickers, locations, contacts, polls, animations, dice, stories, checklists, rich messages, paid media, games and invoices.
+The bridge ignores service messages and other unlisted content.</p>
+<p>The bridge asks each question in <strong>one session's shared chat</strong> — admitted, capped at ten open asks and routed between the lead pair under the <a href="../../chat/#telegram">Telegram rules</a>. Plain text with no selection goes to the orchestrator seat and to no other session, not even when only one is running:</p>
+<ol>
+<li><strong>Reply-to-routing.</strong> <strong>Reply</strong> (Telegram swipe-reply) to any message the bridge forwarded and your message is asked in the chat of that message's session (of the seat that spoke it, when it is a lead-pair seat). It wins over <code>@session</code> and the selection below. A reply the bridge cannot route — one whose quoted message carries no recognizable session label, such as a photo, a sticker or a message from another chat — is answered <code>Couldn't tell which session that was a reply to</code> and never becomes a default ask.</li>
+</ol>
+<p>For a plain swipe reply, the seat sees one line labelled <code>&gt; Telegram quote</code> after the reply command. The bridge takes the text of the original message, including a decision title when present, and skips the routing header. It replaces line breaks and control characters with spaces. The excerpt holds up to 240 Unicode characters, including a final <code>…</code> if cut. A routing header alone adds no quote. Only your answer counts as your words for decisions and owner orders.</p>
+<ol>
+<li><strong>Compact prefix — <code>@session &lt;msg&gt;</code> or <code>@session:seat &lt;msg&gt;</code>.</strong> Asks that session's chat once, without changing the selection.</li>
+<li><strong>Selection — <code>/use &lt;session&gt; [seat]</code>.</strong> Plain messages (no slash, no <code>@</code>) then go to that session's chat; <code>/use</code> shows the selection; <code>/use clear</code> drops it, and plain messages ask the orchestrator again. A selection whose session stopped, or whose seat is no longer in the lead pair, is refused rather than redirected. An unreadable selection is refused too, and the answer names <code>/use clear</code>.</li>
+<li><strong>Default — the orchestrator seat.</strong> With nothing selected, a plain message is asked in the orchestrator seat's chat, exactly as a plain message to a selected session: the same admission, the same cap of ten open asks and the same reply threading back here. The seat is the session the role census proves, the one the settings menu's orchestrator control uses: <code>meta_agent=true</code> together with the seat overlay. It is found by its canonical state directory, never by its name, so a renamed seat works, while a workspace that carries only the role bit and a worktree session that shares the seat's name do not. When the seat cannot take the message, nothing is sent and the chat gets one line that names the cause and the alternatives <code>@session</code> and <code>/use</code>. The causes are: no seat recorded, a role claim that cannot be proven (damaged, duplicate, or without the seat overlay), the seat not running, and the seat having no lead pair. For the last two, the line also names <a href="#restarting-the-orchestrator"><code>/orchestrator restart</code></a>. The daemon never redirects the message to another session.</li>
+</ol>
+<p><strong>Precedence for your own words</strong> (per message, after trimming): starts with <code>/</code> → <strong>always a command</strong> (even sent as a reply); else a reply → that message's session, or the refusal above; else <code>@…</code> → that session; else plain text → the <code>/use</code> selection, else the orchestrator seat, else the refusal of rung 4. Who is authorized does not change: the allow-list and the private-chat rule above apply to every rung.</p>
+<p><strong>Grammar (explicit commands):</strong></p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>/help                                       show this list
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>/list                                       running sessions: name, session_id[:8], last activity
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>/board                                      every board item and live row in scope
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>/board backlog                              parked items alone
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>/quota                                      cached quota by account, with resets and freshness
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>&lt;msg…&gt;                                     (no slash, no @) ask the selected session, else the orchestrator
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>/use &lt;name|id-prefix&gt; [seat]                select a session for plain messages
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>/use                                        show the selection
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>/use clear                                  drop the selection (plain messages ask the orchestrator again)
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>/session &lt;name|id-prefix&gt; ask  &lt;seat&gt; &lt;msg…&gt;    ask that session's chat, for that seat
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>/session &lt;name|id-prefix&gt; send &lt;seat&gt; &lt;msg…&gt;    the same ask (the old spelling still works)
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>@session[:seat] &lt;msg…&gt;                      ask that session's chat once
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>/orchestrator restart                       restart a stuck orchestrator, or start a stopped one
+</code></pre></div>
+<ul>
+<li><code>&lt;name|id-prefix&gt;</code> resolves only against <strong>running</strong> sessions (exact name, or a unique <code>session_id</code> prefix). Two matches, none, or a stopped session refuse with nothing sent.</li>
+<li><code>[seat]</code> must be one of the session's <strong>lead pair</strong> (<code>lead</code> or <code>claude:lead</code> alike); a worker is refused.
+  With no seat specified, the bridge follows your newest open ask if its seat can take the line, even while busy.
+  Otherwise it applies the busy and quota rules. Only <code>ae app</code> gives a single current <code>waiting-user</code> card priority.</li>
+<li>An ask is recorded as the chat's own (<code>human:chat</code> on screen), so the seat answers it with the reply command it carries, and that answer is forwarded back here.</li>
+</ul>
+<p><strong>Command menu.</strong> When inbound is enabled, the daemon registers the slash commands (<code>/list</code>, <code>/quota</code>, <code>/board</code>, <code>/use</code>, <code>/session</code>, <code>/help</code>, <code>/orchestrator</code>) with Telegram (<code>setMyCommands</code>) on startup, so they show up in the chat's <code>/</code> menu — no need to memorise the grammar. Best-effort: a registration failure is logged and ignored.</p>
+<p><code>/quota</code> answers from locally held evidence, with effective usage, each window's reset and observation age, and stale or limit notes. It never refreshes vendor quota or calls a model. agy says <code>not checked</code>: asking it runs the agy CLI, which this view never does. Long replies end with the number of scopes not shown in full.</p>
+<p><code>/quota</code> names up to two accounts with weekly quota to use first, earliest reset first.
+For example, <code>Use first: claude-p, 78 % free, resets in 6h03m.</code>
+The newest reading of each weekly limit for the account must be at most 15 minutes old.
+It must show at most 50 % effective use with at most 36 hours left, or 70 % with at most 12 hours left.
+If the latest reading of the second Codex weekly limit (<code>codex_bengalfox</code>) is older than 15 minutes, ae omits that account from the suggestions.
+Weekly limits that name a subscription tier (Grok, Muse) count. Limits for a specific model do not count.
+The line shows the smallest free share and the earliest reset.
+A spend cap, an exhausted account window or credits covering the weekly limit suppress the line.
+The suggestion only changes the reply.</p>
+<p><strong>Replay safety.</strong> The daemon advances its <code>getUpdates</code> offset (persisted in <code>~/.ae/telegram/tg_offset</code>) only <em>after</em> an update is durably handled. Each ask's request id is derived from its Telegram update, so an update replayed after a crash finds its recorded ask and is not asked again. An authorized target that stays undeliverable gets a bounded give-up: after a bounded number of retries the daemon sends the text back to the chat, names the last refusal the delivery gave and <a href="#restarting-the-orchestrator">the recovery command</a> and, <em>only once Telegram accepts that notice</em>, advances — so one dead pane can't stall the queue, and nothing is dropped without a delivered notice. The refusal of an unavailable orchestrator default is held the same way: it is sent confirmed, and the offset advances only once Telegram accepted it. Delivery is at least once, never exactly once; the windows that can repeat one message are listed in <a href="../../chat/#telegram">the chat's Telegram section</a>.</p>
+<p>For a bad destination, reply, selection or command, the bridge waits for Telegram to accept the refusal.
+By default, after six failed attempts the bridge also asks you to send a new message or use <code>/help</code>.
+It retries both until Telegram accepts one. A blocked update delays later messages.
+A valid restart order can still run ahead, but a malformed update number can cut the search short.
+The default seat keeps its original handback. Help, list, selection status and acknowledgments remain best effort.
+If a send response is lost or the bridge stops before saving the offset, the bridge decides again on replay.
+You can see both a refusal and a delivered ask if the session starts between polls.</p>
+<p>In the <code>ae-telegram</code> pane, look for <code>update</code>, the update number and a result after each saved offset.
+The result is <code>routed</code> for a handled request, <code>refused</code> for a confirmed routing refusal,
+<code>ignored</code> for a policy drop or old message, or <code>given-up</code> for an accepted handback.
+After the bridge handles or refuses a decision command, the line also names the outcome,
+the decision and the option or <code>explain</code>. An ignored update or an ask that exhausts
+the retries to save its guard record keeps only the result.
+For example, <code>refused changed D33 2</code> means the question changed before the bridge could send option 2.
+A confirmed media notice gets <code>routed</code> and a confirmed edit reminder gets <code>refused</code>.
+A crash or a failed pane write after the save can lose the line. The pane keeps no durable history.
+A single pass can end before confirmation, so repeated single passes can stall on the same update.</p>
+<h2 id="talking-to-the-orchestrator">Talking to the orchestrator<a class="headerlink" href="#talking-to-the-orchestrator" title="Permanent link">&para;</a></h2>
+<p>The <a href="../commands/#ae-orchestrator">orchestrator seat</a> is where plain messages go by default: with no <code>/use</code> selection, your plain messages are asked in its chat (<code>objective: …</code>, <code>status</code>, <code>what next</code>, … are plain messages). <code>/use &lt;session&gt;</code> selects another session, <code>/use clear</code> returns to the seat, and <code>@session &lt;msg&gt;</code> asks any session once. Its <code>say</code> reports reach you as <code>[orchestrator] …</code>. When the seat is stopped or cannot be proven, you get the one-line refusal of <a href="#inbound-commands-chat--ae">rung 4</a>, never a redirect.</p>
+<h2 id="when-your-message-is-not-delivered">When your message is not delivered<a class="headerlink" href="#when-your-message-is-not-delivered" title="Permanent link">&para;</a></h2>
+<p>An ask whose delivery refuses it, for example because the seat's composer holds an unsent draft, starts a <strong>blocked episode</strong> for its target in <code>~/.ae/telegram/blocked.json</code>. When the episode is 3 minutes old, the bridge tells the chat <strong>once</strong>: the target seat, since when (UTC), the last refusal as the delivery gave it, and <code>/orchestrator restart</code>. The alarm changes nothing about what is delivered: every guard stays, and the message keeps its ordinary retries and give-up. The one exception: after a successful <a href="#restarting-the-orchestrator">restart</a>, an owed ask of the orchestrator's session starts its retry count again.</p>
+<p>A message that never reaches a delivery starts no episode, because it is answered at once. A stopped orchestrator seat, or one that cannot be asked, gets the <a href="#inbound-commands-chat--ae">rung 4</a> refusal with <code>/orchestrator restart</code>. A vacant or unproven seat and an unresolved <code>@session</code> get their own refusal. A delivery whose outcome ae cannot tell is reported as <code>pasted …, submit not confirmed</code> and starts no episode either.</p>
+<p>An episode ends when its target takes an ask, when a restart brings the orchestrator's session back, or <strong>12 hours after its last refusal</strong>. ae sees no other recovery, such as a draft cleared at the keyboard, so without the last bound the next block of that target would never be told.</p>
+<h2 id="when-the-orchestrator-goes-quiet">When the orchestrator goes quiet<a class="headerlink" href="#when-the-orchestrator-goes-quiet" title="Permanent link">&para;</a></h2>
+<p>The bridge checks the orchestrator once a minute, independently of tmux and the fleet listing.</p>
+<ul>
+<li>After <strong>10 awake minutes</strong> without a completed watchdog scan, the bridge warns you even if the seat was idle.
+  A failed automatic restart that left the seat down triggers a warning at the next check.
+  Use <code>/orchestrator restart</code> to start the seat again.
+  A deliberate stop, an end or a disabled watchdog cancels the scan check.</li>
+<li>After <strong>30 awake minutes</strong> without an answer to a Telegram question for the main seat, the bridge warns you once.
+  It identifies an accepted question. Only a matching reply or withdrawal closes the question.
+  Stopping the seat does not cancel the question.</li>
+<li>If the role becomes ambiguous for 10 awake minutes or the guard records remain unreadable for 30, ask a lead to inspect them.
+  The bridge leaves damaged records in place. A lead must repair them before the bridge can record new questions.</li>
+</ul>
+<p>The bridge counts observed awake time across restarts on the same boot. It excludes sleep and gaps between processes.
+A reboot starts the count again. It does not clear a warning that Telegram already accepted.
+The bridge checks the destination again before each retry. A crash before it records acceptance can repeat a notice once.</p>
+<p>If a question arrived but the bridge cannot record it, the bridge retries up to the normal inbound limit.
+A queued restart order can still run. At the limit the bridge warns you that it cannot watch for the reply and continues with later messages.
+If Telegram refuses that warning, the guard retries one pending warning per minute, up to the normal inbound retry limit per warning.
+<strong>A bridge restart can lose this warning</strong> because only the running bridge holds it in memory.</p>
+<h2 id="restarting-the-orchestrator">Restarting the orchestrator<a class="headerlink" href="#restarting-the-orchestrator" title="Permanent link">&para;</a></h2>
+<p><code>/orchestrator restart</code> (or <code>/orchestrator@&lt;bot&gt; restart</code>) from the authorized private chat restarts the orchestrator seat: a running one is stopped and started again from its record, and a stopped one is started. The bridge does it itself, so it works when no seat answers. It restarts nothing else, and any other <code>/orchestrator …</code> line gets the usage line.</p>
+<ul>
+<li><strong>It sends no key and no text into a pane, and clears no draft.</strong> A restart ends the pane, so <strong>an unsent draft in the orchestrator's composer is lost</strong>. The reply says so.</li>
+<li>The bridge proves the seat first: the role census names one session, its record holds one session uuid and a positive tmux server, and a running seat is proven live. The stop is the bound stop of that incarnation; a seat that declares <code>working</code>, <code>waiting-agent</code> or <code>blocked</code> does not refuse it, since the owner ordered it. The start is the unattended resume the settings menu runs, with the bridge's own state root and config.</li>
+<li><strong>Any doubt refuses</strong> with <code>ae: restart REFUSED — &lt;why&gt;. Nothing was changed.</code> Refused are also a forwarded message, one sent through a bot, and an order more than 10 minutes old (send it again).</li>
+<li>If the stop ran and ae cannot prove the seat stopped, nothing is started. If it stopped and the start failed, the reply says <code>ae: restart FAILED — …</code>: send the command again, which starts the stopped seat.</li>
+<li><strong>One order, one act.</strong> The bridge records the order in <code>~/.ae/telegram/recovery/</code> before anything acts. A replayed update gets the first answer again; a record without an answer is never run again.</li>
+<li>The orchestrator's own journal holds <code>orchestrator-restart</code> before the act and <code>orchestrator-restart-result</code> after it, each citing the order's id.</li>
+<li><strong>A restart order does not wait behind a stuck message.</strong> While an earlier message is retried, the bridge reads ahead and carries out restart orders within the 100 updates from the owed one. An order queued further back waits until that message is delivered or given up.</li>
+</ul>
+<p>An agent seat can carry out the same restart on your word: <a href="../commands/#ae-orchestrator"><code>ae orchestrator --restart</code></a>.</p>
+<h2 id="decision-commands">Decision commands<a class="headerlink" href="#decision-commands" title="Permanent link">&para;</a></h2>
+<p>When the orchestrator has a lead pair, the bridge sends a separate message for each new or changed DECIDE item. Each numbered option has a command. Tap an option once to answer. For example, the command for option 2 of D33 asks the orchestrator's lead exactly <code>D33 2</code>. Commands from older messages that start with <code>/send_d</code> still work.</p>
+<p>The reply names the choice in words and says whether the bridge sent it, held the paste or could not confirm submission. If you tap again after the journal proves an answer, the bridge shows the recorded choice. To change it, type the decision number and another option, for example <code>D33 1</code>.</p>
+<p><strong>Explain</strong> asks <code>D33 explain?</code> immediately, even after an answer. For a question without numbered options, type <code>D33 &lt;answer&gt;</code> with your own answer.</p>
+<p>If later messages bury a decision, send <code>/board</code>. When the orchestrator has a lead pair, each open DECIDE item repeats its option commands and marks any recommendation. For a question without options, the page gives a typing hint. Without a lead pair, the page omits both commands and hints. If the journal proves a choice, the page shows the answer in place of the commands. <strong>Explain</strong> appears only in the separate decision message.</p>
+<p>Only authorized senders in the private chat can use the commands. A forward or a message through a bot has no effect. Commands always go to the current orchestrator and ignore replies and the <code>/use</code> selection. A swipe reply with plain text selects the chat and seat in the message header.</p>
+<p>Each command checks the board again, including after a busy seat. If the question, options or links changed, you get the current message. A closed question or an unreadable board stops the command. The same number, text and links restore the same commands, even under a successor. If the journal proves a choice since the last addition or change, the bridge shows that choice and declines a second one. Without that proof, a send works like a typed answer.</p>
+<h2 id="the-board-message">The board message<a class="headerlink" href="#the-board-message" title="Permanent link">&para;</a></h2>
+<p>The orchestrator seat sets the board with its <code>desk</code> helper (<a href="../helpers/#board">Helpers</a>). The bridge keeps <strong>one</strong> message in the configured chat that shows the <a href="../../app/#orchestrator-board">orchestrator's board</a>, edits it in place when the board changes and pins it without a notification. It is sent only for the orchestrator seat the role census proves while a running session of that name stands in the seat's own directory: a running session of the same name elsewhere is no source, and the bridge prints <code>desk skipped: running session &lt;name&gt; is at &lt;dir&gt;, not the census-held &lt;held&gt;</code> once per episode. The outbound scope does not apply to the board itself, because the board is not a chat event. A board that cannot be read leaves the message as it is and prints <code>the pin keeps its last text</code>.</p>
+<p>Below the board the message shows the live part of the fleet. After <code>LIVE  as of &lt;time&gt;</code>, <code>unboarded: N, oldest &lt;age&gt;</code> counts the obligations missing from the board, using the <code>desk check</code> rules. An obligation counts only when the outbound scope admits its session. A relay needs both its origin and target in scope. The line is omitted when the count is zero or the evidence needed for it is unavailable. Each session has <code>running workers</code> and <code>open asks to you</code> counts, one row per seat and one per open ask to you (<a href="../../chat/#what-it-shows">Chat</a>). A seat row gives the standing observed condition and its detail, or the declaration if there is no observation. The time reads <code>since HH:MM</code> (UTC) when known.</p>
+<p><code>/board</code> reads the whole board and the live rows in the same scope as the pin. Each question, its decision commands and its links stay on one page. The pin omits the decision commands. <code>/board backlog</code> reads the parked items alone. The bridge sends pages in order and waits for Telegram to accept each one. A refusal retries the answer from the start, so earlier pages can repeat. At the retry limit the bridge names the failed page.</p>
+<p>After twelve hours, COMING, RUNNING and WAITING items show <code>unchanged N h</code> when the journal proves the last change. The pin samples ages on the hour. <code>/board</code> uses the request time.</p>
+<p>The outbound scope chooses the sessions. The default is the orchestrator's session, <code>also</code> includes the named sessions, and <code>all</code> includes every running session. The pin samples the fleet at most once a minute. It edits the message when a row changes. With unchanged rows it edits only when the sample the message shows is at least five minutes old and a newer sample is available, also across a restart. With no board set there is no message. The pin reserves room for the unboarded summary when it has one. The bridge keeps the <code>LIVE</code> line and the session rows that fit, then the line <code>… N more: /board</code> when it cut session rows. With no summary and too little room for the <code>LIVE</code> line and the notice, the live part is left out.</p>
+<p>The message never shows the backlog: the bridge reads the board only from <code>desk-record</code>, so a parked item counts toward no line of the message and no <code>… N more</code> count. The message is HTML: a heading per section, short labels that open the full web links and <code>file</code> for local paths, link previews off, at most 3900 units of markup. Whole items are left out from the end (LINKS first) and a line says <code>… N more: /board</code>.</p>
+<p>Each pass makes the calls the board needs, each independent of the others: send (no message yet), edit (the shown text differs), pin (not pinned yet). A failed send or edit waits 1 s, doubling to a minute, and a pin waits 40 s, doubling to ten minutes; a longer <code>retry_after</code> wins. A refusal (403, <code>chat not found</code>, no right to pin) keeps the message. Only an edit answered with HTTP 400, <code>error_code</code> 400 and <code>message to edit not found</code> clears it, and the next pass then sends a new message. <code>message is not modified</code> is a success. A restart keeps the message.</p>
+<p>The checkpoint <code>desk-pin</code> holds the chat, the message id and whether it is pinned; <code>desk-pin.shown</code> holds the text the message shows, bound to that chat and message, so an unchanged board costs no call after a restart. A <code>desk-pin</code> the bridge cannot read <strong>holds</strong> the board: no call is made and the bridge prints the one line <code>desk pin state &lt;path&gt; unreadable (&lt;why&gt;): holding</code>. Repair or remove the file. <code>ae telegram status</code> shows the row <code>board:</code> (<code>none yet</code>, <code>no message yet (chat &lt;id&gt;)</code>, <code>message &lt;id&gt; sent, pin pending</code>, <code>message &lt;id&gt; pinned</code> or <code>HOLD - &lt;why&gt;; repair or remove &lt;path&gt;</code>) and never writes. A message Telegram accepted whose checkpoint cannot be written stays in memory and is told on stderr, and the pin waits until the disk takes it.</p>
+<h2 id="commands">Commands<a class="headerlink" href="#commands" title="Permanent link">&para;</a></h2>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>ae<span class="w"> </span>telegram<span class="w"> </span>start<span class="w">      </span><span class="c1"># spawn daemon, persist enabled=true</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>ae<span class="w"> </span>telegram<span class="w"> </span>stop<span class="w">       </span><span class="c1"># kill daemon, persist enabled=false</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>ae<span class="w"> </span>telegram<span class="w"> </span>status<span class="w">     </span><span class="c1"># show runtime + intent + deps + token validation</span>
+</code></pre></div>
+<p><code>start</code> is idempotent. <code>stop</code> does not error when the daemon is already stopped. <code>status</code> prints both the persisted intent and the current runtime state.</p>
+<h2 id="lifecycle-and-auto-start">Lifecycle and auto-start<a class="headerlink" href="#lifecycle-and-auto-start" title="Permanent link">&para;</a></h2>
+<p>The daemon is <strong>per-machine</strong>, not per-session. A single instance serves every ae session on the host.</p>
+<table>
+<thead>
+<tr>
+<th>Trigger</th>
+<th>Behavior</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ae telegram start</code></td>
+<td>Spawn daemon now, persist <code>enabled = true</code>.</td>
+</tr>
+<tr>
+<td><code>ae &lt;name&gt;</code> (start or resume)</td>
+<td>If <code>enabled = true</code> and the daemon is not running, spawn it — the spawn resolves the ae core and a missing/unusable core is a one-line stderr warning. <strong>Never blocks session start</strong> — any failure is a one-line stderr warning, agent launch continues.</td>
+</tr>
+<tr>
+<td><code>ae telegram stop</code></td>
+<td>Kill daemon, persist <code>enabled = false</code>.</td>
+</tr>
+<tr>
+<td>Watchdog</td>
+<td>While any session's <a href="../../internals/watchdog/">watchdog</a> is running, it best-effort revives the daemon every 120 seconds (fixed) if <code>enabled = true</code> and it died. Idempotent + respects the <code>enabled</code> flag, so a deliberate <code>ae telegram stop</code> is <strong>not</strong> undone. This is the closest thing to supervision without systemd — see below.</td>
+</tr>
+<tr>
+<td>Reboot</td>
+<td>Daemon dies with tmux. Next <code>ae &lt;name&gt;</code> (or a running watchdog's supervision tick) triggers the autostart hook. What was written while it was down is subject to the start cutoff below.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Each start fixes a cutoff ten minutes before startup.</strong> Older outbound chat stays in the session journal.
+The startup notice and <code>~/.ae/telegram/backlog.log</code> count only old chat rows the bridge would otherwise forward.
+The bridge retries recent rows that failed to send.</p>
+<p>The bridge saves older phone text in <code>~/.ae/telegram/stale-inbound.jsonl</code> before it sends one notice per start. Resend any question you still want answered.
+If Telegram refuses this notice or a request to send media as text, the bridge holds the update and retries.
+At the retry limit, Telegram must accept the notice or the give-up message before the queue advances.</p>
+<p><strong>Watchdog supervision (best-effort).</strong> The per-session watchdog re-runs the autostart check every ~120s (fixed; the internal <code>--tg-supervise-secs</code> flag changes it, <code>0</code> disables), so a crashed daemon is revived within a couple of minutes <strong>as long as at least one session's watchdog is alive</strong>. start / stop / supervise serialize on a control lock (<code>~/.ae/telegram/control.lock</code>) and the revive re-checks <code>enabled</code> under that lock, so a deliberate <code>ae telegram stop</code> is never undone by an in-flight tick, and concurrent watchdogs across sessions don't fight. The supervise call inherits the session's tmux server, so multi-server setups revive on the right server. This is not a hard supervisor: if every session is stopped (or <code>ae watchdog</code> is off everywhere), nothing watches the bridge.</p>
+<blockquote>
+<p><strong>No crash-loop backoff (yet).</strong> If the daemon exits immediately while <code>enabled = true</code> (e.g. a bad token slips past validation), each running watchdog will keep re-spawning it on its ~120s cadence — visible as the <code>ae-telegram</code> tmux session repeatedly reappearing and dying. It won't duplicate daemons (a single tmux session name is the guard), just churn. <code>ae telegram stop</code> halts it.</p>
+</blockquote>
+<p><strong>systemd supervision is deferred.</strong> For a <em>hard</em> guarantee independent of running sessions, a user unit would need a foreground daemon mode (<code>ae telegram start</code> currently spawns the tmux session and exits, so <code>Restart=on-failure</code> can't catch a crash). That's Stage 5 (see <a href="https://github.com/clemens33/ae/issues/1">issue #1</a>).</p>
+<p>To have the bridge alive before the first <code>ae &lt;name&gt;</code> of a session, run <code>ae telegram start</code> from your shell login (e.g. <code>~/.bashrc</code>, <code>~/.config/fish/conf.d/</code>).</p>
+<h2 id="state-files">State files<a class="headerlink" href="#state-files" title="Permanent link">&para;</a></h2>
+<p>There is <strong>one</strong> bridge implementation: the ae core binary, run in the
+<code>ae-telegram</code> tmux session.</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>~/.ae/telegram/decide-told</code></td>
+<td>Chat, decision number and question code for each current decision Telegram accepted. A lost checkpoint or an uncertain send can repeat a message.</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/tg_offset</code></td>
+<td>Durable inbound <code>getUpdates</code> cursor. Advances only <em>after</em> an update is durably routed — at-least-once (see <strong>Replay safety</strong>, above)</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/current_target</code></td>
+<td>The <code>/use</code> selection: <code>&lt;session&gt;\t&lt;seat&gt;</code>, <code>*</code> when the bridge chooses the seat</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/bridgeguard.json</code></td>
+<td>The scan obligation, open Telegram questions, awake time and notice receipts (0600).</td>
+</tr>
+<tr>
+<td><code>&lt;session-meta&gt;/.watchdog-scan</code></td>
+<td>The <a href="../../internals/watchdog/#orchestrator-scan-for-the-telegram-bridge">last completed main scan</a>, bound to the session UUID and launch (0600).</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/blocked.json</code></td>
+<td>The <a href="#when-your-message-is-not-delivered">blocked episodes</a>: target, first and last refusal, the reason and whether the chat was told. A file that does not parse reads as empty</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/recovery/</code></td>
+<td>One file per restart order, from the phone or a seat, written before it acts and holding what it came to; an order is never run twice (0600)</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/desk-pin</code></td>
+<td>The board message: <code>ae-desk-pin 1</code>, the chat, then the message id and <code>pinned 0</code> or <code>pinned 1</code> once one was sent. Strict: a file that does not parse holds the board</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/desk-pin.shown</code></td>
+<td>The text the board message shows, bound to its chat and message id (up to 16 KiB); a cache, a missing or mismatched one costs one edit</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/stale-inbound.jsonl</code></td>
+<td>Older phone text, one JSON object per update (0600). The bridge checks for a saved copy before it appends, even after a restart.</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/backlog.log</code></td>
+<td>One line per outbound pass that held rows back: time, session, count, cutoff; no text (0600)</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/autostart-refusal</code></td>
+<td>Last autostart refusal as a fixed category, such as <code>settings-invalid</code>, <code>token-unreadable</code> or <code>spawn-failed</code>, with its UTC timestamp. The record remains after a successful start.</td>
+</tr>
+<tr>
+<td><code>&lt;session-meta&gt;/telegram-outbound.cursor</code></td>
+<td>Per-session outbound forward cursor <code>(inode, byte_offset)</code>, written beside each session's <code>events.jsonl</code> so restarts don't replay what was sent; a clean pass checkpoints past rows it skipped. There is deliberately <strong>no</strong> single global outbound file — progress is per session</td>
+</tr>
+<tr>
+<td><code>~/.ae/telegram/control.lock</code></td>
+<td>Serializes <code>start</code> / <code>stop</code> / <code>supervise</code> so concurrent watchdogs across sessions don't fight</td>
+</tr>
+<tr>
+<td><code>~/.config/ae/telegram-bot.token</code></td>
+<td>The Bot API token (chmod 600, owner-only)</td>
+</tr>
+</tbody>
+</table>
+<p>The bot token never appears in process argv or in any log: it rides the <strong>URL path</strong> (<code>/bot&lt;TOKEN&gt;/sendMessage</code>, <code>/bot&lt;TOKEN&gt;/getUpdates</code>) over TLS via the core's locked HTTP client (proxy off, https-only, no redirects, finite timeouts), and every surfaced API error is redacted before it is printed.</p>
+<h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
+<p><strong><code>ae telegram start</code> reports <code>Error: token file not owned by you</code></strong>
+Reset ownership: <code>chown $USER ~/.config/ae/telegram-bot.token</code>. Or check the path matches what's in <code>~/.ae/config</code> (<code>telegram.token_file</code>).</p>
+<p><strong><code>ae telegram start</code> reports <code>Error: token file must be chmod 600</code></strong>
+Fix perms: <code>chmod 600 ~/.config/ae/telegram-bot.token</code>.</p>
+<p><strong>Daemon is running but no messages arrive</strong>
+The bridge runs in its own tmux session (<code>ae-telegram</code>), not as an ae agent — the <code>peek</code> helper won't find it. Read its live output straight from the pane:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>tmux<span class="w"> </span>capture-pane<span class="w"> </span>-pt<span class="w"> </span>ae-telegram<span class="w"> </span>-S<span class="w"> </span>-100<span class="w">   </span><span class="c1"># last 100 lines</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>tmux<span class="w"> </span>attach<span class="w"> </span>-t<span class="w"> </span>ae-telegram<span class="w">                  </span><span class="c1"># follow live (Ctrl-b d detaches)</span>
+</code></pre></div>
+<p>Likely causes: wrong <code>chat_id</code>, bot was blocked from the user side, network outage, or Telegram returned a 4xx (surfaced in the pane with the token redacted). Config-level problems (an unusable core, a bad token file) are caught up front by <code>ae telegram status</code> and <code>ae doctor</code>.</p>
+<p><strong>Daemon won't stay up</strong>
+<code>ae telegram status</code> shows it not running. A startup refusal prints a single <code>ae: telegram: …</code> line to the <code>ae-telegram</code> pane before the daemon exits (missing/unreadable token file, wrong token permissions, no usable ae core, an uncreatable state dir). Autostart refusals are also persisted as a fixed redacted category and timestamp in <code>~/.ae/telegram/autostart-refusal</code>; <code>ae telegram status</code> and <code>ae doctor</code> show that last refusal even while the bridge is down. Note the pane is <strong>not</strong> a persistent log — it dies with the tmux session, so use the status/doctor row for the durable refusal record.</p>
+<p><strong>The bridge can send reports but cannot read messages</strong></p>
+<p>The first failed primary poll starts a timer. If another read fails at least 600 seconds later, the bridge warns the private chat.
+It retries on each failed poll until Telegram accepts one warning. A readable poll, even an empty one or one waiting for delivery, ends the episode.
+A broken offset file or missing, repeated or out-of-order update number counts as a read failure. The bridge saves each good update before the fault.
+The wall clock can jump. A bridge restart clears the timer. Lost connectivity can delay or prevent the warning itself.</p>
+<p>Look in the <code>ae-telegram</code> pane for <code>getUpdates</code> errors. Check connectivity, bot access, competing bridges and the saved offset.
+The retry delay doubles from one second to one minute. After a response exceeds 64 KiB the bridge asks for one update at the same offset.
+It returns to ten per poll after a complete read. Restart lookahead has its own limit and cannot clear the alarm.
+A split album can get a reminder in each batch. One update over the cap can block the queue indefinitely.
+The bridge never guesses an offset. Check the original chat for unanswered questions after service returns.</p>
+<p><strong>Two ae machines run the same bot</strong>
+They'll fight over <code>getUpdates</code> (Telegram 409) and duplicate outbound messages. Use one bot per machine, or stop the daemon on the inactive host.</p>
+<p><strong>Inbound command silently ignored</strong>
+Check <code>allowed_user_ids</code> includes your numeric id, that you're messaging the bot in a <strong>private</strong> chat, and that <code>chat_id</code> matches that chat. Any mismatch is dropped by design (logged in the daemon pane).</p>
+<h2 id="what-it-does-not-do-yet">What it does NOT do (yet)<a class="headerlink" href="#what-it-does-not-do-yet" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Multi-platform.</strong> Discord, Slack, etc. would be parallel commands (<code>ae discord ...</code>), not a generic bridge abstraction.</li>
+<li><strong>Rate-limit aggregation.</strong> Each chat row becomes one Telegram message. A noisy session can hit Telegram's 1 msg/sec per-chat soft limit. Stage 5.</li>
+<li><strong>Multi-user / group control.</strong> <code>allowed_user_ids</code> may list several ids, but commands are only accepted in the single configured private <code>chat_id</code>. Group chats and <code>allowed_chat_ids</code> are out of scope.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../delegation/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Delegation">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Delegation
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../teams/" class="md-footer__link md-footer__link--next" aria-label="Next: Teams">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Teams
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1061.6 552" width="1061.6" height="552" role="img" aria-label="The tmux view of one session: the lead agent in the left pane, the reviewer in the right pane, and a status bar that marks the session that needs you.">
+<title>ae harbor --tmux</title>
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace}.a{fill:#cc7832}.b{fill:#555555}.c{fill:#6a8759}.d{fill:#8a8a8a}.e{fill:#c9ccd1;font-weight:700}.f{fill:#c9ccd1}.g{fill:#87af87}.h{fill:#d7af5f}.i{fill:#808080}.j{fill:#a9b7c6;font-weight:700}.k{fill:#cc7832;font-weight:700}.l{fill:#6a8759;font-weight:700}.m{fill:#64849d}</style>
+<rect x=".5" y=".5" width="1060.6" height="551" rx="10" fill="#1e1f22" stroke="#3a3d42"/>
+<path d="M1 30V11A10 10 0 0 1 11 1H1050.6A10 10 0 0 1 1060.6 11V30z" fill="#2b2d30"/>
+<text x="530.8" y="20" text-anchor="middle" style="font:13px system-ui,sans-serif;fill:#9a9fa6">ae harbor --tmux</text>
+<rect x="10" y="506" width="67.2" height="18" fill="#313335"/>
+<rect x="77.2" y="506" width="159.6" height="18" fill="#214283"/>
+<rect x="236.8" y="506" width="814.8" height="18" fill="#313335"/>
+<rect x="10" y="524" width="25.2" height="18" fill="#313335"/>
+<rect x="35.2" y="524" width="67.2" height="18" fill="#214283"/>
+<rect x="102.4" y="524" width="949.2" height="18" fill="#313335"/>
+<path d="M10 47H26.8M337.6 47H539.2M535 47V290" stroke="#cc7832" stroke-width="2"/>
+<path d="M539.2 47H556M749.2 47H1051.6M535 290V506" stroke="#555555" stroke-width="2"/>
+<path d="M10 335H530.8M10 371H530.8" stroke="#8a8a8a" stroke-width="1"/>
+<text class="a" x="35.2" y="51" textLength="33.6">lead</text>
+<text class="a" x="77.2" y="51" textLength="8.4">·</text>
+<text class="a" x="94" y="51" textLength="8.4">⚠︎</text>
+<text class="a" x="110.8" y="51" textLength="218.4">needs you (waiting on you)</text>
+<text class="b" x="564.4" y="51" textLength="67.2">reviewer</text>
+<text class="b" x="640" y="51" textLength="8.4">·</text>
+<text class="c" x="656.8" y="51" textLength="8.4">✓</text>
+<text class="b" x="673.6" y="51" textLength="67.2">finished</text>
+<text class="d" x="10" y="69" textLength="117.6">Session harbor</text>
+<text class="d" x="136" y="69" textLength="8.4">·</text>
+<text class="d" x="152.8" y="69" textLength="142.8">~/code/harbor-api</text>
+<text class="d" x="539.2" y="69" textLength="117.6">Session harbor</text>
+<text class="d" x="665.2" y="69" textLength="8.4">·</text>
+<text class="d" x="682" y="69" textLength="142.8">~/code/harbor-api</text>
+<text class="e" x="10" y="105" textLength="8.4">●</text>
+<text class="e" x="26.8" y="105" textLength="33.6">Plan</text>
+<text class="e" x="539.2" y="105" textLength="8.4">•</text>
+<text class="e" x="556" y="105" textLength="142.8">Request from lead</text>
+<text class="f" x="26.8" y="123" textLength="369.6">1. Add a rate limit to the public endpoints.</text>
+<text class="f" x="556" y="123" textLength="478.8">Read the diff in src/. Report every problem with file and</text>
+<text class="f" x="26.8" y="141" textLength="394.8">2. Write tests for the limit and for the reset.</text>
+<text class="f" x="556" y="141" textLength="42">line.</text>
+<text class="f" x="26.8" y="159" textLength="428.4">3. Ask reviewer to read the diff before the commit.</text>
+<text class="g" x="539.2" y="177" textLength="8.4">•</text>
+<text class="f" x="556" y="177" textLength="277.2">Read src/limits.rs, src/routes.rs</text>
+<text class="g" x="10" y="195" textLength="8.4">●</text>
+<text class="g" x="26.8" y="195" textLength="50.4">Edited</text>
+<text class="f" x="85.6" y="195" textLength="109.2">src/limits.rs</text>
+<text class="d" x="203.2" y="195" textLength="42">(+84)</text>
+<text class="g" x="539.2" y="195" textLength="8.4">•</text>
+<text class="f" x="556" y="195" textLength="176.4">Ran cargo test limits</text>
+<text class="d" x="740.8" y="195" textLength="75.6">14 passed</text>
+<text class="g" x="10" y="213" textLength="8.4">●</text>
+<text class="g" x="26.8" y="213" textLength="50.4">Edited</text>
+<text class="f" x="85.6" y="213" textLength="109.2">src/routes.rs</text>
+<text class="d" x="203.2" y="213" textLength="33.6">(+12</text>
+<text class="d" x="245.2" y="213" textLength="8.4">−</text>
+<text class="d" x="253.6" y="213" textLength="16.8">3)</text>
+<text class="g" x="10" y="231" textLength="8.4">●</text>
+<text class="g" x="26.8" y="231" textLength="25.2">Ran</text>
+<text class="f" x="60.4" y="231" textLength="142.8">cargo test limits</text>
+<text class="d" x="211.6" y="231" textLength="75.6">14 passed</text>
+<text class="h" x="539.2" y="231" textLength="8.4">•</text>
+<text class="h" x="556" y="231" textLength="58.8">Finding</text>
+<text class="f" x="623.2" y="231" textLength="134.4">src/limits.rs:61</text>
+<text class="f" x="556" y="249" textLength="445.2">The 429 answer has no Retry-After header, so a client</text>
+<text class="e" x="10" y="267" textLength="8.4">●</text>
+<text class="e" x="26.8" y="267" textLength="117.6">Asked reviewer</text>
+<text class="f" x="152.8" y="267" textLength="201.6">to read the diff in src/</text>
+<text class="f" x="556" y="267" textLength="252">cannot know when to try again.</text>
+<text class="f" x="26.8" y="285" textLength="428.4">reviewer: the 429 answer has no Retry-After header.</text>
+<text class="g" x="10" y="303" textLength="8.4">●</text>
+<text class="g" x="26.8" y="303" textLength="42">Fixed</text>
+<text class="f" x="77.2" y="303" textLength="134.4">src/limits.rs:61</text>
+<text class="d" x="220" y="303" textLength="75.6">14 passed</text>
+<text class="e" x="539.2" y="303" textLength="8.4">•</text>
+<text class="e" x="556" y="303" textLength="126">Replied to lead</text>
+<text class="f" x="10" y="357" textLength="8.4">❯</text>
+<text class="e" x="539.2" y="357" textLength="8.4">›</text>
+<text class="d" x="556" y="357" textLength="201.6">Ask Codex to do anything</text>
+<text class="d" x="26.8" y="393" textLength="16.8">🧠</text>
+<text class="d" x="52" y="393" textLength="126">Opus 5.6 (high)</text>
+<text class="d" x="194.8" y="393" textLength="16.8">📁</text>
+<text class="d" x="220" y="393" textLength="84">harbor-api</text>
+<text class="d" x="320.8" y="393" textLength="16.8">🌿</text>
+<text class="d" x="346" y="393" textLength="33.6">main</text>
+<text class="d" x="556" y="393" textLength="151.2">gpt-6.3-astra high</text>
+<text class="d" x="715.6" y="393" textLength="8.4">·</text>
+<text class="d" x="732.4" y="393" textLength="142.8">~/code/harbor-api</text>
+<text class="d" x="26.8" y="411" textLength="8.4">⏵︎</text>
+<text class="d" x="35.2" y="411" textLength="8.4">⏵︎</text>
+<text class="d" x="52" y="411" textLength="352.8">bypass permissions on (shift+tab to cycle)</text>
+<text class="i" x="18.4" y="519" textLength="50.4">0:chat</text>
+<text class="j" x="85.6" y="519" textLength="16.8">1:</text>
+<text class="k" x="102.4" y="519" textLength="8.4">⚠︎</text>
+<text class="j" x="110.8" y="519" textLength="33.6">lead</text>
+<text class="l" x="152.8" y="519" textLength="8.4">✓</text>
+<text class="j" x="161.2" y="519" textLength="67.2">reviewer</text>
+<text class="i" x="841.6" y="519" textLength="33.6">main</text>
+<text class="i" x="883.6" y="519" textLength="8.4">…</text>
+<text class="i" x="892" y="519" textLength="134.4">/code/harbor-api</text>
+<text class="i" x="1034.8" y="519" textLength="8.4">●</text>
+<text class="i" x="18.4" y="537" textLength="8.4">≡</text>
+<text class="a" x="35.2" y="537" textLength="8.4">⚠︎</text>
+<text class="j" x="52" y="537" textLength="50.4">harbor</text>
+<text class="m" x="110.8" y="537" textLength="8.4">●</text>
+<text class="i" x="127.6" y="537" textLength="58.8">orchard</text>
+<text class="m" x="194.8" y="537" textLength="8.4">●</text>
+<text class="i" x="211.6" y="537" textLength="58.8">lantern</text>
+<text class="i" x="1034.8" y="537" textLength="8.4">⚙︎</text>
+</svg>

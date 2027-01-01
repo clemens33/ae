@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1095.2 660" width="1095.2" height="660" role="img" aria-label="The ae app. On the left: three sessions, one marked as needing you, and two agents. On the right: the chat with the lead agent and a question with two numbered options.">
+<title>ae app</title>
+<style>text{font:14px ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono","Liberation Mono",monospace}.a{fill:#ffc66d}.b{fill:#a9b7c6}.c{fill:#ffc66d;font-weight:700}.d{fill:#808080}.e{fill:#cc7832}.f{fill:#6897bb}.g{fill:#a9b7c6;font-weight:700}.h{fill:#6a8759}</style>
+<rect x=".5" y=".5" width="1094.2" height="659" rx="10" fill="#1e1f22" stroke="#3a3d42"/>
+<path d="M1 30V11A10 10 0 0 1 11 1H1084.2A10 10 0 0 1 1094.2 11V30z" fill="#2b2d30"/>
+<text x="547.6" y="20" text-anchor="middle" style="font:13px system-ui,sans-serif;fill:#9a9fa6">ae app</text>
+<rect x="10" y="38" width="285.6" height="54" fill="#313335"/>
+<rect x="295.6" y="38" width="789.6" height="612" fill="#2b2b2b"/>
+<rect x="10" y="92" width="268.8" height="18" fill="#214283"/>
+<rect x="278.8" y="92" width="16.8" height="18" fill="#313335"/>
+<rect x="10" y="110" width="285.6" height="54" fill="#313335"/>
+<rect x="10" y="164" width="285.6" height="18" fill="#3c3f41"/>
+<rect x="10" y="182" width="285.6" height="468" fill="#313335"/>
+<path d="M299.8 38V650M320.8 65H1068.4M10 191H295.6M320.8 587H1068.4" stroke="#555555" stroke-width="1"/>
+<text class="a" x="26.8" y="51" textLength="8.4">◆</text>
+<text class="b" x="43.6" y="51" textLength="126">ae orchestrator</text>
+<text class="b" x="186.4" y="51" textLength="92.4">O starts it</text>
+<text class="c" x="320.8" y="51" textLength="50.4">harbor</text>
+<text class="d" x="396.4" y="51" textLength="33.6">lead</text>
+<text class="e" x="455.2" y="51" textLength="8.4">⚠︎</text>
+<text class="e" x="472" y="51" textLength="369.6">lead: Commit the rate limit now? 1. Yes: com</text>
+<text class="e" x="841.6" y="51" textLength="8.4">…</text>
+<text class="e" x="858.4" y="51" textLength="8.4">·</text>
+<text class="e" x="875.2" y="51" textLength="25.2">34s</text>
+<text class="d" x="917.2" y="51" textLength="84">active 34s</text>
+<text class="a" x="1018" y="51" textLength="50.4">X zoom</text>
+<text class="d" x="26.8" y="87" textLength="8.4">◈</text>
+<text class="b" x="43.6" y="87" textLength="8.4">6</text>
+<text class="f" x="60.4" y="87" textLength="8.4">●</text>
+<text class="b" x="77.2" y="87" textLength="8.4">2</text>
+<text class="b" x="94" y="87" textLength="8.4">◉</text>
+<text class="b" x="110.8" y="87" textLength="8.4">0</text>
+<text class="e" x="127.6" y="87" textLength="8.4">⚠︎</text>
+<text class="e" x="144.4" y="87" textLength="8.4">1</text>
+<text class="g" x="10" y="105" textLength="8.4">▸</text>
+<text class="e" x="26.8" y="105" textLength="8.4">⚠︎</text>
+<text class="g" x="43.6" y="105" textLength="50.4">harbor</text>
+<text class="b" x="102.4" y="105" textLength="8.4">◂</text>
+<text class="e" x="236.8" y="105" textLength="8.4">⚠︎</text>
+<text class="e" x="245.2" y="105" textLength="8.4">1</text>
+<text class="h" x="262" y="105" textLength="8.4">✓</text>
+<text class="h" x="270.4" y="105" textLength="8.4">1</text>
+<text class="f" x="26.8" y="123" textLength="8.4">●</text>
+<text class="g" x="43.6" y="123" textLength="58.8">orchard</text>
+<text class="f" x="236.8" y="123" textLength="8.4">●</text>
+<text class="f" x="245.2" y="123" textLength="8.4">1</text>
+<text class="h" x="262" y="123" textLength="8.4">✓</text>
+<text class="h" x="270.4" y="123" textLength="8.4">1</text>
+<text class="f" x="26.8" y="141" textLength="8.4">●</text>
+<text class="g" x="43.6" y="141" textLength="58.8">lantern</text>
+<text class="f" x="236.8" y="141" textLength="8.4">●</text>
+<text class="f" x="245.2" y="141" textLength="8.4">1</text>
+<text class="h" x="262" y="141" textLength="8.4">✓</text>
+<text class="h" x="270.4" y="141" textLength="8.4">1</text>
+<text class="g" x="26.8" y="177" textLength="67.2">Agents 2</text>
+<text class="e" x="26.8" y="213" textLength="8.4">⚠︎</text>
+<text class="b" x="43.6" y="213" textLength="33.6">lead</text>
+<text class="e" x="203.2" y="213" textLength="75.6">needs you</text>
+<text class="d" x="43.6" y="231" textLength="168">claude Opus 5.6 high</text>
+<text class="d" x="43.6" y="249" textLength="176.4">Commit the rate limit</text>
+<text class="d" x="220" y="249" textLength="8.4">…</text>
+<text class="d" x="236.8" y="249" textLength="8.4">·</text>
+<text class="d" x="253.6" y="249" textLength="25.2">34s</text>
+<text class="h" x="26.8" y="267" textLength="8.4">✓</text>
+<text class="b" x="43.6" y="267" textLength="67.2">reviewer</text>
+<text class="h" x="211.6" y="267" textLength="67.2">finished</text>
+<text class="g" x="320.8" y="267" textLength="25.2">you</text>
+<text class="d" x="362.8" y="267" textLength="42">10:26</text>
+<text class="d" x="421.6" y="267" textLength="58.8">to lead</text>
+<text class="d" x="488.8" y="267" textLength="8.4">·</text>
+<text class="d" x="505.6" y="267" textLength="33.6">sent</text>
+<text class="d" x="43.6" y="285" textLength="201.6">codex gpt-6.3-astra high</text>
+<text class="b" x="337.6" y="285" textLength="672">Add a rate limit to the public endpoints. Let another model review it before you</text>
+<text class="d" x="43.6" y="303" textLength="176.4">Read the diff and the</text>
+<text class="d" x="228.4" y="303" textLength="8.4">…</text>
+<text class="d" x="245.2" y="303" textLength="8.4">·</text>
+<text class="d" x="262" y="303" textLength="16.8">1m</text>
+<text class="b" x="337.6" y="303" textLength="58.8">commit.</text>
+<text class="f" x="320.8" y="339" textLength="33.6">lead</text>
+<text class="d" x="371.2" y="339" textLength="42">10:26</text>
+<text class="d" x="430" y="339" textLength="58.8">answers</text>
+<text class="b" x="337.6" y="357" textLength="512.4">The rate limit is in. Each API key gets 60 requests a minute.</text>
+<text class="b" x="337.6" y="375" textLength="714">The reviewer found one problem: the 429 answer had no Retry-After header. I fixed it,</text>
+<text class="b" x="337.6" y="393" textLength="252">and the reviewer read the fix.</text>
+<text class="b" x="337.6" y="411" textLength="336">14 tests pass. Nothing is committed yet.</text>
+<text class="f" x="320.8" y="447" textLength="33.6">lead</text>
+<text class="d" x="371.2" y="447" textLength="42">10:26</text>
+<text class="d" x="430" y="447" textLength="67.2">DECISION</text>
+<text class="d" x="505.6" y="447" textLength="8.4">·</text>
+<text class="d" x="522.4" y="447" textLength="100.8">waiting-user</text>
+<text class="b" x="337.6" y="465" textLength="218.4">Commit the rate limit now?</text>
+<text class="b" x="337.6" y="501" textLength="327.6">1. Yes: commit on the branch rate-limit</text>
+<text class="b" x="337.6" y="519" textLength="268.8">2. Wait: you read the diff first</text>
+<text class="b" x="337.6" y="555" textLength="470.4">(recommend 1 because the review and the tests are clean)</text>
+<text class="a" x="320.8" y="609" textLength="75.6">to harbor</text>
+<text class="d" x="404.8" y="609" textLength="8.4">·</text>
+<text class="d" x="421.6" y="609" textLength="92.4">lead (auto)</text>
+<text class="d" x="304" y="645" textLength="8.4">◆</text>
+<text class="d" x="320.8" y="645" textLength="100.8">Enter writes</text>
+<text class="d" x="430" y="645" textLength="8.4">·</text>
+<text class="d" x="446.8" y="645" textLength="50.4">? keys</text>
+<text class="d" x="976" y="645" textLength="92.4">ae 2027.1.4</text>
+<text class="d" x="1076.8" y="645" textLength="8.4">⚙︎</text>
+</svg>

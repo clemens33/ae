@@ -1,0 +1,3930 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/internals/reseat/">
+      
+      
+      
+      
+        <link rel="prev" href="../events/">
+      
+      
+        <link rel="next" href="../bridge-protocol/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Moving an agent - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Moving an agent
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-reuses-and-why-that-is-the-point" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it reuses, and why that is the point
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The order
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-meta-move" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The meta move
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The meta move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-conversation-a-live-claude-seat-works-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The conversation a live Claude seat works in
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-conversation-a-person-names-reseatchoice" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A conversation a person names (<code>reseat::choice</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-three-crash-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The three crash windows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-stop-does-not-cover" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the stop does NOT cover
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-seed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The seed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-frozen-codex-witness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The frozen-codex witness
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-reset-and-why" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does not reset, and why
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does not do
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#carrying-the-conversation-between-two-accounts-srcl3_servicescarryrs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Carrying the conversation between two accounts (<code>src/l3_services/carry.rs</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keeping-the-conversation-on-another-model-or-effort-reseatkeeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keeping the conversation on another model or effort (<code>reseat::keeps</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-reseat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic reseat
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Automatic reseat">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#auto-reseat-and-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Auto reseat and the orchestrator
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Auto reseat and the orchestrator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-requested-move-reseatrequest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A requested move (<code>reseat::request</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-orchestrators-move-of-another-sessions-seat-reseatrun_as_orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The orchestrator's move of another session's seat (<code>reseat::run_as_orchestrator</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-lead-moves-the-orchestrator-at-its-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A lead moves the orchestrator at its limit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-pair-guard-305" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The pair guard (#305)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#headroom-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Headroom episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#moving-back-305" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving back (#305)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-resume-on-an-exhausted-seat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A resume on an exhausted seat
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-reuses-and-why-that-is-the-point" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it reuses, and why that is the point
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-order" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The order
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-meta-move" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The meta move
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The meta move">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-conversation-a-live-claude-seat-works-in" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The conversation a live Claude seat works in
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-conversation-a-person-names-reseatchoice" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A conversation a person names (<code>reseat::choice</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-three-crash-windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The three crash windows
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-the-stop-does-not-cover" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What the stop does NOT cover
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-seed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The seed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-frozen-codex-witness" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The frozen-codex witness
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-reset-and-why" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does not reset, and why
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-it-does-not-do" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What it does not do
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#carrying-the-conversation-between-two-accounts-srcl3_servicescarryrs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Carrying the conversation between two accounts (<code>src/l3_services/carry.rs</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#keeping-the-conversation-on-another-model-or-effort-reseatkeeps" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Keeping the conversation on another model or effort (<code>reseat::keeps</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#automatic-reseat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic reseat
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Automatic reseat">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#auto-reseat-and-the-orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Auto reseat and the orchestrator
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Auto reseat and the orchestrator">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-requested-move-reseatrequest" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A requested move (<code>reseat::request</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-orchestrators-move-of-another-sessions-seat-reseatrun_as_orchestrator" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The orchestrator's move of another session's seat (<code>reseat::run_as_orchestrator</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-lead-moves-the-orchestrator-at-its-limit" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A lead moves the orchestrator at its limit
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#the-pair-guard-305" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The pair guard (#305)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#headroom-episodes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Headroom episodes
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#moving-back-305" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Moving back (#305)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-resume-on-an-exhausted-seat" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A resume on an exhausted seat
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/internals/reseat.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="moving-a-seat-to-another-tool-ae-reseat">Moving a seat to another tool (<code>ae reseat</code>)<a class="headerlink" href="#moving-a-seat-to-another-tool-ae-reseat" title="Permanent link">&para;</a></h1>
+<p>The verb is <code>src/l4_orchestration/reseat.rs</code>. It owns the argv, the refusal ladder and the
+order; it owns no liveness rule and no paste of its own.</p>
+<h2 id="what-it-reuses-and-why-that-is-the-point">What it reuses, and why that is the point<a class="headerlink" href="#what-it-reuses-and-why-that-is-the-point" title="Permanent link">&para;</a></h2>
+<p><code>relaunch</code> already answers "is this seat's tool provably gone, and may ae
+paste into its pane". A reseat asks exactly the same question — the only
+difference is what gets pasted afterwards — so <code>src/l4_orchestration/seat_relaunch.rs</code> keeps
+that answer and lends it out:</p>
+<table>
+<thead>
+<tr>
+<th>Borrowed</th>
+<th>What it decides</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>prove_dead</code></td>
+<td>the whole dead-proof ladder: the pane exists, is not dead, carries a slot, records a tool, has a usable work dir, resolves a seat command, is not running that tool, is not busy, and reads <code>Dead</code> to the one liveness owner</td>
+</tr>
+<tr>
+<td><code>usable_work_dir</code></td>
+<td>the session's recorded working copy, or the one refusal that names it gone — shared because the stop needs the same answer BEFORE it kills anything</td>
+</tr>
+<tr>
+<td><code>identity_proven</code></td>
+<td>whether the seat's own tool holds the pane, which is how the stop decides there is anything to stop</td>
+</tr>
+<tr>
+<td><code>start</code></td>
+<td>the launch-attempt stamp, the capture floor, the input-line clear, the <code>cd</code> + <code>_run</code> paste, and the tool-identity poll</td>
+</tr>
+<tr>
+<td><code>observe_identity</code></td>
+<td>one reading: the pane's foreground always, the process walk when the caller is spending a snapshot</td>
+</tr>
+<tr>
+<td><code>turn_verdict</code></td>
+<td>what a turn outcome means for the exit code</td>
+</tr>
+</tbody>
+</table>
+<p>They differ in ONE word. <code>Verb { imperative, past }</code> is what a refusal names,
+so <code>nothing to relaunch</code> and <code>nothing to reseat</code> are the same sentence rather
+than two copies of a ladder that would drift. <code>RELAUNCH_VERB</code> keeps every
+existing refusal byte-identical.</p>
+<h2 id="the-order">The order<a class="headerlink" href="#the-order" title="Permanent link">&para;</a></h2>
+<p>For an ordinary move, ae checks the session's records before it consults tmux.
+A stopped session diagnoses a typo exactly as a running one does.</p>
+<ol>
+<li>the argv: <code>&lt;session&gt; &lt;agent&gt; --using &lt;profile[@client]&gt; [--stop-unknown]</code>,
+   either flag anywhere, or <code>--conversation &lt;id&gt;[@&lt;login&gt;]</code> with or without <code>--using</code>; <code>profile@client</code> splits once at <code>@</code> (the grammar a
+   launch <code>--seat</code> and a spawn share), and a malformed value is refused naming it;</li>
+<li>the session, in the world the caller already enumerated;</li>
+<li>the caller rule: outside the two cross-session moves at a proven limit,
+   a stamped seat may reseat only its own session. An unstamped shell may
+   reseat any session, and a pane with only one of the two stamps
+   (<code>@ae_agent</code>, <code>@ae_slot</code>) is refused, <code>--cancel</code> included;</li>
+<li>the roster: which slot seats this agent, and what profile and client it records;</li>
+<li>something moves (<code>relaunch</code> is the other verb): the profile differs, or the
+   same profile asks for another client — a pair for a label the seat does not
+   record, or a BARE profile on a seat that records a usable client label,
+   which returns it to the profile's own account (the one named exception to
+   "a bare reseat behaves as before"). A bare profile on a seat with no client
+   row, or one whose row ae cannot read, is refused as <code>already runs</code>. A named
+   conversation is a move of its own and passes;</li>
+<li>the profile resolves — bare: the same resolution <code>run::read_seat</code> makes for a
+   seat with no client override, so a profile accepted here is one <code>_run</code> can
+   launch. No tool-class judgement: a reseat accepts exactly the profiles a
+   launch does. PAIR: the spawn's own gate, <code>session_launch::approved_pair</code> —
+   the session's recorded GLOBAL config alone (a project overlay can neither
+   approve a pair nor redefine an approved name), <code>[client_pairs]</code> approval
+   before existence, the same-known-adapter gate and the first-start store
+   proof — then the account the pair selects, which ae must be able to name.
+   Any move onto a seat whose client row ae cannot read is refused here too,
+   with that read's words; a pair move's auto-reseat cover warning judges
+   the account the pair selects (<code>leg::cover_warning_through</code>);</li>
+<li>the pane: not the CALLER'S own — a seat cannot reseat itself, because the
+   tool running the command is the one that would be replaced under it — and
+   its stamp must agree with the roster slot. One seat has a way round it: the
+   PROVED orchestrator seat queues its own move as a request the watchdog runs
+   after its turn ("A requested move", below); every other seat's own pane is
+   refused here unchanged.</li>
+</ol>
+<p>Then, under <code>.lifecycle.&lt;session&gt;.lock</code>:</p>
+<p>7a. the CARRY CHECK and the TOOL-CHANGE NOTE, before anything is stopped. A
+    move that will carry (the ladder below, step 1) walks the whole copy set
+    with <code>carry::Mode::Check</code> — the copy's own walk, every node classified,
+    read and compared, nothing created — and a failure refuses here, exit 1,
+    nothing stopped, written or journaled. What it decided to ARCHIVE is kept
+    as its <code>carry::Proof</code> and handed to the copy in step 9a. A tool change (recorded <code>agent_bin</code>
+    differs from the new binary) prints ONE stderr note instead, a dead pane
+    included: if the move succeeds it starts a fresh conversation, a recorded
+    id that passes the UUID grammar stays behind as a predecessor, and ae
+    searches for no conversation the records do not name. A working copy ae
+    cannot use skips the Check; step 8 or 9 names it;
+8. the STOP (<code>stop_running_tool</code>), for a seat whose tool is still running. A
+   seat already gone returns straight to step 9 having read nothing but the
+   pane, and every arm here refuses BEFORE the respawn, which is the one
+   write: the working copy (a durable fact the records already carry, and
+   refusing on it after a kill would be the worst order this verb could
+   take); the caller proven not to be running UNDER the target, because the
+   pane check at step 7 is only half that rule — a process the target's own
+   tool started carries no <code>$TMUX_PANE</code> to compare, so <code>procs::lineage</code>
+   walks the tree, and a missing pid, an unusable table, a missing row for the
+   pane or the caller, or an ancestry broken before either REFUSES by name; the
+   TREE, from that same snapshot: a known harness the seat does not record
+   anywhere in it, or one ae cannot place outside it (<code>procs::harness_rows</code>),
+   REFUSES by tool, pid and parent, because the respawn ends the whole tree,
+   and no flag lifts it; the pane's
+   SEND-LOCK, asked with a short wait of its own because the lifecycle lock is
+   already held; then the FRAME.</p>
+<p>ae reads the frame twice, <code>FRAME_GAP</code> apart. A failed capture gives
+   <code>Unknown</code>. A <code>Busy</code> frame refuses immediately, except for the
+   <a href="#the-frozen-codex-witness">frozen Codex check</a>. An occupied box can
+   make the frame unreadable while a turn runs. So on the same captures,
+   <code>turn_behind_input</code> also checks the evidence that <code>running_turn</code> uses
+   outside the box. If either reading shows a Claude spinner, retry or interrupt
+   offer, ae refuses with every flag. An earlier limit notice changes nothing.</p>
+<p>A Codex draft needs <code>--stop-unknown</code>. With that flag, if either reading
+   shows a turn behind the draft, ae requires two identical, valid UTF-8
+   captures. It compares all bytes, including text outside the timer.
+   No watchdog witness is needed for a draft. A live turn can end if its
+   screen stays still for that second.</p>
+<p>Ordinarily ae needs two <code>Idle</code> readings. Only Claude and Codex can prove
+   them. Muse uses Claude's input model but draws its own frame, so it
+   reads <code>Unknown</code>, as does every unmodelled composer. <code>--stop-unknown</code>
+   accepts an unreadable frame. A vendor usage limit can also permit a
+   stop if both readings prove it over an empty box (<code>limit_proven</code>).
+   With an <code>Unknown</code> verdict the limit row must be the nearest row above the
+   box, never one left in the transcript, or claude 2.1.296's own measured
+   <code>⏺ Automatic continue cancelled · /rate-limit-options to re-arm</code> row (a limit
+   wait the human cancelled, a finished turn), or the cell still STANDS
+   (<code>watchdog::limit_standing</code>): only blank rows, user-echo blocks and the
+   vendor's own limit furniture follow it down to the box. A message delivered
+   to a limited seat is echoed under the cell, and claude 2.1.317 draws its
+   <code>⏺ Usage limit reached · continuing automatically …</code> head under the cell
+   (2.1.296 turn 1 as well), so neither is a turn; the nearest-row rule alone
+   refused both. The cell ends at its first blank or non-indented row. An echo
+   is a column-0 <code>❯</code> with text, then rows that are blank or indented two
+   spaces or more and do not open with a transcript mark glyph (<code>⎿ ⏺ ● ✻ ✽ ✶ ✳ ✢ ·</code>): the blanks between a pasted body's paragraphs sit INSIDE the echo
+   (measured) and never close it, a column-0 row always does. Furniture is a
+   column-0 <code>⏺ Usage limit reached…</code> head, the exact cancelled-wait row, or a
+   row the frame grammar reads as finished (<code>✻ … · done</code>). Every other row —
+   an assistant or tool row, a spinner, a quoted <code>⎿</code> — refuses, and it is the
+   refusal's first clause. The scan reads the same 20-row bottom window as the
+   notice, so a delivery echo long enough to push the cell out of it is
+   <code>no limit row</code> while the echo is held (claude 2.1.317 fails each delivery's
+   turn and draws a fresh cell under its echo, which brings the cell back).
+   claude 2.1.296 draws a <code>⚠ Usage limit reached</code> row and its <code>Continuing automatically at</code> row BELOW the box, which
+   the frame grammar reads as footer there only. The unreadable-frame refusal
+   leads with <code>frame not proven (&lt;why&gt;)</code> — <code>no frame</code> (no capture, a draft or
+   queued text in the box, unreadable chrome), <code>no limit row</code> (no cell in the
+   window, or no empty box under it) or <code>row after the limit row: "&lt;row&gt;"</code>
+   (the first row that could mean work, trimmed, at most 80 chars, quotes
+   removed), from the first reading that proves nothing, or <code>the frame changed between the two readings</code> when each reading proves but not alike (an idle
+   box, then a limit proof) — then the exact
+   <code>ae reseat … --stop-unknown</code> command (the move as typed: client, tier and
+   conversation kept, the flag last) and its precondition, because a
+   journal record keeps only the line's head, and the reason must be in it.</p>
+<p>Muse has a limit proof of its own, and only that (<code>watchdog::limit_standing( buf, "muse")</code>; its frames still classify <code>Unknown</code>, idle ones included, so
+   <code>limit_proven</code> skips the claude grammar for it). A Muse seat that hit its
+   quota stops on its limit block (muse-wonder-full-1.0, measured on two
+   limited seats): the newest transcript block is the column-0 <code>◆ Usage limit reached…</code> head with its indented <code>This turn stopped because your usage limit was reached.</code> row and the known follow-ups (<code>Your usage resets at …</code>, <code>Check /usage for details.</code>, <code>Send a message to continue when usage is available.</code>),
+   followed only by blank rows and the quota warning (<code>⚠ Usage nearly exhausted…</code>, <code>This task may stop before it finishes.</code>), the <code>── Voice input</code>
+   rule (a labelled <code>── Voice input (&lt;hint&gt;) ──…</code> drawn out to the closing rule's
+   width), an EMPTY <code>❯</code> row, the closing rule, and below it the model footer
+   (<code>model · effort · path · mode</code>) ALONE: the model one of the six ids the
+   fleet's muse profiles run (<code>watchdog::MUSE_MODELS</code>, the <code>-contributor</code> ids
+   included, because a contributor seat has been measured drawing the base id),
+   effort <code>max</code> or <code>xhigh</code>, a <code>~</code> or <code>/</code> path and the <code>YOLO</code> mode every profile
+   sets. A NEW Muse model id must be added to that list; until it is, the stop
+   fails closed (<code>row after the limit row: "&lt;footer&gt;"</code>). Muse does not continue by itself, so
+   a move is the only way off. The head is the phrase alone or followed by <code>·</code> and its tail (<code>reachedElsewhere</code>
+   is no head). The per-turn <code>model failed: API error 429</code> row is
+   no stop here. Any other row refuses and is quoted (<code>row after the limit row: "&lt;row&gt;"</code>: an unknown follow-up, a row after the block, a second or unknown
+   row below the box), a draft or a second-line draft is <code>no empty box under the limit row</code>, a block missing or pushed out of Muse's 16-row bottom window
+   is <code>no limit row</code>, and ANY <code>└</code> row below the box — a background task,
+   running, watching or finished, because the stop kills what it watches — is
+   <code>background task: "&lt;row&gt;"</code>. The scan reads the final frame only, so a
+   Muse version that draws these rows differently refuses until its frame is
+   measured (named residual: a task list long enough to push the block out of
+   the window refuses as <code>no limit row</code>).</p>
+<p>Agy has a limit proof of its own too, and only that (<code>watchdog::limit_standing( buf, "agy")</code>; its input is unmodelled, so it still classifies <code>Unknown</code>, and
+   headroom moves, effort and a plain reseat are as they were). On BOTH readings
+   the capture's tail must be the newest column-0 <code>⚠ Individual quota reached…</code>
+   row (the glyph, one space), the <code>Error ID:</code> row directly under it, then only
+   blank rows and exactly the measured empty composer (rule, an empty <code>&gt;</code> row,
+   rule, <code>? for shortcuts</code> last, read by <code>deliver::region::composed_ui</code>). Any other
+   row refuses and is quoted (<code>row after the limit row: "&lt;row&gt;"</code>), a draft or a
+   wrapped draft is <code>no empty box under the limit row</code>, and the Error ID row ends
+   the cell, so work abutting it refuses. A limit row agy wraps over several rows
+   (its changelog says it wraps alerts itself, so a pane narrower than the row
+   draws it so) refuses as a row after the limit row, and a limit row with a blank
+   or no row under it (no <code>Error ID:</code> row) is <code>no empty box under the limit row</code>;
+   the step is <code>--stop-unknown</code>. An agy seat that is not on its limit keeps its
+   <code>no frame</code> reason. Named residual: no live capture of the rows under the
+   limit exists, so a frame that draws anything else there refuses until it is
+   measured. The reset in the row is relative and never read: an agy limit has no
+   known reset, so the limit trigger moves the seat.</p>
+<p>Claude and Codex mark running background work themselves, and one reader
+   (<code>harness_state::background_work</code>) names it from one place per tool: the
+   cell of Claude's mode row that starts with a count, such as <code>1 shell</code>,
+   <code>1 shell, 1 monitor</code> or <code>2 background tasks</code>, and the <code>N background terminal(s) running</code> row directly over Codex's box. The word after the count
+   is not checked: a refused stop is cheap, ended work is not. A cut Claude cell
+   also counts at the end of the row, even if only the separator <code>·</code> follows
+   the mode. At 40 to 42 columns, Vim's <code>-- INSERT --</code> and the bypass mode
+   leave no room even for that separator. ae holds the stop with
+   <code>background count cut</code> because a running shell could be hidden. Widen the
+   pane to check. The overview needs visible evidence to mark the seat working.
+   A lone Claude agent has no count, and the mode row is gone while the
+   owner selects or views an agent. Then the block under the box, a <code>main</code> row and
+   one row per agent, each with <code>⏺</code> or <code>◯</code>, is the marker <code>background agent</code>. An
+   ended agent leaves the block, but in its own open view it stays, and holds the
+   stop, until the owner returns to <code>main</code>. The block names the work before a bare
+   separator does. The words in a done row, the transcript or a draft decide
+   nothing. The marker is asked after the Busy checks,
+   so a busy seat with <code>1 shell</code> is refused as <code>busy</code>, and only under a policy that
+   lets an idle or a quiet frame stop: <code>StopPolicy::Limit</code> keeps its own refusal.
+   A marker on either reading makes ae refuse the stop as <code>background-task</code>.
+   The refusal names the marker and advises you to end the work. Except on an
+   effort or refresh restart in place, it also gives the command with
+   <code>--stop-unknown</code>. This flag ends the running work. A limit proven on both readings and
+   <code>--stop-unknown</code> stop as before. <code>classify</code> does not read the marker, so an
+   idle seat with a shell still takes messages. A headroom move holds on it once
+   per episode (<code>Frame::Background</code>), and a queued request of the orchestrator waits.</p>
+<p>A background task is kept unless a LONG limit proves it may end (#304). When
+   the reading that decides the refusal shows nothing but the stop and its
+   tasks (<code>watchdog::muse_background_tasks</code>: below the box an optional
+   <code>main · ↓ to select</code>, one or more <code>└ &lt;glyph&gt; &lt;title&gt;</code> rows and the model
+   footer last, nothing else, in that order), the refusal is class
+   <code>background-task</code> and its step reads <code>once its box is empty and its background task may end, run: … --stop-unknown</code>. A task's identity is its
+   title, cut at the first run of two spaces: its glyph (<code>◇</code>, <code>◈</code>, <code>◆</code>), status
+   and elapsed time change on their own. Any other row beside a task keeps
+   <code>unknown-frame</code>.</p>
+<p>An auto reseat move of a LIMIT episode (never a headroom one, never
+   <code>ae reseat</code> by hand) may stop such a seat, ending its tasks, when ALL of this
+   holds (<code>autoreseat::long_limit_stop</code>, both bounds inclusive): both readings
+   show the same tasks in the same order; each reading's own vendor row
+   (<code>watchdog::muse_limit_reset</code>) states the same absolute reset, at least
+   <code>LONG_LIMIT_SECS</code> (12 h) ahead; and the episode's key is at least
+   <code>BACKGROUND_GRACE_SECS</code> (10 min) old. That vendor row is Muse's column-0
+   <code>◆ model failed: API error 429 [request_id=&lt;uuid&gt;]: Subscription quota exhausted. Your usage window resets at &lt;YYYY-MM-DDTHH:MM:SSZ&gt;. (rate_limit_error)</code>, joined from the indented rows Muse wraps it over (three
+   at 80 columns, measured), whole, read by the same sentence reader as a
+   failed run's stdout (<code>quota::muse::limit_reason</code>). It must be the newest such
+   row above the newest stop head, with ONLY blank rows and user echoes (a
+   column-0 <code>❯ &lt;text&gt;</code> row and the blank or indented rows after it) between
+   them: a composer, a footer, a task, transcript or shell row there may be an
+   earlier incarnation's screen left in the scrollback. Bounded guarantee: this
+   refuses every residue shape measured; an old incarnation whose residue is
+   ONLY blank rows and echoes is not told apart (after an in-place relaunch onto
+   another Muse login, its reset would be lent to this one). A local time in
+   the stop block (<code>Your usage resets at Nov 9 at 1:00 AM</code>) names no year or
+   zone and is never read, and Muse has no quota identity to join a cache
+   reading to, so the pane row is the only instant.</p>
+<p>The proof is taken again at the stop's LAST word: after the caller's hook,
+   under the lifecycle and send locks, immediately before <code>respawn-pane</code>, a
+   THIRD reading must prove what the two did at a fresh clock (a draft, a new
+   turn, another task or reset refuses), the server's clients must be readable,
+   and no client viewing the pane may have given input since the attempt
+   opened, or carry an activity ae cannot read: the send-lock does not hold the
+   keyboard. Any gap there refuses <code>background-task</code> and nothing is stopped.
+   With <code>auto_reseat_grace_secs</code> under 600 the first attempt refuses (<code>its limit is under 10 min old</code>) and the move comes a round later, after
+   <code>RETRY_COOLDOWN_SECS</code>; it is never promised at ten minutes. A limit under
+   12 h away refuses (<code>its limit resets in under 12 h</code>) as any other round.</p>
+<p>Then <code>respawn-pane -k -c &lt;work_dir&gt;</code> through <code>session_tmux::Op::RespawnPane</code>
+   — the op the monitor panes already use, on the existing tmux door. Measured
+   on tmux 3.7b: the pane id, its <code>@ae_*</code> options, its index and its scrollback
+   survive; its process tree does not; tmux's default shell comes back in the
+   <code>-c</code> directory. A tmux that refuses the argv leaves the tool running and
+   says so in its own words. A BOUNDED 10 s wait for <code>pane_back_at_shell</code>
+   follows — a shell in the foreground with nothing under it, every gap false
+   so it times out rather than call a pane it could not read idle. It must hold
+   UNBROKEN for <code>STOP_SETTLE</code> (1 s, <code>settled</code>), because a fresh shell reads idle
+   before its startup hooks start their children and the dead proof would then
+   refuse busy; a child later than that window still races (named residual). On
+   timeout the refusal names what holds the pane with the meta untouched.
+   Last, the stop's own event, written once the pane is PROVEN back at its
+   shell and never before, naming the binary ended because the meta keeps only
+   the current one.
+9. <code>prove_dead</code>, which refuses a pane running a KNOWN harness other than the
+   recorded one BY NAME (<code>procs::observed_harness</code>, diagnosis only; <code>ae doctor</code>
+   names the same seat) rather than as busy;
+9a. the CARRY question (<code>src/l3_services/carry.rs</code>) — see below. Asked here, past the dead
+    proof and before anything is removed, so every refusal costs only the
+    reading. A move that does not carry leaves steps 10-17 exactly as they
+    were. A copy failure here is only what appeared after 7a — the target
+    account is outside the lock — or a write the Check never tries, and it
+    keeps the loud seeded fallback. The KEEP question (below) is asked at the
+    same point, and only for a move that stays in its account;
+10. the seed pack is BUILT — before anything is removed, because it reads the
+    seat's recorded first message and step 11 deletes that file;
+11. the seed is published as <code>seed.&lt;agent&gt;.md</code> (0600), then <code>run::clear_slot</code>
+    removes the start marker, the prompt file, the launch script and the
+    per-tool id files, so the successor's <code>_run</code> has no stale first message
+    and no resume decision to make. A CARRIED seat publishes no seed and then
+    puts the start marker BACK: <code>_run</code> reads exactly that file to choose
+    between creating a conversation and resuming one, so without it the store
+    would be copied and the successor would open a new conversation beside it.
+    A KEPT seat does the same, its pack held in memory for the post-start proof;
+12. ONE guarded meta replacement (<code>meta::publish_proven_seat_move</code>). Unless it succeeds, stop here;
+13. <code>read_seat</code> again — the command, the tool and the conversation are the new
+    profile's now — then <code>start</code>.</p>
+<p>The lock is DROPPED before any readiness wait, because a gated turn blocks up
+to 45 s and no session may be held out of its own lifecycle for that. Past it:</p>
+<ol>
+<li>the tool's OWN launch turn where its adapter has one (codex's rollout does
+    not exist until a user turn, and that registration handshake must not sit
+    under a 24 KB seed);</li>
+<li>the seed, as <code>⟦ae:ctx⟧</code> — <code>provenance</code> puts the marker on, because
+    <code>deliver_launch_turn</code> pastes its text verbatim. A carried seat is handed
+    none: it resumed the conversation itself. A kept seat is handed none
+    either, unless the post-start proof finds its resume fell back;</li>
+<li>the post-launch capture for a slot that still reads <code>pending</code>;</li>
+<li>a LAST identity reading, because exit 0 means the seat is up NOW.</li>
+</ol>
+<h2 id="the-meta-move">The meta move<a class="headerlink" href="#the-meta-move" title="Permanent link">&para;</a></h2>
+<p><code>meta::reseated_from</code> is pure. Production writes through
+<code>meta::publish_proven_seat_move</code>. A reseat holds the lifecycle lock so no second
+reseat interleaves, but a <code>retire</code> plus a re-<code>spawn</code> can land a DIFFERENT seat on
+the slot, under the same name too, and that successor must not inherit the move.</p>
+<p>One guarded replacement makes two checks under the meta lock:</p>
+<ul>
+<li><strong>Launch proof.</strong> <code>publish_proven_seat_move</code> calls <code>meta::seat_move_launch</code>.
+  <code>launch_id.&lt;slot&gt;</code> must equal what the reseat read under the lifecycle lock,
+  before the stop. An absent row is a proof too: a seat older than launch ids has
+  none, and the row must still be absent.</li>
+<li><strong>Name guard.</strong> <code>seat_move_from</code> requires <code>seat.&lt;slot&gt;</code> to name the proven agent.</li>
+</ul>
+<p>A bare, empty or repeated <code>launch_id.&lt;slot&gt;</code> row is damaged and proves nothing.
+The reseat refuses it before the stop, and the publication writes nothing if it
+finds one.</p>
+<p>A skipped publication ends the reseat. It writes no meta row and no effort ending. It does not enter
+the start step, so there is no <code>.launch-attempt</code> stamp, no <code>capture_floor</code> write and no paste. The
+reseat exits 1 and says that it could not verify the move. A failed write also ends the reseat before
+the start. Its message says that the move was not written, or was written but may not survive a crash.
+Each of these messages names the seat, its slot and the session. When ae reports a write failure, the
+message asks you to confirm that the original seat still owns the slot and that its pane is at a shell.
+The name alone does not prove that. Only then repeat the intended reseat with the same destination, and
+with the same conversation for a <code>--conversation</code> move. When ae skipped the write or is not sure of it,
+the message asks you to check the seat and profile now recorded. It allows <code>relaunch</code> only when the
+intended seat owns the slot and its pane is at a shell. A <code>--conversation</code> move prints no command to
+run again.</p>
+<p>Earlier effects stay. The reseat can already have stopped the tool, carried the conversation, cleared
+the slot's launch files and published the seed file. The checks protect none of these. The two journal
+records differ. The seat-launch record is an attempt record: it is appended before the checks, a failed
+append only warns, and it can name a move that never landed. Its prior launch is the one the reseat
+proved before the stop. The effort ending is appended inside the
+publication, after the checks hold and before the write: a failed append stops the write. A seat that
+takes the slot after a landed publication is not protected either, because the start writes
+<code>capture_floor</code> by slot. The start targets the pane that the reseat admitted, so an attempt is not a
+delivery to the replacement.</p>
+<p><code>meta::Conversation</code> says what becomes of the conversation, as ONE value: the
+arms differ in three rows at once, and a caller able to spell half of each
+would publish a seat whose records contradict themselves.</p>
+<p><code>Fresh</code> WRITES <code>harness_session</code> (a fresh UUID where the tool takes one at
+launch, <code>pending</code> otherwise) and <code>capture_floor</code>, and appends the old
+conversation to <code>harness_session_prior</code> TAGGED with the tool that owns it — the
+whole point of the tag, since the successor's tool reads a different store. It
+REMOVES <code>config_home</code> and <code>config_home_base</code>.</p>
+<p><code>Carried</code> touches NONE of those four: the seat still holds the conversation the
+row names, a retained exact conversation keeps the floor it was born under, and
+nothing was abandoned, so there is no predecessor. It REWRITES <code>config_home</code>
+and <code>config_home_base</code> to the target account instead, in that same replacement —
+a published conversation whose store no row names is the window that would let a
+later reader resolve it in the home the seat just left.</p>
+<h3 id="the-conversation-a-live-claude-seat-works-in">The conversation a live Claude seat works in<a class="headerlink" href="#the-conversation-a-live-claude-seat-works-in" title="Permanent link">&para;</a></h3>
+<p>Claude's own answer to its account question makes a copy with a new id, and so
+does <code>/branch</code>. <code>src/l3_services/forkid.rs</code> finds the conversation a seat works
+in from three facts, never from a guess: the tool's process, proven under the
+seat's pane; Claude's record of that process
+(<code>&lt;config home&gt;/sessions/&lt;pid&gt;.json</code>), which must name the same pid, start,
+directory and, on Linux, pid namespace; and the first conversation row of the
+file it names, whose <code>forkedFrom</code> must lead back to the recorded id over at most
+16 copies. <code>settle</code> then records the copy under the meta lock: the strict resume
+line first, then the id with the old one as a predecessor, the instructions proof
+of the same start, and one <code>session-id-replaced</code> row. A conversation that does not
+lead back is named and changes nothing, and a missing fact proves nothing. A live
+conversation that ae cannot record holds: a reseat refuses with nothing stopped,
+ae's own answer presses no key, and a stop or an end names it and goes on.</p>
+<p>The watchdog asks once per cycle after it proved the start. Only an answer that a
+file proved, that the conversation is no copy, is remembered, until the start or
+the named id changes: <code>/clear</code> makes such a conversation (2.1.358; for under a
+second its file has no conversation row yet, and a reseat then holds). A reseat, a refresh,
+a stop, an end and a retire ask before they stop the tool. A reseat records the
+copy and moves it in the same call; only a copy that appears after that look, and
+before the stop, refuses the move with nothing stopped, and the next call moves it. A named
+conversation is the exception: a copy its own look records refuses it once. After a start the
+report says <code>kept</code> or <code>carried</code> only for the conversation the process names, and
+otherwise that ae could not check it. A Claude that writes no such record makes
+that start up to about two seconds longer.</p>
+<p>Named residuals. The change of the id at a copy was measured on macOS; on Linux
+only the form of the record was. A copy made after the last look before a stop,
+and one made by a tool that was killed while no watchdog ran, stay unseen.</p>
+<h3 id="a-conversation-a-person-names-reseatchoice">A conversation a person names (<code>reseat::choice</code>)<a class="headerlink" href="#a-conversation-a-person-names-reseatchoice" title="Permanent link">&para;</a></h3>
+<p><code>--conversation &lt;id&gt;[@&lt;login&gt;]</code> is the only way to a conversation the records do not lead to. ae
+proves the file and nothing about its family. In order, under the lifecycle lock and before the stop:</p>
+<ol>
+<li><code>settle</code>: the calling pane has neither stamp, or its slot and its name stand together in the row of
+   the lead or the colead; a damaged pair of stamps refuses; and the seat records a Claude
+   conversation; then the look every move takes, which refuses when it records a copy, because the
+   person chose without knowing it;</li>
+<li>the start is Claude on an account ae can name;</li>
+<li><code>&lt;state root&gt;/sessions/.conversation-choice.lock</code>, held until the move is published, so two choices
+   of one id cannot both find it unclaimed;</li>
+<li>the one login of <code>global_clients</code> and the default store that has the file. A login ae cannot name or
+   look into refuses a choice that names no login, because it may hold the file too;</li>
+<li>the file itself, a regular one with no link between it and the login's store (<code>carry::pinned</code>), and
+   its first conversation row, read as <code>forkid::parent</code> reads it: <code>Unclear</code> refuses;</li>
+<li><code>claims::recorded_elsewhere</code>: the present conversation of every seat of every session. A predecessor
+   is no claim. A record that cannot be judged refuses;</li>
+<li>another login: the carry's Check as <code>Mode::Pin</code>, whose proof holds the source by inode, size, time
+   and bytes, so the Copy takes exactly that file. A target that differs, or that the Copy would
+   archive, refuses.</li>
+</ol>
+<p>Past the stop the path is walked again and the file's inode, size and time are compared once more. No failure there restarts the
+old conversation or falls back to a seed. The strict resume record names the replaced conversation for
+the present launch and the chosen one for the next, so a start between the two opens neither by guess.
+<code>meta::Conversation::Chosen</code> publishes the id with its account rows and the replaced id as a
+predecessor in one replacement, and removes <code>capture_floor</code> and <code>context</code>, which date the replaced one.</p>
+<p><code>Kept</code> touches none of the four and leaves the account rows as they are: the
+same tool in the same account resumes the same conversation.</p>
+<p>All four arms WRITE <code>profile</code>, <code>agent_bin</code> and <code>launch_id</code>, and REMOVE <code>launch_time</code>
+(it would date a launch that has not happened), <code>observed_model</code> and its pin
+(they would read as drift the moment the new tool answers, and a second account
+of one tool may well serve a different one), and <code>client</code> (a launch's
+<code>profile@client</code> override, for a profile this seat no longer runs).
+The client row is removed rather than emptied: an empty override is not the
+same fact as no override.</p>
+<p>A PAIR move (<code>--using profile@client</code>, <code>meta::SeatMove::pair</code>) instead writes
+ONE <code>client.&lt;slot&gt;</code> row after that removal, so any earlier rows collapse to it,
+and the replacement names the account the client selects in every arm: <code>Fresh</code>
+WRITES the pair's <code>config_home</code> and implicit base (a bare <code>Fresh</code> removes them
+and leaves them to <code>_run</code>'s first start); <code>Carried</code> writes the account it was
+copied into, built from the same resolved account (<code>reseat::Moving::account</code>)
+as the pair's identity; <code>Kept</code> leaves the rows <code>reseat::keeps</code> proved, under
+the lock, are that account. The pair's first start runs the gate-judged command
+as the <code>_run</code> snapshot, so an overlay cannot swap either name. The reseat
+record's <code>from</code> and <code>to</code> spell <code>profile@client</code> wherever a client applies
+(human text only; <code>profile.&lt;slot&gt;</code> stays bare).</p>
+<p>All four arms also REMOVE every <code>effort.&lt;slot&gt;</code> line, bare, damaged and CR-ended
+ones included: a quota-driven effort record belongs to the setup that is
+leaving, and the <code>reseat</code> record resets the seat's effort fold in the journal.
+Before that removal is published, <code>meta::publish_proven_seat_move</code> journals the
+record's end, under <code>meta.lock</code> and then the journal lock: ONE watchdog
+<code>effort-discarded</code>, ref the record's episode (empty for a damaged record),
+summary <code>reseat</code>. A seat without an effort line reads no journal. A skipped
+publication journals no ending. An append that fails publishes nothing, so the
+seat keeps its profile, its rows and its record, and the reseat says the move
+was not written. An applied episode has
+ONE journaled ending, whichever path wrote it: when the journal already holds
+a well-formed watchdog discard for the seat with the record's ref after its
+last <code>effort-episode</code> (a retried reseat, or a resume's <code>off</code> or <code>fresh</code>
+discard whose meta publish failed), the reseat reuses it and writes none
+(<code>effort_journal::ended</code>). A discard for another episode or with an unknown reason
+does not count. An unterminated journal tail is terminated first, so the
+watchdog reads exactly that one ending. The retire path
+does not journal one: <code>identity::removable_slot</code> refuses <code>main</code> and every
+<code>worker.*</code> slot, and only <code>main</code> and <code>worker.0</code> carry effort records.
+A resume decides the same record in <code>effort::on_resume</code>, first rule wins. It
+folds the journal AFTER the resume trim, which keeps a live record's episode
+evidence (<code>effort::retained</code>): an episode older than the newest 1000 lines
+still proves the record, so its replay and its later restore stay reachable.</p>
+<table>
+<thead>
+<tr>
+<th>Seat on resume</th>
+<th>Effort record</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>no record</td>
+<td>nothing</td>
+</tr>
+<tr>
+<td>not the retained conversation (create, fallback, a new compacted id)</td>
+<td>dropped, <code>fresh</code>; a <code>restart-down</code> record is journaled <code>effort-failed</code> instead, its authorized step down spent</td>
+</tr>
+<tr>
+<td><code>auto_effort = off</code></td>
+<td>dropped, <code>off</code></td>
+</tr>
+<tr>
+<td>switch unusable, record damaged, another seat or setup, journal unproven, yielded</td>
+<td>kept, profile as written</td>
+</tr>
+<tr>
+<td>a <code>restart-down</code>/<code>restart-up</code> move, guard ok</td>
+<td>replayed to its target when the journal reserves exactly that move for its episode and threshold, unyielded; otherwise refused</td>
+</tr>
+<tr>
+<td>a move still pending, switch on</td>
+<td>refused before the start marker</td>
+</tr>
+<tr>
+<td>applied, guard and journal agree</td>
+<td>one effort value rewritten to the recorded level</td>
+</tr>
+</tbody>
+</table>
+<p>A drop journals <code>effort-discarded</code> as the watchdog FIRST, then publishes the
+meta without the lines, under one hold of <code>meta.lock</code>, and only while the
+seat, its launch and the raw lines are still the ones <code>_run</code> read. A fallback
+drops them in its own replacement. Each discard says one stderr line: a seat
+that moved or a record that could not be journaled keeps the lines; a journaled
+discard whose meta write failed keeps them too, and the next off-resume
+discards again; one whose directory sync failed has them visibly gone, durability
+unproven. A kept record says nothing. Either way the launch goes ahead at the
+profile's effort.</p>
+<p>The live restart under <code>auto_effort</code> is settled by the next leg after a
+crash, never by a second stop: a reservation with no record or no respawn is
+<code>effort-failed</code>, and a restarted tool with no outcome is proven again by
+<code>Ctx::prove</code>. One window is a NAMED residual (plan W7): an <code>up</code> move whose
+meta clear landed while its journal did not leaves nothing to prove against —
+the record carried the identity and the old pid. The next leg journals
+<code>effort-failed</code> with <code>outcome unproven: record cleared, identity and pid receipt lost, profile effort expected</code> and tells the seat the same, never <code>restart failed</code> and never <code>restored</code>, because neither is known. The episode makes no
+further attempt.</p>
+<p>A conversation the tagger cannot prove is not handed on: <code>prior_with</code> refuses
+an id it cannot judge rather than recording a guess, so a seat whose capture
+never completed leaves no predecessor row.</p>
+<h2 id="the-three-crash-windows">The three crash windows<a class="headerlink" href="#the-three-crash-windows" title="Permanent link">&para;</a></h2>
+<p>None is atomic and none needs to be — all are finished by hand with a verb
+that already exists, and nothing before the stop needs undoing.</p>
+<table>
+<thead>
+<tr>
+<th>Interrupted</th>
+<th>What is on disk</th>
+<th>The way forward</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>between the stop and the slot cleanup</td>
+<td>old profile recorded, launch files intact, pane at its shell</td>
+<td><code>relaunch &lt;agent&gt;</code> — the seat comes back on the tool it had</td>
+</tr>
+<tr>
+<td>between the slot cleanup and the meta write</td>
+<td>old profile recorded, no start marker, no launch files</td>
+<td><code>relaunch &lt;agent&gt;</code> — the seat comes back on the tool it had</td>
+</tr>
+<tr>
+<td>between the meta write and the tool starting</td>
+<td>new profile recorded, pane at its shell</td>
+<td><code>relaunch &lt;agent&gt;</code> — the refusal says so by name</td>
+</tr>
+</tbody>
+</table>
+<p>A stop with no record is the shape ae prefers to a record with no stop: the
+first is recovered from the meta, the second would mislead every later reader.</p>
+<h2 id="what-the-stop-does-not-cover">What the stop does NOT cover<a class="headerlink" href="#what-the-stop-does-not-cover" title="Permanent link">&para;</a></h2>
+<p>During the 1–20 seconds between the stop and the next launch, the watchdog
+can see a shell and book one <code>agent process dead — dropped to shell</code> alert.
+The stop gives the watchdog no stamp. <code>seat_relaunch::start</code> writes
+<code>.launch-attempt</code> when the launch begins. If the launch id stays the same,
+the last start can still prove that the old tool ended. The watchdog can
+then report the death until the shell starts the new command, usually a
+fraction of a second after the stamp. The next cycle that sees
+the successor clears the alert with <code>dead-cleared</code>. Telegram skips the alert.
+The <a href="../watchdog/#when-every-lead-is-dead">owner notice</a> requires 15 awake
+minutes without a working lead.</p>
+<h2 id="the-seed">The seed<a class="headerlink" href="#the-seed" title="Permanent link">&para;</a></h2>
+<p>ONE builder: <code>lib.rs::seat_pack</code> renders the pack, <code>run_seat_pack</code> prints it
+for <code>ae brief --seat</code>, and this verb pastes it. What a human reads before a
+move and what the successor is given are therefore the same document.</p>
+<p>Because it is PASTED, every field the pack takes out of a record goes through
+<code>seatpack::neutralise</code>, which is also what strips control bytes: an escape
+sequence, a bell or a bracketed-paste terminator in a memo, a state reason or
+a quoted turn would be KEYSTROKES in the successor's pane. The pin that keeps
+that honest poisons every input field and reads the whole rendered document
+back looking for any control character but a newline.</p>
+<p>Section 5 carries the stored text of each open request, and that file is hostile
+input too. The record only says that there is one: the pack opens the name ae
+gives that request's body, in this session's own real <code>messages/</code> directory,
+follows no link and reads no more than the chat's body cap. A file that fails
+any of this is reported as missing or unreadable, and the request keeps its
+summary, header and reply command. A request that recorded no file (<code>assign</code>)
+keeps its summary and claims no missing file.</p>
+<p>ONE field is proven rather than cleaned: a request id, which the pack also
+prints into a <code>reply</code> command, so a cleaned one would name a request that does
+not exist. <code>seatpack::minted_requests</code> drops a row failing
+<code>tracked::is_request_id</code> whole and counts it.</p>
+<p>Before section 1 the pack lists recent owner answers from the session's journal.
+<code>owner_answers</code> in <code>console/relay_verify.rs</code> checks console asks with the same
+lookup as <code>requests --verify</code>. It keeps the newest eight that read <code>owner ingress</code>,
+said strictly under seven days ago and not in the future. Before acting on a
+listed order, the successor checks whether it is done or withdrawn. When two
+orders contradict each other, the newer order wins over the older one.
+An instruction outside the list still applies within its scope and conditions.</p>
+<p>Each entry starts with <code>&lt;id&gt; &lt;time&gt; &lt;first line&gt;</code>. The pack keeps line breaks
+and lists, folds whitespace on each line and quotes initial ae markers.
+It keeps up to 2,000 Unicode scalar values per order after this cleanup.
+The whole section fits in 8,000 characters, including the heading, note and
+blank line. The pack reserves each id, time and cut mark before it fills the
+section with the newest orders first. Each cut mark names the command
+<code>requests --verify &lt;id&gt;</code> with the actual id, even when no words fit.</p>
+<p>A readable store with no matching rows prints
+<code>owner answers: none</code>; one that cannot be read strictly, or a session without a usable
+<code>session_id</code>, prints <code>owner answers: unknown (&lt;reason&gt;)</code>. The <code>none</code> and
+<code>unknown</code> lines always stay.</p>
+<p>If the pack still exceeds its 24 KiB target after clipping closed requests
+and memo bodies, clip 5 fits the owner section into the remaining bytes.
+It reserves the same lookups and keeps the newest words first. Only if the
+section cannot hold all the lookups does <code>[clip 5/owner-answers]</code> replace it.
+Identity and goal stay intact at this step.</p>
+<p>A predecessor list is where a record is lost QUIETLY: <code>meta::prior_with</code> restarts
+from the new id alone when the row is damaged or over cap, so a row the 2-&gt;3
+migration preserved byte-for-byte goes on the next reseat or capture, reported on
+no surface — no event, no coverage line, no refusal. Per-element salvage would
+match the reader; the writer does not.</p>
+<p>The seed file is KEPT after a successful move. It is what a human re-sends by
+hand when a turn did not land — the refusal prints that exact command — and it
+is the record of what the successor was actually told.</p>
+<h2 id="the-frozen-codex-witness">The frozen-codex witness<a class="headerlink" href="#the-frozen-codex-witness" title="Permanent link">&para;</a></h2>
+<p>A codex seat whose Busy rests only on its status-row counter (<code>harness_state::counted_busy</code>)
+can be hung with that counter frozen; the watchdog then decays its Busy to Unknown and, only
+while the decayed run was read under a proven tool start, publishes the witness
+<code>@ae_frozen</code> = <code>frozen1 &lt;pane&gt; &lt;slot&gt;:&lt;launch&gt;:&lt;pid&gt; &lt;digest&gt; &lt;observed&gt;</code> (exact grammar:
+<code>harness_state::decode_frozen</code>; unset on every other cycle and retracted with the rest).
+With <code>--stop-unknown</code>, and only then, <code>reseat::frozen_stop</code> lets two Busy readings stop as
+an Unknown seat when all hold: codex, both readings counted Busy, both captures valid UTF-8
+(<code>transport::capture_pane_checked</code>) and byte-identical, their digest the witness's, the
+witness's pane the target, its start the one <code>autotrust::start_of</code> proves from the caller
+proof's own probe and snapshot AND again from a fresh probe and snapshot after the second
+capture, and <code>0 &lt;= now - observed &lt;= 180 s</code>. Any gap is today's Busy refusal, byte for byte.
+The witness is read only when the first capture is strict and counted codex Busy; every
+other Busy refuses on that first reading, with or without the flag. The start is read through
+<code>tracked::launch_row</code> (a legacy, duplicated or damaged launch row proves none), and the clock
+is read after the post-capture re-proof. Without the flag, and only for <code>ae reseat</code> typed at
+the command line (<code>Reported::cli</code>), a first reading that alone passes every check adds one
+line naming the same move with the flag, <code>profile@client</code> kept; the refusal and its class
+stay Busy, and no automatic, requested or restart route asks.</p>
+<p>The option is hostile input: anyone on the tmux server can write it. A forged witness can
+only turn a Busy refusal into a stop the caller opted into with the flag, on a screen that
+did not visibly move between two captures <code>FRAME_GAP</code> (1 s) apart while codex counts a live
+turn in whole seconds; that actor could kill the pane through tmux anyway. It authenticates
+nothing and proves no hang: a running turn whose screen stays still can be stopped too.
+Residuals: two unproven starts with one digest keep one watchdog run (display only, never a
+witness), and a relaunch whose tool takes the same pid, launch and screen within the bound.</p>
+<h2 id="what-it-does-not-reset-and-why">What it does not reset, and why<a class="headerlink" href="#what-it-does-not-reset-and-why" title="Permanent link">&para;</a></h2>
+<p><code>@ae_observed</code> is a pane option this verb deliberately leaves alone, although
+the seat behind it has just changed tool. Three facts make that safe, and all
+three have to hold:</p>
+<ul>
+<li>the <strong>watchdog is its one writer</strong>, and it republishes the option every
+  cycle from that cycle's own live capture;</li>
+<li>its one <strong>reader that acts</strong> is the same watchdog, restoring its own
+  cross-restart idle latch — so a stale value costs at most one cycle and then
+  heals itself. Every other reader DRAWS it: <code>ae list</code>, the <code>--json</code> digest,
+  the liveness snapshot that carries it onward;</li>
+<li><strong>delivery never trusts it.</strong> Every paste is gated by a LIVE capture through
+  <code>deliver::input_ready</code> / <code>wait_input_ready</code>, never by a recorded harness
+  state, so a stale option cannot let a turn into a pane that is not ready.</li>
+</ul>
+<p>If any of that changes — in particular if a reader ever ACTS on the option
+without taking its own capture — this verb owes a reset, and the note is the
+place that says so.</p>
+<h2 id="what-it-does-not-do">What it does not do<a class="headerlink" href="#what-it-does-not-do" title="Permanent link">&para;</a></h2>
+<p>There is no <code>-f</code>. Even with <code>--stop-unknown</code>, ae refuses a visible turn
+unless the Codex screen passes the checks above.</p>
+<p>It does not recreate a pane, and it does not touch anything in the session but
+the seat named on the argv.</p>
+<h2 id="carrying-the-conversation-between-two-accounts-srcl3_servicescarryrs">Carrying the conversation between two accounts (<code>src/l3_services/carry.rs</code>)<a class="headerlink" href="#carrying-the-conversation-between-two-accounts-srcl3_servicescarryrs" title="Permanent link">&para;</a></h2>
+<p><code>src/l3_services/carry.rs</code> owns this and states its own rules; what belongs here is the
+evidence it rests on, the ladder, and what is deliberately left open.</p>
+<p>MEASURED 2026-09-19, claude 2.1.278: a transcript copied into another config
+home's <code>projects/&lt;key&gt;/</code> is found by <code>--resume &lt;uuid&gt;</code>, the id is global to the
+store, and the resume APPENDS. That is the whole basis, and it is claude's
+alone — <code>ToolAdapter::carry</code> is where the per-tool fact lives and every other
+row is <code>NotPortable</code>. codex and muse look portable on paper and are unmeasured;
+agy, gemini and opencode keep stores ae has not characterized.</p>
+<p>The ladder, all of it under the lifecycle lock the verb already holds:</p>
+<ol>
+<li><code>carry::plan</code>, pure, and its <code>None</code> is SILENT — an ordinary tool change, a
+   move inside one account, an id that is not a grammar-proven UUID, or a
+   non-portable store all behave exactly as they did before this existed. It
+   carries only when the recorded <code>agent_bin</code> EQUALS the binary the new profile
+   lexes to, the adapter says portable, <code>capture::is_lowercase_uuid</code> passes, and
+   both accounts resolve to usable paths that DIFFER;</li>
+<li>the conversation's bytes are read, and the target project directory
+   classified, before anything is written;
+2a. the copy walks the whole set once more WITHOUT writing and requires the
+   very decisions the Check fingerprinted (below), then moves each frozen
+   sidecar aside;</li>
+<li>sidecars, then project memory, then — LAST — the transcript, which is the
+   COMMIT MARKER: a crash before it never leaves the NEW conversation half
+   there. A transcript the target lacked stays absent, and one archived right
+   before its publication leaves its name empty, so nothing is findable; an
+   older round-trip copy stays under its name with its OLD bytes, beside
+   sidecars that may already be archived or refreshed, until its own archive;
+   an identical one stays as it was. That is convergence, not a transaction:
+   the next attempt re-copies, no-ops over its own identical files, archives
+   what is still stale and commits;</li>
+<li>back in <code>reseat</code>: no seed pack, the start marker PUT BACK — proven writable
+   BEFORE step 2, because <code>clear_slot</code> removing it and the carry rewriting it
+   cannot be one write and the state between them is the one that would open a
+   new conversation beside the copied store — and one guarded meta replacement
+   that keeps the conversation and rewrites the store rows.</li>
+</ol>
+<p>Two decisions worth the ink. The target account is resolved with a CONTROLLED
+lookup — <code>HOME</code> and nothing else — because <code>reseat</code> runs in the caller's process
+and the caller's environment is not the pane's; the source comes from the seat's
+RECORDED row, because for a retained conversation the record is what names the
+store. And paths are COMPUTED from <code>carry::project_key</code>, never searched for,
+which is what makes the result resumable: <code>project_key</code> implements claude's own
+rule, every character that is not an ASCII letter or digit becomes <code>-</code> (claude
+2.1.299: <code>path.replace(/[^a-zA-Z0-9]/g, "-")</code>, per UTF-16 unit), and
+<code>run::resumable</code> calls it, so the copy and the probe cannot disagree about the
+rule. They can still disagree about the INPUT: the carry keys the RECORDED work
+dir and the probe the pane's physical cwd (<code>getcwd</code>), so a working copy reached
+through a link can key differently in the two. The carry then finds no source
+transcript at its key and refuses, though the probe may still resume that seat
+in its OLD account.</p>
+<p>ROUND TRIPS (human ruling 2026-10-14). A move back to an account the
+conversation already visited meets that account's OLDER copy: measured on the
+lead's own move, the target transcript was an exact byte prefix of the source
+(171 MB of 674 MB) and one file-history sidecar held other bytes, and both
+refused. Such files are now ARCHIVED, not refused: a transcript that is a STRICT
+byte prefix of the source (shorter, <code>source[..len] == target</code>; empty included)
+and a sidecar regular file holding other bytes are renamed, inside the TARGET
+account, into a fresh directory of this move —
+<code>&lt;account&gt;/ae-carry-archive/&lt;conversation&gt;/&lt;YYYYMMDDTHHMMSSZ&gt;-&lt;pid&gt;.&lt;n&gt;/</code> (the
+UTC second, no <code>-</code> or <code>:</code>, so the leaf as a bare name cannot look like
+<code>host:path</code>), <code>0700</code>, created exclusively (a taken name is never reused; the
+next <code>&lt;n&gt;</code> is tried), each file under its own account-relative path — so bytes,
+inode and mtime are kept and nothing is deleted. Equal files stay untouched; target-only
+files are never visited; a forked or longer transcript, a link, a directory
+where a file belongs and an unreadable node still refuse as before. The move
+prints ONE line naming the count and the directory, and the move record carries
+both (<code>conversation &lt;id&gt;, carried, archived N target files in &lt;dir&gt;</code>); a move
+that archived nothing prints and records exactly what it did before.</p>
+<p>THE CHECK DECIDES, THE COPY RE-PROVES. Each archive decision is FINGERPRINTED
+at the pre-stop Check — device, inode, length, mtime and a SHA-256 digest
+(<code>install::sha256_hex</code>), fixed size per file, so the proof does not hold every
+conflicting sidecar's bytes across the stop — and the Check also proves, from
+mode bits alone, that the deepest existing directory on the archive path and
+each archived file's directory are real directories their owner may write in
+and search, on the archived file's device. That is a PROXY: an ACL, a read-only
+mount, a file flag or a directory another user owns can still refuse the copy,
+which is then the loud seed fallback. The copy archives EXACTLY what the Check
+fingerprinted, or nothing: before its first write it walks the set again and
+abandons on any drift — a frozen file gone, changed or now equal, or a
+difference the Check never saw — and it re-proves each file against its
+fingerprint, its identity taken again after the read, only once that file's
+destination directory is prepared, so no step of ae's stands between that
+proof, the destination proven absent by the same no-link walk, and the
+rename. The stale transcript goes aside LAST, right before the
+conversation is published under its name, so the commit marker still comes
+last. A crash between a rename and its publication leaves the name free and the
+next attempt converges; a failure after an archive names the count and the
+directory in the fallback's reason; an earlier archive directory is never
+touched again.</p>
+<p>NAMED RESIDUALS of archiving, left open on purpose: a writer of the same OS user
+planting a file at an archive destination between the absent check and the
+rename would be replaced by it (<code>RENAME_NOREPLACE</code> needs libc); a change after
+the re-proof, before its rename, is not seen (no <code>openat</code> without libc); a
+change the re-proof finds leaves the file where it was and a partial or empty
+archive, which the reason names; and
+a tool running in the target account that holds the stale transcript open
+keeps writing the ARCHIVED inode — ae adds no <code>lsof</code> door to look.</p>
+<p>THE BAR, stated because a guard that oversells itself is the defect it exists
+to prevent: both homes belong to the SAME OS user, so this is no silent
+clobber, no followed link and no silent skip — not a guarantee against someone
+who can already write in the account. A target name ae publishes is claimed by
+the one exclusive creation ae already owns, <code>init::create_exclusive</code> — a temp under a
+nonce that call opened, then a <code>hard_link</code> onto the final name — and never by a
+rename, which would replace whatever appeared after the check. Every component
+from the account root down is classified before it is used; and an <code>lstat</code> that
+fails for any reason but absence is a failure, never an absence. What is NOT
+closed is the window between a classification and the read or write that
+follows it: that needs <code>openat</code>/<code>O_NOFOLLOW</code>, which has no safe-Rust spelling
+without a libc dependency this crate forbids.</p>
+<p>RESIDUAL: claude keeps a key of 200 characters or fewer as is and, for a longer
+one, cuts it at 200 and appends <code>-</code> plus a hash of the whole path (read in
+2.1.299's bundle, never measured against a real long-path folder).
+<code>project_key</code> does not implement that: a work dir whose key passes 200
+characters is not found, so its seat starts fresh and its carry refuses.
+<code>tests/it/doors.rs</code> guards that no product file but <code>src/l3_services/carry.rs</code> spells the
+rule.</p>
+<p>The human's rulings, 2026-09-19: typing the move with the other account's
+profile IS the consent, so ae prompts for nothing and prints ONE line naming the
+crossing; project <code>memory/</code> is copied only into an account that has none and is
+NEVER merged; a copy that fails falls back LOUDLY to the seed path and the move
+still happens; and there is no model-availability pre-check, because the
+existing post-launch identity reading is the check. Narrowed 2026-09-23 (#155):
+a failure the pre-stop Check (step 7a) can see refuses the move instead, so the
+fallback keeps only a failed write and a change the Check could not see.</p>
+<p>THE RECORD SPELLS THE CONVERSATION BY WHAT HAPPENED TO IT. Every other arm
+names what the move left behind — <code>prior &lt;id&gt;</code> — but a CARRIED conversation is
+not left behind, it is the same one continuing in the other account, so the
+carry arm reads <code>conversation &lt;id&gt;, carried</code>. <code>Carried::field</code> is the one place
+that decides, beside <code>::word</code>, because a record that called a live conversation
+prior would send a later reader after it believing it dead. A seeded fallback
+really did abandon one, so it keeps <code>prior</code>, and a move that was never a carry
+question writes what a tool change always wrote, byte for byte.</p>
+<h2 id="keeping-the-conversation-on-another-model-or-effort-reseatkeeps">Keeping the conversation on another model or effort (<code>reseat::keeps</code>)<a class="headerlink" href="#keeping-the-conversation-on-another-model-or-effort-reseatkeeps" title="Permanent link">&para;</a></h2>
+<p>A move inside ONE account of ONE tool that changes only the model or the effort
+resumes the SAME conversation on the new flags instead of seeding a fresh one.
+<code>keeps</code> is pure and asked under the lock from the records: the same recorded
+<code>agent_bin</code>, the same recorded account (path, mode and implicit base), an id
+<code>launch::id_probeable</code> accepts, and the recorded profile's command (resolved as
+<code>_run</code> resolves it, client override included) equal to the new one under
+<code>launch_cmd::keep_skeleton</code>. That skeleton drops the ONE model flag's value and,
+where the row allows, the ONE effort setting whole — absent on either side
+compares equal; a duplicate or unreadable one proves nothing.</p>
+<p>The rows are <code>tool::KeepSpec</code>, MEASURED 2026-10-21 by a codeword recalled across
+the change: claude 2.1.306 <code>--resume</code> with <code>--model</code>/<code>--effort</code>, codex 0.163.0
+<code>resume</code> with <code>-m</code> and <code>-c model_reasoning_effort=</code>, opencode 1.19.3 <code>-s</code> with
+<code>-m</code> (model only: <code>--variant</code> is a <code>run</code> flag). Every other row is unmeasured
+and seeds as before. BOTH commands must name a model: a model-flagless profile
+never keeps, because nothing then says what the resume would run on.</p>
+<p>Past the dead proof, <code>run::resumable_in</code> — the one probe <code>_run</code> resumes with —
+asks the store keyed by the seat's RECORDED working copy; a miss seeds and
+stdout says <code>could not keep conversation &lt;id&gt; (…)</code>. A kept move writes no
+predecessor, keeps the id, floor and account rows (<code>meta::Conversation::Kept</code>),
+puts the start marker back as a carry does, and publishes no seed: its pack is
+built before <code>clear_slot</code> and held. KEPT IS PROVEN ONLY AFTER THE START, by the
+id <code>_run</code> left: an unchanged id prints <code>kept conversation &lt;id&gt; from profile … (model … -&gt; …, effort … -&gt; …)</code> and the record reads <code>conversation &lt;id&gt;, kept</code>;
+a fresh id means the resume fell back, so the pack is published and pasted, the
+record reads <code>prior &lt;id&gt;, seeded (resume fell back)</code> and the exit stays 0. A
+tool never seen claims nothing: a fresh id there is the same fallback, an
+unchanged one leaves the conversation out of the record.</p>
+<p>Named residuals: <code>_run</code> probes the pane's PHYSICAL cwd while the reseat keys the
+recorded one, so a working copy reached through a link can disagree — the
+post-start proof turns that into a loud seed, never a false <code>kept</code>; and
+opencode's probe is <code>RecordedId</code>, which checks no store, so a vanished opencode
+session still reads as kept.</p>
+<p>THE STOP RECORD NAMES NO CONVERSATION AT ALL (<code>Mentions</code>). Which binary was ended,
+in which pane, and which move it belongs to is the whole of that event: a
+conversation id is not a fact about stopping a tool. It matters most where the
+move is about to carry, because the stop is durable at the moment the pane is
+proven back at its shell — BEFORE the verdict exists — so any word it chose
+would be a guess, and <code>prior</code> would be the wrong one. Deferring the record until
+the verdict is not open: a stop that finished must be on the record whatever
+happens next.</p>
+<h2 id="automatic-reseat">Automatic reseat<a class="headerlink" href="#automatic-reseat" title="Permanent link">&para;</a></h2>
+<p>The watchdog moves a seat PROVEN stuck on its vendor usage limit the same way,
+through the same verb: the only difference is who types it. The decisions live
+in <code>src/l4_orchestration/autoreseat.rs</code>, the legs in <code>src/l4_orchestration/autoreseat/leg.rs</code>, the daemon step in
+<code>src/l4_orchestration/watchdog_daemon/cycle_apply.rs::Cycle::auto_reseat</code>. The config is <code>[workspace] auto_reseat</code>
+(by default, only the orchestrator main at a usage limit), <code>auto_reseat_sessions</code>, <code>auto_reseat_grace_secs</code>,
+<code>auto_reseat_at</code>, and the <code>[auto_reseat]</code> map; see
+<a href="../../getting-started/config/">Configuration</a>.</p>
+<p>The first <code>limit</code> after a seat's newest <code>alert-cleared</code> or <code>spawn</code> opens an
+episode. Its timestamp is the key that attempts carry as their <code>ref</code>. The key
+survives a watchdog restart. A <code>reseat</code> alone changes nothing because the move
+writes it before its outcome. The <code>ref</code> of <code>auto-reseat-done</code> names the profile
+the seat left, so the next chooser can exclude it while its limit stands.</p>
+<p>An automatic orchestrator move can stop at an account question and record
+<code>auto-reseat-failed</code>. If the watchdog later proves a fork of the carried
+conversation, it records <code>auto-reseat-done</code> once before the continuation.
+It checks the launch and the journal under the seat lock, including after a
+restart. The original limit time still determines when the old profile becomes
+eligible again.</p>
+<p>After <code>auto-reseat-done</code>, the first successful read decides. A clean pane
+releases the limit and requests a quota refresh, even after a watchdog restart
+or a return from death.
+Other seats can then use the healthy login. A failed capture leaves the latch
+alone. If the new login already shows a limit, the watchdog records it once
+without an intervening clear.</p>
+<p>That row opens a fresh episode only if its <code>ref</code> names a valid tool start of
+this seat different from the opener's start. A proven start also qualifies
+when the opener had no <code>ref</code>. The watchdog names the start for a drawn menu
+or a new quote. It compares the vendor notice in both quotes, ignoring hints,
+the prompt and the dialog rule. A clipped notice that matches the beginning
+of the other quote counts as the same notice. If the resumed transcript repeats the
+seat's last limit text without a menu or a fresh refusal, or the watchdog cannot prove the start,
+the row has no <code>ref</code> and starts no second move. If a proven start then shows
+a menu, different vendor text or a fresh refusal, the watchdog records that limit once with
+its start, even without a clean read between the two frames. This applies
+to the orchestrator and ordinary seats across watchdog restarts.
+On the orchestrator, Claude Code can prove a fresh refusal of the current start's
+<code>limit-probe</code> when the limit row appears directly below the echo of that probe.
+Sending the probe alone leaves the episode closed.</p>
+<p><strong>A near reset waits.</strong> A limit episode with no attempt open is left to the watchdog's limit
+wake (<a href="../watchdog/">Watchdog</a>) instead of moving while its carried binding reset is SHORT (every
+binding window states a length under a day) and under <code>LIMIT_WAIT_MAX_SECS</code> (60 min) away,
+judged each cycle at decision time, until <code>LIMIT_WAKE_FALLBACK_SECS</code> (300 s) past it
+(<code>autoreseat::reset_wait</code>); the first-sight forecast then says ae waits and wakes the seat
+instead of promising a move. Past the fallback the move applies as before, unless the seat
+resumed on that reset — its wake LANDED in the journal, or Claude Code's own resume was armed
+for it — which holds the move until a fresh reading names a new binding reset. The wait is
+silent: no trigger, no hold record, no unmapped naming. An unknown reset, a long or unstated
+window, a reset 60 min or more away, an attempt already open and headroom episodes move or
+close exactly as before.</p>
+<p>Past the grace the daemon hands at most one due seat per cycle to the trigger,
+through the session's own <code>send</code> helper with the action <code>auto-reseat</code> — the
+trigger re-derives the whole decision under the seat's lock, so a forged call
+does exactly what the daemon would do now. The trigger journals <code>auto-reseat</code>
+BEFORE it spawns the detached <code>_auto-reseat &lt;dir&gt; &lt;slot&gt; &lt;key&gt;</code> leg, and
+releases the seat's lock between the two, so the leg can take it itself; a leg
+that could not start closes the attempt <code>failed</code> at once, under the lock taken
+again and only while the journal still shows that attempt open. The leg takes
+the seat's lock without waiting before it reads anything — held by another
+writer, it writes nothing. It recomputes the key: a seat gone, or an episode
+that is not the key's, REFUSES; an attempt already closed, or none open, is not
+its to act on and journals nothing. A limit and a headroom episode opened in the
+same second share a key, and the leg takes the one whose attempt is in flight. It
+re-chooses from the global config, then moves through <code>reseat::run_as_watchdog</code>
+with <code>StopPolicy::Proven</code> — a running tool is stopped only on a frame proven
+idle, or proven on the vendor's usage limit over an empty box, on both
+readings — and journals ONE outcome. The first closing of a round wins; a later
+one closes nothing new. A round gets at most two attempts: one, and one more
+after a transient hold; an attempt still open past 180 s is booked <code>failed</code> by
+the daemon.</p>
+<p>A LIMIT round closed <code>auto-reseat-refused</code> or <code>-failed</code> is not the end of its
+episode. Thirty minutes after that closing (<code>RETRY_COOLDOWN_SECS</code>), while the seat
+is still latched on the same limit, it is due again under the same key, through
+the same grace, frame and hold rules, one seat a cycle: the trigger journals
+<code>auto-reseat</code> (<code>ref</code> the key) as ever, which opens a new round, and a refusal the
+trigger writes with no attempt before it (nothing usable) counts as a closing
+too. Three closings in all (<code>MAX_ROUNDS</code>, so at most six attempts per key) end
+the path: the daemon journals <code>auto-reseat-held</code> (<code>ref</code> the key) with
+<code>other: held: gave up after repeated refused or failed moves</code> once, tells the lead pair
+and the spawner as it tells every ending, and a restarted daemon reads the hold
+back and says nothing more. An <code>auto-reseat-done</code> is final whenever it lands, and
+an <code>alert-cleared</code> or a <code>spawn</code> still starts a new episode with a fresh count.
+Nothing here is remembered outside the journal: the fold is the same after a
+restart. A headroom episode is not retried.</p>
+<p>The candidates are the <code>[auto_reseat]</code> row, then the seat's own family —
+<code>autoreseat::listed_with</code>, which <code>leg::listed_for</code> feeds from the session's identity
+config, the seat's recorded profile through its recorded client, and the store
+its meta records. ONE comparer decides the family: <code>launch_cmd::family_skeleton</code>
+reduces a command to every word but its model flag's value, under <code>Drop</code> without
+the tool's config-home assignment — the follow keeps it, under <code>Keep</code>, so a
+followed model never crosses an account. A store is <code>reseat::account_of</code>'s
+canonical path: equal paths are one account, and an unknown one equals nothing.
+A tool with no account variable has one shared store, where only a
+byte-identical command is the same profile: a respelled flag is not. A seat with
+no row and no family is unmapped: a leg that finds it so holds with <code>held: no declared or derived candidate for this profile</code>, and the daemon, which opens no
+attempt for it, journals that same hold ONCE per limit episode past the grace
+(<code>AutoAct::Unmapped</code>, deduped by the journal, so a restart repeats nothing) and
+tells the lead pair and the spawner to add an <code>[auto_reseat]</code> row or move it by
+hand. A hold is not terminal: a row added later moves the seat next cycle. The daemon asks for a family only for a seat eligible but for its row,
+and only while it could act — on its limit, at or near its threshold, or inside
+an episode — reading the identity config once for each such seat per cycle.</p>
+<p>COVER is the question asked BEFORE a limit: does this profile have a candidate
+that leaves its own account? <code>autoreseat::cover</code> answers it over the very list
+<code>listed</code> builds, so no second notion of family or account exists. A candidate is
+off the account when its tool differs, or when the same tool's proven store
+differs (<code>Shape::off_account</code>); a sibling or twin on the same store is a
+candidate but no exit, which is how a profile whose only candidates share one
+quota bucket — the Muse case, every model one shared allowance — reads as
+uncovered. A tool ae cannot name, or a store it cannot prove, is never proof:
+the verdict is <code>Unproven</code>, and says whether the profile's OWN account or a
+CANDIDATE's is the one in doubt. <code>leg::covers</code> judges every <code>[profiles]</code> key
+(a key whose command does not lex is <code>Unproven</code>, scope <code>?</code>), and only while the
+switch is explicitly <code>on</code> or <code>all</code>. Otherwise there is no verdict and no nudge. The
+verdict is read in three places and nowhere is it a gate: <code>ae doctor</code>'s
+<code>reseat-cover</code> row, one WARN row per account scope; and ONE stderr line from
+<code>ae spawn</code> and <code>ae reseat --using</code> (<code>leg::cover_warning</code>) naming the target
+profile, then proceeding with the same exit code. A <code>profile@client</code> choice is
+judged on the account its resolved command selects
+(<code>leg::cover_warning_through</code>), over the profile's own bare candidates; an
+approved pair is never itself an exit. The watchdog's own move
+prints none. The suggestion on a WARN row is built from the declared rows first,
+then <code>[profiles]</code> order, off-account only, at most two with the second preferring
+another tool; it never invents a profile. Named residuals: the account is the
+config home ae can prove, not the vendor's live quota buckets, so a sibling
+whose window is model-scoped still reads as no exit; doctor judges the
+invocation's global config and cwd overlay, <code>spawn</code> and <code>reseat</code> the session's
+recorded config, and a session with no recorded <code>config=</code> row gets no nudge; a
+suggestion may name a profile the operator keeps for rare use. The verdict also
+reads a profile and not a seat (#309): <code>cover</code> skips every DERIVED sibling,
+because no seat that is not a lead takes one and a lead takes one only under its
+opt-in floor; a declared sibling stays an exit when it leaves the account. For
+derived siblings the row can therefore under-promise for a lead with a floor. It
+never judges the floor per seat, so a declared off-account candidate whose model
+a lead floor refuses still reads as an exit. A seat-aware warning is not built.</p>
+<p>Under a written <code>on</code> or <code>all</code> (#309), <code>leg::listed_for</code> turns each
+derived sibling into a refusal unless a lead floor can admit it. Without a floor,
+seats outside a stored lead pair get <code>Provenance::BarredSibling(Step)</code> and
+<code>passed_over</code> returns <code>Skip::BarredSibling</code> (<code>a seat never changes model unasked</code>) ahead of every quota rule. A single lead keeps that wording without a floor.
+With a floor, <code>leg::listed_with_holds</code> marks a single lead's siblings like the pair's.
+<code>autoreseat::lead_seat</code> identifies only the two slots of a lead pair
+(<code>main</code> and <code>worker.0</code> of a recorded <code>lead-pair</code>). The floor and threshold use
+<code>lead_policy</code>, which adds <code>main</code> unless ae proves the orchestrator role. No model ranking
+exists without a floor, so a sibling could land a lead on a weaker model,
+and a <code>Kept</code> sibling outranks a twin on another account. The bar sits at the one
+seat-aware reader of the list, <code>leg::listed_for</code>: for the stored pair it turns each
+derived sibling into <code>Provenance::LeadSibling(Step)</code> (spelled <code>derived sibling</code>
+as before) and leaves the list's membership and order alone. The chooser's
+<code>passed_over</code> then returns <code>Skip::LeadSibling</code> for it ahead of every quota rule,
+so no step, tier, headroom bar, urgent start or collapsed-pair fallback can pick
+it, and <code>Choice::skipped</code> names it (<code>&lt;profile&gt;, derived sibling (a lead seat never changes model unasked)</code>). Because it stays listed, <code>derivable</code> and <code>reachable</code>
+still read true, the leg and the trigger reach the chooser rather than the
+<code>Unmapped</code> hold, and a lead with nothing else to take ends with the ordinary
+<code>no-candidate</code> refusal, now naming the siblings; the first-sight forecast says
+<code>ae cannot move &lt;agent&gt;: no usable candidate: ...</code> the same way. A declared
+candidate and a derived twin are unchanged for every seat, the return to the
+origin judges one declared candidate and is untouched, every other seat and a
+manual <code>ae reseat --using</code> are unchanged, and pure <code>listed</code> stays seat-free. THE LEAD FLOOR (#309 part B) replaces the blanket bar when
+<code>[workspace] auto_reseat_lead_floor</code> is written, and settles the residual that a
+lead on a weak model could not move to a stronger sibling. Without a floor, ae
+keeps the two refusal messages above.</p>
+<p><code>[model_tiers]</code> (<code>alias = &lt;model pin&gt;, &lt;tier&gt;</code>, global only) gives each MODEL a
+tier <code>0</code>-<code>255</code>; no profile ranking exists and no tier is ever derived or
+guessed. <code>Settings::tier_of(pin, PinMatch)</code> reads the rows by the tool's own pin
+rule (<code>model_drift::satisfies</code>, so the claude family/version rule and the other
+tools' byte equality both apply): of the rows that match, those naming a version
+(<code>pin_names_a_version</code>) decide when any exist, else all matches; equal tiers are
+<code>Found</code>, different ones <code>Ambiguous</code> (alias and tier of every row, never settled
+by order or by a family row) and none <code>Missing</code>. A row is <code>alias = pin, tier</code>
+with the alias a config key (a model id holds dots and slashes) and the pin the
+text before the LAST comma; a repeated alias keeps its later row, an unreadable
+row is ignored with a note, and rows for one pin with different tiers both stay
+with a note. <code>parse_floor</code> accepts digits only, <code>0</code>-<code>255</code>: absent is
+<code>FloorSetting::None</code>, written and unusable (empty, twice, <code>+3</code>, out of range) is
+<code>FloorSetting::Unusable</code> — fail closed, a lead then takes no model change, and
+the note is journaled once per watchdog start (<code>auto_note</code>).</p>
+<p><code>Settings::policy_view</code> marks <code>lead_seat</code> on the view of a lead seat only when a
+floor is written (a view of a view is itself), so the choosers need no new
+argument. ONE chooser entry, <code>autoreseat::choose_seat(settings, route, ...)</code>,
+stamps each candidate's <code>floor</code> verdict from <code>Settings::floor_refuses(&amp;Model)</code>
+and then runs the unchanged chooser, whose <code>choose_guarded</code> reads that verdict
+before every quota rule: <code>Skip::Floor(Floor::{Below, NoTier, NoModel, Ambiguous, Unusable})</code>, named on the record as <code>&lt;profile&gt;&lt;provenance word&gt; &lt;detail&gt;</code>
+(<code>derived sibling, model m (tier 2 is below the lead floor 3)</code>, <code>declared in [auto_reseat] &lt;profile&gt;, model m (no tier for its model...)</code>). With a floor set
+the part-A bar is lifted from a derived sibling (<code>stamp_floor</code> unbars
+<code>LeadSibling</code>), so a sibling at or over the floor is a candidate again.
+<code>Route::Move</code> is a move off the seat's profile, <code>Route::Return</code> the human's own
+return to the proven chain origin. Exempt from the floor: a derived <code>Twin</code> whose
+model pin and tool are READ (<code>stamp_floor</code>: an unpinned twin is judged and refused
+as <code>NoModel</code>, ruling 6), <code>Provenance::DeclaredTwin</code> (a declared candidate on the seat's own model: both
+pins readable, byte-equal, the same tool; set only in <code>leg::listed</code>) and, on a
+return route, the candidate equal to <code>Chain::origin</code> as <code>leg::home</code> proved it.
+<code>None == None</code> never exempts: an unreadable model has no tier. Every automatic
+route goes through <code>choose_seat</code> — the leg (limit and headroom), the trigger,
+<code>plan_paired</code>, <code>plan_return</code> and the daemon's deadline forecast; the manual
+<code>ae reseat --using</code> never does, and no effort is judged.</p>
+<p>A floor raised between the choice and the stop is caught under the lifecycle
+lock: <code>reseat::prepare</code>, automatic only, after <code>pair_changed</code> and <code>return_changed</code>,
+calls <code>leg::floor_changed</code>, which re-reads the global config through
+<code>doors::config_file</code> and <code>autoreseat::settings</code>, re-judges the destination with
+the seat's view and holds as <code>auto-reseat-held</code> <code>floor-changed</code> (transient) with
+<code>the lead floor changed before the stop: &lt;to&gt;... — nothing was stopped</code>. The
+same-model destination and a return to the re-proven chain origin stay exempt.
+<code>ae doctor</code> prints a <code>reseat-floor</code> row: the floor and its tier-row count, or one
+WARN per unusable value or ignored/conflicting row (<code>Settings::floor_notes</code>).</p>
+<p>With a written switch the chooser takes the first usable candidate of the best tier, in listed order —
+and every declared candidate outranks every derived one: a declared candidate on
+a worse tier still wins over a fresh twin, and an operator who wants the family
+first changes the row. Among derived candidates a critical one ranks last; the
+rest rank by <code>autoreseat::Step</code> — <code>Kept</code> (same store, commands equal under
+<code>launch_cmd::keep_commands</code>, the comparison <code>reseat</code> decides a kept move by),
+then <code>Account</code> (another proven store), then <code>Seeded</code> — and only then by tier.
+The step is a prediction: the move still proves the conversation kept or seeds
+loudly. A plan-routed candidate (<code>tool::PlanRoute::routes</code>) is never derived. A candidate is judged by its EFFECTIVE percentage, never the
+raw window: a reached spend cap judges 100 and reads exhausted, and only a FRESH
+window places a tier — below critical first, then unknown, then critical. A
+window scoped to another model family binds no one else, while a pinless
+candidate stays bound. Another seat of the session still on its limit passes
+over the candidate's account — the moving seat's own latch is left out, because
+its limit may bind only its model family.</p>
+<p>For five hours from the opening <code>limit</code> row, the chooser excludes the profile
+this seat left at that limit. The feed can show room while the vendor still
+refuses the model. The same wait applies to aliases only when the chooser
+can prove the same login and model. Other seats, moves ordered by a person
+and automatic returns home keep their own rules. After five hours the profile
+still needs a window read after the move that proves relief. A usable reading
+below critical or a reset that has passed can prove it. A reading that still
+shows critical usage keeps the profile out. A capped account with no usable
+window reads Unknown.</p>
+<p>Every writer of the path's records — the daemon, the trigger and the leg —
+takes the seat's lock WITHOUT waiting, and takes it BEFORE the journal is
+re-read and appended to, never after. A daemon or trigger write that finds it
+held skips, and the next cycle asks again. A leg that finds it held writes
+nothing and is not retried: its attempt stays open until the daemon books it
+<code>failed</code> past 180 s.</p>
+<p>Each ending is said once on the human's chat and told to the lead pair minus
+the moved seat, plus the seat's spawner when that names another roster seat not
+told already — each through the session's own <code>send</code> helper, as the watchdog,
+which ends no declaration. Refusals and failures the trigger closes itself are
+chat-only; the two endings a forged argv can reach journal their record and say
+nothing further.</p>
+<p>A carried or kept move owes the seat one continuation. It names what moved
+and asks the agent to re-declare, check requests, memo and brief, and resume
+authorized work while keeping genuine waits and parked scope. A seeded
+move gets no continuation. For ordinary seats the leg makes one attempt
+after the <code>-done</code> record. It asks the owner to inspect the pane when it
+cannot prove the submit.</p>
+<p>An automatic move of the orchestrator's main seat publishes the continuation
+with the successor's launch token. The move notice says that the watchdog
+will deliver it. The first eligible watchdog cycle claims the turn and
+includes any due overview after the continuation in one checked <code>send</code>.
+The helper records <code>auto-reseat-notice</code> with the launch token as the reference.
+A verified receipt closes the claim. A proven refusal before paste reopens
+it. If the helper refuses twice, chat tells the owner once what held the
+launch's turn. An ambiguous submit leaves the launch claimed. A paste the
+composer did not show whole and alone is recorded as <code>[unconfirmed] [unproved]</code>:
+the owner is told at once, and no later cycle submits it. When the proof held and
+the paste was recorded as unconfirmed, the next cycle asks the send helper to recover it
+(<code>auto-reseat-recover</code>, <code>send/recover.rs</code>): under the target's send lock, with
+the launch, the claim and the stored body re-read, a composer that shows exactly
+that body, and nothing else, gets ONE Enter and no paste. The row
+<code>auto-reseat-recover</code> is synced before that Enter, so no later cycle or daemon
+presses again. It is decided and appended under one hold of the journal, which
+must be readable and end at a record boundary; otherwise ae presses nothing and
+asks again next cycle. A running turn, a person at the pane, a dictation or a held send
+lock waits for another cycle. Anything else, or an Enter that did not clear the
+box, tells the owner once in chat, with the pane and how to clear it. The watchdog
+reconciles the claim against the journal until it finds a verified receipt or the
+launch changes. A replacement launch cannot receive the earlier launch's continuation.</p>
+<p>The orchestrator's sweep holds while a human-only prompt is visible. The
+existing trust proof still admits an eligible trust answer. A dialog that
+persists is reported to the owner in chat, which Telegram forwards where
+configured. The first clear read releases the hold.</p>
+<p>The records are <code>auto-reseat</code> (the attempt, quoting from and to),
+<code>auto-reseat-held</code> (a hold before an attempt, or a transient refusal of one),
+<code>auto-reseat-done</code> (the seat moved, <code>ref</code> the profile left),
+<code>auto-reseat-refused</code> and <code>auto-reseat-failed</code> (no attempt this round; a limit
+episode tries again after its cooldown until its third), <code>auto-reseat-notice</code> (one per delivery), and
+<code>auto-reseat-recover</code> (the one Enter for a continuation left in the composer). A move interrupted
+between the stop and the tool starting is finished the same way a manual one
+is: <code>relaunch &lt;agent&gt;</code> — the failed notice says so by name. A record's summary
+is one clean line of at most <code>SUMMARY_CHARS</code> (160, <code>leg::bounded</code>), with two
+rules kept whole up to <code>REASON_MAX</code> (600): a summary naming an <code>ae reseat … --stop-unknown</code> command, dropped whole past it, and a refused return's one
+record (below), cut and marked <code>…</code> past it (<code>leg::refused_return</code>).</p>
+<p>Every hold, refusal and failure summary, and the notice that quotes it, LEADS
+with a cause class — <code>&lt;class&gt;: &lt;message&gt;</code> — so a clip of a long message (a path,
+a profile name) never takes the cause. The notice puts the class AHEAD of the
+agent and session names (<code>auto reseat: &lt;class&gt;: &lt;agent&gt; not moved — …</code>), and
+its cut reserves that head and the whole safe next step (a <code>--stop-unknown</code>
+command included) before it spends any room on the body. A profile name has no
+length bound, so a step that quotes one can fail to fit beside the head: it is
+then replaced WHOLE by a fixed step naming only the session and the agent
+(<code>move it by hand (ae reseat &lt;session&gt; &lt;agent&gt; --using &lt;profile&gt;)</code>), never
+clipped to half a command or half a resend condition. A refusal's step is
+said ONCE, after <code>Next:</code>: the details drop it and keep what stood around it.
+A cut of the details lands on a word boundary and ends <code>…</code>. A move whose
+stop ended background tasks leads with that fact (<code>auto reseat: ended &lt;agent&gt;'s background task "&lt;title&gt;"; &lt;agent&gt; moved …</code>), ahead of every
+unbounded name, so no cut takes it; the done record is unchanged. The class is named
+where the refusal is decided, never read back out of the printed text: <code>carry-source-missing</code> (the
+conversation's transcript is not in the account it moves from),
+<code>carry-target-differs</code> (the account it moves to holds a different transcript, a
+node of the wrong kind, or a place ae could not archive into),
+<code>carry-unreadable</code> (any other carry refusal), <code>busy</code> (a running turn, a draft, a
+prompt, human input), <code>unknown-frame</code> (ae cannot prove the frame idle),
+<code>background-task</code> (a Muse frame shows only the stop and its background tasks,
+and no long limit proves they may end, or a Claude or Codex frame marks running
+background work and no limit proves the stop), <code>lock</code>
+(another writer holds the lifecycle or send lock), <code>no-candidate</code>, <code>ineligible</code>
+(the operator's rules say this seat does not move), <code>observed-choice</code> (the
+seat's persisted observed model or effort choice stands), <code>pair-provider</code> (no
+usable candidate keeps the seat's review pair on two proven providers),
+<code>pair-changed</code> (under the lifecycle lock the chosen destination no longer does),
+<code>floor-changed</code> (under the lifecycle lock the lead floor no longer lets the chosen
+destination pass), <code>orchestrator-changed</code> (under the lifecycle lock the switch,
+model policy or login permission no longer allows the destination),
+<code>orchestrator-stays</code> (the leg, judging again, finds no
+move for the orchestrator), <code>login-suspected</code> (a suspected login expiry stands
+on the seat) and <code>other</code> (the rest, and the give-up hold of a spent limit episode). <code>busy</code>,
+<code>lock</code>, <code>observed-choice</code>, <code>pair-changed</code>, <code>floor-changed</code>, <code>orchestrator-changed</code>, <code>orchestrator-stays</code> and <code>login-suspected</code> are transient classes: their record
+is a hold, every other class a refusal. <code>ae reseat</code> itself prints its messages unchanged.</p>
+<h3 id="auto-reseat-and-the-orchestrator">Auto reseat and the orchestrator<a class="headerlink" href="#auto-reseat-and-the-orchestrator" title="Permanent link">&para;</a></h3>
+<p>When a readable global config omits <code>auto_reseat</code>, only the proven orchestrator
+main can move, and only on a usage limit. Neither an exhausted start nor a
+headroom or return episode starts a move. A missing file keeps all moves off.
+Under this default, <code>auto_reseat_orchestrator = on</code> permits derived siblings.
+<code>launch_cmd::sibling_skeleton</code> ignores the model value, the login and one
+valid effort setting, even if only one command has it. Every other word must
+match. Healthy candidates precede critical ones. Within each group, declared
+profiles precede twins, then siblings. Step, tier and config order break ties.</p>
+<p>Only in this default, <code>leg::listed_for</code> requires a derived twin or sibling
+to share the recorded login or have permission to change logins. A profile
+named in the source profile's <code>[auto_reseat]</code> row already has that permission.
+An unknown login counts as different. A change requires a unique global
+<code>[clients]</code> name for each store and one valid global <code>[workspace]</code> row
+listing both names in <code>account_copy</code>. The client definitions and permission
+come from the same config read.</p>
+<p>The watchdog checks whether a candidate would otherwise pass travel, model
+and quota checks. Only when login permission alone prevents a move does the
+episode's one owner notice explain how to grant it. Under the lifecycle lock,
+<code>leg::orchestrator_login_changed</code> checks the locked source and the actual
+destination again before the stop. The carry uses <code>moving.account</code> and the
+start uses the same resolved command, even if the profile changes meanwhile.</p>
+<p>With <code>auto_reseat = all</code> the orchestrator moves on the same thresholds,
+grace, idle proof and candidate list as every main seat.
+The usual <code>vertical</code> orchestrator uses <code>auto_reseat_at</code> and no lead floor.
+A stored <code>lead-pair</code> keeps the lead threshold and floor even for the orchestrator. Any other
+seat of an orchestrator session never moves (<code>Ineligible::Orchestrator</code>). Three guards are its own, each
+read in the leg and again by the move under the lifecycle lock:</p>
+<ol>
+<li><strong>Its conversation travels.</strong> <code>leg::orchestrator_list</code> keeps only the candidates
+   <code>reseat::travels</code> accepts: a keep (same tool and account, <code>keeps</code>) with the
+   conversation PROVEN in its store, or a carry (<code>carry_plan</code>: same tool binary,
+   both config homes known) with the conversation PROVEN in the store it leaves and
+   the carry's read-only Check passing, so a destination holding a forked copy is
+   passed over before the choice. A probe that cannot check is no proof. With none, the leg holds
+   <code>no-candidate: held: no candidate keeps the orchestrator's conversation</code>. Under
+   the lock the move proves the same travel again with the carry Check, before the
+   stop. Past the stop, before any launch file or meta row moves, the destination
+   store must hold the conversation; a failed copy or a missing transcript sends the
+   seat back on its OLD profile, resuming the same conversation (<code>hold_back</code>), and
+   the move refuses. No path seeds an orchestrator.</li>
+<li><strong>The chat is free and the journal is readable.</strong> The daemon and the leg
+   probe the chat admission lock without waiting (<code>leg::move_admission</code>).
+   A send in progress holds the move. The hold names the age of the move
+   episode, measured from its opening record. Before the stop, the move takes
+   the lock again and holds it until the new tool has started. A relay holds
+   the same lock from before its claim through its result.
+   The daemon, the leg and the move under both the admission and pane send
+   locks require a whole journal (<code>leg::orchestrator_ledger</code>). An unreadable
+   file, a nonregular node, a torn last record or a malformed event holds
+   the move. The episode's one owner notice names the problem and gives
+   the manual command when a destination resolves.</li>
+</ol>
+<p>Open requests in either direction and a relay claim without a result
+   impose no wait on an automatic move. ae leaves them open and repeats
+   nothing. The continuation tells the seat to read the ledger first and
+   check for earlier effects at the destination before acting. It lists
+   each nonempty group in journal order (<code>leg::push_open_exchanges</code>).</p>
+<ul>
+<li>Owner chat requests keep their reply id across the move.</li>
+<li>The new launch breaks <a href="https://github.com/clemens33/ae/blob/main/docs/reference/contract.md#key-invariants">agent request bindings</a>.
+     For incoming requests, the seat sends a plain message and the asker withdraws the request.</li>
+<li>For requests the seat opened, it checks the target before asking again
+     and asks only if it still needs the answer.</li>
+<li>For a relay without a result, the seat checks the target. A crash after
+     the claim can leave the outcome unknown even after the relay took effect.</li>
+<li><strong>The start resumes or does not happen.</strong> Under the lifecycle lock and before
+   the stop, the move mints the successor's launch id and stages
+   <code>must_resume.&lt;slot&gt;</code> atomically with two lines, <code>&lt;conversation&gt; &lt;current launch&gt;</code>
+   and <code>&lt;conversation&gt; &lt;successor launch&gt;</code> (<code>reseat::stage_guard</code>); the meta move
+   later publishes exactly that successor launch. No crash window therefore leaves
+   either the old rows or the new ones unguarded. While a line names the seat's
+   recorded conversation and launch, <code>_run</code> starts only on a resume its store
+   proves (<code>Probe::Found</code>) with the recorded tool: a missing start marker, a
+   conversation not in its store, a store it cannot probe or read, and a profile
+   edited to another tool all refuse before anything is exec'd, so the pane stays
+   at its shell. Nothing removes the record: a launch id is minted once, so a line
+   naming no current launch binds nothing. A copy that <code>forkid</code> records adds a line
+   of its own; when the record is full, it gives up older lines of the same launch,
+   never the one of the replaced id and never one of another launch.</li>
+</ul>
+<p><strong>The model guard.</strong> <code>[workspace] auto_reseat_orchestrator = off | same-model | on</code>
+(global only) says what an automatic move may do to the
+orchestrator's main seat, the seat of the meta session whose role row marks it
+the orchestrator. The policy defaults to <code>on</code> when <code>auto_reseat</code> is absent
+and to <code>same-model</code> with <code>auto_reseat = all</code>.</p>
+<ul>
+<li><code>same-model</code> is a stamp in <code>autoreseat::choose_seat</code>, so the leg (limit and
+  headroom), the trigger, the return and the forecast all obey it. A candidate
+  passes only when its profile pins the byte-equal model id of the seat's
+  origin, on the same tool, and the id names a version. The origin
+  (<code>autoreseat::orchestrator_origin</code>, <code>leg::orchestrator_stance</code>) is the seat's
+  launch record (<code>launched.&lt;slot&gt;</code>, bound to the CURRENT launch id: a seat that
+  records none has no origin) checked against the live pane: a tool whose footer
+  draws exact ids (<code>PinMatch::Exact</code>) shows its own id, a claude label that
+  contradicts the record, a pin that names no version, a profile pin read from
+  the config file (it may have been edited since the launch) and a seat nothing
+  proves are unproven, and an unproven origin refuses every candidate. The family rule (<code>model_drift::satisfies</code>) only tells a label from a
+  contradiction, never qualifies a model. A refusal names the candidate's model
+  and, for a declared row, the <code>[auto_reseat]</code> row. The return home follows the
+  same rule.</li>
+<li><code>off</code> stamps every candidate refused; <code>on</code> stamps nothing and still gets the
+  one owner notice when its due move yields none.</li>
+<li>One owner notice per episode, whatever refused the move
+  (<code>Cycle::orchestrator_stays</code>, <code>AutoAct::Stays</code>, <code>leg::tell_stays</code>). The daemon is
+  the only teller of a transient hold of the orchestrator: the leg and the trigger
+  say nothing when they find a busy chat, an observed choice or no move through
+  a race with it, and neither does the late gate's <code>orchestrator-changed</code> hold. A
+  no-move or a send in flight closes the attempt as a hold
+  (<code>orchestrator-stays</code>), which gives an OPEN attempt back however often it comes
+  (the trigger's hold before admission opens none and refunds none) and makes the
+  key wait <code>POLICY_HOLD_WAIT_SECS</code> before its next ADMISSION, so a policy that
+  clears is followed by the move and no number of holds strands the episode. The
+  wait is no part of the due time: the daemon's next verdict tells the owner once
+  with the full body, whatever the key's cooldown says. Every refusal or hold of
+  the orchestrator's move that stops nothing and may pass is such a hold too, its
+  diagnostic kept: the leg's early holds (a send in flight, no candidate, a
+  standing choice), the gate's refusals under the lock (a send that began after
+  the early check, a candidate that no longer keeps the conversation) and the
+  move's own refusals before the stop (everything <code>prepare</code> refuses, a carry
+  Check included). Real failures after the stop keep their per-attempt record.
+  The leg normalizes every <code>refused</code> of the orchestrator's move ONCE, at the
+  result boundary after <code>reseat::run_as_watchdog</code> (<code>orchestrator-changed</code> keeps
+  its word, a real failure stays <code>failed</code>); the legacy return pair veto (#296)
+  keeps its one <code>refused</code> record, a named exception. A hold only the leg can
+  find, and keeps finding, is news by its durable count: from the third
+  (<code>POLICY_HOLDS_TOLD</code>) the daemon tells it ("the move was held N times:
+  <diagnostic>", ending with the scope and the manual move) on the key it selects,
+  once, whatever the cooldown says. The retry admission waits on the cooldown
+  alone (<code>admission</code>), so telling never blocks recovery. A seat that
+  records no launch or conversation is such a no-move for the verdict too: the
+  stage guard refuses it whatever the policy says, and the detached leg keeps its
+  own diagnostic. A standing observed choice is a reason too: the act that tells
+  it journals the <code>observed-choice</code> hold once per key. When the policy keeps the orchestrator's
+  running model unproven, that notice names the proof (<code>no launch record or live pane proves its model</code>) and, when the profile pinned one, the pin it held when the
+  observer first saw the pane leave it, as a pin and never as proof: the observer retires the launch
+  record in that same cycle, so the observed pair's pin is the only durable word
+  of what the seat was set to run. When a
+  move is due (a usage limit past its grace, or the account at the threshold)
+  and the policy produces none (<code>off</code>, nothing configured, an unproven model,
+  only other models, a same-model candidate with no room, a send in flight,
+  no candidate keeping the conversation), the daemon decides BEFORE it triggers
+  and opens no attempt, so no retry is spent and a candidate that becomes usable
+  moves the seat the next cycle. The notice is one targetless watchdog <code>chat</code>
+  line carrying the episode key as its reference: that line is both the receipt
+  and the delivery, a restart finds it in the journal and repeats nothing, and
+  the lead pair and the spawner are told after it. It names the scope window,
+  its reset time and the reason, then <code>ae reseat &lt;session&gt; &lt;seat name&gt; --using &lt;profile&gt;</code>
+  when a manual profile exists, else that no candidate is configured.</li>
+<li>An unusable value means <code>same-model</code>, with one note per watchdog start.</li>
+</ul>
+<h4 id="a-requested-move-reseatrequest">A requested move (<code>reseat::request</code>)<a class="headerlink" href="#a-requested-move-reseatrequest" title="Permanent link">&para;</a></h4>
+<p>The orchestrator seat may ask for its OWN move: from the proved dispatcher seat,
+<code>ae reseat &lt;its session&gt; &lt;its agent&gt; --using &lt;profile[@client]&gt;</code> is a request, not
+a move (<code>src/lib.rs::run_seat_reseat</code>, one class read of the calling pane; an
+unproven pane of an orchestrator session is refused, every other caller goes on
+to the ordinary command and its rule 7). The command runs the checks a reseat runs
+before its lock — argv, roster, the session and agent must be its own and at
+<code>main</code>, the destination resolves and differs (<code>reseat::destination</code>, the pair
+gate included), the cover warning — and two more: the destination runs the
+seat's RECORDED binary and that adapter carries conversations as portable files
+(<code>reseat::portable_same_adapter</code>, its own rule: a keep on a nonportable tool's
+own store passes <code>travels</code> and is refused here), and the conversation must
+travel (<code>reseat::travels</code>). A cross-tool or nonportable choice refuses with
+nothing written. Any model the
+tool runs is allowed: the automatic-only checks (the observed-choice guard, the
+floor and the model guard above) do not apply to a requested move, and the
+seam is <code>reseat::Route</code> — <code>Automatic</code> gates those, <code>Requested</code> and <code>Automatic</code>
+both take the orchestrator guards above. A requested move also waits for
+incoming requests, requests the seat opened unless their target session
+is proven gone, and relay claims without a result. The trigger checks
+<code>leg::orchestrator_in_flight</code>. The move checks <code>leg::orchestrator_exchange</code>
+under both locks. A manual move still skips these guards.</p>
+<p>Under <code>.lifecycle.&lt;session&gt;.lock</code> it re-reads the binding and writes ONE file,
+<code>&lt;session dir&gt;/reseat-request</code> (temp, fsync, rename, 0600), and journals
+<code>self-reseat-queued</code>; it prints <code>reseat queued: &lt;profile&gt; after this turn</code> and
+touches no pane. A second request replaces the first; <code>--cancel</code> (from the seat,
+or from a shell outside ae) withdraws it under the same lock
+(<code>self-reseat-withdrawn</code>). Neither touches a request the watchdog has claimed.</p>
+<p>The file is hostile persisted state: at most 1024 bytes, strict UTF-8, eight LF
+lines in order — <code>ae-self-reseat v1</code>, <code>session &lt;uuid&gt;</code>, <code>slot main</code>,
+<code>agent &lt;name&gt;</code>, <code>launch &lt;uuid&gt;</code> (the <code>launch_id.main</code> that asked),
+<code>to &lt;profile[@client]&gt;</code>, <code>id &lt;uuid&gt;</code>, <code>at &lt;timestamp&gt;</code> — one spelling per request
+(<code>request::parse</code>, fuzzed as <code>self_reseat_request</code>). Every record of a request
+carries its <code>id</code> as the reference.</p>
+<p>The watchdog, in a <code>meta_agent</code> session only:</p>
+<ol>
+<li><strong>Sweeps</strong> every cycle, after the automatic step, under the seat's lock and the
+   lifecycle lock, neither waited for, and only over a journal read whole
+   (<code>leg::orchestrator_ledger</code>): a journal ae cannot read whole is no proof that
+   an attempt is absent, so nothing is decided then. A pending file that does not
+   parse is refused (<code>self-reseat-refused</code>, <code>damaged request: …</code>, referenced by
+   the digest of its bytes); one whose binding no longer names the seat (another
+   session uuid, another agent at <code>main</code>, another launch, or a session that no
+   longer records the orchestrator role) is refused as <code>stale request: …</code>. A
+   pending request reaches its deadline 1800 s after the file's <code>at</code> timestamp.
+   At or past that second the sweep refuses it, naming the bound and the hold
+   the watchdog observed, or the absence of a confirmed safe claim. A
+   claimed file (<code>reseat-request.claimed</code>) never goes back to pending: an outcome
+   already journaled removes it; an attempt open longer than 180 s with no leg
+   holding the seat's lock is booked <code>self-reseat-failed</code>, never replayed; a
+   claim with no attempt record (interrupted before it) is refused; a damaged
+   claimed file is refused, or failed under an overdue attempt. Every record is
+   journaled BEFORE its file is removed (the store's append syncs before it
+   answers); a record the journal does not take leaves the file for the next
+   cycle, and a refusal already journaled since the seat's last queue is not
+   journaled again, so a file that could not be removed is only removed then.</li>
+<li><strong>Claims</strong> at a positively idle frame of the seat (no draft, no prompt, not
+   dead, not while the wake settles, no continuation owed, no automatic move in
+   flight): through the session's <code>send</code> helper under <code>self-reseat-attempt</code>, whose
+   private leg (<code>request::trigger</code>) takes the seat's lock and the lifecycle lock
+   without waiting, reads the request, the meta and the whole journal again,
+   refuses a request already attempted, and holds while an automatic move of the
+   seat is journaled in flight, while <code>leg::orchestrator_in_flight</code> holds, while
+   one more capture is not idle (or shows a draft or a prompt only the human
+   answers), or while an attached client typed within the auto reseat input
+   grace. Then it renames the file to <code>reseat-request.claimed</code> and journals the
+   attempt; the leg starts only once the journal took it. Every hold before the
+   claim leaves the request pending for a later cycle within the 1800 s bound.
+   The trigger checks the deadline again under both locks before the rename;
+   an expired request cannot claim even if its hold clears. Past both locks it starts
+   the detached leg <code>_self-reseat &lt;dir&gt; main &lt;id&gt;</code> (<code>capture::self_reseat_argv</code>).
+   The automatic trigger yields under the same seat lock while a request is
+   claimed (<code>request::claimed_for</code>, one line in <code>autoreseat::leg::trigger</code>), so
+   neither trigger books while the other's leg has not taken the lock yet.</li>
+<li><strong>Moves</strong> in the leg (<code>request::run_leg</code>), which holds the seat's lock for its
+   whole run, acts only under the open attempt its id names, and calls
+   <code>reseat::run_requested</code>: the same <code>move_seat</code> the automatic move takes, with
+   the conversation carried, the lifecycle and send locks and every late check.
+   Inside the lifecycle lock, before carry or stop, <code>prepare</code> re-binds the session
+   uuid, the agent at <code>main</code>, the launch the request names and the orchestrator
+   role (<code>reseat::Binding</code>), and asks the adapter rule again against the binary
+   the seat records now; a change refuses with nothing stopped. The leg journals ONE
+   ending under the request id — <code>self-reseat-done</code>, <code>self-reseat-refused</code>
+   (nothing was stopped: busy, a lock, a transcript that vanished, a stale
+   binding) or <code>self-reseat-failed</code> (something was stopped or written; the summary
+   names what ae now records) — says it on the owner's chat, and removes the
+   claimed file only once the journal took the ending; a lost ending leaves the
+   attempt open for the overdue rule. Every ending past the claim is terminal:
+   the watchdog never runs that request again.</li>
+<li><strong>Tells the seat.</strong> A refused or failed request is owed to the seat as its next
+   idle turn (<code>self-reseat-notice</code>, the ending's reference): what happened, that it
+   will not run again, and the command to queue a new one. Until an idle turn
+   is proved, the seat's <code>ae brief &lt;session&gt; --seat &lt;agent&gt;</code> seed pack carries
+   the outcome and reason. <code>ae list</code> shows the pending destination and deadline,
+   a claimed request, or a refusal or failure whose notice is still owed on
+   the main seat's row; the ordinary brief also shows the reason. The status
+   clears on the notice receipt, a completed move or a withdrawal; the journal
+   retains the history. If the watchdog is absent, a lock
+   is held, or the journal cannot be read whole, an expired file remains for
+   settlement and reads as expired in the table. A requested move's
+   continuation turn says it was the seat's own request: the move's publication
+   writes <code>reseat_origin.main=requested:&lt;launch&gt;</code> beside the continuation row,
+   in the same meta rewrite, and the continuation owed to that launch reads it
+   (<code>meta::requested_continuation</code>); every later move of <code>main</code> rewrites or
+   clears it.</li>
+</ol>
+<p>The claim is the watchdog's own helper send with the private action
+<code>self-reseat-attempt</code>; the shell answers it before the services layer
+(<code>src/lib.rs::run_send</code>), so <code>send</code> names no orchestration module. The detached
+leg carries the instance selection the way the automatic leg does
+(<code>session_launch::capture::self_reseat_argv</code>, <code>transport::spawn_detached</code>, one
+row in the self-invocation census of <code>tests/it/aeinstance_p1_spec.rs</code>): it is
+the spawning process's RESOLVED executable (<code>shape::resolved_exe</code>, the exact
+versioned core, never a link), its environment is inherited unchanged, so
+<code>AE_HOME</code>, <code>CONFIG_FILE</code> and the tmux server selection reach it as they reached
+the watchdog's helper, and the leg resolves its state root from that same
+selection and refuses a <code>&lt;dir&gt;</code> that is not <code>&lt;that root&gt;/sessions/&lt;name&gt;</code>
+(<code>request::leg_argv</code>, canonical): a leg under another selection refuses rather
+than act on another instance's session.</p>
+<p>Stop, end and rename of the orchestrator's own session stay refused. The seat
+learns the form from charter version 4 (<code>config::SEAT_CHARTER_4_MARKER</code>, the
+"queues a move of this seat" sentence): a running orchestrator whose launch
+recorded charter 3 gets ONE charter update turn from its watchdog after the
+upgrade, and a launch stamped 4 gets none.</p>
+<p>The session's identity stays: <code>meta_agent</code>, <code>session_id</code>, the seat overlay,
+<code>main_pane</code>, the charter, the desk board, memos and the journal are not touched;
+the move mints a new <code>launch_id.main</code>, which the dispatcher proof requires to be
+present, and the new start stamps its charter and relay context as any start does.
+A headroom episode the guards hold is tried at most twice and is not retried; the
+seat then moves on its limit episode, whose rounds are.</p>
+<h4 id="the-orchestrators-move-of-another-sessions-seat-reseatrun_as_orchestrator">The orchestrator's move of another session's seat (<code>reseat::run_as_orchestrator</code>)<a class="headerlink" href="#the-orchestrators-move-of-another-sessions-seat-reseatrun_as_orchestrator" title="Permanent link">&para;</a></h4>
+<p>The pain: a lead of another session hits its vendor limit, its own session can run
+nothing, and auto reseat has no row for its profile. Before this, every reseat the
+orchestrator seat ran for another seat refused (<code>request::only_itself</code> for the
+proved seat, <code>caller_of</code> for any other stamped pane), so the seat sat at its limit
+line until a human came.</p>
+<p>From the proved dispatcher seat, <code>ae reseat &lt;session&gt; &lt;agent&gt; --using &lt;profile[@client]&gt;</code> naming a session that is NOT its own (its name or a rename
+alias, <code>names_own_session</code>) and carrying no <code>--cancel</code> goes to
+<code>reseat::run_as_orchestrator</code> (<code>src/lib.rs::run_seat_reseat</code>, the same one class
+read). Its own session and every withdrawal stay the queued request above. The
+move is a human's reseat in every gate — the same <code>move_seat</code>, admission,
+lifecycle lock, send-lock, pair gate, vendor block, carry check and dead proof —
+with four differences, and none of them relaxes a gate:</p>
+<ul>
+<li><code>--stop-unknown</code> refuses before the target's lifecycle lock and before any stop, and
+  changes nothing.</li>
+<li>The stop runs <code>StopPolicy::Limit</code>: only the vendor's limit line over an empty box,
+  proven on BOTH readings (<code>limit_proven</code>, <code>may_stop</code>), lets it stop the tool. Two
+  idle readings are not a proof for this caller, a seat whose tool is not running
+  shows no limit and refuses (<code>no running tool</code>), and a Busy frame refuses on its
+  first reading as always. The refusal reads <code>Error: limit not proven (&lt;why&gt;)</code>,
+  <code>&lt;why&gt;</code> from the same <code>frame_gap</code> reasons with an idle reading judged as unknown.</li>
+<li>Under the target's lifecycle lock, after the keep and carry checks
+  (<code>dispatched_gate</code>, <code>Route::Dispatched</code>), the EXACT destination the move runs must
+  use the seat's recorded binary on a portable adapter, and <code>travels</code> must agree with
+  the evidence the move consumes: a keep the keep rule takes, or a carry whose Check
+  ran. A move that would seed a fresh conversation refuses. Its successor launch is
+  minted here; its strict resume record is staged at the stop's last word, past the
+  frame proof and before the kill, so a refused stop binds nothing.</li>
+<li>Past the stop the move is strict (<code>Prepared::strict</code>), as an orchestrator's own
+  guarded move is: a copy that fails, or a kept conversation no longer in its store,
+  never falls back to a seed pack. The seat goes back on its old profile, resuming
+  its untouched source (<code>hold_back</code>), and the move refuses.</li>
+</ul>
+<p>No automatic policy (observed choice, pair policy, lead floor, background-task stop)
+binds it, and none of its relaxations reach it.</p>
+<p>Every refusal ends with <code>The owner runs, in the owner's own terminal: ae reseat &lt;session&gt; &lt;agent&gt; --using &lt;profile[@client]&gt;</code>. A refusal before the stop leaves the tool
+running and the records untouched; a refusal after it (the dead proof, or <code>hold_back</code>)
+says what it left, as a human's reseat does. A move is recorded
+in the TARGET session's journal exactly as a human's: <code>reseat</code> rows with actor
+<code>ae/orchestrator</code> (<code>tracked::ORCHESTRATOR_DISPLAY</code>) and <code>caller_pane</code> the seat's
+pane; the seat's own journal gets no <code>reseat</code> row. The moved seat's lead pair and
+spawner (<code>autoreseat::recipients</code>) are then told through the target session's own
+<code>send</code> helper, bound to the incarnation the meta records, sent from the seat's
+process, so the message is the seat's own and no automatic row is written. The
+owner's standing rule authorizes the move; no <code>--owner-input</code> and no
+<code>--cross-session</code> apply to it.</p>
+<h3 id="a-lead-moves-the-orchestrator-at-its-limit">A lead moves the orchestrator at its limit<a class="headerlink" href="#a-lead-moves-the-orchestrator-at-its-limit" title="Permanent link">&para;</a></h3>
+<p><code>Route::Peer</code> uses the caller proof of <code>ae orchestrator --restart</code>. Only a lead
+or colead of another session may move the unique live orchestrator main.
+<code>PeerMove</code> checks the role, session UUID, tmux server and start, main pane and
+tool launch again under the lifecycle lock. Two leads therefore cannot spend
+the same limit twice, even if the successor uses the same pane.</p>
+<p>The caller supplies only <code>--using &lt;profile[@client]&gt;</code>. The ordinary destination
+checks apply. The automatic profile policy does not select or restrict the
+destination. Under the pane's send lock, both readings must pass
+<code>harness_state::standing_limit</code> and the stop checks. A draft, a dialog or a
+running turn refuses the move. The orchestrator keeps its chat admission lock,
+journal check and guarded continuation. Only after the last reading does ae
+stage the strict resume record. The orchestrator's <code>reseat</code> row and one chat
+notice name the lead, the usage limit and the result.</p>
+<h3 id="the-pair-guard-305">The pair guard (#305)<a class="headerlink" href="#the-pair-guard-305" title="Permanent link">&para;</a></h3>
+<p>A seat with a review-pair partner is never moved onto the partner's provider by
+auto reseat. The partner comes from the roster alone (<code>autoreseat::partner</code>): in
+a <code>layout = lead-pair</code> session <code>main</code> and <code>worker.0</code> are each other's, before any
+name; otherwise two SPAWNED seats named <code>&lt;name&gt;</code> and <code>&lt;name&gt;-nav</code>. Those name
+links are walked over every spawned seat, and a seat whose linked group holds
+more than two seats (a chain <code>x</code>, <code>x-nav</code>, <code>x-nav-nav</code>, or a linked name written
+twice) is AMBIGUOUS: paired with a partner nothing proves, never unpaired. A seat
+no name links is solo, whatever else the roster holds, and a solo seat's choices,
+records and notices are exactly what they were. Nothing is persisted: the link is
+re-read from the roster every time.</p>
+<p>A provider is proven from a resolved command alone (<code>tool::served_provider</code>):
+Claude Code is Anthropic, Codex OpenAI, Muse Meta, Grok Build xAI, the legacy Gemini CLI adapter (superseded by agy) is
+Google — unless the command carries an <code>env</code> prefix, a leading assignment other
+than the tool's own account variable, codex <code>--oss</code>, <code>--profile</code>, <code>-p</code> or a
+<code>model_provider</code> config pair, or muse <code>--provider</code> naming another lab.
+Antigravity and OpenCode prove none (their in-pane model switch reaches other
+labs), nor does an unknown tool. A SEAT serves what its CURRENT roster row
+resolves to — its recorded profile through its recorded client, as its own
+launch reads it — and only while that command's tool is the tool the row records
+running (<code>agent_bin</code>); a disagreement, or anything ae cannot read, proves
+nothing. A CANDIDATE serves what its profile resolves to, as a move to it
+resolves it (<code>leg::pair_of</code>).</p>
+<p>Every chooser — the first-sight forecast, the trigger and the leg — runs
+<code>autoreseat::choose_paired</code>: after every other rule, a candidate is usable only
+when the partner's provider and the candidate's are both proven and differ
+(<code>PairGuard::judge</code>); the rest are passed over as <code>partner's provider</code> or
+<code>provider unproven</code>, and the order among the usable ones is the order it always
+was. There is no exception on any route: headroom, a drawn limit and an urgent
+start all HOLD rather than collapse a pair. A pair ALREADY collapsed — the seat
+and its partner both proven on one provider (<code>PairGuard::collapsed</code>) — has no
+diversity to protect: it still prefers a candidate that makes it diverse, and
+with none moves to the best candidate PROVEN on that same provider
+(<code>PairGuard::stays</code>), its <code>auto-reseat-done</code> summary and its one notice led by
+<code>pair-provider: pair stays on &lt;Provider&gt;</code> and no collapse line after it; an
+unproven candidate stays passed over, so with only those it holds, and an
+unproven seat or partner gets no such fallback. With nothing usable, and at least one
+candidate passed over by the guard alone, the leg or trigger journals
+<code>auto-reseat-refused</code> with the class <code>pair-provider</code>, naming what the seat
+serves and what its partner serves (or that the partner's provider is unproven,
+or the link ambiguous), and tells it as every refusal is told; a refusal for
+quota, history or configuration alone keeps <code>no-candidate</code>, byte for byte. A
+headroom refusal stays closed until the re-arm, a limit one cools and retries
+as ever, and a later round refusing for the very same reason under the same key
+is journaled but not told again. Manual <code>ae reseat</code> is not guarded and prints
+what it always printed.</p>
+<p>A seat whose partner has an attempt in flight declines at the trigger, writing
+nothing. The binding check runs under the session's lifecycle lock — the one
+lock every move of either half takes, held through the meta move — in
+<code>reseat::prepare</code>'s automatic gate, before any carry check or stop
+(<code>leg::pair_changed</code>): the partner's row read under that lock, against the
+destination's provider. A pair the chosen destination no longer keeps on two
+proven providers, and that it does not stay on as above (<code>stays_serving</code>, the
+same proof as the chooser's), holds as <code>auto-reseat-held</code> <code>pair-changed</code>
+(transient), with nothing stopped. After an automatic move the leg reads the
+pair once more, BEFORE the move's record, and judges what it says on that read
+(<code>autoreseat::after_move</code>): the <code>pair stays on &lt;Provider&gt;</code> lead only when the
+move was the already-collapsed fallback and the pair still serves only that
+provider; otherwise a pair no longer on two proven providers is told one more
+line, <code>auto reseat: pair-provider collapse: …</code>, beside the move's own notice,
+and a pair made diverse meanwhile is told neither. Two test
+seams, <code>@auto-reseat-pair</code> (after the choice, before the lifecycle lock) and
+<code>@auto-reseat-after</code> (after the move returns, before that read), ride the
+existing read gate (<code>src/lib.rs::read_gate</code>).</p>
+<p>Named residuals, a command-based approximation: a profile or client edited in
+config after its seat launched, with no change of tool, reads as the edited
+command; a reroute inside a tool's own config file (codex <code>config.toml</code>, Claude
+Code <code>settings.json</code>) is invisible; and a manual partner move after an automatic
+move's lifecycle lock drops is told only when it lands before the leg's
+post-move read, and otherwise neither blocked nor told.</p>
+<h3 id="headroom-episodes">Headroom episodes<a class="headerlink" href="#headroom-episodes" title="Permanent link">&para;</a></h3>
+<p>A seat can be moved BEFORE its limit. With <code>[workspace] auto_reseat_at</code> (global,
+<code>95</code> by default, <code>off</code> disables, <code>50</code>-<code>100</code>; anything else is <code>95</code> with one note
+the daemon journals target-less as <code>auto-reseat-notice</code> once per start), the
+lead seats may have their own threshold in
+<code>auto_reseat_lead_at</code> (global, <code>50</code>-<code>100</code> or <code>off</code>; if the row is absent
+or unusable, ae uses <code>auto_reseat_at</code> instead. An unusable row gets its
+own note ending <code>; auto_reseat_at used</code>). Every threshold below, the crossing,
+the 5-point gap, the leg's recheck, a candidate's <code>no headroom</code> and the
+return band, is the one that applies to the seat judged; <code>off</code> for lead seats
+stops headroom moves of a lead seat only, a drawn limit and an urgent start
+move it as before. Every decision leg judges the CURRENT threshold (#311): a
+threshold set or raised applies at once to an episode already open, a watchdog
+restart included, and no threshold is remembered. The daemon judges every eligible seat whose limit latch does NOT stand against its
+OWN client scope — the one <code>quota::recorded_identity</code> join the throttle line and
+the checkpoint ask make — over its held quota observation: the worst usable
+(fresh or stale) window proven at least one day long, rows scoped to another
+model family left out, by the one derived percentage. A codex scope is its whole
+config home, and each rostered conversation's rollout keeps its own last
+reading, so per window (bucket, qualifier and length) only the newest usable
+reading of the scope counts: one a newer usable reading of the same window
+supersedes — stale or fresh — decides nothing, a tie keeps the worse, and a
+lone stale reading still binds (<code>autoreseat::current</code>, applied in
+<code>leg::own_scope</code>, which retires a spend cap by the same rule: a capped reading
+counts only while no newer usable reading of its window exists, #311; auto effort and the app's lead/colead weighing read the same
+scope, and auto effort records tied readings of one window ONCE: the worst tied
+reading opens its episode, the record keeps the latest tied reset, none when any
+tied reading states none, and the step back up needs every tied reading under
+the band, or that recorded reset passed, while no newest usable long reading is
+at or past the threshold). At or past the threshold it books
+<code>auto-reseat-headroom</code>, whose <code>ts</code> is the episode KEY and whose summary,
+<code>headroom &lt;pct&gt;% &lt;window&gt;</code>, every later record of the episode quotes whole. The
+episode moves the seat only while the scope reads at or past the CURRENT
+threshold (the daemon, the trigger and the leg all ask <code>Room::Crossed</code>); within
+5 points below it the episode stays OPEN under that key and moves nothing, so a
+later crossing moves the seat again without a new opener (#311). It is re-armed by <code>auto-reseat-headroom-cleared</code> (<code>ref</code> the key)
+only once it reads strictly below threshold minus 5 with no attempt open; a
+terminal outcome therefore stays until then — one refusal per episode, not per
+cycle — while a move ends it, since the seat's account changed. No usable reading
+decides nothing either way.</p>
+<p>The rest is the limit path's: the same grace from the key, the same holds — plus
+<code>held: the seat's frame is not proven idle</code>, because a headroom move never ends a
+turn and a frame the classifier cannot prove idle (muse, a fresh claude) is not
+one, and <code>held: background work of the seat still runs</code>, for a frame with a
+background marker — the same two attempts, the same trigger, leg, records and endings, each
+summary naming the trigger. A hold the journal already ends on is not named
+again, a daemon restart included. The trigger re-reads the scope and declines
+once it has relief, and the detached leg reads it once more under the seat lock
+before it moves: a headroom episode whose account no longer reads at or past
+the threshold, or reads nothing usable, has its attempt closed <code>held: the account no longer reads at the headroom threshold</code> with the seat untouched; a limit or an
+urgent start's episode is not re-judged there. The chooser judges each candidate
+account by its own newest usable reading per window, never by another
+account's, and adds two skips: <code>no headroom</code> for a candidate
+with a usable window at or past the threshold that is proven at least one day
+long or critical, and <code>left on headroom</code> for a
+profile the seat left on headroom until a reading after the move proves it
+below the threshold, or its reset passed. A successful headroom attempt names
+each candidate it passed over. A drawn limit outranks the whole path: a latched
+seat is the limit path's alone, which moves exactly as before, and a limit move
+still takes a candidate past the threshold. The move's shell is no death and
+books no limit.</p>
+<p>The two kinds are ONE path for the seat. An attempt in flight under either
+kind decides the seat until it has an outcome, so a limit drawn meanwhile books
+no second attempt and an unlatched seat opens nothing; a limit supersedes only
+a headroom episode no attempt is moving. An <code>auto-reseat-refused</code> or
+<code>-failed</code> under the live key of either kind closes EVERY episode still open on
+the seat, and a move closes both whatever its <code>ref</code>; an outcome under a key
+neither holds closes nothing. A limit episode closed <code>refused</code> or <code>failed</code>
+waits out its cooldown (and is then due again, up to its third closing), a
+closed headroom one for its re-arm. A spent limit episode waits for
+<code>alert-cleared</code> and a fresh <code>limit</code>. After a <code>done</code>, a new start can also
+open an episode as described <a href="#automatic-reseat">above</a>. The
+kind a profile was left on is the kind of the attempt that moved it, judged when
+that attempt was journaled, so an opener booked in the same second afterwards
+cannot relabel the move.</p>
+<h3 id="moving-back-305">Moving back (#305)<a class="headerlink" href="#moving-back-305" title="Permanent link">&para;</a></h3>
+<p>An automatic move is a detour. Once the account the seat left proves room
+again, the watchdog moves an idle seat back to where it started, through the
+same trigger, leg, records and endings, as a third kind of episode: RETURN.</p>
+<p><strong>The chain.</strong> <code>autoreseat::chain</code> folds the seat's journal in append order,
+from its newest <code>spawn</code>. A watchdog <code>reseat</code> that moved the seat
+(<code>reseat::moved_seat</code>), closed by a LATER watchdog <code>auto-reseat-done</code> of a
+limit or headroom attempt, is one hop; the first hop's <code>done</code> names the ORIGIN
+(its <code>ref</code>: the profile left, or <code>profile@client</code> when the seat that left
+recorded a well-formed client, <code>meta::left_ref</code>) and its <code>ts</code> is <code>away_at</code>, and later hops keep
+both. Any <code>reseat</code> journaled by anyone but the watchdog — a move, a stop, or one
+that only says the seat already uses that profile — ends the chain, and so does
+a <code>spawn</code> or a return's own <code>done</code>. A <code>done</code> with no moved <code>reseat</code> before it
+proves nothing. <code>ae reseat</code> journals its record with the target's slot and no
+session, so <code>autoreseat::addressed</code> takes a <code>reseat</code> record by its exact name
+and slot with no session key at all; every other record is addressed by the
+routing rule. Only the root counts: a seat moved A → B → C goes back to A, never
+to B, and an intermediate profile is never a destination. The origin is resolved
+through TODAY's config: a profile gone from it leaves the seat where it is, and a
+profile whose command was edited since the move binds the seat to the account
+and model that command names now. The chain is read from the journal alone, so a
+seat moved automatically before this release, with its history intact, can
+return too. A root that carried a client is served only by its profile on that
+recorded client (<code>leg::serves_origin</code>; a bare root by its profile alone, as
+before) and resolves through the ONE pair gate <code>ae reseat --using profile@client</code> takes (<code>reseat::resolution</code> → <code>resolve_pair</code>): never the bare
+profile's default account. An older ae that reads such a root resolves it as a
+profile name, fails, and holds silently; no reader parses the <code>ref</code> otherwise.</p>
+<p><strong>The proof.</strong> <code>leg::home</code> reads the origin's accounts from the one held quota
+observation (<code>leg::origin_samples</code>): every row of every group naming the origin
+profile (a pair root: every group of the tool and canonical source its client's
+store resolves to, <code>quota::account_identity</code>), each rollout, rows scoped to another model family than the origin's pin
+left out, and rows ae cannot judge KEPT. <code>autoreseat::return_ready</code> then needs,
+for every window of those accounts present NOW, its NEWEST reading to be judged,
+fresh, observed strictly after <code>away_at</code>, and strictly below the band; a tie at
+the newest stamp must agree. The band is the seat's own threshold − 5: <code>auto_reseat_at</code> − 5, or <code>auto_reseat_lead_at</code> − 5 for a lead seat when that row is a number (95 − 5 when the threshold that applies is <code>off</code>).
+At least one window proven a day long must be among them, and the worst such one
+is the cause: <code>return to &lt;origin&gt;: &lt;pct&gt;% &lt;window&gt;</code>. Stale, unknown, reset-passed,
+unjudged, unstamped, or tied-opposing readings deny it; a passed reset alone
+proves nothing, while a fresh healthy reading after <code>away_at</code> proves a manual
+reset. A usable spend cap on an origin account that no newer usable reading of
+the same tool, source and window superseded, or another seat of the session
+latched on one (<code>leg::origin_blocked</code>), denies it too.</p>
+<p><strong>The episode.</strong> With the proof and no return episode open, the daemon books
+<code>auto-reseat-return</code> (its <code>ts</code> the key, its summary the cause). A drawn limit
+outranks it and so does any headroom episode: a seat its own account presses is
+the headroom path's. An unmapped seat — no <code>[auto_reseat]</code> row, no family — may
+still go home, since the origin is the return's one candidate; only the return
+path decides it. The rest is the limit path's: the plain grace and the plain
+frame (a resume's waivers never apply, and a return never takes
+<code>StopPolicy::QuietStart</code>), the same rounds and cooldowns, the pair guard, and a
+<code>done</code> whose <code>ref</code> is the profile left (the substitute) and whose summary names
+the return. A return's <code>done</code> never makes the substitute a profile "left on"
+pressure. The daemon holds a return SILENTLY: a busy, drafted or unread seat
+books no hold, attempt or notice record. The trigger and the leg re-derive the proof: gone, the leg closes the
+attempt <code>held: the origin account no longer proves room</code>
+(<code>held: the seat is no longer on its automatic chain</code>, <code>held: the return is not due yet</code>).
+Under the lifecycle lock <code>reseat::prepare</code> re-checks that the chain's newest move
+and the locked row's profile are still what the return was chosen from
+(<code>leg::return_changed</code>); anything else holds as <code>return-changed</code> (transient)
+with nothing stopped.</p>
+<p><strong>A refused pair root.</strong> When the pair gate refuses a root that carried a
+client (not approved, a client gone or on another adapter, an account the
+launcher cannot prove), <code>leg::home</code> returns that reason (<code>HomeRead::refusal</code>)
+and no proof is read. The daemon opens the return
+(<code>return to &lt;origin&gt;: the pair gate refuses it</code>) and decides it, and the
+trigger (<code>leg::plan_refused_return</code>) or the leg under the seat's lock closes it
+ONE <code>auto-reseat-refused</code>: <code>other: return to &lt;origin&gt; refused: &lt;the gate's reason&gt; (&lt;opener&gt;)</code>, told as every ending, before anything is chosen, stopped,
+typed or started. That one record keeps the reason whole up to <code>REASON_MAX</code>
+(600), its cut marked <code>…</code>, one clean line, the opener quoted in at most 160
+with its own cut marked (<code>leg::refused_return</code>, lead ruling
+ae-20261117T175826Z-d479b819); every other leg record stays at
+<code>SUMMARY_CHARS</code> (160). The daemon and the trigger both read that record back
+(<code>leg::root_refusal_told</code>: the episode's key, the seat, the refused action and
+the record's head): until the episode holds it, an earlier round that failed or
+was refused for another reason is no bar beyond its cooldown; once it does,
+nothing decides the episode again, no cooldown and no give-up, and the seat
+holds on its substitute, never on the default account, until a human moves
+it, a spawn, or the chain ends.</p>
+<p><strong>The flap limit.</strong> A seat goes home at most <code>MAX_RETURNS</code> (2) times in a rolling
+24 h, counted from return <code>done</code>s in the journal, so a restart forgets nothing.
+Past it the daemon journals <code>auto-reseat-held</code> once per chain, <code>other: held: returned 2 times in 24 h; move it back by hand (ae reseat &lt;session&gt; &lt;agent&gt; --using &lt;origin&gt;)</code>, and tells it as every ending.</p>
+<p>Nothing new is configured: <code>auto_reseat</code>, <code>auto_reseat_sessions</code> and the
+switch's scope gate a return as they gate every move, and with quota off no
+reading proves anything, so nothing returns. Named residuals: an origin whose
+account no seat writes stays dark (a fresh reading needs a writer on it, so a
+seat may wait on its substitute); a short window that vanishes from the
+observation is no longer judged, since only the windows present now are; an
+origin account that fills again right after a return moves the seat away again
+through the ordinary paths, bounded by the flap limit; an origin whose tool ae
+reads no quota for never returns; a busy seat waits for an idle frame
+however long that takes; and an origin that ran on a <code>profile@client</code> pair
+returns to its BARE profile, the profile's own account — the chain records the
+origin's profile only, and the return's readiness is judged on that same
+default account, so it is not unsafe, just not the original login (follow-up
+with automatic <code>@client</code> destinations, which no automatic move chooses today).</p>
+<h3 id="a-resume-on-an-exhausted-seat">A resume on an exhausted seat<a class="headerlink" href="#a-resume-on-an-exhausted-seat" title="Permanent link">&para;</a></h3>
+<p>A stopped session started onto a dead account should not spend a failed turn, or
+a grace, finding that out. So a resuming launch writes <code>launch_settled=&lt;epoch&gt;</code>
+once, after its last launch turn ended, whatever each outcome was. The rebuild
+of every launch drops the row, and a new session or a crash before it leaves
+none: without it nothing changes. <code>autoreseat::start_fact</code> takes it only when it
+is no older than <code>started</code> and not in the future. A slow serial delivery delays
+every seat behind it; the window starts when delivery ends, not when it began.</p>
+<p>For <code>START_WINDOW_SECS</code> (360) after that, <code>leg::start_read</code> is the ONE read every
+actuator asks: the daemon's step, the trigger, the leg, the effort step and leg,
+and the quota notices. It needs the seat in auto reseat's reach, then a FRESH
+window of its own account binding its model at 100 judged percent, of any length
+and whatever <code>auto_reseat_at</code> says, or a fresh spend cap. The newest reading of a
+window rules, a tie between opposed readings proves nothing, and another window
+never answers for this one. Stale, unknown, uncorrelated or absent readings prove
+nothing.</p>
+<p>Binding is stricter here than for an ask or a headroom reading: an account-wide
+window binds, and a model-scoped one binds only when <code>quota::scoped_here</code> proves
+the window's family and the pin's are the same recognized family. So a pinless
+seat, or an unknown qualifier, does not move on a resume however full that
+window reads; it takes the ordinary paths.</p>
+<p>An urgent seat opens the ordinary <code>auto-reseat-headroom</code> episode, and the same
+trigger, leg and records carry it, so resume semantics, rounds and cooldown stand.
+Only two waits change: the grace is waived for an episode keyed inside the window,
+limit or headroom, and client input holds for <code>deliver::VIEW_GRACE</code> instead of the
+grace. A busy, drafted, unread or prompting frame holds as ever. So does an
+unproven one, with one exception below. Three more seams follow from a move that
+may run before a turn could:</p>
+<ul>
+<li>An armed brief of the current incarnation on the live pane blocks urgency: the
+  move mints a new launch id, which would end the record undelivered. Once it is
+  delivered the seat moves.</li>
+<li>A seat that urgent gets no quota advisory or checkpoint ask, because any turn on
+  its account would fail, and effort stands down as it does for a drawn limit.</li>
+<li>No lock spans the trigger and the leg, so the leg reads again. An attempt ahead
+  of its plain grace whose proof has gone closes <code>auto-reseat-held</code>, and the next
+  cycle decides by the plain grace.</li>
+</ul>
+<p>A resumed claude never reads idle: claude 2.1.316 draws its last reply over an
+empty box and no done row, so the classifier says <code>Unknown</code> and a move would hold
+for good, on exactly the seat this section is for. <code>autoreseat::quiet_pair</code> proves
+that frame instead, for an urgent episode alone (<code>StartRead::frame</code>): two captures
+that match byte for byte, hint rows included, with the tool's own box drawn and
+empty, no spinner and no human prompt. The classifier does not change. Three pairs
+are taken, each owing nothing to the others: the daemon compares consecutive
+cycles, the trigger takes its own <code>deliver::FRAME_GAP</code> apart, and the stop takes
+its two under the send lock. The stop reaches it only as <code>StopPolicy::QuietStart</code>,
+which only <code>run_as_watchdog</code> sets and no word of <code>ae reseat</code> names, and its last
+word re-reads <code>start_read</code> under its locks. A real claude's hint rows settle within
+40 s and then held for the 200 s measured, so a default 60 s pair lands. Moving at
+the default interval takes about two minutes: one cycle opens, the next attempts.</p>
+<p>A first quota pass may run before the seat feeds its first reading, 2-3 s into a
+real claude start, so the daemon takes ONE follow-up pass 5 s after settling,
+outside the cadence's counter. It runs only with a seat in auto reseat's reach, so
+an off or excluded session reads exactly as before, and never at
+<code>quota_every_secs = 0</code>.</p>
+<p>With the threshold that applies to the seat <code>off</code> (<code>auto_reseat_at = off</code>, or <code>auto_reseat_lead_at = off</code> for a lead seat) the seat's <code>Room</code> reads <code>leg::own_relief</code>: relief needs
+a healthy fresh window, and every exhausted reading answered by a strictly newer
+healthy one of its own window, short windows included. A tie, a window still full
+or no fresh window says nothing. A later start ends an earlier start's
+episode with <code>-headroom-cleared</code>, then opens its own, so each start answers for
+itself and a refusal is one per start.</p>
+<p>What this does not reach, each behaving as before: an account with no statusline
+feed, codex before its first turn, a fresh claude's logo frame (<code>Unknown</code>, held), a
+status line that never stops changing (no pair, held), a watchdog interval over
+180 s, a limit episode keyed before settling, an effort
+restart before settling, an in-band reading first seen before settling (the watchdog starts ahead of phase
+2, so this is the usual first pass, and it books today's ask: that turn fails, the
+limit path picks it up, and the seat moves all the same), an episode held past the window (effort no longer stands down
+for it), and a brief record on the pane the stop took, which brief retry gives up
+on its own. The plain grace path still does not wait for an armed brief.</p>
+<p>A seeded successor is handed the seat pack, whose declared-state section reads
+<code>ae reads this as YOUR declaration until you re-declare</code>: the predecessor's
+last declaration stands for the successor until it declares its own. A carried
+seat gets no pack — it continues its own conversation.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../events/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Events">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Events
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../bridge-protocol/" class="md-footer__link md-footer__link--next" aria-label="Next: Bridge protocol">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Bridge protocol
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

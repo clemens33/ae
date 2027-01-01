@@ -1,0 +1,2724 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/troubleshooting/">
+      
+      
+      
+      
+        <link rel="prev" href="../upgrade/">
+      
+      
+        <link rel="next" href="../internals/architecture/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Troubleshooting - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/site.css">
+    
+    <script>__md_scope=new URL("..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="./.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Troubleshooting
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="./.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../internals/architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="./.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tmux-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>tmux</code> not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agent-cli-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agent CLI not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-opencode-seat-shows-a-different-variant-than-the-profiles--or-none" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        An OpenCode seat shows a different variant than the profile's <code>#…</code>, or none
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae--says-looks-like-a-mistyped-ae-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae &lt;word&gt;</code> says <code>looks like a mistyped ae command</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tmux-kill-server-says-unknown-command-ae-kill-server-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>tmux kill-server</code> says <code>unknown command: ae: kill-server refused</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae-installed-but-command-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae</code> installed but command not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-correct-a-damaged-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How to correct a damaged line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-wont-resume-cleanly" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session won't resume cleanly
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-session-refuses-to-resume-after-a-reboot" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Every session refuses to resume after a reboot
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#helpers-feel-out-of-date-after-upgrading-ae" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Helpers feel out of date after upgrading ae
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-dead-panes-launch-line-fails-after-upgrading-unknown-command--ae-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A dead pane's launch line fails after upgrading (<code>Unknown command: ... ae-core</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-feels-stuck" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session feels stuck
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae-reseat-says-it-is-waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae reseat</code> says it is waiting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#send-reports-refused-abandoned-held-or-unconfirmed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>send</code> reports REFUSED, ABANDONED, HELD, or UNCONFIRMED
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-chat-line-stays-queued-or-paused" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A chat line stays <code>queued</code> or <code>paused</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reply-rejected-request--is-assigned-to-slot-" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>reply</code> rejected: <code>request … is assigned to slot …</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watchdog-keeps-nudging-an-agent-thats-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Watchdog keeps nudging an agent that's done
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watchdog-alerts-but-im-not-at-the-terminal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Watchdog alerts but I'm not at the terminal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#codex-session-id-capture-failed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Codex session id capture failed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pane-shows-null-agent-label" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Pane shows <code>(null)</code> agent label
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-clicks-do-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status-line clicks do nothing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-link-in-ae-app-does-not-open-on-click" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A link in <code>ae app</code> does not open on click
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-fish-or-zsh" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using fish or zsh
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-wsl2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On WSL2
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-macos--non-ubuntu-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On macOS / non-Ubuntu Linux
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-test-suite-loads-the-machine-or-leaves-files-behind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The test suite loads the machine or leaves files behind
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-build-fails-with-sccache-error-failed-to-create-temp-dir" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A build fails with <code>sccache: error: Failed to create temp dir</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-look-when-things-break" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where to look when things break
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#filing-a-bug" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filing a bug
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-codex-busy-steer-is-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The codex busy steer is off
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../internals/theme/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#tmux-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>tmux</code> not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#agent-cli-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Agent CLI not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#an-opencode-seat-shows-a-different-variant-than-the-profiles--or-none" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        An OpenCode seat shows a different variant than the profile's <code>#…</code>, or none
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae--says-looks-like-a-mistyped-ae-command" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae &lt;word&gt;</code> says <code>looks like a mistyped ae command</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tmux-kill-server-says-unknown-command-ae-kill-server-refused" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>tmux kill-server</code> says <code>unknown command: ae: kill-server refused</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae-installed-but-command-not-found" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae</code> installed but command not found
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-correct-a-damaged-line" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        How to correct a damaged line
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-wont-resume-cleanly" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session won't resume cleanly
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#every-session-refuses-to-resume-after-a-reboot" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Every session refuses to resume after a reboot
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#helpers-feel-out-of-date-after-upgrading-ae" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Helpers feel out of date after upgrading ae
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-dead-panes-launch-line-fails-after-upgrading-unknown-command--ae-core" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A dead pane's launch line fails after upgrading (<code>Unknown command: ... ae-core</code>)
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#session-feels-stuck" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Session feels stuck
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#ae-reseat-says-it-is-waiting" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>ae reseat</code> says it is waiting
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#send-reports-refused-abandoned-held-or-unconfirmed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>send</code> reports REFUSED, ABANDONED, HELD, or UNCONFIRMED
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-chat-line-stays-queued-or-paused" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A chat line stays <code>queued</code> or <code>paused</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reply-rejected-request--is-assigned-to-slot-" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>reply</code> rejected: <code>request … is assigned to slot …</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watchdog-keeps-nudging-an-agent-thats-done" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Watchdog keeps nudging an agent that's done
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#watchdog-alerts-but-im-not-at-the-terminal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Watchdog alerts but I'm not at the terminal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#codex-session-id-capture-failed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Codex session id capture failed
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#pane-shows-null-agent-label" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Pane shows <code>(null)</code> agent label
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#status-line-clicks-do-nothing" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Status-line clicks do nothing
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-link-in-ae-app-does-not-open-on-click" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A link in <code>ae app</code> does not open on click
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-fish-or-zsh" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using fish or zsh
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-wsl2" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On WSL2
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#on-macos--non-ubuntu-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        On macOS / non-Ubuntu Linux
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-test-suite-loads-the-machine-or-leaves-files-behind" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The test suite loads the machine or leaves files behind
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-build-fails-with-sccache-error-failed-to-create-temp-dir" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        A build fails with <code>sccache: error: Failed to create temp dir</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#where-to-look-when-things-break" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Where to look when things break
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#filing-a-bug" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Filing a bug
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-codex-busy-steer-is-off" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The codex busy steer is off
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/troubleshooting.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h1>
+<h2 id="tmux-not-found"><code>tmux</code> not found<a class="headerlink" href="#tmux-not-found" title="Permanent link">&para;</a></h2>
+<p>Install tmux and rerun <code>ae doctor</code>. ae fails fast on startup if tmux is missing.</p>
+<h2 id="agent-cli-not-found">Agent CLI not found<a class="headerlink" href="#agent-cli-not-found" title="Permanent link">&para;</a></h2>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>ae<span class="w"> </span>doctor
+</code></pre></div>
+<p>Look at the <code>agent:&lt;alias&gt;</code> lines. Each one verifies the agent's executable is on <code>PATH</code>. Fix the command in <code>~/.ae/config</code> or add the CLI to <code>PATH</code>. An OpenCode alias whose model ends in <code>#…</code> also shows what the profile requests; see <a href="../getting-started/config/#opencode-model-variants">OpenCode model variants</a>.</p>
+<h2 id="an-opencode-seat-shows-a-different-variant-than-the-profiles--or-none">An OpenCode seat shows a different variant than the profile's <code>#…</code>, or none<a class="headerlink" href="#an-opencode-seat-shows-a-different-variant-than-the-profiles--or-none" title="Permanent link">&para;</a></h2>
+<p><code>ae doctor</code> prints what the current profile requests on its <code>agent:&lt;alias&gt;</code> line. It cannot say what a
+running OpenCode selected, so the request and the seat can differ. Causes ae cannot tell apart from
+here, none confirmed by <code>ae doctor</code>:</p>
+<ul>
+<li>For a new session, OpenCode 2.2.5 prefers a saved per-model variant preference, an explicit Default
+  included, over the variant in the model word.</li>
+<li>A stored session selection can outrank both when the session's agent is absent or equals the current
+  agent.</li>
+<li>The model's catalog may not offer the variant; OpenCode then drops it without saying so.</li>
+<li>The label in the seat is not readable, so the variant is not displayed.</li>
+</ul>
+<p><code>ae doctor</code> prints a <code>variant:&lt;alias&gt;</code> row for the alias and a seat start prints one stderr line when
+OpenCode's saved per-model preference (<code>model.json</code>) differs from the profile's <code>#…</code>: it names the
+model, the variant asked and the saved one, and says OpenCode will use the saved one. To make the
+profile's request win, select the variant once in OpenCode's <code>/variants</code>, or clear that model's key
+from <code>model.json</code>. An exact resume of a stored session never gets the line, because the stored session
+selection outranks the saved preference. Tracked in <a href="https://github.com/clemens33/ae/issues/310">#310</a>.</p>
+<p>OpenCode's own <code>/variants</code> command picks a variant for a session, and it writes OpenCode's shared
+per-model preference, which can change later selections of that model in other sessions. ae never
+writes that preference for you. Details: <a href="../getting-started/config/#opencode-model-variants">OpenCode model variants</a>.</p>
+<h2 id="ae--says-looks-like-a-mistyped-ae-command"><code>ae &lt;word&gt;</code> says <code>looks like a mistyped ae command</code><a class="headerlink" href="#ae--says-looks-like-a-mistyped-ae-command" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>Error: 'sessions' looks like a mistyped ae command, not a new session name. Did you mean: ae list? ...
+</code></pre></div>
+<p><code>ae &lt;name&gt;</code> creates a session when none of that name exists, so a typo for a command (<code>ae sessions</code>, <code>ae agents</code>, <code>ae lists</code>) would have created an empty one. ae refuses to create a session named after a routed command plus <code>s</code>, or after <code>agent</code>, <code>seat</code> or <code>session</code> (singular or plural), and exits 2 with nothing written. Run the command it suggests, or pick another name. A session that already carries such a name resumes, stops and lists as usual.</p>
+<h2 id="tmux-kill-server-says-unknown-command-ae-kill-server-refused"><code>tmux kill-server</code> says <code>unknown command: ae: kill-server refused</code><a class="headerlink" href="#tmux-kill-server-says-unknown-command-ae-kill-server-refused" title="Permanent link">&para;</a></h2>
+<p>The installed ae server refuses <code>kill-server</code>, because it would end every session and background job on it at once. Nothing was killed. Stop one session with <code>ae stop &lt;name&gt;</code>; the server exits with its last session.</p>
+<h2 id="ae-installed-but-command-not-found"><code>ae</code> installed but command not found<a class="headerlink" href="#ae-installed-but-command-not-found" title="Permanent link">&para;</a></h2>
+<p>Make sure <code>~/.local/bin</code> is on <code>PATH</code>. <code>ae doctor</code> warns explicitly when it isn't.</p>
+<h2 id="how-to-correct-a-damaged-line">How to correct a damaged line<a class="headerlink" href="#how-to-correct-a-damaged-line" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Run <code>ae doctor</code>. Each <code>damaged:</code> row gives the file, the first affected line and the reason.</li>
+<li>If you can, stop the session. Keep a copy of the file before you edit it.</li>
+<li>Correct the line in an editor. In <code>memo.tsv</code> or <code>events.jsonl</code>, you can also delete the affected line.
+   Deletion loses that memo or event. The tool keeps the conversation in its own files.</li>
+<li>Run <code>ae doctor</code> again. If another line fails, correct that line too.</li>
+<li>If you stopped the session, restart it with <code>ae &lt;name&gt;</code>.</li>
+</ol>
+<p>If doctor says <code>session_id ends with a carriage return</code>, keep the id and save the
+<code>meta</code> file with LF line endings. A CRLF line ending can look like LF in your editor.
+Until then ae does not start the session again.</p>
+<p>For an invalid <code>session_id</code>, check the UUID that doctor reports from the last start.
+If doctor shows no UUID, correct damaged lines in <code>events.jsonl</code> first and run <code>ae doctor</code> again.
+You can also check <code>actor_session_id</code> in records whose <code>actor_session</code> names this session.
+Verify that the records belong to this session before you use that UUID.</p>
+<p>Doctor can miss a typo that leaves a valid line, such as a changed letter in a path.</p>
+<h2 id="session-wont-resume-cleanly">Session won't resume cleanly<a class="headerlink" href="#session-wont-resume-cleanly" title="Permanent link">&para;</a></h2>
+<p>If a start reports an invalid session id, server rows or UTF-8 text, run <code>ae doctor</code>.
+<a href="#how-to-correct-a-damaged-line">Correct the damaged line</a> before you resume.
+An empty or missing <code>session_id</code> gets a new UUID on resume.</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ae<span class="w"> </span>stop<span class="w"> </span>&lt;name&gt;
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>ae<span class="w"> </span>&lt;name&gt;
+</code></pre></div>
+<p>Resume and session capture for external agent CLIs are best-effort and depend on upstream tool storage formats, which can change. All seven supported tools get exact-session resume once their session id is captured; if capture failed or the recorded conversation is gone, ae starts fresh instead of resuming another seat's newest conversation (Claude and Grok name the new conversation with a fresh <code>--session-id</code>; the rest take the bare command).</p>
+<p>If the watchdog never steps down a solo lead, check <code>auto_reseat_lead_at</code>. With <code>auto_reseat = on</code> or <code>all</code>, a threshold of 80 or less blocks a new step down even when the global threshold is 95. Look for <code>no new step down while</code> in the session's <code>_watchdog</code> pane.</p>
+<p>Under <code>[workspace] auto_effort = on</code> (global, default off) the watchdog restarts an eligible <code>main</code>, <code>worker.0</code> or spawned seat in place one effort level down when a window of its own account at least a day long judges 80% (by default only from <code>max</code> or <code>xhigh</code>; an opt-in <code>[effort_floor]</code> row for the seat's model allows steps below <code>high</code> and a second step at 90%, see <a href="../getting-started/config/#workspace"><code>auto_effort</code></a>), and back up once every window that moved it reads under 75% again or has passed its recorded reset, with no long window of that account at 80%; the moved seat is told so in one <code>⟦ae:ctx⟧</code> turn, and <code>effort-applied</code>, <code>effort-restored</code> or <code>effort-failed</code> lands in the activity dialog. A seat that is busy, has a draft, a human prompt, an unanswered request, a background task shell (a session-leading shell under the tool; an idle wrapper shell and Claude Code's own file watcher do not hold) or recent client input is not restarted until it is idle again; <code>effort-held</code> names a lasting reason once — <code>model-drift</code> when the pane draws a model other than the one its profile pins, which ae never restarts over. An <code>effort-failed</code> spends the episode: ae makes no further attempt until the account recovers. One whose summary says <code>outcome unproven</code> lost its record on the way back up, so ae cannot say whether that restart happened; the seat should already be on its profile's effort, as its status line shows. A resume that refuses with <code>an effort change is unresolved</code> met a quota-driven effort move ae recorded but never proved finished. Set the global <code>[workspace] auto_effort = off</code> (a project <code>.ae/config</code> does not count) and resume again: the record is dropped, <code>effort-discarded</code> is journaled, and the seat starts at its profile's effort. This is a rollback, not a live change — a running tool keeps the effort it has until it is resumed. Turning the switch back on adopts nothing. A resume that says <code>resuming at effort &lt;level&gt;</code> is replaying a move ae still owns; the same switch drops it. A reseat ends the move too: it journals <code>effort-discarded</code> with summary <code>reseat</code>, and the seat runs its new profile's effort.</p>
+<h2 id="every-session-refuses-to-resume-after-a-reboot">Every session refuses to resume after a reboot<a class="headerlink" href="#every-session-refuses-to-resume-after-a-reboot" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>Error: cannot verify whether tmux session '&lt;name&gt;' is absent on its recorded server.
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>       recorded server /tmp/tmux-501/default: socket missing; last live activity
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>       2026-09-11T05:40:00Z is not before boot 2026-09-11T05:30:55Z — cannot prove
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>       the session gone. Run 'ae doctor' for the evidence.
+</code></pre></div>
+<p>A reboot takes every tmux socket under <code>/tmp/tmux-&lt;uid&gt;/</code> with it, and a missing
+socket is not by itself proof that a session is gone: a server that is still
+running answers exactly the same error once something unlinks its socket. ae
+resolves that with the host's boot time. A session whose own last sign of life
+predates the boot cannot be on any server that is running now, so a resume moves
+it to the configured server and rewrites its <code>tmux_server</code> row.</p>
+<p>The message above is the case where ae could <strong>not</strong> prove it: this session was
+last live <em>after</em> the boot it is being compared against, so it may still be
+running somewhere ae cannot reach. <code>ae doctor</code> prints both numbers — a <code>boot</code>
+row, and a <code>last-live:&lt;name&gt;</code> row per session. The same evidence decides
+<code>ae list</code>: a vanished server whose every recorded session predates the boot is
+listed as holding nothing, rather than leaving <code>unknown</code> rows and an "inventory
+incomplete" warning.</p>
+<p><code>stop</code>, <code>end</code> and <code>reboot</code> never use this reasoning. They are irreversible, so
+they still require the server's own answer.</p>
+<p>Three things leave a session unprovable, and <code>ae doctor</code> says which:</p>
+<ul>
+<li><strong><code>no recorded live activity</code></strong> — a session so old it carries none of the
+  facts ae reads. Nothing is damaged; there is simply nothing to compare.</li>
+<li><strong><code>is there and could not be read</code></strong> — a record that exists and is unreadable:
+  wrong permissions, a directory where a file belongs, or a file whose contents
+  are not a moment. Repair or delete the named file and the session becomes
+  provable again. Damaged evidence never falls back to an older record, because
+  that older record would then authorise an absence the damaged one might
+  contradict.</li>
+<li><strong>the boot time itself is unreadable</strong> — nothing to compare against at all.</li>
+</ul>
+<p><code>ae stop &lt;name&gt;</code> is <strong>not</strong> a way out of any of them: stop keeps the strict
+proof and refuses the same ENOENT, so it answers exactly the same way a resume
+does.</p>
+<p>What does work, when you know the session really is gone: give the recorded
+server something to answer with, so the strict proof applies again. Start a
+throwaway tmux server on that exact socket path, then resume normally — ae sees
+a server that answers and does not list the session, which proves it absent and
+moves it to the configured server.</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>ae<span class="w"> </span>doctor<span class="w"> </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>-E<span class="w"> </span><span class="s1">'boot|last-live'</span><span class="w">          </span><span class="c1"># which number is the problem</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>tmux<span class="w"> </span>-S<span class="w"> </span>/tmp/tmux-501/default<span class="w"> </span>-f<span class="w"> </span>/dev/null<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">     </span>new-session<span class="w"> </span>-d<span class="w"> </span>-s<span class="w"> </span>ae-recovery-probe<span class="w"> </span>sleep<span class="w"> </span><span class="m">300</span>
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>ae<span class="w"> </span>&lt;name&gt;<span class="w">                                      </span><span class="c1"># resumes and re-homes</span>
+</code></pre></div>
+<p>The throwaway session is inert and dies with its <code>sleep</code>; nothing writes to your
+session metadata but the resume itself.</p>
+<h2 id="helpers-feel-out-of-date-after-upgrading-ae">Helpers feel out of date after upgrading ae<a class="headerlink" href="#helpers-feel-out-of-date-after-upgrading-ae" title="Permanent link">&para;</a></h2>
+<p>Upgrading needs no refresh: stop/resume moves a session to the installed
+generation, and a running watchdog keeps its loaded body until restarted.
+<code>doctor --refresh</code> is an explicit repair/development mutation; avoid an
+unscoped refresh while sessions run. It calls the same <code>sync_session_assets</code>
+path used at session start, regenerates helpers and <code>workspace.md</code>, and runs
+the orphan sweep.</p>
+<h2 id="a-dead-panes-launch-line-fails-after-upgrading-unknown-command--ae-core">A dead pane's launch line fails after upgrading (<code>Unknown command: ... ae-core</code>)<a class="headerlink" href="#a-dead-panes-launch-line-fails-after-upgrading-unknown-command--ae-core" title="Permanent link">&para;</a></h2>
+<p>A seat's tool exited, and the shell-history line from before the upgrade names a <code>versions/&lt;V&gt;/ae-core</code> the publish has since pruned.
+(Other shells word it differently — <code>No such file or directory</code> on bash — for the same missing file.)
+From another seat of the same session, <code>&lt;session dir&gt;/relaunch &lt;agent&gt;</code> does this for you:
+it proves the seat dead, restores its recorded working directory and pastes a line that names
+the command link. In the dead pane itself, run <code>~/.local/bin/ae _run &lt;session dir&gt; &lt;slot&gt;</code>
+through the command link instead, with the same session directory and slot the old line carried.
+Sessions launched after this fix need no repair: their lines name the link already.</p>
+<h2 id="session-feels-stuck">Session feels stuck<a class="headerlink" href="#session-feels-stuck" title="Permanent link">&para;</a></h2>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>~/.ae/sessions/&lt;name&gt;/interrupt<span class="w"> </span>&lt;agent&gt;<span class="w">            </span><span class="c1"># soft cancel</span>
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>~/.ae/sessions/&lt;name&gt;/interrupt<span class="w"> </span>&lt;agent&gt;<span class="w"> </span><span class="s2">"do X"</span><span class="w">     </span><span class="c1"># cancel + redirect</span>
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>ae<span class="w"> </span>end<span class="w"> </span>&lt;name&gt;<span class="w"> </span>--keep-history<span class="w">                      </span><span class="c1"># archive the session</span>
+</code></pre></div>
+<h2 id="ae-reseat-says-it-is-waiting"><code>ae reseat</code> says it is waiting<a class="headerlink" href="#ae-reseat-says-it-is-waiting" title="Permanent link">&para;</a></h2>
+<p>After three seconds on one step, ae names the seat and the reason on a terminal.
+For example, <code>checking that its shell is idle</code> means the old tool has stopped.
+<code>checking for an account question</code> means that ae still reads the first screen.
+If Claude asks one, the last line names the pane where you answer. The command
+reports only the first slow step. Wait for its final result before you retry.</p>
+<h2 id="send-reports-refused-abandoned-held-or-unconfirmed"><code>send</code> reports REFUSED, ABANDONED, HELD, or UNCONFIRMED<a class="headerlink" href="#send-reports-refused-abandoned-held-or-unconfirmed" title="Permanent link">&para;</a></h2>
+<p><code>send</code> (and <code>ask</code> / <code>review</code> / <code>reply</code> / <code>interrupt</code>) report loudly rather than dropping a message. The stderr line names the guard that fired:</p>
+<ul>
+<li><strong><code>Pasted, but ae could not verify the whole draft. ae pressed no Enter. Check the pane before retrying.</code></strong> Inspect the draft before sending anything else. The helper prints the saved body path. The journal records <code>delivery-held</code> or keeps the ask or review action with <code>unverifiable=paste-held</code>. ae never repeats this paste automatically.</li>
+<li><strong><code>send to &lt;target&gt; REFUSED — target pane is a shell, not a running agent</code></strong> — The tool exited. ae pasted nothing.
+  Do not press Enter in that shell. Check the target session and agent name.
+  Use the <code>relaunch</code> command from <code>send</code> or <code>interrupt</code> if shown. An orchestrator must give it to the owner.
+  If no command appears, as with <code>ask</code>, <code>review</code> or <code>reply</code>, the owner can run <code>ae @&lt;session&gt; relaunch &lt;agent&gt;</code>.
+  ae checks the seat again and requires proof the tool exited. Resend only when that same seat is ready.
+  For a closed pane or a stopped session, see <a href="#pane-shows-null-agent-label">how to recover the seat</a>.</li>
+<li><strong><code>send|interrupt|brief|notice to &lt;target&gt; STOPPED — target pane is a shell …</code> or <code>… could not be proven a live agent at the last check; &lt;stage&gt;</code></strong> — the target agent went away or stopped being provable while ae was delivering. The stage says how far it got: <code>the text was pasted but no Enter was sent</code>, or <code>submission unconfirmed, no further input</code> (an Enter was sent and ae does not know its effect). A shell may hold or have run part of the text, so do not press Enter in that pane. This attempt sends no further input, and no brief retry is armed. Inspect the pane first. If the agent died, retire the seat after you check what ran. The body stays in <code>messages/</code>.</li>
+<li><strong><code>brief UNCERTAIN — the pane is a shell …</code> or <code>… could not be proven a live agent after delivery reached it</code></strong> — the same for a spawn's brief, after the paste. Dead advises <code>retire</code>; unproven advises inspection, and neither arms an automatic retry. BEFORE the paste (<code>NOTHING was pasted</code>) an unproven seat keeps the guarded automatic retry; a dead one does not, because its seat is gone.</li>
+<li><strong><code>the brief for &lt;name&gt; was pasted and Enter was sent, but ae cannot verify that it was submitted (&lt;marker&gt;)</code></strong> — ae has no readable input box for this tool (or could not read it). The seat was alive at the last check, so the spawn succeeded; look at the seat once.</li>
+<li><strong><code>send to &lt;target&gt; ABANDONED — target stayed busy (&lt;evidence&gt;)</code></strong> — for the whole wait (30 s; <code>AE_SEND_DEFER_SEC</code> overrides) the target's input box stayed non-empty or unreadable, or a human was active on the pane. The parenthesis names what held and what ae saw (<code>composer occupied: 13 content cells on 1 row</code>, <code>composer unreadable: no live prompt row</code>, <code>human input or attention on the pane: client active 2s ago</code>). For a draft, ae gives only counts. For a question that needs a human answer, ae quotes the question. Nothing was pasted, to avoid clipping that input. If the box holds text, wait until the box is empty before you re-send.</li>
+<li><strong>A send reports an occupied box after a failed Claude turn.</strong> The box may show a grey hint.
+  Claude Code 2.1.358 shows <code>Send a message to try again</code> or <code>Once fixed, send a message</code>.
+  Older versions show <code>Resend your message to try again</code> or <code>Once fixed, resend your message</code>.
+  ae also knows <code>Run /rewind to go back</code> and <code>Press up to edit queued messages</code>.
+  A send accepts only an exact hint drawn on one row, with the cursor or dim text on the first
+  letter and dim text on the rest. If you type those words, the send still waits.
+  The watchdog sees plain text. If you type a failure hint exactly, the idle clock and pane
+  mark can miss that draft. Every send checks the styled box again, including reminders.
+  An unfamiliar hint still holds delivery. Check the colors with
+  <code>tmux capture-pane -e -p -t &lt;pane&gt;</code> on the seat's server and report the hint's escape codes.</li>
+<li><strong>A trust prompt stays open with <code>auto_trust</code> on.</strong> ae answers a known Claude, Agy or Codex
+  question for the seat's recorded folder once per tool start. The <code>human-prompt</code> summary
+  explains a refusal (<code>auto_trust did not answer: &lt;why&gt;</code>).
+  In a linked worktree, Yes in Claude or Codex trusts the main checkout.
+  If ae says <code>a yes would trust the whole project &lt;path&gt;</code>, check the path and answer in the pane.
+  For automatic trust, start the worker with <code>--worktree</code> from a local session in the main checkout.
+  If ae says <code>the pane is too narrow for the folder path, widen it</code>, give each path room for one row.
+  A dialog that differs from
+  the measured one reads <code>folder trust: dialog differs from the measured one (claude &lt;version&gt;): &lt;reason&gt;; attach to answer it in the pane</code>: the vendor changed its text, or the dialog loads more than
+  <code>.claude/settings.json</code> (an <code>.mcp.json</code> row), so answer it yourself. For a claude block,
+  <code>paragraph N reads "…", not "…"</code> quotes both texts around their first differing character, with that
+  character as <code>\u{…}</code> when it is not plain ASCII. Claude 2.1.332 draws this block without its
+  blank rows when the spaced block does not fit the pane's height, for example 39×23 with hooks. ae answers
+  that compact form too, only whole: the folder between heading and question, every paragraph on its own
+  rows, at most 25 rows from the rule to the hint (a compact settings block may add its wrapped folder's
+  further rows, and the home folder's hooks block two rows at 34 to 36 columns and one at 37 and 38, where
+  claude 2.1.337 wraps it taller). For a single folder too long for one row, ae answers only when it can prove Claude
+  stands in the seat's folder (claude in the pane's foreground, and tmux, on Linux also <code>/proc</code>, naming
+  that folder). If the proof fails, ae reports <code>the folder row is not one row under "Accessing workspace:"</code>
+  for a folder above the question, <code>the folder rows are not one wrapped path</code> for a settings block, or
+  <code>the folder row is not one absolute path on one row</code> for a folder below the question.
+  The same messages apply to a wrapped folder with a space or
+  a non-ASCII character in it. claude 2.1.337 loses ONE row of the home folder's hooks block when its window gets one row shorter after the first draw (the status line of ae's own launch gives a 24 row window 23 rows); in a 39×23 pane that is the folder row, so the heading stands directly above the question. ae answers that frame only for a seat whose recorded folder is <code>HOME</code> and claude provably standing in it, and answers no other lost row: for the rule, the heading and the first row of the question ae sends no key. A wrapped hint (captured at 30 columns) is human-only: ae names it while
+  the prompt's shape is still in view. Claude's home-folder dialog
+  ("This is your home folder, so Yes lasts for this session only.") and its settings warnings are
+  answered like any measured block. Claude asks again at every start in <code>HOME</code>, so every new seat
+  there is answered again; on another config home that answer loads <code>~/.claude/settings.json</code>
+  hooks for the session. To avoid both, start the seat in a project folder you trusted once. An answer refused before
+  its reservation says why on stderr (<code>ae: watchdog: &lt;agent&gt;: auto_trust did not answer the trust prompt: &lt;why&gt;</code>, or a spawn's <code>ae: auto_trust did not answer …</code>). One stopped after it is
+  <code>auto-trust-failed</code> in <code>events.jsonl</code>, naming the step, and that start is spent: answer it in the
+  pane. A busy pane, or a client's input on it in the last 4 s, holds before the reservation, spends
+  nothing and is retried. A damaged or unreadable journal line disables it for that session until
+  repaired. A fresh launch shares 15 waits across its turnless seats. Each wait costs about
+  one second plus the time to read the pane. A ready seat costs no wait. While Codex shows only
+  <code>? for shortcuts</code> under its empty box, ae waits for it to be ready within that budget.
+  On a terminal, ae names each seat that it has watched for 3 s, once:
+  <code>ae: waiting for &lt;agent&gt; (&lt;slot&gt;): checking for a folder trust question</code>. After 2 minutes no new
+  read starts.
+  An answer in progress finishes. A resumed launch with no watchdog pastes no turn to
+  claude or agy, so nothing answers there. With a watchdog, the first ATTEMPT follows the block's
+  first sight, at most one watchdog cycle (60 s) after it draws; a hold above still delays it.</li>
+<li><strong>A codex seat shows <code>Warnings · 1 of 1 · Startup</code> and messages to it are refused</strong> — codex's
+  info panel replaces its input box (F2, or a click on its <code>⚠ N warning · f2 to view</code> footer). With
+  <code>auto_trust</code> on, ae presses ONE Escape per panel episode once it has been named for 60 s with no
+  input on the pane (<code>auto-dismiss</code> in <code>events.jsonl</code>); a refused or failed Escape
+  (<code>auto-dismiss-failed</code>) spends that episode, so press Esc (dismiss) or k (keep) in the pane.
+  An unmeasured body is only named. Optional: <code>--no-daemon</code> in a codex profile (codex &gt;= 0.156.1;
+  older codex refuses the flag) removes the startup warning behind the footer, not the panel.</li>
+<li><strong>A crash restore reports an undelivered or unconfirmed launch prompt.</strong> Answer any question in the pane. Check the draft and recent turns before you send the start text again. If ae saved a copy, the warning gives its path. For a tool that ended at startup, use the relaunch command shown. It sends the start text again.</li>
+<li><strong><code>&lt;verb&gt; to &lt;target&gt; REFUSED — target needs a human</code></strong>. Attach to the named seat and respond to the dialog. A launch or resume prints the same dialog kind and action and, with the watchdog enabled, marks the seat at once. The watchdog marks a question that comes later. A delivery refuses before it types. If the prompt appears after an interrupt's Escape, ae reports <code>Escape sent, message withheld</code>.</li>
+<li>If ae already stored the message, the refusal gives its path under <code>messages/</code>. Read the file before you send the message again.</li>
+<li>Answer permission requests and model questions in the OpenCode or Grok pane. If ae already pasted the text, check the draft after your answer.</li>
+<li>Folder trust coverage includes the measured Claude, Codex, Agy, Muse and Grok frames. Answer Grok's folder question in the pane even with <code>auto_trust</code> on. Claude's settings variant reports the warnings for pre-approved tool permissions, hooks and MCP servers when present. Review the project's settings before deciding.</li>
+<li>Login coverage includes the captured Codex and Agy method choosers and Grok's browser approval screen. Claude login past the theme picker and the legacy Gemini CLI adapter (superseded by agy) are unmeasured. A very small pane can also clip the dialog beyond ae's short history read.</li>
+<li>Codex's Warnings panel keeps its <code>ABANDONED — … human-only prompt on the pane</code> diagnostic. If a capture fails, check the pane before re-sending.</li>
+<li><strong><code>ABANDONED — target stayed busy (codex service wait)</code></strong>. Codex closes its service-wait menu when the response is ready. A send waits up to the delivery deadline. An interrupt refuses before sending Escape if the menu is already visible. If the menu appears after a message interrupt sends Escape, ae reports <code>Escape sent, message withheld (codex service wait)</code>. Wait for Codex to continue, then re-send.</li>
+<li><strong><code>ae list</code> shows <code>unreachable (no delivery)</code> and <code>attn:unreachable</code></strong> — the watchdog
+  could not deliver three reminders or challenges at the default limit. Use <code>peek</code> to
+  check the pane. Answer a dialog or send or clear a draft. If ae refused before
+  pasting, two consecutive cycles with an empty input box and no dialog or running
+  turn clear the alert and let reminders resume, even before the first turn.
+  If ae pasted text and could not confirm submission, check the text before you send
+  it. A confirmed delivery, a record from the seat or a new tool start ends the alert.</li>
+<li><strong>A seat shows <code>needs you (login expired?)</code></strong> — its client drew its expired-login row in two consecutive watchdog cycles. Automatic moves of that seat are held, and it gets no idle nudge. Open its pane and sign in again (Claude: run <code>/login</code> there; Codex: <code>codex login</code>), then send it one message: one finished turn ends the state. A resumed old row can show it once, and one finished turn ends that too.</li>
+<li><strong>A seat stopped after a connection error.</strong> The watchdog can try again after two awake minutes. If you receive an API stall notice, check the network, the input box and any outside effects before you continue.</li>
+<li><strong><code>sweep-nudge to &lt;target&gt; UNPROVED — pane … does not show exactly the pasted text</code></strong> (also <code>limit-probe</code> and <code>auto-reseat-notice</code>). The watchdog could not verify that the input box held only the pasted text. It pressed no further key. A chat row names the pane. Check the box and edit the text before you press Enter to send it, or clear it with Ctrl-U.</li>
+<li><strong><code>send to &lt;target&gt; UNCONFIRMED — submit not verified</code></strong> (or <code>submit UNCONFIRMED to pane …</code>). The message may already have reached the agent. Look at the pane first. <code>send</code>, <code>ask</code>, <code>review</code> and <code>reply</code> end with one command that checks it: run that command and do not resend. After an interrupt message, check the input box and the pane history, and re-send only if the text is not there.</li>
+</ul>
+<h2 id="a-chat-line-stays-queued-or-paused">A chat line stays <code>queued</code> or <code>paused</code><a class="headerlink" href="#a-chat-line-stays-queued-or-paused" title="Permanent link">&para;</a></h2>
+<p>The owner chat, <code>ae app</code> and <code>ae web</code> keep each sent line until its seat takes it (<a href="../chat/#waiting-lines">waiting lines</a>, <a href="../web/#sending">ae web</a>). In ae web, <strong>Withdraw</strong> and <strong>Retry</strong> beside the line's status stand in for <code>/close &lt;id&gt;</code> and <code>/retry &lt;id&gt;</code>.</p>
+<ul>
+<li><strong><code>queued (&lt;n&gt; ahead, waiting: &lt;why&gt;)</code></strong> — nothing was typed for this attempt yet; after a confirmed retry, the earlier paste may still have landed. <code>held</code>: another window holds the session's writer lease or the chat admission; it goes once that window lets go. In the owner chat, <code>ae app</code> and <code>ae web</code>, when the writer lease itself is the one held and its holder left a record that reads, the row adds <code>· held at &lt;session&gt;:&lt;window&gt;</code>; a held admission alone and a record that does not read leave the row as it is. <code>cap-full</code>: ten asks are open; it goes once one is accepted or closed. <code>busy</code>, <code>draft</code>, <code>prompt</code> or <code>not-running</code>: the seat's pane is not ready. Look at the pane, or <code>/close &lt;id&gt;</code> to take the line back.</li>
+<li><strong><code>sub-agent view</code></strong> — the Codex pane shows a sub-agent. Return to the main chat to let the waiting line proceed. ae refuses <code>ae interrupt</code> with or without a message while the pane shows the sub-agent.</li>
+<li><strong><code>Pasted, but ae could not verify the whole draft.</code></strong> Inspect the pane and use <code>/close &lt;id&gt;</code> to release later lines.</li>
+<li><strong><code>paused: the message before may have landed (uncertain|unknown) — check &lt;seat&gt;</code></strong> — an earlier line's outcome is not proven, so the lines behind it wait. Check the seat's pane. If the earlier line arrived, <code>/close &lt;id&gt;</code> it. If it did not, <code>/retry &lt;id&gt;</code> for <code>unknown</code>, or send it again as a new message for <code>uncertain</code>.</li>
+<li><strong><code>paused: the message may have landed in &lt;seat&gt;'s running turn (steered), so it is not resent</code></strong> — ae typed the line into codex's running turn, or was about to, and has no receipt. The row stands for a line of this window, or for one whose window died (<a href="../chat/#waiting-lines">waiting lines</a>). Check the seat's pane. <code>/close &lt;id&gt;</code> ends the row; if the message did not arrive, send it again as a new message.</li>
+<li><strong><code>interrupted sends — …</code> in the chat, or a kept draft that is not offered</strong> — a line of the session's <code>events.jsonl</code> is no record, so ae cannot say whether a steered message was interrupted, and it offers no waiting draft. A resume trims the line away once it is old and no waiting draft (a <code>console.draft*</code> file in the session directory that is not empty) is left. To end it sooner, stop the session and remove the damaged line, or the draft files whose text you no longer need.</li>
+<li><strong><code>not sent: earlier messages to &lt;seat&gt; wait; /close them first</code></strong> — the seat has no modelled input box, so its lines are never queued; close the waiting lines to that seat first.</li>
+<li><strong><code>&lt;seat&gt; changed while waiting (&lt;what&gt;)</code></strong> — the seat the line was sent to was replaced, retired or relaunched before it got the line. The line is back in the composer; send it again to the seat that runs now.</li>
+<li><strong>ae web: a send keeps answering <code>busy, retry</code></strong> — the answer's <code>why</code> (shown by the page while it retries) names the cause: 50 drafts or 1 MiB already wait in the listener, 512 live drafts and kept answers fill it (wait for room: kept answers expire, and a restart drops every draft still waiting), the listener is switching to a new core after the carry in flight (it never does so while a draft waits or is paused: it keeps admitting sends then), an earlier draft to a seat ae cannot read waits (withdraw it), or <code>ae web is overloaded</code>. In the last case the listener's terminal shows one line per 10 s, <code>ae web: refused a connection at &lt;time&gt;: &lt;n&gt; waiting, &lt;n&gt; of 4 workers busy</code>, which is the only trace of that stall. After about two minutes of nothing but <code>503</code> the page says <code>not sent: &lt;why&gt;; nothing was typed</code> and <strong>Send again</strong> sends it; withdraw or retry a paused draft to free the queue.</li>
+<li><strong>ae web: <code>expired draft id: send it as a new message</code> after a restart</strong> — the listener that held the waiting draft stopped, and ae sends none of its drafts later. The page still shows the text; send it again.</li>
+<li><strong><code>not quitting: &lt;n&gt; sent lines are not saved yet</code></strong> (<code>1 sent line is not saved yet</code> for one) — the window had not written their records when the 30-second quit deadline passed, and after a quit it retries no failed write. Quit again: if exactly one record failed and the composer is free, that quit tries to keep the line as the composer's draft (<a href="../chat/#waiting-lines">the conditions</a>).</li>
+</ul>
+<h2 id="reply-rejected-request--is-assigned-to-slot-"><code>reply</code> rejected: <code>request … is assigned to slot …</code><a class="headerlink" href="#reply-rejected-request--is-assigned-to-slot-" title="Permanent link">&para;</a></h2>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>Error: request 'ae-…' is assigned to slot 'worker.0'@'my-feature', current pane is slot 'main'@'my-feature'
+</code></pre></div>
+<p>Run the exact <code>reply</code> command in the assigned pane. ae checks its <strong>slot</strong> and session against the request. <code>--as</code> cannot bypass the slot or session check or replace the <a href="../reference/helpers/#cross-session">verified cross-session sender</a>. If the name differs from the stored target, ae warns or refuses the reply under strict role checks.</p>
+<h2 id="watchdog-keeps-nudging-an-agent-thats-done">Watchdog keeps nudging an agent that's done<a class="headerlink" href="#watchdog-keeps-nudging-an-agent-thats-done" title="Permanent link">&para;</a></h2>
+<p>The agent must call <code>mark-done</code> <em>after</em> the most recent watchdog nudge:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>~/.ae/sessions/&lt;name&gt;/mark-done<span class="w"> </span><span class="s2">"finished my work"</span>
+</code></pre></div>
+<p><code>mark-done</code> emits a <code>done</code> event. The watchdog honors it until a newer ae event mentions the agent. If you nudge the agent again afterwards (via <code>send</code> / <code>ask</code> / etc.), that newer event invalidates the done. To re-mark, run <code>mark-done</code> again.</p>
+<h2 id="watchdog-alerts-but-im-not-at-the-terminal">Watchdog alerts but I'm not at the terminal<a class="headerlink" href="#watchdog-alerts-but-im-not-at-the-terminal" title="Permanent link">&para;</a></h2>
+<p>Watchdog alerts go to tmux <code>display-message</code> (10 seconds) and <code>events.jsonl</code>. There's no external notifier. For overnight runs, tail the event log to your pager:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>tail<span class="w"> </span>-F<span class="w"> </span>~/.ae/sessions/&lt;name&gt;/events.jsonl<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="w">  </span><span class="p">|</span><span class="w"> </span>grep<span class="w"> </span>--line-buffered<span class="w"> </span><span class="s1">'"action":"alert"'</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="p">|</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="nb">read</span><span class="w"> </span>line<span class="p">;</span><span class="w"> </span><span class="k">do</span><span class="w"> </span>&lt;send-yourself-a-push&gt;<span class="p">;</span><span class="w"> </span><span class="k">done</span>
+</code></pre></div>
+<h2 id="codex-session-id-capture-failed">Codex session id capture failed<a class="headerlink" href="#codex-session-id-capture-failed" title="Permanent link">&para;</a></h2>
+<p>Codex has no launch-time UUID flag. Its first-task instruction writes an id file, which the
+detached capture verifies against the rollout carrying that seat's launch token; the fallback
+scans <code>~/.codex/sessions/YYYY/MM/DD/*.jsonl</code> for the same token from the day before the capture floor's UTC
+day through the day after today. Codex names each partition by the LOCAL date of the rollout, which
+is within one day of the UTC date in every zone, so the scan reads both neighbours. A missing legacy
+floor is bounded to the last 30 days plus tomorrow. A token miss stays
+pending. Only a legacy seat with no token may fall back to cwd and the TUI header, and its cwd
+scan stays restricted to yesterday, today and tomorrow. Every scan is also filtered by
+<code>capture_floor.&lt;slot&gt;</code>, published before the tool starts; Codex uses the rollout's creation
+timestamp, not its mutable file mtime. An exact resume preserves the original floor.
+A token-proven handshake commits immediately and repairs a wrong id already recorded for the
+same launch. A tokenless legacy handshake may fill <code>pending</code>, but never replace an id.</p>
+<p>If a running Codex seat already records the wrong id, run
+<code>&lt;meta_dir&gt;/_register-sid &lt;slot&gt;</code> in that seat's still-running pane; its rollout token proves
+the repair. If that is unavailable, retire and re-spawn the seat as a fresh incarnation. Never
+blindly stop/resume it: resume retains <code>harness_session.&lt;slot&gt;</code> and reopens the wrong conversation.</p>
+<p>You do not have to do anything if it fails. The capture child can die before codex answers —
+the machine sleeps, the session is resumed, the process is killed with the pane it was
+launched beside — and the watchdog closes that gap: every cycle it takes one look at each
+seat still pending and registers whatever it finds. The next tick is the retry. A seat that
+stays pending across several cycles means codex never wrote an id worth finding; resume then
+falls back to a fresh conversation. That start's context tells the seat so, in a line starting
+<code>CONVERSATION:</code>. The line says why the resume failed and tells the seat to run
+<code>ae brief &lt;session&gt; --seat &lt;agent&gt;</code> before any other work. The handover shows notes,
+open requests and completed work. The orchestrator's main seat must first read <code>ae list</code>
+and <code>ae brief --all</code> and tell the owner. In a checkout session the agent gets
+the full path of its own core for these commands.
+The <code>relaunch</code> report for you uses the short command.</p>
+<h2 id="pane-shows-null-agent-label">Pane shows <code>(null)</code> agent label<a class="headerlink" href="#pane-shows-null-agent-label" title="Permanent link">&para;</a></h2>
+<p><code>tmux set-option @ae_agent</code> failed for that pane. Run <code>ae doctor --refresh &lt;name&gt;</code> to restore labels, refresh helper links and rebuild <code>workspace.md</code>.</p>
+<p>For a named seat, <code>send</code>, <code>peek</code>, <code>interrupt</code> and <code>relaunch</code> can suggest a recovery command. Use the target session for <code>&lt;name&gt;</code>.</p>
+<ul>
+<li><strong>The tool exited and the pane remains.</strong> A shell refusal from <code>send</code> or <code>interrupt</code> can name the
+  <a href="../reference/helpers/#two-spellings-one-helper">target session's helper</a>. The owner can restart that seat in place.</li>
+<li><strong><code>the pane of &lt;agent&gt; is closed</code></strong> — <code>peek</code> cannot read a closed pane. <strong>A stop ends every tool in the session.</strong>
+  If you can stop them all, run <code>ae stop &lt;name&gt;</code> and then <code>ae &lt;name&gt;</code> to rebuild the panes.</li>
+<li><strong><code>session '&lt;name&gt;' is stopped</code></strong> — Run <code>ae &lt;name&gt;</code> to resume it.</li>
+</ul>
+<p>If ae gives no recovery command, check the session and seat names and inspect the panes before stopping any tools.</p>
+<h2 id="status-line-clicks-do-nothing">Status-line clicks do nothing<a class="headerlink" href="#status-line-clicks-do-nothing" title="Permanent link">&para;</a></h2>
+<p>The strip draws, but clicking a session, the picker glyph or the gear does nothing.
+The click and picker-hotkey bindings live in the tmux server's key table, and a
+<code>source-file ~/.tmux.conf</code>, an <code>unbind-key -a</code>, or another tool rewriting the root
+table removes them silently. <code>ae doctor</code> names the missing key on its <code>tmux.bindings</code>
+row — one row per server, so a server recorded by name in one session and by
+socket in another is reported once. <code>ae &lt;session&gt;</code> or <code>ae upgrade</code> reasserts the map.
+<code>is bound by another ae: &lt;word&gt;</code> means a different ae (another install or a
+checkout) asserted the map last — reassert to take it back; <code>a foreign command</code>
+means no ae at all bound that key.</p>
+<p>On tmux 3.8, menus draw on every client viewing their window. A cross-session
+right-click menu appears on the clicked session's window. <code>ae doctor</code> reports
+this on its <code>tmux-menus</code> row. Use tmux 3.7b for per-client menus. If Homebrew
+has 3.7b installed, run <code>brew pin tmux</code> before upgrading. A running server keeps
+its original tmux version. To switch versions, start a new server with 3.7b.</p>
+<h2 id="a-link-in-ae-app-does-not-open-on-click">A link in <code>ae app</code> does not open on click<a class="headerlink" href="#a-link-in-ae-app-does-not-open-on-click" title="Permanent link">&para;</a></h2>
+<p>A plain click never opens a link: <code>ae app</code> and tmux hold the mouse, so the click
+goes to ae, which opens no URL. On a web link it toggles the turn mark and, on
+release, shows <code>Shift+Cmd+click to open link</code> (macOS) or
+<code>Ctrl+click or Shift+click to open link</code> on the hint row. Hold the modifier your
+terminal reserves for links (Ghostty on macOS Shift+Cmd+click, Ubuntu's default
+terminal Ctrl+click; the table under <a href="../app/#links">Links</a> has the rest). A file
+link in a turn opens ae's reader on a plain click instead. If the modifier click
+does nothing either, the terminal never got the link: Terminal.app has no
+hyperlinks, and inside tmux <code>terminal-features</code> must declare them
+(see <a href="../app/#links">Links</a>).</p>
+<p>For Ghostty, check the <code>tmux.bindings</code> row in <code>ae doctor</code> for each ae-owned
+server. If <code>terminal-features</code> lacks <code>xterm-ghostty:hyperlinks</code>, run
+<code>ae &lt;session&gt;</code> or <code>ae upgrade</code> to add it. Even when the row says <code>present</code>,
+you may need to detach and reattach once if you attached before ae added
+the entry. Doctor checks the server setting only. It cannot tell whether
+your client forwards links or your terminal opens them.</p>
+<h2 id="using-fish-or-zsh">Using fish or zsh<a class="headerlink" href="#using-fish-or-zsh" title="Permanent link">&para;</a></h2>
+<p>Fine. <code>ae</code> is a native Rust binary; your interactive shell does not need to be bash as
+long as <code>ae</code> is launched correctly (and <code>~/.local/bin</code> is on <code>PATH</code>).</p>
+<h2 id="on-wsl2">On WSL2<a class="headerlink" href="#on-wsl2" title="Permanent link">&para;</a></h2>
+<p>Primary development target. <code>ae doctor</code> is your friend.</p>
+<h2 id="on-macos--non-ubuntu-linux">On macOS / non-Ubuntu Linux<a class="headerlink" href="#on-macos--non-ubuntu-linux" title="Permanent link">&para;</a></h2>
+<p>Supported, and Homebrew <code>coreutils</code> is <strong>not</strong> required. The GNU/BSD-divergent tools
+(<code>tac</code>, <code>stat</code>, <code>date -d</code>, <code>sed -i</code>, <code>grep -oP</code>) are simply not called any more: everything
+that used to reach for them is Rust. <code>flock</code> and <code>timeout</code> are likewise no longer ae's
+dependencies — the core locks with its own <code>flock(2)</code> and times out in its own code — so
+<code>ae doctor</code> no longer reports rows for them.</p>
+<p>The <code>install</code> bootstrap runs under macOS's stock Bash 3.2; it needs <code>curl</code>, <code>tar</code> and
+<code>sha256sum</code> or <code>shasum</code>, which macOS ships. <code>ae</code> itself is the Rust core and needs only tmux
+(3.4 or newer) and git; session helpers are symlinks to that same binary and do not invoke
+Bash.</p>
+<p>Resume / session-id capture for external CLIs still depends on each tool's local
+storage format, which differs across platforms.</p>
+<h2 id="the-test-suite-loads-the-machine-or-leaves-files-behind">The test suite loads the machine or leaves files behind<a class="headerlink" href="#the-test-suite-loads-the-machine-or-leaves-files-behind" title="Permanent link">&para;</a></h2>
+<p>The integration suite starts real processes — tmux servers, fake agents, the product — and an
+on-access scanner (Microsoft Defender, macOS <code>syspolicyd</code> and Spotlight <code>mds</code>) inspects every
+exec and every scratch file. Where policy allows, point <code>AE_TEST_TMPDIR</code> at a dedicated short
+absolute directory that exists, and exclude only that one. Lower the process count for one run
+with <code>NEXTEST_TEST_THREADS=4 just test</code>: the lane takes the least of that value and the free
+cores, so a larger value changes nothing. <code>AE_TEST_THREADS=4 just test</code> sets the count exactly.</p>
+<p>A lane that fails with <code>error: kept …</code> left a scratch root or a tmux server that outlived it;
+the next <code>just test</code> retries the reap, which succeeds once the process holding it has exited.
+A <code>note: kept …</code> line is the softer case: the sweep could not delete a root (a child was
+still writing into it) and left it for the next lane — the lane's own verdict was unaffected.
+Most roots from before the single scratch owner (<code>/tmp/ae*.&lt;pid&gt;.&lt;tag&gt;</code> and
+<code>tmux -S /tmp/ae…/sock</code> servers) are never swept: remove them once, with no test running.</p>
+<h2 id="a-build-fails-with-sccache-error-failed-to-create-temp-dir">A build fails with <code>sccache: error: Failed to create temp dir</code><a class="headerlink" href="#a-build-fails-with-sccache-error-failed-to-create-temp-dir" title="Permanent link">&para;</a></h2>
+<p>The error names a path such as <code>/tmp/ae-rust-test.&lt;pid&gt;.&lt;tag&gt;/tmp/sccache&lt;random&gt;</code> that no longer
+exists, and only some crates fail, because a cache hit needs no temp directory. Your shell exports
+<code>RUSTC_WRAPPER=sccache</code> (or <code>~/.cargo/config.toml</code> sets <code>build.rustc-wrapper</code>), and one per-user
+sccache server then keeps the <code>TMPDIR</code> of the first cargo call that started it. If that call ran
+inside a lane scratch directory, every cache miss in every session fails after the lane deletes
+it. The repo does not use sccache, so the gate recipes (<code>rust-lint</code>, <code>rust-fuzz-check</code>, every
+<code>_tmux-isolated</code> lane and the receipt step of <code>rust-check</code>) clear the wrapper for their own cargo
+calls and cannot start the server.
+Another tool, or a run from an older checkout, still can. Stop the server, and the next cargo
+call starts a fresh one with a valid <code>TMPDIR</code>:</p>
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>sccache --stop-server
+</code></pre></div>
+<h2 id="where-to-look-when-things-break">Where to look when things break<a class="headerlink" href="#where-to-look-when-things-break" title="Permanent link">&para;</a></h2>
+<p>In priority order:</p>
+<ol>
+<li><strong><code>events.jsonl</code></strong> — the durable audit trail.</li>
+<li><strong><code>peek &lt;agent&gt;</code></strong> — see what the agent itself thinks happened.</li>
+<li><strong><code>peek _watchdog</code></strong> — watchdog's decision log.</li>
+<li><strong><code>meta</code></strong> — session metadata.</li>
+<li><strong><code>workspace.md</code></strong> — manifest agents are pointed at.</li>
+</ol>
+<p>Almost every behavior in ae is observable from those five files.</p>
+<h2 id="filing-a-bug">Filing a bug<a class="headerlink" href="#filing-a-bug" title="Permanent link">&para;</a></h2>
+<p>A report without environment facts stalls on the first question, so gather these
+before opening an issue (the <a href="https://github.com/clemens33/ae/issues/new?template=bug_report.yml">bug report form</a>
+asks for the same list):</p>
+<ul>
+<li>What happened, what you expected, and steps to reproduce — without a repro the fix is a guess.</li>
+<li><code>ae version</code> output — pins the exact core the behaviour came from.</li>
+<li><code>ae doctor</code> output — the environment checklist plus reboot evidence; the first thing a maintainer asks for.</li>
+<li>Platform (macOS Apple Silicon/Intel, Linux, WSL2, other) and OS version — WSL2 vs bare Linux decides whole failure classes.</li>
+<li><code>tmux -V</code> — the floor is 3.4, and 3.4 vs 3.5+ splits mouse handling.</li>
+<li>Terminal emulator + version and <code>$TERM</code> / <code>$TERM_PROGRAM</code> / <code>$COLORTERM</code> — synchronized output and colour support decide flicker bugs.</li>
+<li>Locale (<code>locale</code>, UTF-8 or not) and terminal font — glyph width and alignment live or die here; required for any rendering, flicker, glyph or alignment report.</li>
+<li>Agent harness(es) in the session and their versions (<code>claude --version</code>, <code>codex --version</code>, <code>grok --version</code>, <code>muse --version</code>, <code>agy --version</code>, <code>opencode --version</code>) — resume and capture behaviour is per tool and per version.</li>
+<li><code>[workspace]</code> look settings in effect: <code>palette</code>, <code>icons</code>, <code>theme</code>, <code>motion</code>, <code>layout</code> (or "defaults") — the status line you see is drawn from these.</li>
+<li>Session shape: single agent, lead-pair, or with workers, plus the profiles used — routing and delivery bugs depend on it.</li>
+<li>Relevant <code>~/.ae/config</code> lines and logs if they add anything — and redact first: never paste tokens, <code>auth.json</code> contents, credentials, or transcript text; strip private <code>config_home</code> paths.</li>
+</ul>
+<p>One snippet prints most of it on macOS, Linux and WSL alike:</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>uname<span class="w"> </span>-srm<span class="p">;</span><span class="w"> </span>tmux<span class="w"> </span>-V<span class="p">;</span><span class="w"> </span>ae<span class="w"> </span>version<span class="p">;</span><span class="w"> </span>ae<span class="w"> </span>doctor
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>locale<span class="p">;</span><span class="w"> </span><span class="nb">printf</span><span class="w"> </span><span class="s1">'%s\n'</span><span class="w"> </span><span class="s2">"</span><span class="nv">$TERM</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$TERM_PROGRAM</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$COLORTERM</span><span class="s2">"</span>
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>grep<span class="w"> </span>-qi<span class="w"> </span>microsoft<span class="w"> </span>/proc/version<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span>WSL2
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>sw_vers<span class="w"> </span>-productVersion<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>.<span class="w"> </span>/etc/os-release<span class="w"> </span><span class="m">2</span>&gt;/dev/null<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"</span><span class="nv">$PRETTY_NAME</span><span class="s2">"</span>
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="c1"># redact tokens, credentials and transcript text before pasting anywhere</span>
+</code></pre></div>
+<h2 id="the-codex-busy-steer-is-off">The codex busy steer is off<a class="headerlink" href="#the-codex-busy-steer-is-off" title="Permanent link">&para;</a></h2>
+<p><code>ae chat</code> of the orchestrator prints <code>codex busy steer is off: &lt;reason&gt;; messages wait until the turn ends</code>. No message is lost: each one is typed when the running turn ends. The line appears once per chat window and again when the reason changes. <code>ae app</code> and <code>ae web</code> show the same line above the composer for as long as the steer is off.</p>
+<p>The reason comes from the start of the orchestrator's main seat. To read it without these, look at <code>steer_off.main</code>, <code>steer_off_start.main</code> and <code>version.main</code> in <code>~/.ae/sessions/orchestrator/meta</code>. They explain the running start only when all of this holds:</p>
+<ol>
+<li><code>steer_off_start.main</code> is there. It reads <code>main:&lt;launch id&gt;:&lt;pid&gt;:&lt;process start&gt;</code>.</li>
+<li>Its launch id is the value of <code>launch_id.main</code>.</li>
+<li>When <code>launched.main</code> is there, it reads <code>main:&lt;launch id&gt;:&lt;pid&gt;</code> with the same launch id and pid.</li>
+<li><code>LC_ALL=C ps -o lstart= -p &lt;pid&gt;</code> prints that process start. ae keeps only its letters and digits.</li>
+</ol>
+<p>When one of these fails, ae has no proof for the running start. The rows can be left from an earlier start, or the running start could not write its own.</p>
+<table>
+<thead>
+<tr>
+<th>Row</th>
+<th>Line in the chat</th>
+<th>What to do</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>steer_off.main=version</code></td>
+<td><code>codex &lt;release&gt; is not measured (measured: …)</code></td>
+<td>Update ae when a release admits that codex, then restart the seat. Until then messages wait.</td>
+</tr>
+<tr>
+<td><code>steer_off.main=version</code></td>
+<td><code>the codex version is unknown (&lt;why&gt;)</code></td>
+<td>Run <code>codex --version</code> in the seat's environment. Restart the seat when it answers.</td>
+</tr>
+<tr>
+<td><code>steer_off.main=directory</code></td>
+<td><code>codex starts in another directory than ae recorded</code></td>
+<td>Remove <code>resume</code>, <code>fork</code> or <code>agents</code> from the profile's command, or start the seat in its recorded work directory.</td>
+</tr>
+<tr>
+<td><code>steer_off.main=config</code></td>
+<td><code>a codex config file cannot be read whole</code></td>
+<td>Correct the codex config files. ae reads each one up to 1 MiB, and a <code>-C</code>, <code>--worktree</code> or unnamed profile in the command counts too.</td>
+</tr>
+<tr>
+<td><code>steer_off.main=keymap</code></td>
+<td><code>the codex config binds Enter, submit or queue</code></td>
+<td>Remove the bindings of submit, of queue and of plain Enter from the codex config. An empty <code>queue</code> binding counts too.</td>
+</tr>
+<tr>
+<td><code>steer_off.main=title</code></td>
+<td><code>the codex config sets the terminal title</code></td>
+<td>Remove <code>tui.terminal_title</code> from the codex config.</td>
+</tr>
+<tr>
+<td>none that passes the four checks</td>
+<td><code>ae has no valid record of this start</code></td>
+<td>ae cannot prove whether the steer is on, so it stays off. Restart the seat once. One possible cause when the line comes back: the profile changes the environment (<code>env -i</code>, <code>env -u</code>, <code>AE_VERSION</code>), so ae cannot ask which codex it starts.</td>
+</tr>
+</tbody>
+</table>
+<p>The steer is on when <code>steer_check.main=2</code> stands beside a <code>steer_start.main</code> row of the running start. That row reads <code>&lt;release&gt; main:&lt;launch id&gt;:&lt;pid&gt;:&lt;process start&gt;</code>. Check its launch id and its process as in steps 2 and 4. <code>launched.main</code> does not count here. A start that an older ae recorded has no such row, so the chat says that ae has no valid record. Restart the seat once after the upgrade.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../upgrade/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Upgrades">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Upgrades
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../internals/architecture/" class="md-footer__link md-footer__link--next" aria-label="Next: Architecture">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Architecture
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,0 +1,2363 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Run Claude Code, Codex and other agent CLIs as one team in tmux. They message each other by name and tell you when they need you.">
+      
+      
+      
+        <link rel="canonical" href="https://clemens33.github.io/ae/internals/theme/">
+      
+      
+      
+      
+        <link rel="prev" href="../monitor/">
+      
+      
+        <link rel="next" href="../../project/status/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/icon.svg">
+      <meta name="generator" content="zensical-0.1.8">
+    
+    
+      
+        <title>Session look - ae</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.537d608f.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/site.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce((e,t)=>(e<<5)-e+t.charCodeAt(0),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="ae" class="md-header__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            ae
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Session look
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12a10 10 0 0 0 13 9.54 10 10 0 0 1 0-19.08A10 10 0 0 0 2 12"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../getting-started/before-you-start/" class="md-tabs__link">
+          
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../app/" class="md-tabs__link">
+          
+  
+  Use
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/everyday-commands/" class="md-tabs__link">
+          
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../architecture/" class="md-tabs__link">
+          
+  
+  How it works
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../project/status/" class="md-tabs__link">
+          
+  
+  Project
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="ae" class="md-nav__button md-logo" aria-label="ae" data-md-component="logo">
+      
+  <img src="../../assets/icon.svg" alt="ae">
+
+    </a>
+    ae
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/clemens33/ae" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+  </div>
+  <div class="md-source__repository">
+    clemens33/ae
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Start
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Start
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/before-you-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Before you start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/install/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Install
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/config/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Configuration
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Use
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Use
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../app/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The app
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../chat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  The chat
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/delegation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Delegation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/telegram/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Telegram
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/teams/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Teams
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../web/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Web view (early)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../board/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Message board
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/everyday-commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Everyday commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/commands/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  All commands
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/helpers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session helpers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../upgrade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrades
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Troubleshooting
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  How it works
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Architecture
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../watchdog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Watchdog
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../events/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Events
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reseat/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Moving an agent
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bridge-protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Bridge protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../monitor/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Monitor window
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Session look
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#three-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Three rules
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-eight-marks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The eight marks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-goes-when-the-bar-runs-out-of-room" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What goes when the bar runs out of room
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour-is-never-the-only-signal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour is never the only signal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-two-status-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The two status lines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The two status lines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#terminal-titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Terminal titles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ae_-interface" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The <code>@ae_*</code> interface
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Project
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Project
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../project/status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Status and support
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Development
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#three-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Three rules
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-eight-marks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The eight marks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#what-goes-when-the-bar-runs-out-of-room" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        What goes when the bar runs out of room
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour-is-never-the-only-signal" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour is never the only signal
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-two-status-lines" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The two status lines
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="The two status lines">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#terminal-titles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Terminal titles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-ae_-interface" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        The <code>@ae_*</code> interface
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#colour" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Colour
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+    <a href="https://github.com/clemens33/ae/edit/main/docs/internals/theme.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <span aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-file-pen" viewBox="0 0 24 24"><path d="M12.659 22H18a2 2 0 0 0 2-2V8a2.4 2.4 0 0 0-.706-1.706l-3.588-3.588A2.4 2.4 0 0 0 14 2H6a2 2 0 0 0-2 2v9.34"/><path d="M14 2v5a1 1 0 0 0 1 1h5M10.378 12.622a1 1 0 0 1 3 3.003L8.36 20.637a2 2 0 0 1-.854.506l-2.867.837a.5.5 0 0 1-.62-.62l.836-2.869a2 2 0 0 1 .506-.853z"/></svg>
+      </span>
+      <span class="md-visually-hidden">Edit this page</span>
+    </a>
+  
+  
+
+
+<h1 id="the-session-look">The session look<a class="headerlink" href="#the-session-look" title="Permanent link">&para;</a></h1>
+<p>ae draws its own sessions: two status lines, a terminal title, named agents in
+every window entry, a title on every pane border, and a style for the menu the picker opens. All of it is
+<strong>session-scoped</strong>. A tmux server can hold ae sessions and your own side by
+side, and yours keeps your theme.</p>
+<p><code>src/l2_model/theme.rs</code> is pure — colours, glyphs and format strings in, format strings
+out. Who writes them and when is the launch's and the watchdog's business.</p>
+<h2 id="three-rules">Three rules<a class="headerlink" href="#three-rules" title="Permanent link">&para;</a></h2>
+<p><strong>Opt-out, not opt-in.</strong> <code>[workspace] theme = off</code> leaves <code>status-format</code>, the
+pane borders and the menu styles exactly as your own tmux configuration left
+them. ae still publishes every <code>@ae_*</code> value, so a hand-written <code>status-right</code>
+can carry ae's facts in your own layout. <code>motion = off</code> freezes the working <code>●</code>
+at its accent colour. Both knobs are session-scoped like everything else here.</p>
+<p><strong>Session-scoped, never global.</strong> <code>status</code>, <code>status-style</code>,
+<code>window-status-separator</code>, <code>set-titles</code>, <code>set-titles-string</code> and the two
+<code>status-format</code> indices are session options, so
+ae writes them on its own sessions. The pane borders, the window entries and the menu and popup styles are
+<strong>window</strong> options — measured on tmux 3.7b, <code>set-option -t &lt;session&gt;</code> on one of
+those lands on that session's <em>current</em> window and silently leaves the others on
+the global table — so ae stamps each window individually and never touches <code>-g</code>.
+The launch also stamps, by main-pane ID, a session-scoped <code>client-session-changed[0]</code>
+hook guarded by its captured session ID that selects the lead window and pane by
+pane id; it is a focus rule, not a look option, and is present when <code>theme = off</code>
+too. It touches index 0 alone: the watchdog's cycle batch owns index 9 of the same
+hook, a <code>wait-for -S</code> on the session's wake channel, and is no look option either.
+In a lead pair the launch also stamps a window-scoped resize hook. Neither
+hook is ever stamped by name or globally. Input rules cannot be
+session-scoped: on a positively selected ae-owned server, launch binds
+<code>prefix a</code> and <code>prefix v</code> and installs one capability-canonical status map
+plus the no-select <code>copy-mode</code>/<code>copy-mode-vi</code> wheel map. That map also binds root
+<code>F12</code> and <code>C-]</code>, which detach only the client the session's <code>@ae_view_client</code> names (the
+<code>ae app</code> seat view outside tmux) and send the key on for every other client. tmux 3.5+ uses
+<code>MouseDown1Status</code> and <code>MouseDown3Status</code> for menus and removes stale Up
+bindings. On either capability, ae removes tmux's stock right-click pane,
+window, and session menus, while keeping its own <code>MouseDown3Status</code> action.
+tmux 3.4 keeps window and session navigation on Down but makes menu
+ranges no-ops there; <code>MouseUp1Status</code> opens the picker and <code>MouseUp3Status</code>
+opens the picker or session context menu, exactly once after release.
+The context menu targets the clicked session's current window; its Flip action
+swaps an unzoomed two-pane window. The guard's format hashes are escaped
+through menu construction, so pane count and zoom are read when the row is
+chosen, not frozen when the menu opens. With a launcher the binding draws
+nothing itself: it hands the same seven captured facts to the read-only
+<code>_session-menu show</code>, which proves the click (server identity and client pid)
+and draws the root centred on the invoking client. Every source is read
+BEFORE that one final clicker proof, so the fit and the draw use the live
+dimensions the proof returned and nothing reads the world after it; the root
+refuses neither enrichment nor fit — it reselects full → facts-dropped →
+rows-dropped → status-only → today's exact floor (title, Flip, Stop), and below
+the floor tmux trims the way it always has. A draw tmux itself refuses is still
+reported and exits nonzero. The root it draws is a facts block
+(mode/dir/source/branch, <code>unrecorded</code> never a guess) above the declared states
+— the newest declaration per roster actor, at most three, with a truthful
+age and a reason clipped by the one <code>event_text::display_cell</code> projection — and
+a correlation gap is named rather than filled: <code>state: unavailable (…)</code> for a
+missing, invalid or mismatched identity and <code>state: unreadable (events: …)</code> for
+a container that exists and cannot be read. Between the states and Flip sit three
+keyed rows, <code>Activity…</code>, <code>Memos…</code> and <code>Board…</code>, each re-invoking the same <code>show</code> path
+with one new word (<code>--activity</code> / <code>--memos</code> / <code>--board</code>): same seven facts, same final
+proof, no new binding. Each opens a read-only dialog shaped like the settings
+quota dialog — keyless informational rows, one blank separator, <code>Close</code> — with
+the newest 30 activity records (<code>state</code>, <code>done</code>, <code>goal</code>, <code>spawn</code>, <code>retire</code>,
+<code>relaunch</code>, <code>reseat</code>, <code>ask</code>, <code>review</code>, <code>reply</code>, <code>watchdog-start</code>, <code>watchdog-stop</code>,
+<code>effort-applied</code>, <code>effort-restored</code>, <code>effort-failed</code>),
+the latest memo per topic exactly as <code>ae brief</code> computes it, or the clicked
+session's newest 30 human turns newest first through the board's own
+filter/sort/coverage, at most 30 rows
+each; columns share one width per dialog and every cell is clipped by the one
+<code>event_text::clip_to_width</code> cutter, so rows align. A short client drops the
+oldest rows until the dialog fits; the Board ladder drops turns before
+coverage and summarizes coverage with its count when the gaps alone overflow.
+Correlation is the session-scoped
+<code>@ae_session_uuid</code> read through argv-only <code>show-options</code> and the <code>session_id</code>
+of the clicked session's <code>meta</code>, from one read: a same-name recreation gets a
+new tmux id and floors, and a replaced state directory renders the mismatch
+instead of another incarnation's declarations. The binding never splices that
+mutable option into its command — it carries no user option at all — and the
+watchdog never writes it. A session's launch seeds it, write-once-if-vacant,
+from the meta document it just published; the upgrade sweep backfills an absent
+legacy fact at the same membership-proven site that stamps <code>@ae_main_pane</code>. The
+no-launcher path keeps today's direct native draw byte for byte. A status click also carries
+<code>#{client_name}</code> into either <code>ae orchestrator --popup --client</code> or
+<code>ae orchestrator --settings --client</code>, and each menu and its actions retain it:
+two clients may watch one pane, so <code>$TMUX_PANE</code>
+cannot identify the one that clicked. One <code>list-clients</code> snapshot resolves that
+exact client's current session, height and width; the mouse target's
+<code>#{session_id}</code> may name a different session and is never used for the open
+marker. The picker uses
+<code>display-menu -x 0 -y S</code>: tmux 3.4 expands numeric <code>-x</code> as its bottom-left
+position, so column zero anchors it at the client left without a pane read
+(<a href="https://github.com/tmux/tmux/blob/3.4/cmd-display-menu.c#L214-L233"><code>cmd-display-menu.c</code></a>). Launch never
+writes these server-global bindings on an ambient server, where the key
+table belongs to the user. Every launch and upgrade of a running session on an
+owned server reasserts the same bindings, so the writes are idempotent and
+pre-release servers adopt them without a session rebuild. These bindings remain
+when <code>theme = off</code>; like the focus and resize hooks, they are input rules, not
+part of the look. An installed binding launches the public <code>~/.local/bin/ae</code>
+pointer so pruning an old core cannot strand it; a checkout binding carries its
+own state, config and tmux-server namespace to its absolute checkout core.</p>
+<p><strong>Three writers, one job each.</strong> A launch writes the layout, the look facts and
+the attention seed. A rename rewrites the layout and the facts, and leaves every
+verdict alone. The watchdog owns the verdicts, refreshing them each cycle, and
+rewrites the layout only when the look stamp says the look changed underneath
+it. Every format references <code>@ae_*</code> rather than a fact of its own, so nothing
+polls and no format ever contains <code>#()</code>, which would run a shell command on
+every redraw.</p>
+<p>The stamp is what makes the knobs live. Each cycle compares it with the look the
+session's own options now declare, so turning one on a running session rewrites
+the bar instead of leaving half of it behind. Turning the look off UNSETS the
+session options rather than blanking them, which is how tmux falls back to the
+user's own global status line. The stamp only advances once every write in that
+pass has landed, so a partial repaint is retried rather than remembered as done.</p>
+<p><strong>Spaces, not commas, inside <code>#[…]</code>.</strong> A <code>#{W:a,b}</code> or <code>#{?c,a,b}</code> splits on
+commas, so a comma-separated style list inside one tears the format in half.
+tmux reads a space-separated style list identically, and its own default
+<code>status-format[0]</code> is written that way for exactly this reason.</p>
+<h2 id="the-eight-marks">The eight marks<a class="headerlink" href="#the-eight-marks" title="Permanent link">&para;</a></h2>
+<p>One vocabulary, shared by the status bar, the window entries, the pane borders
+and the <code>ae orchestrator</code> picker. Every mark has its own glyph as well as its
+own accent, so a reader who cannot separate two of the colours still reads two
+different characters.</p>
+<table>
+<thead>
+<tr>
+<th>Mark</th>
+<th>Glyph</th>
+<th>ASCII</th>
+<th>Means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>dead</td>
+<td><code>✖</code></td>
+<td><code>x</code></td>
+<td>the process behind the pane is gone</td>
+</tr>
+<tr>
+<td>needs-you</td>
+<td><code>⚠</code></td>
+<td><code>!</code></td>
+<td>waiting-user, blocked, limit, throttled — a session reads it when ANY seat does, whatever another seat's severity</td>
+</tr>
+<tr>
+<td>working</td>
+<td><code>●</code></td>
+<td><code>*</code></td>
+<td>active within the watchdog's liveness window</td>
+</tr>
+<tr>
+<td>background</td>
+<td><code>◉</code></td>
+<td><code>&amp;</code></td>
+<td>quiet (waiting-agent, done or idle) while a job of the seat's own tool still runs; static, never pulsed</td>
+</tr>
+<tr>
+<td>waiting-agent</td>
+<td><code>◔</code></td>
+<td><code>~</code></td>
+<td>waiting on another agent. The border names the declared target when available. The seat stays quiet and escalates to needs-you past its ceiling</td>
+</tr>
+<tr>
+<td>done</td>
+<td><code>✓</code></td>
+<td><code>+</code></td>
+<td>declared complete or paused</td>
+</tr>
+<tr>
+<td>stale / unknown</td>
+<td><code>◌</code></td>
+<td><code>?</code></td>
+<td>silent past the window, or a fact ae could not establish</td>
+</tr>
+<tr>
+<td>idle</td>
+<td><code>·</code></td>
+<td><code>-</code></td>
+<td>no agent, or no verdict yet</td>
+</tr>
+</tbody>
+</table>
+<p>The waiting-agent and background glyphs come from Geometric Shapes, the block the other marks already draw from, so terminals render them from the same font instead of a mismatched fallback.</p>
+<p>Background is the eighth mark by human ruling (2026-11-12). The
+watchdog shows it when its one <code>ps</code> snapshot per cycle proves a live job under the seat's
+tool: a session-leading command shell, for example a harness background tool call. Claude
+Code's own file watcher (<code>git fsmonitor--daemon run</code>, which it keeps for as long as it runs) is
+no job. The mark replaces only the quiet marks — waiting-agent, done and idle — so needs-you,
+dead, stale and working are never hidden, and the border word keeps the state.
+The app sidebar, the tmux picker and the web fleet count background seats
+separately from working seats. The app sidebar and picker seat rows add
+<code>· background job</code> where the state and suffix fit. The mark publishes rank 2
+like working, and its accent is the palette's own text
+colour. A job detached with
+<code>nohup … &amp;</code>, <code>disown</code> or <code>setsid</code> is seen only while it is still under the seat's tool: once
+the shell that started it exits, the job is reparented away from the seat and is not seen.</p>
+<p>Dead keeps its own mark because "this will never move again" is not the news
+that "this is waiting for you" is, and a gone process must never be drawn like a
+session that finished. Stale and unknown share a glyph and never a WORD: the
+reason beside the mark says which of the two it was.</p>
+<p>A ticker runs between the watchdog's 60-second verdict cycles. Every attached
+pane whose latest verdict mark is working gets one pulsing <code>●</code> frame every
+200 ms: its foreground breathes from a dim working accent to a bright working accent
+over two seconds, ten frames that step through every second phase of the pulse.
+Each tick is ONE tmux invocation: it reads the pane and fleet observations, then
+writes the frame for the pane border, window entry and fleet strip, drawn from the
+observation the tick before committed. The read commits whenever it completes; the
+frame's phase advances only when tmux took the writes, so a refused frame is drawn
+again from the fresh observation. A tick with nothing to draw starts no process
+until the last observation is 500 ms old. Detached sessions receive no
+ticker writes: the first tick that reads a detached session still lands the frame
+it carried, and the next draws nothing. A last visible frame can remain cached
+until the next verdict cycle republishes the static working glyph, but no client
+can see it. While a session is detached, has no adopted peer
+(<a href="../watchdog/">watchdog.md</a>) and its cycle proved the wake hook, the
+ticker holds one tmux waiter instead of observing every two seconds; an attach
+or a switch into the session wakes it within the interval. With healthy tmux, an
+attach to the armed waiter starts its first frame within 0.5 s. An attach during
+stale-wake re-arm or adopted-peer polling can take up to 2.5 s. The
+pulse declares the cached verdict; it does not infer terminal motion.
+Liveness belongs to the 60-second verdict
+cycle, which changes an inactive pane to stale. Tmux redraws changed user
+options for every attached client without waiting for <code>status-interval</code>, so no
+format polls and no status-interval setting participates in animation.
+A pane spawned after the last verdict cycle has no cached verdict yet, so it
+starts animating from the next cycle.</p>
+<p>The pulse is subordinate to the state: it stands in for the working glyph and
+nothing else, so done, needs-you, dead, stale, background, waiting-agent and idle panes stay still.
+<code>[workspace] icons = off</code> selects the ASCII column. <code>theme = off</code> disables the ticker; <code>motion = off</code>
+freezes the pulse but the ticker keeps re-observing the fleet at the observation cadence (0.5 s attached, 2 s
+detached) and republishes the strip on change, in the same invocation as the next observation. The watchdog re-reads the look every cycle, so flipping either
+knob on a live session takes effect on the next one.</p>
+<h2 id="what-goes-when-the-bar-runs-out-of-room">What goes when the bar runs out of room<a class="headerlink" href="#what-goes-when-the-bar-runs-out-of-room" title="Permanent link">&para;</a></h2>
+<p>One order, everywhere. The path first, because it is the one fact the reader's
+own shell prompt already carries. Then the calmest fleet entries, never the ones
+asking for something, and the strip says <code>+N</code> for what it dropped. A pane border
+title is only ever the agent's name and its state; the profile behind the seat is
+a pane fact (<code>@ae_profile</code>) for a reader that asks, never a drawn word.</p>
+<p>The bar is a hierarchy: the session, its windows and its agents come first, and
+the watch counters step out of it while everything is healthy. The moment a pane
+is dead or stale the counts come back in that mark's accent, because then they
+are the news.</p>
+<h2 id="colour-is-never-the-only-signal">Colour is never the only signal<a class="headerlink" href="#colour-is-never-the-only-signal" title="Permanent link">&para;</a></h2>
+<p>Every foreground the look draws on a ground it owns clears its WCAG 2.1 contrast
+bar: 3.0:1 for a mark cell and 4.5:1 for text. The owner is <code>src/l2_model/theme.rs</code>'s
+<code>every_drawn_pair_clears_its_wcag_contrast_bar</code>, which measures every mark
+accent on both the bar's ground and the selection ground at two decimals, and
+measures the working pulse as a class at its peak frame: its dim trough is the
+pulse's own design, not a legibility claim. Darcula's tokens are FROZEN — every
+one is the JetBrains IDE's own — so the pairs that theme cannot clear (needs-you,
+stale, done and idle on its <code>selected</code> navy) are NAMED in that test with their
+measured ratio rather than repaired.</p>
+<p>Each accent is paired with a glyph, and each glyph with a reason word on the
+pane border. Measured against these palettes, dark text on an accent clears
+4.25:1 at best. That is fine for a glyph and thin for a word, so the accent
+carries the badge and every essential WORD stays as text on a neutral ground.</p>
+<h2 id="the-two-status-lines">The two status lines<a class="headerlink" href="#the-two-status-lines" title="Permanent link">&para;</a></h2>
+<p><code>status-format[0]</code> — the windows. Each window leads with its live mark and then names its agent
+(<code>0:✓lead</code>) or separates multiple agents with their marks
+(<code>0:✓lead ●colead</code>); a window with no agent panes falls back to its tmux name.
+Adjacent windows have a two-space separator. <code>Z</code> stays because a zoomed pane
+hides the rest of the window.
+The selected window uses the palette's selection ground and ink. The right
+side carries the branch, goal, shortened path and watch segment. The session
+name is shown once in the fleet strip below.</p>
+<p><code>status-format[1]</code> — the bottom-left menu glyph comes first, then the
+<strong>fleet strip</strong>: every non-orchestrator ae
+session in the order it was created,
+each drawn as its live glyph, one blank, then its name. A session keeps its
+place while its attention changes, so a click never moves the thing that was
+clicked; the current session uses the palette's selection ground, ink and
+weight, never extra leading or trailing blanks, so selection never changes row
+width. One published rank is shared: waiting-agent ties with working at 2, so
+another session's strip shows a waiting-agent session as working while its own
+border, list line and picker rows show <code>◔</code>. The orchestrator is drawn nowhere
+on the strip line: no row and no button (human ruling 1a, 2026-11-17), as the
+<code>ae app</code> session list never lists it. Its own session's strip lists the other
+sessions, and <code>prefix O</code> jumps to the control seat. Each strip entry is a tmux
+<code>range=session</code> region, so
+ae's root left-click binding sends it through tmux's default
+<code>switch-client -t #{session_id}</code> action. Window ranges use
+<code>select-window -t #{window_id}</code>. The right-click binding opens the context menu
+for the clicked session's current window. The bindings are the server-global
+exception described above and are installed only on an ae-owned server.
+The bottom-left menu button is always the first user range <code>ae</code>; it reads only
+<code>≡</code> (<code>=</code> in ASCII mode), one space before the fleet strip. U+2261 is one
+cell wide in tmux's width table, so the button and that single space are all the
+status line spends before the strip; a trigram mark such as U+2630 is
+double-width there and tmux pads a further cell in. Its <code>+N</code> overflow
+counter is the user range <code>ae-more</code>. The button inherits the line's dim style
+while quiet; while <code>@ae_menu_open</code> is set it uses the palette's selected
+background and ink. Either mouse button on either range, or <code>&lt;prefix&gt; a</code>
+(default <code>C-b a</code>; it does not collide with stock tmux's pane keys), opens the same
+fleet picker at the left edge above the
+status line with <code>display-menu -x 0 -y S</code>. Its title starts with <code>ae session</code>.
+The final three cells on the right are the distinct user range <code>ae-settings</code>: exactly
+<code>⚙</code> (<code>*</code> in ASCII mode). The selected style starts before the leading blank and remains through
+the trailing blank, so all three clickable cells highlight. It never carries version text. Either mouse button
+opens the settings menu at the exact invoking client's bottom-right corner with
+numeric <code>display-menu -x &lt;client_width - menu_columns&gt; -y S</code>, computed from
+the same client snapshot and final menu budget used for fit. Its title reads
+that client's session-owned <code>@ae_version</code> fact when it is exactly <code>ae &lt;CalVer&gt;</code>:
+<code>ae &lt;CalVer&gt; settings</code>; an absent or malformed fact honestly leaves <code>ae settings</code>.
+While <code>@ae_settings_open</code> is set, the settings button uses the same palette selection colours as
+the fleet button uses under <code>@ae_menu_open</code>. Opening either menu clears the other's marker before
+setting its own. A selected row clears its menu's marker first; a failed draw retracts the marker
+it just published. Because tmux exposes no close hook, Escape can leave one marker until the
+watchdog expires it at half an interval. With the watchdog disabled, it remains transient UI state
+until the other menu opens or a selectable row clears it.
+The settings menu's quota projection is also exact-client state. The same
+<code>list-clients</code> row carries validated session name, session id, pid and client dimensions; the
+session name selects that durable session directory's recorded local overlay. <code>quota.rs</code> then
+renders each client scope as one header row plus one printable-ASCII, fixed-bound,
+two-space-indented row per quota window, every percentage read from the existing derivation.
+Long scope and bucket cells keep visibly elided head and tail;
+generated percentage, window reset, age and freshness fields remain whole. Literal <code>#</code> stays data
+while widths are measured and is doubled only by the final tmux argv renderer.
+Windows list in a stable bucket/qualifier/window order no input order can change.
+A <code>read-error</code> sibling suppresses that scope's windows behind its status. A <code>truncated</code>
+sibling keeps the windows already read and adds the note <code>read cut short — usage shown is a lower bound</code> beside them; a scope whose only evidence is the cut says <code>read cut short</code> alone.
+<code>unknown</code> may coexist with a proven same-source reading.</p>
+<p>Menu fit is staged. The original three-item orchestrator menu must fit first. The quota projection
+is added only when every row fits by its actual rendered width and height; otherwise the original
+blank separator becomes one bounded overflow notice, preserving the base item count and selectable
+action. If even the base menu does not fit, settings keeps its original visible refusal. The full
+<code>ae quota</code> table remains separate: it preserves per-rollout detail the dialog merges
+into one scope section.
+Every menu uses <code>display-menu -O</code>. On tmux 3.5 and newer, Down
+opens it with <code>-M</code>, the trailing release leaves it open, and rows are
+mouse-selectable. On the supported 3.4 floor, status clicks open on release,
+menus are keyboard-driven, session-row shortcut keys choose, keyless agent rows
+use arrows plus Enter, and <code>q</code> closes. Each session row shows bounded name,
+mark, state word, branch and goal columns; only the current session is followed
+by indented frozen mark/name/model/state rows from the watchdog's <code>@ae_agents</code>
+snapshot. The model cell names the seat's client and the model its own frame
+drew, with that frame's effort while the width allows one. A seat whose model
+has not been re-proven — a turn in flight, a draft sitting in the box, or a
+harness ae does not observe at all — falls back to its DECLARED profile behind a
+<code>~</code>, so the row never guesses; that is also what a seat reads as once the
+watchdog's 30-cycle hold on its last proven identity expires. A carried drift
+mark is drawn glued to the model cell's last drawn cell — after the effort at
+full fidelity, after the model when the effort is dropped — and never on a
+declared-fallback cell, where no observed model names a disagreement. Those
+column widths are fitted per draw — the widest content among the drawn rows,
+floored at four cells and capped at the layout's name 18, state 26 and branch 14
+— and a session row
+shares its name and state columns with the agent rows under it. The model block
+is three sub-columns, capped at client 12, model 16 and effort 6 cells, plus one
+drift cell. The model column
+is chosen in a second pass, after those shared columns are final: one fidelity
+rung for the whole menu, dropping the effort before the model is clipped, and
+never the client; the one-cell drift mark survives the effort drop. The tmux reader
+strips pipes and control bytes from the branch field
+without changing the raw session option, preserving the record boundary.
+Choosing a row switches to its
+captured session id and then selects its published lead pane only while that
+pane still belongs to the chosen session; the session's own focus hook, which
+tmux runs after that select, has the last word and lands the client on the
+live chat, else the lead. An agent row's select waits in <code>run-shell -C</code> until
+that hook has run, so the client rests on that agent's pane, again only while
+it still belongs to the chosen session.</p>
+<p>Before drawing, the picker fits its title and rows to the captured client in
+terminal cells. It draws the current session's roster or collapses every agent
+row, then caps session rows with an honest omitted count. A missing or hostile
+agent fact draws <code>agents: unavailable</code>; a missing or too-small client dimension
+refuses instead of asking tmux to silently reject an oversized menu.</p>
+<p>One connection carries the picker's whole read, so the pre-draw does not pay one
+round trip per question. The picker issues ONE tmux invocation whose
+<code>;</code>-separated command list carries the invoking client's <code>list-clients</code> snapshot,
+the picker's <code>list-sessions</code> rows, its <code>list-panes -a</code> membership snapshot, the
+bare session-name list the stopped rows are classified against, the server's
+identity pair and socket path, and — last, because it is the only command that
+can fail while the server is alive — the invoking client's own look, each behind
+its own <code>ae-picker:&lt;kind&gt;|</code> line prefix and followed by its <code>ae-picker!&lt;kind&gt;</code>
+completion marker. A non-empty line carrying neither vocabulary is refused, never
+read as a partial roster, and a section whose marker never arrived stays unknown
+rather than empty. Three things stay separate calls: the tmux-floor probe before
+anything else, the <code>@ae_menu_open</code> marker write (a write does not ride a read),
+and one socket-path probe per further server spelling a durable record names,
+because it addresses another server selection. Measured in the <code>ae-dev</code> namespace
+(2026-09-17, 48 stopped metas, a two-session fleet, load average ~20): 12 tmux
+invocations before the draw at a 245 ms median became 6 at 130 ms; the remaining
+calls are this batch, the floor probe, the marker write, two entry-path reads and
+that spelling probe. The rows, keys, widths and degrade ladder are unchanged —
+the same fixture fleet renders a byte-identical <code>display-menu</code> argv, pinned by
+<code>the_batched_read_draws_the_fixture_fleet_byte_identically</code>.</p>
+<p>The picker writes <code>@ae_menu_open=&lt;epoch&gt;</code> on the explicitly named client's
+current session before drawing. Every reopen refreshes that epoch and stays lit;
+every row clears it before switching; the watchdog clears it once it is half a
+cycle old. tmux gives <code>display-menu</code> no close callback, so Escape, <code>q</code>, and
+outside-click dismissal run no clear command. With the default 60-second cycle,
+the next eligible sample clears it in about a minute and no later than 90
+seconds. This transient marker is not part of <code>@ae_look_stamp</code>.</p>
+<p>The ticker refreshes the strip from one <code>list-sessions</code> call every 500 ms and
+rewrites it only when a rank, name, order or working frame changed. Each
+session's watchdog publishes its own <code>@ae_attn_rank</code>, and every other session
+reads it back and draws the glyph in its OWN vocabulary — so no session walks
+another session's state, and a session running the ASCII fallback never
+inherits someone else's braille. Dead, needs-you and stale outrank a working
+agent in the session rollup, so attention always stops that session's pulse.</p>
+<p>One snapshot feeds every surface. The marks the agent strip draws, the mark the
+session publishes for other sessions to sort on, and the words on the pane
+borders all come from the same cycle's judgement, including the slots whose pane
+has gone missing. A missing agent has no window entry to name it: it remains
+visible only through the session mark (the fleet-strip glyph and terminal title)
+and through <code>ae list</code> or the session brief.</p>
+<h3 id="terminal-titles">Terminal titles<a class="headerlink" href="#terminal-titles" title="Permanent link">&para;</a></h3>
+<p>When the look is on, ae enables tmux terminal titles and sets
+<code>set-titles-string</code> to <code>#{@ae_attn_glyph} ae</code>. A terminal that exposes tmux's title
+therefore shows the session's current attention glyph and the word <code>ae</code>, nothing
+more: the fleet strip names the current session, and the tab is not asked to.
+Titles are session-scoped and follow the same look-stamp repaint as the status
+lines; <code>[workspace] theme = off</code> leaves the user's title settings untouched.</p>
+<h2 id="the-ae_-interface">The <code>@ae_*</code> interface<a class="headerlink" href="#the-ae_-interface" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Option</th>
+<th>Scope</th>
+<th>Written by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>@ae_palette</code>, <code>@ae_icons</code>, <code>@ae_look</code>, <code>@ae_motion</code></td>
+<td>session</td>
+<td>launch, rename</td>
+</tr>
+<tr>
+<td><code>@ae_look_stamp</code>, <code>@ae_paths</code></td>
+<td>session</td>
+<td>launch, rename, watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_attn_glyph</code>, <code>@ae_attn_rank</code>, <code>@ae_attn_style</code></td>
+<td>session</td>
+<td>launch seeds them once, watchdog owns them after</td>
+</tr>
+<tr>
+<td><code>@ae_fleet_strip</code>, <code>@ae_watchdog_status</code></td>
+<td>session</td>
+<td>watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_agents</code></td>
+<td>session</td>
+<td>watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_goal_status</code></td>
+<td>session</td>
+<td>watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_version</code></td>
+<td>session</td>
+<td>watchdog (the core it runs on, <code>ae &lt;version&gt;</code>; the exact client session's settings-menu title)</td>
+</tr>
+<tr>
+<td><code>@ae_menu_open</code></td>
+<td>session</td>
+<td>picker sets/refreshes it; settings open, picker rows and watchdog clear it</td>
+</tr>
+<tr>
+<td><code>@ae_settings_open</code></td>
+<td>session</td>
+<td>settings sets/refreshes it; picker open, settings rows and watchdog clear it</td>
+</tr>
+<tr>
+<td><code>@ae_main_pane</code></td>
+<td>session</td>
+<td>launch, resume, upgrade (after membership proof)</td>
+</tr>
+<tr>
+<td><code>@ae_orchestrator_strip</code>, <code>@ae_orchestrator_id</code></td>
+<td>session</td>
+<td>RETIRED, no writer since FORMAT_VERSION 23; the watchdog retraction still unsets them on sessions an older core dressed</td>
+</tr>
+<tr>
+<td><code>@ae_branch_status</code>, <code>@ae_branch_name</code></td>
+<td>session</td>
+<td>watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_window_agents</code></td>
+<td>window</td>
+<td>watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_window_plumbing</code></td>
+<td>monitor window</td>
+<td>launch, watchdog lifecycle</td>
+</tr>
+<tr>
+<td><code>@ae_theme</code></td>
+<td>window</td>
+<td>launch, spawn, watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_agent</code>, <code>@ae_slot</code>, <code>@ae_profile</code></td>
+<td>pane</td>
+<td>launch, spawn</td>
+</tr>
+<tr>
+<td><code>@ae_agent_label</code></td>
+<td>pane</td>
+<td>launch, spawn, watchdog</td>
+</tr>
+<tr>
+<td><code>@ae_pane_state</code>, <code>@ae_pane_accent</code></td>
+<td>pane</td>
+<td>watchdog</td>
+</tr>
+</tbody>
+</table>
+<p><code>@ae_agent</code> is the pane's IDENTITY — the roster, the monitor's own names and
+every pane lookup match on it, so it is stored exactly as it was given.
+<code>@ae_agent_label</code> is the same name as the border DRAWS it, and it is the one the
+format reads. The watchdog rewrites the label every cycle from the identity
+beside it, which is how a session upgraded in place gets one without being
+relaunched.</p>
+<p><code>@ae_agents</code> is one atomic, watchdog-owned verdict snapshot:
+<code>v3;&lt;epoch&gt;;&lt;interval_secs&gt;;&lt;name&gt;:&lt;profile&gt;:&lt;state&gt;:&lt;pane&gt;:&lt;client&gt;:&lt;model&gt;:&lt;effort&gt;:&lt;drift&gt;:&lt;task&gt;;…</code>.
+Entries follow recorded roster order, include missing seats as <code>dead</code> with an
+empty pane, and exclude monitor panes. The v2 cells carry the full <code>[clients]</code>
+label, model, effort and drift. In v3, <code>task</code> is <code>1</code> for a proven live job
+of the seat's tool and empty otherwise. When a
+native counter is present and the full roster fits, <code>v4</code> adds <code>:&lt;counter&gt;</code>
+to every entry. With Codex context use, <code>v5</code> tags that reading with <code>u</code> in the same cell.
+The picker validates the cell. Only <code>ae list</code> displays it.
+The watchdog drops that column first if space runs short, then
+follows the <a href="../watchdog/">roster fallback rules</a> down to v1.
+The writer and hostile-state parser cap it at
+4 KiB and 64 agents; the parser also requires a known version word with its own
+field count, a 1–3600-second interval, allowlisted identities and states,
+printable ASCII without tmux style/format bytes, and a valid <code>%pane</code> or empty
+hint. A fact older
+than twice its own interval or ahead by more than one interval is unavailable.
+The snapshot is a verdict fact, not a look fact, so it does not change
+<code>@ae_look_stamp</code> or <code>FORMAT_VERSION</code>.</p>
+<p>The attention trio is the one place where "launch writes it" and "the watchdog
+owns it" meet. A launch SEEDS it, so a session says something true in the
+seconds before the first cycle, and nothing writes it again — a rename
+re-renders the layout and the facts and leaves the verdicts alone, because every
+other session on the server draws its fleet-strip glyphs from them and sheds on
+them when the strip overflows.</p>
+<p><code>@ae_theme</code> carries the option set's version and the look the window was dressed
+in, so a window dressed in another palette does not read as dressed. Nothing
+stamps a window in a look ae did not actually read: a failed probe leaves the
+window alone rather than standing the default in.</p>
+<p>A tmux option <strong>value</strong> interpolates literally: <code>##</code> renders as two characters
+and <code>#{…}</code> is not re-expanded. What the drawer <em>does</em> read out of a value is
+<code>#[…]</code>, which is how the watchdog publishes colour. So values carry styles and
+are never format-escaped, while text baked into a FORMAT — the session name in
+the fleet strip — is escaped through <code>tmux::format_literal</code>.</p>
+<p>That leaves free text nowhere to hide, so it is dropped rather than escaped:
+the goal, an agent's name on the strip, a pane's profile and the shortened path
+all lose their <code>#</code> on the way into their option. A fleet row is proven before it
+is drawn — the name against the session grammar, the id against <code>$&lt;digits&gt;</code>, the
+rank against the marks that exist — so a session ae did not create cannot
+restyle another session's strip.</p>
+<h2 id="colour">Colour<a class="headerlink" href="#colour" title="Permanent link">&para;</a></h2>
+<p>Every colour is a six-digit hex, and tmux down-converts RGB to the nearest
+256-colour entry when the terminal does not report <code>RGB</code>. So one spelling serves
+both without the look changing <code>terminal-features</code>. On ae-owned servers, the
+input setup separately adds <code>xterm-ghostty:hyperlinks</code>, preserving existing
+entries; the user's own tmux is untouched.</p>
+<p><strong>Darcula</strong> is the default, and every one of its tokens is the JetBrains IDE's
+own: the accents are its syntax colours, so a mark reads the way the code in the
+pane below it already does. Two further variants, <code>a</code> (neutral dark) and <code>b</code>
+(warmer), differ from each other only in their neutrals.</p>
+<p>Every palette's <code>selected</code> ground is DEEP — darcula's <code>#214283</code> navy, <code>a</code>'s
+blue-grey, <code>b</code>'s brown-grey — with a light <code>selected_ink</code> on it. That is what
+keeps the contrast invariant true on <code>a</code> and <code>b</code>: their accents are light, so
+the light teal selection ground of the first draft swallowed every one of them,
+and a current row lost its verdict. The ground is dark on all three palettes;
+only its hue differs.</p>
+<p><code>[workspace] palette = darcula | a | b</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../monitor/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Monitor window">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Monitor window
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../project/status/" class="md-footer__link md-footer__link--next" aria-label="Next: Status and support">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Status and support
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      MIT licence
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["navigation.tabs","navigation.sections","navigation.top","navigation.footer","toc.follow","search.highlight","content.code.copy","content.action.edit"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.3509a7a6.min.js"></script>
+      
+      
+    
+  </body>
+</html>
