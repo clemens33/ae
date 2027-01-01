@@ -253,7 +253,7 @@ fn a_reseat_waits_for_the_first_conversation_row_after_clear() {
                 && said.contains("in a few seconds"),
             "{said}"
         );
-        assert!(!said.contains("a copy of the one it recorded"), "{said}");
+        assert!(!said.contains("has just recorded"), "{said}");
     };
 
     let file = seat.file(FRESH);
