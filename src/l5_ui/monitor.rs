@@ -439,6 +439,7 @@ pub fn sweep(prior: Option<&State>, cur: &[Observed], args: &Args) -> Outcome {
             overview_hash: prior.overview_hash.clone(),
             overview_delivered_at: prior.overview_delivered_at,
             overview_last_delivered_at: prior.overview_last_delivered_at,
+            relay_wake_at: prior.relay_wake_at,
             overview_turn_seen_at: prior.overview_turn_seen_at,
             desk_tick_last_at: prior.desk_tick_last_at,
             desk_tick_cursor: prior.desk_tick_cursor.clone(),
@@ -512,6 +513,7 @@ fn sweep_from_state(prior: Option<&State>, cur: &[Observed], args: &Args) -> Out
         outcome.next.overview_hash.clone_from(&state.overview_hash);
         outcome.next.overview_delivered_at = state.overview_delivered_at;
         outcome.next.overview_last_delivered_at = state.overview_last_delivered_at;
+        outcome.next.relay_wake_at = state.relay_wake_at;
         outcome.next.overview_turn_seen_at = state.overview_turn_seen_at;
         outcome.next.desk_tick_last_at = state.desk_tick_last_at;
         outcome
@@ -1137,6 +1139,7 @@ mod tests {
             overview_hash: Some("0123456789abcdef".to_owned()),
             overview_delivered_at: Some(NOW - 30),
             overview_last_delivered_at: Some(NOW - 15),
+            relay_wake_at: Some(NOW - 15),
             overview_turn_seen_at: Some(NOW - 10),
             desk_tick_last_at: Some(NOW - 5),
             desk_tick_cursor: [
@@ -1194,14 +1197,14 @@ mod tests {
         assert_eq!(empty.outstanding_since, None);
         assert_eq!(empty.last_delivered_at, None);
 
-        record_overview_delivery(&dir, "0123456789abcdef", NOW + 5, NOW + 10)
+        record_overview_delivery(&dir, "0123456789abcdef", NOW + 5, NOW + 10, false)
             .expect("persist delivery");
         let resumed = overview_heartbeat(&dir, NOW + 60).expect("restart heartbeat");
         assert_eq!(resumed.hash.as_deref(), Some("0123456789abcdef"));
         assert_eq!(resumed.outstanding_since, Some(NOW + 5));
         assert_eq!(resumed.last_delivered_at, Some(NOW + 10));
 
-        record_overview_delivery(&dir, "fedcba9876543210", NOW + 5, NOW + 30)
+        record_overview_delivery(&dir, "fedcba9876543210", NOW + 5, NOW + 30, false)
             .expect("persist a repeated unacknowledged delivery");
         let repeated = overview_heartbeat(&dir, NOW + 60).expect("second restart heartbeat");
         assert_eq!(repeated.hash.as_deref(), Some("fedcba9876543210"));

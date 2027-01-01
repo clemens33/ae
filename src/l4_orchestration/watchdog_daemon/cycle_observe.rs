@@ -479,14 +479,19 @@ impl Cycle<'_> {
         // An unresolved charter keeps the plain overview with its remedy: a
         // seat still on the done-only rule must not acknowledge the changes,
         // so the pulse stays pending until the charter version stands.
-        let pulse = (!charter_unresolved).then(|| {
-            let told = crate::watchdog_state::pulse_told(self.meta_dir);
-            pulse_now(&read, &positions, &cards, self.session, told)
-        });
+        let (pulse, reply_due) = if charter_unresolved {
+            (None, false)
+        } else {
+            let (told, last) = crate::watchdog_state::pulse_told(self.meta_dir);
+            let pulse = pulse_now(&read, &positions, &cards, self.session, told);
+            let due = last.is_none_or(|at| now.saturating_sub(at) >= 60) && pulse.fresh_reply();
+            (Some(pulse), due)
+        };
         let churn_only = pulse.as_ref().is_some_and(|sighting| {
             crate::pulse::churn_only(sighting, &fleet_pair_done(&read, self.session))
         });
         let sight = DeskSight {
+            reply_due,
             churn_only,
             booking,
             last_at,
@@ -519,6 +524,7 @@ impl Cycle<'_> {
                 overview.and_then(OverviewReading::persisted_last_delivery),
             )
             .with_needs_changed(overview.is_some_and(OverviewReading::needs_changed))
+            .with_reply_due(desk.is_some_and(|sight| sight.reply_due))
             .with_churn_only(desk.is_some_and(|sight| sight.churn_only))
             .with_desk(
                 desk.is_some_and(|sight| sight.booking.is_some()),
@@ -1227,6 +1233,7 @@ pub(super) fn with_unproven(said: String, unproven: Option<&str>, pinned: Option
 /// delivery, if one is due, and the stored claim's spacing stamp.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct DeskSight {
+    reply_due: bool,
     churn_only: bool,
     pub(super) booking: Option<crate::desktick::Booking>,
     last_at: Option<i64>,

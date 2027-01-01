@@ -267,8 +267,11 @@ pub fn relay(id: &str, mark: &str) -> Option<String> {
 }
 
 fn relay_mark_ok(mark: &str) -> bool {
-    matches!(mark, "cancelled" | "retired")
-        || (mark.len() == 6 && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+    matches!(mark, "cancelled" | "retired") || reply_mark(mark)
+}
+
+fn reply_mark(mark: &str) -> bool {
+    mark.len() == 6 && mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// The item `key` names, or `None` for any key [`seat`], [`request`],
@@ -505,6 +508,15 @@ impl Sighting {
     #[must_use]
     pub fn pending(&self) -> bool {
         !self.retired.is_empty() || self.shown() != self.now
+    }
+
+    /// A reply the orchestrator has yet to hear about. Closing a relay can wait.
+    #[must_use]
+    pub fn fresh_reply(&self) -> bool {
+        self.now.iter().any(|key| {
+            self.told.as_ref().is_none_or(|told| !told.contains(key))
+                && matches!(parse_item(key), Some(Item::Relay { mark, .. }) if reply_mark(mark))
+        })
     }
 
     /// The change block for this sighting, when anything changed.

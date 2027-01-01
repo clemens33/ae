@@ -133,6 +133,8 @@ pub struct State {
     /// Epoch second of the latest successful delivery; minimum spacing
     /// survives watchdog restarts independently of the acknowledgement age.
     pub overview_last_delivered_at: Option<i64>,
+    /// Last delivery that a new relay reply brought forward, in epoch seconds.
+    pub relay_wake_at: Option<i64>,
     /// First clean idle cycle after a verified overview submit.
     pub overview_turn_seen_at: Option<i64>,
     /// Epoch second of the latest claimed desk-stale tick: the desk's half of
@@ -196,6 +198,9 @@ impl State {
         if let Some(at) = self.overview_last_delivered_at {
             fields.push(("overview_last_delivered_at", Value::Num(at)));
         }
+        if let Some(at) = self.relay_wake_at {
+            fields.push(("relay_wake_at", Value::Num(at)));
+        }
         if let Some(at) = self.overview_turn_seen_at {
             fields.push(("overview_turn_seen_at", Value::Num(at)));
         }
@@ -256,6 +261,7 @@ impl State {
             overview_hash: doc.get_str("overview_hash").map(ToOwned::to_owned),
             overview_delivered_at: num(&doc, "overview_delivered_at"),
             overview_last_delivered_at: num(&doc, "overview_last_delivered_at"),
+            relay_wake_at: num(&doc, "relay_wake_at"),
             overview_turn_seen_at: num(&doc, "overview_turn_seen_at"),
             desk_tick_last_at: num(&doc, "desk_tick_last_at"),
             pulse_surfaced: doc.get("pulse_surfaced").and_then(pulse_set),
@@ -384,11 +390,12 @@ pub(crate) fn record_overview_delivery(
     hash: &str,
     outstanding_since: i64,
     delivered_at: i64,
+    early_reply: bool,
 ) -> std::io::Result<()> {
     update_overview_state(
         dir,
         delivered_at,
-        Some((hash, outstanding_since, delivered_at)),
+        Some((hash, outstanding_since, early_reply)),
     )
     .map(|_| ())
 }
@@ -408,7 +415,7 @@ fn locked_state(dir: &Path) -> std::io::Result<(crate::store::binding::LocalLock
 fn update_overview_state(
     dir: &Path,
     now: i64,
-    delivery: Option<(&str, i64, i64)>,
+    delivery: Option<(&str, i64, bool)>,
 ) -> std::io::Result<OverviewCheckpoint> {
     let (_lock, state_path, mut state) = locked_state(dir)?;
     let checkpoint = OverviewCheckpoint {
@@ -417,10 +424,13 @@ fn update_overview_state(
         last_delivered_at: state.overview_last_delivered_at,
     };
     state.last_sweep_at = now;
-    if let Some((hash, outstanding_since, delivered_at)) = delivery {
+    if let Some((hash, outstanding_since, early_reply)) = delivery {
         state.overview_hash = Some(hash.to_owned());
         state.overview_delivered_at = Some(outstanding_since);
-        state.overview_last_delivered_at = Some(delivered_at);
+        state.overview_last_delivered_at = Some(now);
+        if early_reply {
+            state.relay_wake_at = Some(now);
+        }
         state.overview_turn_seen_at = None;
     }
     publish(&state_path, &state.render())?;
@@ -528,10 +538,10 @@ fn swap_desk_tick(
     Ok(true)
 }
 
-/// The change-pulse set last told as stored now; `None` when none was told or
-/// the document is absent, untrusted or holds a damaged set.
-pub(crate) fn pulse_told(dir: &Path) -> Option<BTreeSet<String>> {
-    read(&dir.join(STATE_NAME)).and_then(|state| state.pulse_surfaced)
+/// Read the told set and the last early relay wake from the same checkpoint.
+pub(crate) fn pulse_told(dir: &Path) -> (Option<BTreeSet<String>>, Option<i64>) {
+    let state = read(&dir.join(STATE_NAME)).unwrap_or_default();
+    (state.pulse_surfaced, state.relay_wake_at)
 }
 
 /// Claim one change-pulse turn before its submit: store `claim` as the set

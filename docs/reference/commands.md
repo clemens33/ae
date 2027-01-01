@@ -3894,7 +3894,9 @@ elapsed. The spacing comes from persisted `[workspace] sweep`, then
 `AE_WATCHDOG_SWEEP_SEC`, then 300 seconds. A zero disables the sweep branch;
 positive values below 60 seconds are clamped to 60, one normal watchdog cycle.
 A change in the `NEEDS YOU` set does not wait for the spacing: it goes on the
-next free cycle. A stale desk record adds one `Desk stale:` line to the next
+next free cycle. A fresh unread reply to the orchestrator's own relay can also
+bring a turn forward, at most once per minute across watchdog restarts.
+A stale desk record adds one `Desk stale:` line to the next
 due overview and is never a turn of its own.
 Stale topics of the orchestrator's own memo ride the next due overview in the same way,
 in one `STALE TOPICS` section of at most five topics and an `and N more` line. It names a

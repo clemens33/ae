@@ -928,6 +928,7 @@ impl Cycle<'_> {
         // block, and the booking did not follow: it is booked now, never
         // resent, and a pending pulse waits for the human's composer.
         if let Some(left) = overview.left_form(on.events, pulse.as_ref()) {
+            state.sweep.wake = crate::watchdog::SweepWake::Ordinary;
             return self.record_overview(on, state, &left, true, err);
         }
         let overview = turn.as_ref().unwrap_or(overview);
@@ -1233,6 +1234,7 @@ impl Cycle<'_> {
                 &overview.hash,
                 outstanding_since,
                 settled_epoch,
+                state.sweep.wake == crate::watchdog::SweepWake::EarlyReply,
             ) {
                 writeln!(
                     err,

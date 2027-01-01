@@ -11797,8 +11797,14 @@ fn an_overview_without_a_desk_claim_holds_when_a_delivery_landed_since_its_obser
         overview: Some(&reading),
     };
     let cycle = demo_cycle(&scratch.0, &helper, &server);
-    crate::watchdog_state::record_overview_delivery(cycle.meta_dir, "fedcba9876543210", 5, 5)
-        .expect("another writer delivered an overview after the observation");
+    crate::watchdog_state::record_overview_delivery(
+        cycle.meta_dir,
+        "fedcba9876543210",
+        5,
+        5,
+        false,
+    )
+    .expect("another writer delivered an overview after the observation");
     let mut err = Vec::new();
     cycle
         .sweep_nudge(&on, &mut PaneState::default(), &mut err)
@@ -11866,7 +11872,7 @@ fn a_continuation_drops_its_joined_overview_when_a_delivery_landed_since_its_obs
         events: &[],
         overview: Some(&reading),
     };
-    crate::watchdog_state::record_overview_delivery(dir, "fedcba9876543210", 5, 5)
+    crate::watchdog_state::record_overview_delivery(dir, "fedcba9876543210", 5, 5, false)
         .expect("another writer delivered an overview after the observation");
     let mut err = Vec::new();
     cycle
@@ -11939,7 +11945,7 @@ fn continuation_standing_case(tag: &str, move_spacing: bool) -> (String, String)
         overview: Some(&reading),
     };
     if move_spacing {
-        crate::watchdog_state::record_overview_delivery(dir, "fedcba9876543210", 5, 5)
+        crate::watchdog_state::record_overview_delivery(dir, "fedcba9876543210", 5, 5, false)
             .expect("another writer delivered an overview after the observation");
     }
     let mut err = Vec::new();

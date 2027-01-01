@@ -225,7 +225,16 @@ stderr.
 
 For the orchestrator only, launch persists `[workspace] sweep` as `sweep_sec`;
 that session fact outranks `AE_WATCHDOG_SWEEP_SEC`, which outranks 300. A
-changed overview waits for that spacing unless its `NEEDS YOU` set changed:
+changed overview normally waits for that spacing. Two relay replies waited
+289 and 256 seconds, so a new unread reply to the orchestrator's own relay can
+bring the next turn forward on the next free cycle. Replies share that turn.
+Only a delivery made early by a reply starts a 60-second hold across restarts.
+A new reply during the hold rides the next due turn. The pulse remembers each
+reply nonce already told. After a refused early turn, the reply waits for the
+sweep spacing since the last delivery. Reports and relay closures keep
+their spacing too.
+
+A change to the `NEEDS YOU` set also bypasses the spacing:
 the overview hash carries a second digest of the seat needs alone (owner,
 reason and declared detail per session, never an age), and a change there is
 due on the next free cycle. The working hold still applies to it. A checkpoint

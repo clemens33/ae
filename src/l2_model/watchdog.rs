@@ -5373,12 +5373,24 @@ pub enum SweepEffect {
     ReconcileWedge,
 }
 
+/// Only a reply that shortened the wait starts the relay hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SweepWake {
+    /// Ordinary spacing or a change to the owner's needs.
+    #[default]
+    Ordinary,
+    /// An unread relay reply brought this turn forward.
+    EarlyReply,
+}
+
 /// What the orchestrator pane carries from cycle to cycle, gathered into one
 /// value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SweepState {
     /// When the cadence was last satisfied.
     pub last_sweep: Option<SystemTime>,
+    /// Why this cycle booked its overview.
+    pub wake: SweepWake,
     /// The oldest outstanding delivery fixes the deadline for the batch.
     pub outstanding_since: Option<SystemTime>,
     /// When the latest overview landed, the acknowledgement boundary.
@@ -5416,6 +5428,8 @@ pub struct SweepObservation {
     /// Whether the overview's `NEEDS YOU` set differs from the last delivered
     /// one: such a change is due at once, without the minimum spacing.
     pub needs_changed: bool,
+    /// Whether a new relay reply is outside the early wake hold.
+    pub reply_due: bool,
     /// Whether the main seat's harness reads a running turn: an overview
     /// waits for the turn's boundary instead of joining the harness's queue.
     pub turn_running: bool,
@@ -5454,6 +5468,7 @@ impl SweepObservation {
             working_since: None,
             overview_changed: true,
             needs_changed: false,
+            reply_due: false,
             turn_running: false,
             persisted_outstanding_since: None,
             persisted_last_delivery: None,
@@ -5491,6 +5506,13 @@ impl SweepObservation {
     #[must_use]
     pub const fn with_needs_changed(mut self, changed: bool) -> Self {
         self.needs_changed = changed;
+        self
+    }
+
+    /// Add a fresh relay reply outside the hold.
+    #[must_use]
+    pub const fn with_reply_due(mut self, due: bool) -> Self {
+        self.reply_due = due;
         self
     }
 
@@ -5628,10 +5650,15 @@ pub fn sweep_step(
     let holding_for_work = seen
         .working_since
         .is_some_and(|at| secs_between(seen.now, at) < OVERVIEW_HOLD_WHILE_WORKING_SECS);
-    if due && !holding_for_work && !seen.turn_running {
+    let early = !due && seen.reply_due && next.fails == 0;
+    next.wake = SweepWake::Ordinary;
+    if (due || early) && !holding_for_work && !seen.turn_running {
         // A held overview is not an attempted delivery: no booking, hash or
         // spacing clock advances, so the next cycle sees the same change.
         if seen.overview_changed {
+            if early {
+                next.wake = SweepWake::EarlyReply;
+            }
             effects.push(SweepEffect::FireSweepNudge);
         }
     }

@@ -76,7 +76,9 @@ pub(super) fn book_from(
     if owed.phase == ContinuationPhase::Owed {
         // Only a changed overview rides in the continuation. A desk-stale
         // tick waits for a later free cycle, its change still unconsumed.
+        // A joined turn omits the pulse, so it cannot tell the reply.
         overview = booked.effects.contains(&Effect::SweepNudge)
+            && booked.next.sweep.wake != crate::watchdog::SweepWake::EarlyReply
             && seen
                 .sweep
                 .as_ref()
