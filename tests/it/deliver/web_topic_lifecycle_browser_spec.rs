@@ -754,11 +754,19 @@ const FLEET166: &str = r"
 // Reload a real desk and hold only the fleet sample fixed across polls.
 (() => {
 const original = window.fetch.bind(window); window.sent166 = [];
+const seen = new Set();
 window.fetch = async (target, options) => {
   const answer = await original(target, options);
   if (String(target).endsWith('/api/send')) {
-    sent166.push(JSON.parse(options.body).text);
-    if (window.delay166) await new Promise(resolve => {window.release166 = resolve;});
+    // A queued or busy answer can repeat the same draft. Count each nonce once.
+    const {nonce, text} = JSON.parse(options.body);
+    if (!seen.has(nonce)) {
+      seen.add(nonce);
+      sent166.push(text);
+    }
+    if (window.delay166 && answer.status === 200) {
+      await new Promise(resolve => {window.release166 = () => {window.delay166 = false; resolve();};});
+    }
   }
   if (!String(target).endsWith('/api/state') || answer.status !== 200) return answer;
   const state = await answer.json();
