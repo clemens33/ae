@@ -1119,6 +1119,23 @@ fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
 fn paircount179_each_time_the_difference_comes_back_is_one_row() {
     let world = World::new("pc-again", "codex", &[["runs", "idle", "", "a-starts", ""]]);
     world.hooked();
+    // The first frame of a seat shows a failed turn, and the watchdog reads 40 rows of history with
+    // the screen. Left there, that row reads as throttling, and its two rows are activity.
+    let pane = world.seats[0].0.pane.as_str();
+    world.rig.tmux(&["clear-history", "-t", pane]);
+    let reach = [
+        "capture-pane",
+        "-p",
+        "-J",
+        "-S",
+        "-40",
+        "-E",
+        "-",
+        "-t",
+        pane,
+    ];
+    let read = world.rig.tmux(&reach);
+    assert!(!read.contains('\u{25a0}'), "SETUP: no failed turn: {read}");
     let hour_ago = Timestamp::from_epoch(Timestamp::now().epoch() - 3600);
     let note =
         format!(r#"{{"ts":"{hour_ago}","actor":"lead","action":"memo","summary":"a note"}}"#);
