@@ -44,7 +44,7 @@
 
   <section class="first" id="next">
     <h2>Your first session</h2>
-    <p class="note"><strong>Agents can act without asking.</strong> The default Claude Code and Codex profiles let agents run commands without asking you, and ae confirms the folder-trust question for you. <a href="getting-started/before-you-start/#agents-can-act-without-asking">Change that first</a> if you do not want it.</p>
+    <p class="note"><code>ae init</code> asks <strong>“May agents run commands and change files without asking you?”</strong> Choose <strong>2</strong> or run <code>ae init --ask-first</code> to use each tool’s own safety rules. Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network. <a href="getting-started/before-you-start/#agents-can-act-without-asking">Read about both choices.</a></p>
     <ol>
       <li><code>ae init</code><span>finds your agent CLIs and writes the config.</span></li>
       <li><code>ae my-app</code><span>starts a session in your project folder and opens the app.</span></li>

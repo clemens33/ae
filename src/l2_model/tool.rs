@@ -2340,6 +2340,7 @@ pub(crate) const NEVER: &str = "never";
 /// The permission overrides in ae's own launch templates, in whole words.
 pub(crate) struct Approval {
     pub(crate) name: &'static str,
+    pub(crate) effect: &'static str,
     pub(crate) overrides: &'static [&'static [&'static str]],
 }
 
@@ -2348,14 +2349,17 @@ impl ToolAdapter {
         match self.kind {
             ToolKind::Claude => Some(Approval {
                 name: "Claude Code",
+                effect: "asks before commands and file changes.",
                 overrides: &[&[PERMISSION_MODE, BYPASS]],
             }),
             ToolKind::Codex => Some(Approval {
                 name: "Codex",
+                effect: "works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.",
                 overrides: &[&[YOLO], &[APPROVAL, NEVER]],
             }),
             ToolKind::Muse => Some(Approval {
                 name: "Muse Code",
+                effect: "uses its own prompts.",
                 overrides: &[&[YOLO]],
             }),
             _ => None,

@@ -21,10 +21,13 @@ More agents use more.
 ```text
 May agents run commands and change files without asking you?
   1) yes  fewer stops. Use it in a project that is in git.
-  2) no   Claude Code, Codex and Muse Code ask you first. You answer in the agent's pane.
+  2) no   each tool uses its own safety rules. You answer in the agent's pane.
+          Claude Code asks before commands and file changes.
+          Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+          Muse Code uses its own prompts.
 ```
 
-Choose **2** or run `ae init --ask-first` to keep these permission prompts.
+Choose **2** or run `ae init --ask-first` to use each tool’s own safety rules.
 
 With **2**, you decide whether to trust the folder (`auto_trust = off`).
 ae also sets `orchestrator_autostart = off`. Run `ae orchestrator` yourself so you can approve its commands.

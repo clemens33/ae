@@ -371,11 +371,12 @@ After the roles, choose whether agents may run commands and change files without
 Enter or an invalid answer repeats the question. After three unsuccessful attempts, init exits
 without writing. EOF ends the prompt immediately.
 
-- **1 or yes** keeps the default profiles. Claude Code, Codex and Muse Code can act without asking.
+- **1 or yes** keeps the default profiles. Agents can run commands and change files without asking.
 - **2 or no** removes `--permission-mode bypassPermissions` from Claude Code, `--yolo` and `-a never`
-  from Codex, and `--yolo` from Muse Code. Other tools keep their flags. Under `[workspace]`,
-  ae sets `auto_trust = off` and `orchestrator_autostart = off`. Start the configured orchestrator
-  with `ae orchestrator` so you can approve its commands.
+  from Codex, and `--yolo` from Muse Code. Other tools keep their flags.
+  Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+  Under `[workspace]`, ae sets `auto_trust = off` and `orchestrator_autostart = off`.
+  Start the configured orchestrator with `ae orchestrator` so you can approve its commands.
 
 `--ask-first` selects **no** and leaves the other questions in place. For scripts, use
 `ae init --yes --ask-first` to select **no** or `ae init --yes` to select **yes**.

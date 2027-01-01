@@ -22,8 +22,9 @@ The agents know each other by name, send each other work, and tell you when they
 
 A real screen of `ae app`. The project is invented, and scripts stand in for the agents.
 
-> **Agents act without asking.**
-> The default Claude Code and Codex profiles let agents run commands and change files without asking you.
+> `ae init` asks **“May agents run commands and change files without asking you?”**
+> Choose **2** or run `ae init --ask-first` to use each tool’s own safety rules.
+> Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
 > By default ae also confirms the folder-trust question for you, starts a second agent (the orchestrator), and updates itself.
 > [Before you start](getting-started/before-you-start.md) shows how to change each of these.
 

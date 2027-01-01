@@ -715,11 +715,11 @@ fn prompt_all(
     Ok(validate_choices(choices, found).is_ok())
 }
 
-fn covered_tools(found: &[Discovery]) -> Vec<&'static str> {
+fn covered_tools(found: &[Discovery]) -> Vec<crate::tool::Approval> {
     found
         .iter()
         .filter(|item| item.path.is_some())
-        .filter_map(|item| approval(item.tool).map(|policy| policy.name))
+        .filter_map(|item| approval(item.tool))
         .collect()
 }
 
@@ -730,16 +730,6 @@ fn prompt_permissions(
     out: &mut impl Write,
 ) -> io::Result<bool> {
     let tools = covered_tools(found);
-    let effect = match tools.as_slice() {
-        [] => {
-            "You decide whether to trust the folder. Each tool keeps its own settings.".to_owned()
-        }
-        [one] => format!("{one} asks you first. You answer in the agent's pane."),
-        [others @ .., last] => format!(
-            "{} and {last} ask you first. You answer in the agent's pane.",
-            others.join(", ")
-        ),
-    };
     for _ in 0..3 {
         writeln!(
             out,
@@ -749,7 +739,20 @@ fn prompt_permissions(
             out,
             "  1) yes  fewer stops. Use it in a project that is in git."
         )?;
-        writeln!(out, "  2) no   {effect}")?;
+        if tools.is_empty() {
+            writeln!(
+                out,
+                "  2) no   You decide whether to trust the folder. Each tool keeps its own settings."
+            )?;
+        } else {
+            writeln!(
+                out,
+                "  2) no   each tool uses its own safety rules. You answer in the agent's pane."
+            )?;
+            for policy in &tools {
+                writeln!(out, "          {} {}", policy.name, policy.effect)?;
+            }
+        }
         write!(out, "Your choice (1 or 2): ")?;
         out.flush()?;
         let answer = read_answer(input)?.ok_or(io::ErrorKind::InvalidData)?;
@@ -1357,17 +1360,11 @@ fn run_with(
     }
     let now = crate::time::Timestamp::now();
     let proposal = homes::with_rows(&render(found, &choices, now), &added);
-    if choices.ask_first {
-        writeln!(
-            out,
-            "To change this later, edit [profiles] and [workspace] in {}.",
-            path.display()
-        )?;
-        if choices.orchestrator.is_some() {
-            writeln!(out, "{MANUAL_START}")?;
-        }
-    } else if args.yes {
-        let tools = covered_tools(found);
+    if args.yes && !choices.ask_first {
+        let tools: Vec<_> = covered_tools(found)
+            .into_iter()
+            .map(|tool| tool.name)
+            .collect();
         if tools.is_empty() {
             writeln!(
                 out,
@@ -1398,7 +1395,21 @@ fn run_with(
         return Ok(EXIT_FAILED);
     }
     let next = choices.next_steps(&added);
-    publish(path, &proposal, &next, args.force, now, out, err)
+    // Put the permission hint before the final start or review instruction, only on success.
+    let mut summary = Vec::new();
+    let status = publish(path, &proposal, &next, args.force, now, &mut summary, err)?;
+    if status == 0 && choices.ask_first {
+        writeln!(
+            out,
+            "To change this later, edit [profiles] and [workspace] in {}.",
+            path.display()
+        )?;
+        if choices.orchestrator.is_some() {
+            writeln!(out, "{MANUAL_START}")?;
+        }
+    }
+    out.write_all(&summary)?;
+    Ok(status)
 }
 
 #[cfg(test)]

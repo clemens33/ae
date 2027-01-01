@@ -33,7 +33,7 @@ You also need at least one agent CLI from the list above, for example Claude Cod
 Put `~/.local/bin` on your `PATH`. The [install guide](docs/getting-started/install.md) shows how to pin a version, build from source and uninstall.
 
 > [!IMPORTANT]
-> Claude Code, Codex and Muse Code can run commands and change files **without asking you**.
+> Agents can run commands and change files **without asking you**.
 > By default ae also confirms folder trust for you, starts the orchestrator and updates itself.
 > [Before you start](docs/getting-started/before-you-start.md) explains how to change these settings.
 
@@ -42,10 +42,13 @@ Put `~/.local/bin` on your `PATH`. The [install guide](docs/getting-started/inst
 ```text
 May agents run commands and change files without asking you?
   1) yes  fewer stops. Use it in a project that is in git.
-  2) no   Claude Code, Codex and Muse Code ask you first. You answer in the agent's pane.
+  2) no   each tool uses its own safety rules. You answer in the agent's pane.
+          Claude Code asks before commands and file changes.
+          Codex works freely in the project and temporary folders. It asks before it writes elsewhere or uses the network.
+          Muse Code uses its own prompts.
 ```
 
-Choose **2** or run `ae init --ask-first` to keep these permission prompts.
+Choose **2** or run `ae init --ask-first` to use each tool’s own safety rules.
 
 ## First session
 

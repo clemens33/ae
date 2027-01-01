@@ -246,7 +246,7 @@ Usage:
   ae doctor [--refresh [name|all]]
                          Check local environment and optionally refresh existing session helpers
   ae init [--yes]        Discover installed harnesses and propose a global config
-                         --ask-first keeps permission prompts for supported agents.
+                         --ask-first uses each tool's own safety rules.
   ae login-start on|off|status  Restore sessions at the next Mac login (off by default)
   ae rename [old] <new>  Rename a running session
   ae watchdog <start|stop|status> [name]
