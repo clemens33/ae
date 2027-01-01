@@ -15,6 +15,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::initrender_spec::{CASES, discovered};
+use super::tests::Scratch;
 use super::*;
 
 const QUESTION: &str = "May agents run commands and change files without asking you?";
@@ -138,22 +139,19 @@ impl Read for Person {
 }
 
 /// A folder of this test that no config stands in yet.
-struct Place(PathBuf);
+struct Place(Scratch);
 
 impl Place {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("ae-askfirst-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).expect("unit scratch");
-        Self(dir)
+        Self(Scratch::new(&format!("askfirst-{tag}")))
     }
 
     fn config(&self) -> PathBuf {
-        self.0.join("config")
+        self.0.0.join("config")
     }
 
     fn files(&self) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(&self.0)
+        let mut names: Vec<String> = fs::read_dir(&self.0.0)
             .expect("unit scratch")
             .map(|entry| {
                 let entry = entry.expect("scratch entry");
@@ -165,13 +163,7 @@ impl Place {
     }
 
     fn read(&self, name: &str) -> String {
-        fs::read_to_string(self.0.join(name)).unwrap_or_else(|why| panic!("{name}: {why}"))
-    }
-}
-
-impl Drop for Place {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        fs::read_to_string(self.0.0.join(name)).unwrap_or_else(|why| panic!("{name}: {why}"))
     }
 }
 

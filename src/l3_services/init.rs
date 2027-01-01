@@ -1429,10 +1429,10 @@ mod tests {
 
     use super::*;
 
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(pub(super) PathBuf);
 
     impl Scratch {
-        fn new(tag: &str) -> Self {
+        pub(super) fn new(tag: &str) -> Self {
             let path =
                 std::env::temp_dir().join(format!("ae-init-unit-{}-{tag}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
