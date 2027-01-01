@@ -16,33 +16,29 @@ More agents use more.
 
 ## Agents can act without asking
 
-The Claude Code and Codex profiles that `ae init` writes turn permission prompts off. For Claude Code the flag is
-`--permission-mode bypassPermissions`. For Codex it is `--yolo`, which also turns the Codex sandbox off.
-Such an agent can run commands and change files without asking you first. ae does not put agents in a sandbox.
+`ae init` lists the installed tools that this choice covers. With all three installed, it asks
 
-To keep the prompts, open `~/.ae/config` after `ae init` and before the first session.
-Add a profile without the flag. Then replace the `lead` line and add two lines under `[workspace]`.
-This example uses Claude Code. If you have only Codex, write `careful = "codex"`:
-
-```toml title="~/.ae/config"
-[profiles]
-careful = "claude --model claude-opus-5-6 --effort high"
-
-[roster]
-lead = careful
-
-[workspace]
-auto_trust = off
-orchestrator_autostart = off
+```text
+May agents run commands and change files without asking you?
+  1) yes  fewer stops. Use it in a project that is in git.
+  2) no   Claude Code, Codex and Muse Code ask you first. You answer in the agent's pane.
 ```
+
+Choose **2** or run `ae init --ask-first` to keep these permission prompts.
+
+With **2**, you decide whether to trust the folder (`auto_trust = off`).
+ae also sets `orchestrator_autostart = off`. Run `ae orchestrator` yourself so you can approve its commands.
+Other tools keep their own permission settings.
 
 Codex without the flag asks less than you may expect. In a git project that you trust, it still edits files and runs commands in its workspace without asking: the project folder and temporary folders such as `/tmp`.
 It asks before it edits files outside that workspace or runs a command that needs the network. This is the default of Codex; your own Codex settings can change it. See [the Codex page on approvals](https://learn.chatgpt.com/docs/agent-approvals-security).
 
-- `auto_trust = off`: you answer the question "Do you trust this folder?" yourself. By default ae says yes for you.
-- `orchestrator_autostart = off`: no second agent starts with your first session. By default the orchestrator does, and its profile does not ask either.
-- An agent that your lead starts uses its own profile. Remove the flag there too.
-- Check the project too. If it has a file `.ae/config`, its `[roster]` and `[profiles]` entries replace yours. Read that file before you start ae in a project from somebody else.
+With **1**, the default Claude Code profiles use `--permission-mode bypassPermissions`. Codex and Muse Code use `--yolo`.
+In Codex, this also turns the sandbox off. The default Codex orchestrator uses `-a never` to skip approvals.
+For scripts, `ae init --yes` selects **1** and `ae init --yes --ask-first` selects **2**.
+
+To change your choice later, edit `~/.ae/config`. Check each profile under `[profiles]` and both switches under `[workspace]`.
+Check the project's `.ae/config` too. Its `[roster]` and `[profiles]` entries can replace yours.
 
 Answer the prompts in the agent's own pane: open it with `ae my-app --tmux`.
 Start with a project that is in git and that you can restore.

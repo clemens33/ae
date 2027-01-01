@@ -108,7 +108,7 @@ ae orchestrator --settings
 ae doctor              Check local environment and ae config
 ae doctor --refresh [name|all]
                        Regenerate helper scripts and workspace.md in existing sessions
-ae init [--yes] [--lead <profile>|--lead-harness <h> --lead-model <m> --lead-effort <e>]
+ae init [--yes] [--ask-first] [--lead <profile>|--lead-harness <h> --lead-model <m> --lead-effort <e>]
         [--colead <profile>|--colead-harness <h> --colead-model <m> --colead-effort <e>|--solo]
         [--orchestrator <profile>|--no-orchestrator] [--palette <p>] [--force]
                        Discover harnesses and propose or write the global config
@@ -314,7 +314,7 @@ PATH resolver as `ae doctor`. It runs no child process, performs no network or a
 check, and reports those limits, with the tool's sign-in command, beside each found executable.
 Shell aliases are not executable
 files and are therefore invisible. Its proposal includes one `[clients]` no-op alias per found
-tool (`claude = claude`, for example), followed by the unchanged profiles available for those
+tool (`claude = claude`, for example), followed by the profiles available for those
 clients. Add `config_home` only to a second Claude or Codex client; see the
 [second-account recipe](../getting-started/config.md#multiple-identities-of-one-cli).
 
@@ -365,7 +365,23 @@ unknown or unsupported harness, model or effort, or a pair neither the table nor
 (a Codex model on Claude, `ultra` on Claude or `gpt-6-luna`), exits 2 and writes nothing. On a terminal
 each role asks harness, model, effort in turn (a harness change recomputes the other defaults;
 answer a harness at the colead's question to seat one, or `none` at the orchestrator's to drop it), skipping any
-step a flag settled. The palette question names its choices: `darcula`, `a` (neutral dark) and
+step a flag settled.
+
+After the roles, choose whether agents may run commands and change files without asking you.
+Enter or an invalid answer repeats the question. After three unsuccessful attempts, init exits
+without writing. EOF ends the prompt immediately.
+
+- **1 or yes** keeps the default profiles. Claude Code, Codex and Muse Code can act without asking.
+- **2 or no** removes `--permission-mode bypassPermissions` from Claude Code, `--yolo` and `-a never`
+  from Codex, and `--yolo` from Muse Code. Other tools keep their flags. Under `[workspace]`,
+  ae sets `auto_trust = off` and `orchestrator_autostart = off`. Start the configured orchestrator
+  with `ae orchestrator` so you can approve its commands.
+
+`--ask-first` selects **no** and leaves the other questions in place. For scripts, use
+`ae init --yes --ask-first` to select **no** or `ae init --yes` to select **yes**.
+You can change the profiles and workspace settings later in `~/.ae/config`.
+
+The palette question names its choices: `darcula`, `a` (neutral dark) and
 `b` (warmer neutrals).
 
 On a terminal init then offers further account homes, one question each, in name order. A home is

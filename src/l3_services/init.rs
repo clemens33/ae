@@ -21,7 +21,7 @@ use homes::Home;
 use roles::{Pick, Role};
 
 /// Public command grammar.
-pub const USAGE: &str = "Usage: ae init [--yes] \
+pub const USAGE: &str = "Usage: ae init [--yes] [--ask-first] \
      [--lead <profile>|--lead-harness <h> --lead-model <m> --lead-effort <e>] \
      [--colead <profile>|--colead-harness <h> --colead-model <m> --colead-effort <e>|--solo] \
      [--orchestrator <profile>|--no-orchestrator] [--palette <darcula|a|b>] [--force]\n";
@@ -37,10 +37,13 @@ const EXTRA_ORDER: [(&str, &str); 5] = [
     ("muse", "emberx"),
 ];
 const MAX_ANSWER_BYTES: usize = 256;
+const MANUAL_START: &str =
+    "Run ae orchestrator yourself because the agent may need approval to run ae commands.";
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 struct Args {
     yes: bool,
+    ask_first: bool,
     force: bool,
     lead: Option<String>,
     lead_parts: Parts,
@@ -127,6 +130,7 @@ impl Seat {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Choices {
+    ask_first: bool,
     lead: Seat,
     colead: Option<Seat>,
     orchestrator: Option<Seat>,
@@ -174,6 +178,10 @@ fn parse(tail: &[String]) -> Result<Args, String> {
         match word.as_str() {
             "--yes" if !args.yes => {
                 args.yes = true;
+                rest = after;
+            }
+            "--ask-first" if !args.ask_first => {
+                args.ask_first = true;
                 rest = after;
             }
             "--force" if !args.force => {
@@ -317,6 +325,7 @@ fn default_choices(found: &[Discovery]) -> Option<Choices> {
         (profile_seat(lead), Some(profile_seat(lead)))
     };
     Some(Choices {
+        ask_first: false,
         lead,
         colead: None,
         orchestrator,
@@ -340,6 +349,7 @@ fn pick_seat(role: Role, current: Option<&Seat>, parts: &Parts) -> Result<Seat, 
 }
 
 fn apply_args(mut choices: Choices, args: &Args, found: &[Discovery]) -> Result<Choices, String> {
+    choices.ask_first = args.ask_first;
     if let Some(lead) = &args.lead {
         choices.lead = Seat::Profile(lead.clone());
     } else if args.lead_parts.any() {
@@ -455,10 +465,45 @@ fn render_clients_line(output: &mut String, line: &str, found: &[Discovery]) {
     push_line(output, line);
 }
 
+fn approval(tool: &str) -> Option<crate::tool::Approval> {
+    crate::tool::ToolKind::from_binary_name(tool)
+        .adapter()
+        .approval()
+}
+
+/// Only ae's own templates reach here. Their command words are single tokens.
+fn push_profile(output: &mut String, name: &str, command: &str, ask_first: bool) {
+    let mut words = command.split_ascii_whitespace();
+    let tool = words.next().unwrap_or_default();
+    let Some(policy) = approval(tool).filter(|_| ask_first) else {
+        let _ = writeln!(output, "{name} = \"{command}\"");
+        return;
+    };
+    let _ = write!(output, "{name} = \"{tool}");
+    let arguments: Vec<_> = words.collect();
+    let mut args = arguments.as_slice();
+    while let Some((word, rest)) = args.split_first() {
+        if let Some(skip) = policy.overrides.iter().find(|skip| args.starts_with(skip)) {
+            args = &args[skip.len()..];
+        } else {
+            let _ = write!(output, " {word}");
+            args = rest;
+        }
+    }
+    output.push_str("\"\n");
+}
+
 fn render_profiles_line(output: &mut String, line: &str, found: &[Discovery], choices: &Choices) {
     if let Some(name) = catalog_profile_line(line) {
-        if profile(found, name).is_some() {
-            push_line(output, line);
+        if profile(found, name).is_some()
+            && let Some((_, command)) = line.split_once(" = \"")
+        {
+            push_profile(
+                output,
+                name,
+                command.trim_end_matches('"'),
+                choices.ask_first,
+            );
         }
         return;
     }
@@ -494,6 +539,15 @@ fn render_roster_line(output: &mut String, line: &str, choices: &Choices) {
 }
 
 fn render_workspace_line(output: &mut String, line: &str, choices: &Choices) {
+    if line == "[workspace]" && choices.ask_first {
+        push_line(output, line);
+        push_line(output, "auto_trust = off");
+        if choices.orchestrator.is_some() {
+            let _ = writeln!(output, "# {MANUAL_START}");
+        }
+        push_line(output, "orchestrator_autostart = off");
+        return;
+    }
     if line == "layout = lead-solo" {
         // The seed is a lead alone; a chosen colead adds its worker row and the pair layout.
         if choices.colead.is_some() {
@@ -543,7 +597,7 @@ fn push_picks(output: &mut String, choices: &Choices) {
         if seen.is_empty() {
             output.push_str("# ae init picks: harness, model and effort per role; edit freely.\n");
         }
-        let _ = writeln!(output, "{name} = \"{command}\"");
+        push_profile(output, &name, &command, choices.ask_first);
         seen.push(name);
     }
 }
@@ -641,6 +695,9 @@ fn prompt_all(
             out,
         )?;
     }
+    if !args.ask_first {
+        choices.ask_first = prompt_permissions(found, input, out)?;
+    }
     if args.palette.is_none() {
         let default = choices.palette.clone();
         write!(
@@ -656,6 +713,53 @@ fn prompt_all(
         }
     }
     Ok(validate_choices(choices, found).is_ok())
+}
+
+fn covered_tools(found: &[Discovery]) -> Vec<&'static str> {
+    found
+        .iter()
+        .filter(|item| item.path.is_some())
+        .filter_map(|item| approval(item.tool).map(|policy| policy.name))
+        .collect()
+}
+
+/// True requests approval. This question alone has no default.
+fn prompt_permissions(
+    found: &[Discovery],
+    input: &mut impl Read,
+    out: &mut impl Write,
+) -> io::Result<bool> {
+    let tools = covered_tools(found);
+    let effect = match tools.as_slice() {
+        [] => {
+            "You decide whether to trust the folder. Each tool keeps its own settings.".to_owned()
+        }
+        [one] => format!("{one} asks you first. You answer in the agent's pane."),
+        [others @ .., last] => format!(
+            "{} and {last} ask you first. You answer in the agent's pane.",
+            others.join(", ")
+        ),
+    };
+    for _ in 0..3 {
+        writeln!(
+            out,
+            "May agents run commands and change files without asking you?"
+        )?;
+        writeln!(
+            out,
+            "  1) yes  fewer stops. Use it in a project that is in git."
+        )?;
+        writeln!(out, "  2) no   {effect}")?;
+        write!(out, "Your choice (1 or 2): ")?;
+        out.flush()?;
+        let answer = read_answer(input)?.ok_or(io::ErrorKind::InvalidData)?;
+        match answer.trim().to_ascii_lowercase().as_str() {
+            "1" | "y" | "yes" => return Ok(false),
+            "2" | "n" | "no" => return Ok(true),
+            _ => {}
+        }
+    }
+    Err(io::ErrorKind::InvalidData.into())
 }
 
 /// One prompt: Enter takes `default`; a missing or unlisted answer is `InvalidData`.
@@ -1253,14 +1357,43 @@ fn run_with(
     }
     let now = crate::time::Timestamp::now();
     let proposal = homes::with_rows(&render(found, &choices, now), &added);
+    if choices.ask_first {
+        writeln!(
+            out,
+            "To change this later, edit [profiles] and [workspace] in {}.",
+            path.display()
+        )?;
+        if choices.orchestrator.is_some() {
+            writeln!(out, "{MANUAL_START}")?;
+        }
+    } else if args.yes {
+        let tools = covered_tools(found);
+        if tools.is_empty() {
+            writeln!(
+                out,
+                "ae init --yes lets ae confirm folder trust without asking you."
+            )?;
+        } else {
+            writeln!(
+                out,
+                "ae init --yes lets agents run commands and change files without asking you ({}).",
+                tools.join(", ")
+            )?;
+        }
+    }
     for note in notes(found, &choices) {
         writeln!(out, "note: {note}")?;
     }
     if terminal.is_none() && !args.yes {
         writeln!(out, "\nProposed config for {}:\n{proposal}", path.display())?;
+        let flags = if args.ask_first {
+            "--yes --ask-first"
+        } else {
+            "--yes"
+        };
         writeln!(
             err,
-            "ae init: stdin is not a terminal; rerun with --yes to write the proposal."
+            "ae init: stdin is not a terminal; rerun with {flags} to write the proposal."
         )?;
         return Ok(EXIT_FAILED);
     }

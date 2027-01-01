@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use super::{EFFORT_ENV, Seat, request};
-use crate::tool::{EffortSpec, Unattended};
+use crate::tool::{APPROVAL, EffortSpec, NEVER, PERMISSION_MODE, Unattended, YOLO};
 use crate::{launch_cmd, words};
 
 /// Standard output contract. The caller checks status and interprets the response.
@@ -211,7 +211,7 @@ fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result
                     return Err(format!("invalid {flag} effort or conflicting {EFFORT_ENV}"));
                 }
             }
-            (Unattended::PrintJson { permission_modes }, "--permission-mode") => {
+            (Unattended::PrintJson { permission_modes }, PERMISSION_MODE) => {
                 let mode = tail.next().ok_or("missing --permission-mode value")?;
                 if permission || !permission_modes.contains(&mode.as_str()) {
                     return Err("invalid or duplicate --permission-mode".into());
@@ -228,16 +228,16 @@ fn check_preset(seat: &Seat, grammar: Unattended, args: &mut [String]) -> Result
                 }
                 sandbox = true;
             }
-            (Unattended::Exec { .. }, "--yolo") => {
+            (Unattended::Exec { .. }, YOLO) => {
                 if permission || sandbox {
                     return Err("duplicate or conflicting --yolo".into());
                 }
                 permission = true;
                 sandbox = true;
             }
-            (Unattended::Exec { .. }, "-a") => {
+            (Unattended::Exec { .. }, APPROVAL) => {
                 let policy = tail.next().ok_or("missing -a value")?;
-                if permission || policy.as_str() != "never" {
+                if permission || policy.as_str() != NEVER {
                     return Err("invalid or conflicting -a".into());
                 }
                 // exec rejects the root option. Replace it in place with one config pair.

@@ -40,11 +40,13 @@ ae init
 The command resolves only the six supported client executables and the legacy Gemini CLI executable, superseded by agy (`claude`, `codex`, `grok`,
 `agy`, `opencode`, `gemini`, `muse`) on `PATH`; it exits 1 when none is found. It does not run a
 harness, inspect login state, access the network, or infer model availability. It asks for a harness, model and
-effort for the lead, the optional colead and the orchestrator, then a palette.
+effort for the lead, the optional colead and the orchestrator. Next you choose whether agents
+may run commands and change files without asking you. Then you choose a palette.
 With Claude Code and Codex installed, Enter selects `claude-opus-5-6` at `high` for the lead,
 no colead and `gpt-6.3-astra` at `medium` for the orchestrator. You can edit these choices in
-`~/.ae/config`. In a non-interactive shell pass `ae init --yes`; `--lead-*`, `--colead-*`,
-`--orchestrator` and `--palette` choose the seats without prompting.
+`~/.ae/config`. In a non-interactive shell, `ae init --yes` lets agents act without asking you.
+Use `ae init --yes --ask-first` to keep permission prompts for Claude Code, Codex and Muse Code.
+Use `--lead-*`, `--colead-*`, `--orchestrator` and `--palette` to select the seats and palette.
 
 By default ae answers the folder-trust question of Claude Code, Codex and agy for you. If a client asks for something else on first launch, run `ae my-app --tmux` and answer in its pane.
 

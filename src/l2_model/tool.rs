@@ -2330,7 +2330,38 @@ impl Unattended {
     }
 }
 
+// The unattended grammar and init's interactive profiles share these spellings.
+pub(crate) const PERMISSION_MODE: &str = "--permission-mode";
+pub(crate) const BYPASS: &str = "bypassPermissions";
+pub(crate) const YOLO: &str = "--yolo";
+pub(crate) const APPROVAL: &str = "-a";
+pub(crate) const NEVER: &str = "never";
+
+/// The permission overrides in ae's own launch templates, in whole words.
+pub(crate) struct Approval {
+    pub(crate) name: &'static str,
+    pub(crate) overrides: &'static [&'static [&'static str]],
+}
+
 impl ToolAdapter {
+    pub(crate) const fn approval(&self) -> Option<Approval> {
+        match self.kind {
+            ToolKind::Claude => Some(Approval {
+                name: "Claude Code",
+                overrides: &[&[PERMISSION_MODE, BYPASS]],
+            }),
+            ToolKind::Codex => Some(Approval {
+                name: "Codex",
+                overrides: &[&[YOLO], &[APPROVAL, NEVER]],
+            }),
+            ToolKind::Muse => Some(Approval {
+                name: "Muse Code",
+                overrides: &[&[YOLO]],
+            }),
+            _ => None,
+        }
+    }
+
     /// Presets can run unattended without admitting their harness to composition.
     pub(crate) fn unattended(&self) -> Option<Unattended> {
         match self.kind {
@@ -2370,14 +2401,7 @@ impl ToolAdapter {
                 model_prefix: "claude-",
                 supports_limits: true,
                 unattended: Unattended::PrintJson {
-                    permission_modes: &[
-                        "acceptEdits",
-                        "auto",
-                        "bypassPermissions",
-                        "manual",
-                        "dontAsk",
-                        "plan",
-                    ],
+                    permission_modes: &["acceptEdits", "auto", BYPASS, "manual", "dontAsk", "plan"],
                 },
             }),
             ToolKind::Codex => Some(SeatSpec {
