@@ -803,11 +803,11 @@ fn console_ask(rig: &Rig, number: u8, slug: &str) {
         ("target_session", Value::str(&rig.session)),
         (
             "ref",
-            Value::str(&format!("ae-20261124T100000Z-000001{number}")),
+            Value::str(format!("ae-20261124T100000Z-000001{number}")),
         ),
         (
             "summary",
-            Value::str(&format!("#{slug} say what comes next")),
+            Value::str(format!("#{slug} say what comes next")),
         ),
     ]);
     ae::store::open(&rig.dir)
