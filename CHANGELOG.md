@@ -2,6 +2,37 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.3] - 2027-01-01
+Release proof: hp whole receipt of a20cbf0db514135c9964d8244a3d1fd986243c7a; repeated 3 times after one failure: macOS ae::it autotrust_spec::askhold_spec::askhold165_h3_to_h6_h10_h12_only_a_live_hold_stops_a_due_challenge
+- Test that the drift check keeps the start row and drops only the model baseline
+- Give the blank baseline cases their own test and format the cells
+- Keep the start row when the drift check drops the model baseline
+- Hold the pastes of the watchdog while a seat runs or asks
+- Read the session file of a held seat in the first cycle of a watchdog
+- Name the hold of a seat apart from the list of held seats
+- Pin question and running holds across watchdog turns and their release bounds
+- Keep the reach line and the brief expiry for a seat that asks
+- Judge every hold before a cycle sends, and keep the notice copies that wait
+- Split the held steps out of the API notice and the continuation
+- Drop the notice copy of a seat that asks, and hold a continuation at its claim
+- Bind the read of another session's question to its current launch
+- Name the held lead apart from the delivery result
+- Pin held consent copies and owner reachability during a question
+- Leave the question of another session to its delivery gate
+- Feed a limit or expired login that a record or session file names into the screen paths
+- Hold a limit that the journal still has open when a restarted watchdog sees its class once
+- Pin hook and rollout evidence for limit and login episodes
+- Open no second login episode from the row that a done turn left on the screen
+- Name the two cases where a released login row may tell the owner once more
+- Keep one login episode when an old pane row outlives a completed turn
+- Require a fresh screen login to count after a recorded recovery
+- Build the send helper of three older specs through for_session
+- Say what the hookstate switch lets the watchdog do and what Codex needs for it
+- Tell a refused delivery after a question instead of dropping it
+- Pin one Needs you rule for the app and the page
+- Show the same Needs you in the app as on the page
+- Give the decide item test helper the number type of the board id
+
 ## [v2027.1.2] - 2027-01-01
 Release proof: hp whole receipt of 1cd4e431e811f26f79f23022bc84b12f4f285f61; repeated 3 times after one failure: macOS ae::it autotrust_spec::codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start, ae::it menu::the_activity_dialog_keeps_newest_rows_on_tall_short_and_narrow_clients
 - Freeze the Codex rollout, approval and watchdog cases for hookstate165
