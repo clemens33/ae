@@ -147,11 +147,7 @@ impl Cycle<'_> {
         if owed.phase == ContinuationPhase::Claimed {
             return self.settle_claimed(owed, &summary, on, err);
         }
-        if !kept && !requested && !self.carried_ready(owed, on, state, err)? {
-            return Ok(());
-        }
-        // The step above names a held copy and answers consent; only the turn waits.
-        if self.helper.holds_work(on.slot) {
+        if self.turn_waits(owed, requested, on, state, err)? {
             return Ok(());
         }
         if !requested {
@@ -264,6 +260,23 @@ impl Cycle<'_> {
             self.tell_unknown_continuation(&claimed, on, err)?;
         }
         Ok(())
+    }
+
+    /// Whether the turn of an owed continuation waits. A carried copy is checked
+    /// first, which names a held one and answers consent; then the hold judges.
+    fn turn_waits(
+        &self,
+        owed: &ReseatContinuation,
+        requested: bool,
+        on: &Acting<'_>,
+        state: &mut PaneState,
+        err: &mut impl Write,
+    ) -> crate::error::Result<bool> {
+        let carried = owed.fate != ContinuationFate::Kept && !requested;
+        Ok(
+            carried && !self.carried_ready(owed, on, state, err)?
+                || self.helper.holds_work(on.slot),
+        )
     }
 
     /// Only a still-held account copy shares the continuation's owner line.
