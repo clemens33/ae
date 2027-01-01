@@ -2532,6 +2532,19 @@ impl Reader {
                     self.done(round, &place);
                     continue;
                 }
+                Err(super::Coverage::Unreadable(_)) if key.0 == Adapter::Codex => {
+                    // The rollout listing matches names only. A failed lstat or
+                    // a non-file leaves no readable transcript for a rebuild.
+                    round.missing.insert(place.clone());
+                    round.with_parent.remove(&key);
+                    let marks = round.marks.entry(key).or_default();
+                    if !marks.contains(&GapKind::Unreadable) {
+                        marks.push(GapKind::Unreadable);
+                        marks.sort();
+                    }
+                    self.done(round, &place);
+                    continue;
+                }
                 Err(_) => {
                     round.changed.insert(place.clone());
                     self.done(round, &place);
