@@ -109,6 +109,7 @@ fn topic_text_is_masked_in_state_and_in_the_topic_response() {
         ask: None,
         answered: None,
         needs_you: true,
+        since: None,
     });
     read.desk.waits.insert(
         "p1-unreadable".into(),

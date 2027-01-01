@@ -37,7 +37,7 @@ fn column_for(scratch: &Scratch) -> Column {
         uuid: "deskbl-fixture".to_owned(),
     };
     let mut column = Column::default();
-    decide_waits(&seat, &[], &mut column);
+    decide_waits(&seat, (&[], true), &mut column);
     column
 }
 
