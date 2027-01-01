@@ -11,7 +11,11 @@ const BUSY: &str = include_str!("../fixtures/harness-state/claude-busy-167x40.tx
 const MS: i64 = 5000;
 
 fn mark(rig: &Rig, phase: &str, age: i64) {
-    let class = if phase == "asks" { "question" } else { "" };
+    let (phase, class) = match phase {
+        "asks" => ("asks", "question"),
+        "bypass" => ("asks", "bypass"),
+        _ => (phase, ""),
+    };
     record(rig, 2, phase, class, age, SESSION);
 }
 
@@ -97,6 +101,7 @@ fn askhold165_h3_to_h6_h10_h12_only_a_live_hold_stops_a_due_challenge() {
         ("ah-tail", "ended", BUSY, MS, true),
         ("ah-old", "running", BUSY, 601_000, false),
         ("ah-idle", "asks", CLAUDE_IDLE, MS, true),
+        ("ah-bypass", "bypass", CLAUDE_IDLE, MS, true),
         ("ah-off", "asks", CLAUDE_IDLE, MS, false),
         ("ah-hour", "ended", BUSY, 3_601_000, false),
     ] {

@@ -1,6 +1,9 @@
+use super::unreach::{append, line};
 use super::{
-    CLAUDE_IDLE, Rig, UUID, heldprompt_rig, heldprompt_seed, heldprompt_step as step, text, write,
+    CLAUDE_IDLE, Rig, UUID, heldprompt_install_wrapper, heldprompt_rig, heldprompt_seed,
+    heldprompt_step as step, text, write,
 };
+use ae::time::Timestamp;
 use std::fs;
 use std::time::UNIX_EPOCH;
 
@@ -134,13 +137,15 @@ fn asknotice165_a_new_episode_requires_an_end_or_two_clear_frames() {
 }
 #[test]
 fn asknotice165_the_measured_trust_dialog_wins() {
-    let mut rig = seat("asktrust");
-    rig.repaint(&text(rig.root.join("frame")));
-    record(&rig, 2, "asks", "question", 5000, SESSION);
-    rig.start_stepped();
-    step(&rig);
-    rows(&rig, 1, 0);
-    assert!(summary(&rig, "human-prompt").starts_with("Quick safety check:"));
+    for class in ["question", "permission", "bypass"] {
+        let mut rig = seat(&format!("asktrust-{class}"));
+        rig.repaint(&text(rig.root.join("frame")));
+        record(&rig, 2, "asks", class, 5000, SESSION);
+        rig.start_stepped();
+        step(&rig);
+        rows(&rig, 1, 0);
+        assert!(summary(&rig, "human-prompt").starts_with("Quick safety check:"));
+    }
 }
 #[test]
 fn asknotice165_only_a_settled_question_of_this_process_and_conversation_counts() {
@@ -177,4 +182,111 @@ fn asknotice165_off_keeps_the_three_cycle_warning() {
     step(&rig);
     rows(&rig, 0, 0);
     assert_eq!(rig.count("dialog-stuck"), 1);
+}
+
+/// The age from which a permission of a seat in bypass mode calls the person, and a second more.
+const OLD: i64 = 181_000;
+
+fn overview(rig: &Rig) -> String {
+    rig.tmux(&["show-options", "-qv", "-t", "s", ae::theme::AGENTS_OPTION])
+}
+/// Five looks at permission `n` of `age` leave these rows and call nobody.
+fn waits(rig: &Rig, n: u32, age: i64, (names, cleared): (usize, usize)) {
+    record(rig, n, "asks", "bypass", age, SESSION);
+    step(rig);
+    for _ in 0..4 {
+        step(rig);
+        rows(rig, names, cleared);
+        let seats = overview(rig);
+        assert!(!seats.contains(":prompt:"), "{age}: {seats}");
+    }
+    // The second warning about a screen that ae cannot read counts as blocked too.
+    assert_eq!(rig.count("dialog-stuck"), 0, "{age}");
+    let log = text(rig.root.join("notifications"));
+    assert_eq!(log.matches("waiting for you:").count(), names, "{log}");
+}
+/// A permission that is due calls the person within two looks.
+fn calls(rig: &Rig, n: u32, (names, cleared): (usize, usize)) {
+    record(rig, n, "asks", "bypass", OLD, SESSION);
+    step(rig);
+    step(rig);
+    rows(rig, names, cleared);
+    assert!(overview(rig).contains(":prompt:"));
+}
+
+/// The safety check of Claude itself waits 120 s and then refuses.
+#[test]
+fn permage195_a_bypass_seat_that_answers_itself_calls_nobody() {
+    let mut rig = seat("pa-self");
+    record(&rig, 2, "asks", "bypass", 15_000, SESSION);
+    rig.start_stepped();
+    waits(&rig, 2, 15_000, (0, 0));
+    waits(&rig, 2, 120_000, (0, 0));
+    record(&rig, 3, "refused", "", 0, SESSION);
+    step(&rig);
+    step(&rig);
+    rows(&rig, 0, 0);
+}
+
+/// The pane stays unreadable to the end: only the record can bring the late call.
+#[test]
+fn permage195_an_unreadable_pane_waits_and_then_calls_too() {
+    let mut rig = seat("pa-blind");
+    heldprompt_install_wrapper(&rig);
+    write(rig.root.join("no-capture"), "");
+    record(&rig, 2, "asks", "bypass", 120_000, SESSION);
+    rig.start_stepped();
+    waits(&rig, 2, 120_000, (0, 0));
+    calls(&rig, 2, (1, 0));
+    assert_eq!(summary(&rig, "human-prompt"), PERMISSION);
+}
+
+/// The age counts from the record, not from the first look of this watchdog.
+#[test]
+fn permage195_an_old_permission_calls_once_also_across_restarts() {
+    let mut rig = seat("pa-old");
+    record(&rig, 2, "asks", "bypass", 120_000, SESSION);
+    rig.start_stepped();
+    waits(&rig, 2, 120_000, (0, 0));
+    rig.stop();
+    record(&rig, 2, "asks", "bypass", OLD, SESSION);
+    rig.start_stepped();
+    calls(&rig, 2, (1, 0));
+    assert_eq!(summary(&rig, "human-prompt"), PERMISSION);
+    rig.wait_five_cycles();
+    rows(&rig, 1, 0);
+    rig.stop();
+    rig.start_stepped();
+    step(&rig);
+    step(&rig);
+    rows(&rig, 1, 0);
+}
+
+#[test]
+fn permage195_a_new_check_ends_the_old_call_and_waits_again() {
+    for (class, age) in [("question", 5000), ("permission", 5000), ("bypass", OLD)] {
+        let mut rig = seat(&format!("pa-new-{class}"));
+        record(&rig, 2, "asks", class, age, SESSION);
+        rig.start_stepped();
+        step(&rig);
+        step(&rig);
+        rows(&rig, 1, 0);
+        waits(&rig, 3, 5000, (1, 1));
+        calls(&rig, 3, (2, 1));
+    }
+}
+
+/// A declaration of the seat itself never waits behind the check.
+#[test]
+fn permage195_an_own_declaration_counts_at_once() {
+    for state in ["waiting-user", "blocked"] {
+        let mut rig = seat(&format!("pa-{state}"));
+        let now = Timestamp::now().epoch();
+        append(&rig, &line(now, "lead", "state", "need a decision", state));
+        record(&rig, 2, "asks", "bypass", 5000, SESSION);
+        rig.start_stepped();
+        step(&rig);
+        let seats = overview(&rig);
+        assert!(seats.contains(&format!(":{state}:")), "{seats}");
+    }
 }
