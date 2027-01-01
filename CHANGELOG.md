@@ -2,6 +2,31 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.2] - 2027-01-01
+Release proof: hp whole receipt of 1cd4e431e811f26f79f23022bc84b12f4f285f61; repeated 3 times after one failure: macOS ae::it autotrust_spec::codex_folder_trust_is_one_enter_for_its_own_folder_once_per_start, ae::it menu::the_activity_dialog_keeps_newest_rows_on_tall_short_and_narrow_clients
+- Freeze the Codex rollout, approval and watchdog cases for hookstate165
+- Judge Codex seats in the hook state from their rollout and approval dialogs
+- Give the file fact of the hook record fuzz target its class
+- Keep a web draft with its topic and name dead seats under Needs you
+- Say Needs you only for what waits on the person and count it on the web tabs
+- Let Return on a touch keyboard start a new line in the web composer
+- Freeze webneeds166 owner counts, dead seats and topic drafts on a phone
+- Name a question that the Claude module holds and no screen reader knows
+- Keep a held question over failed process reads
+- Document that the hook state reads the old rollout after a Codex /new
+- Cover a held question through two failed process reads
+- Hold a closed topic draft back while the All draft is being sent
+- Describe the two-row phone composer and per-topic drafts in the web smoke notes
+- Exercise topic drafts across faults, narrow navigation and late send receipts
+- Require the visible Codex title at queue add and receipt across /new
+- Queue a Codex message only while the pane title names the recorded conversation
+- Read a title setting only from codex options and end every queued look with one title reading
+- Keep the Codex session title pin when the task names terminal_title
+- Link the test binary into each fixture instead of copying it
+- Head an answered decision as Answered and count only the open ones
+- Launch the title pin cell with the bench's home and config in the environment
+- Bring four tests up to date with the shorter version, the shared test binary and the page groups
+
 ## [v2027.1.1] - 2027-01-01
 Release proof: hp whole receipt of 99954ff6213ef9c20af0ea49f5d97600a3de37e7; repeated 3 times after one failure: Linux ae l4_orchestration::watchdog_daemon::reachseat_spec::rows_appended_after_the_listing_never_join_that_cycles_triple and macOS ae::it autotrust_spec::v14_repeated_declines_name_once_without_keys_or_reservation, ae::it menu::the_activity_dialog_keeps_newest_rows_on_tall_short_and_narrow_clients
 - Record the state of a Claude seat through a second mod, off by default
