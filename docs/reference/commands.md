@@ -4199,6 +4199,17 @@ To talk to the orchestrator from your phone, run the [Telegram bridge](telegram.
 plain messages with no `/use` selection are asked in its chat by default — see
 [Talking to the orchestrator](telegram.md#talking-to-the-orchestrator).
 
+## Send a Telegram report
+
+```bash
+ae @aedev say --topic "#ae-research" --file report.html "Here is the research report."
+```
+
+In the session, the lead or colead can also use its `say` helper with the same arguments.
+Give one explicit allowed topic, one HTML or Markdown file and a caption. Quote the tag so the shell keeps it.
+Only a leading `--topic` or `--file` selects file mode. Ordinary words and standard input stay text.
+Check the chat before repeating an attempt with an unknown outcome. See [Sending a report](telegram.md#sending-a-report).
+
 ## `ae telegram`
 
 ```bash

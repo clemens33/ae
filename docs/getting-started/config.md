@@ -1037,6 +1037,13 @@ small = haiku, 1
   WARN, and the watchdog journals an unusable floor once per start.
 - The section is global config only, like the floor key.
 
+## `[telegram]` report permissions
+
+Only the owner sets `allowed_file_topics = "#ae-research"` in the global `[telegram]` section.
+Use one double-quoted, comma-separated list of exact lowercase tags, each with its own `#`.
+An absent, empty, malformed or repeated key disables files. Text keeps its existing rules.
+The [report command](../reference/telegram.md#sending-a-report) reads the global section for the list, token, chat and scope on each call.
+
 ## `[orchestrator_wake]`
 
 Global config only. Each row gives the orchestrator seat a wake turn on a schedule of

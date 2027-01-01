@@ -4481,6 +4481,20 @@ fn run_say(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> Result<u8> {
+    if matches!(tail.first().map(String::as_str), Some("--topic" | "--file")) {
+        let caller = telegram::document::Caller {
+            root: state_root(),
+            observed: actual_calling_pane(),
+            liveness: bridge_liveness,
+            census: settings_menu::role_holder,
+        };
+        if let Err(why) = telegram::document::send(dir, tail, caller) {
+            writeln!(err, "ae: say: {why}")?;
+            return Ok(state::EXIT_FAILED);
+        }
+        writeln!(out, "ae: document sent")?;
+        return Ok(0);
+    }
     let text = if tail.is_empty() {
         let mut piped = String::new();
         if std::io::IsTerminal::is_terminal(&std::io::stdin())

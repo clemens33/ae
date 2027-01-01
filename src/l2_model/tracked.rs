@@ -3452,7 +3452,18 @@ pub fn chat_line_for(
     reference: &str,
     text: &str,
 ) -> String {
-    event_line(&EventFields {
+    extra_chat(ts, actor, actor_slot, reference, text, &[])
+}
+
+pub(crate) fn extra_chat(
+    ts: crate::time::Timestamp,
+    actor: &str,
+    actor_slot: &str,
+    reference: &str,
+    text: &str,
+    extra: &[(&'static str, &str)],
+) -> String {
+    let fields = EventFields {
         ts,
         actor,
         action: "chat",
@@ -3473,7 +3484,8 @@ pub fn chat_line_for(
         identity_gap: "",
         summary: text,
         body_file: "",
-    })
+    };
+    render_event_line(&fields, false, None, None, extra)
 }
 
 /// [`event_line`] plus the sender's launch binding and `extra` string members,

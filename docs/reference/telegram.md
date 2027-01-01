@@ -62,6 +62,28 @@ Restart the bridge to apply `scope` or `also` changes. Invalid settings and repe
 
 Set `enabled = false` (or remove the block) to disable autostart without uninstalling.
 
+## Sending a report
+
+The owner permits each topic in the global `[telegram]` section, for example `allowed_file_topics = "#ae-research"`.
+The [report command](commands.md#send-a-telegram-report) sends one silent document to that section’s chat.
+Only the recorded lead or colead in that session on its own server can use it. Teams has no file delivery.
+Telegram must be enabled. A proven stop refuses the file. Unknown daemon status alone does not decide access.
+The default scope requires one proven orchestrator and admits its session and running sessions selected by `also`.
+Explicit `scope = all` admits every session with a proven sender. Only the explicit topic gives permission.
+
+Choose a self-contained `.html` or `.md` report of at most 10,000,000 bytes. Use nonempty UTF-8 text.
+The caption, including the session, speaker and topic, must fit in 1,024 UTF-16 units.
+Use a regular file with one link. Avoid links, `..`, hidden names, credential stores and Library.
+A checkout may contain `.local` for reports. Your home directory’s `.local` stays private.
+ae scans the name, caption and file for obvious secrets. The scan can miss secrets. Review the report before sending.
+
+Before upload, ae records the text, topic, safe filename, byte count and SHA-256 in the session journal.
+The entry records an attempt. Neither bridge forwards it. Telegram receives the same bytes ae scanned and hashed.
+Each invocation makes at most one upload. A refusal can include the delay Telegram requested on HTTP 429.
+The entire request has 30 seconds. A timeout leaves delivery unknown.
+The text bridge keeps its own retry schedule. Files have no background retry or replay.
+If delivery is unknown, check the chat before another attempt. Exit zero means Telegram accepted the document.
+
 ## Inbound commands (chat → ae)
 
 Inbound is active **only when `allowed_user_ids` is non-empty**. With no allow-list, the bridge is outbound-only.

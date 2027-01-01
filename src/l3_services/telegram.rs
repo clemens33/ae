@@ -70,6 +70,7 @@ pub mod bridge;
 pub(crate) mod claim;
 mod decide;
 mod desk;
+pub(crate) mod document;
 pub use desk::{Pin, PinStatus, Placed, encode_shown, parse_pin, parse_shown, pin_status};
 pub(crate) mod guard;
 pub mod inbound;
@@ -322,6 +323,7 @@ pub struct Settings {
     pub credentials: Credentials,
     /// **Inbound exists ONLY with a non-empty allow-list.**
     pub allowed_user_ids: Vec<String>,
+    file_topics: Vec<String>,
     outbound: scope::Scope,
 }
 
@@ -377,6 +379,7 @@ pub fn load_settings(config: &Path, home: &Path) -> Result<Settings, Credentials
             .map(parse_id_list)
             .unwrap_or_default(),
         outbound: parsed.outbound,
+        file_topics: parsed.file_topics.unwrap_or_default(),
     })
 }
 
@@ -386,6 +389,7 @@ struct ParsedSettings {
     token_file: Option<String>,
     chat_id: Option<String>,
     allowed: Option<String>,
+    file_topics: Option<Vec<String>>,
     outbound: scope::Scope,
 }
 
@@ -401,6 +405,7 @@ pub fn validate_settings_in(config: &Path, text: &str) -> Result<(), Credentials
 
 fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, CredentialsError> {
     let mut settings = ParsedSettings::default();
+    let mut saw_topics = false;
     let mut mode = None;
     let mut also = None;
     let mut telegram = false;
@@ -423,6 +428,14 @@ fn parse_settings(config: &Path, text: &str) -> Result<ParsedSettings, Credentia
         let refusal = |why| {
             CredentialsError::Settings(format!("{}:{number}: [telegram] {why}", config.display()))
         };
+        if line.starts_with("allowed_file_topics") {
+            settings.file_topics = line
+                .split_once('=')
+                .filter(|(k, _)| !saw_topics && k.trim() == "allowed_file_topics")
+                .and_then(|(_, v)| document::allowed(v));
+            saw_topics = true;
+            continue;
+        }
         let Some((key, value)) = setting(line) else {
             if matches!(
                 line.split('#').next().unwrap_or("").trim(),
@@ -1891,6 +1904,13 @@ impl Outbound {
             // is not an event at all.
             return Wanted::Skip;
         };
+        if event
+            .reference
+            .as_deref()
+            .is_some_and(|id| id.starts_with("tgfile-"))
+        {
+            return Wanted::Skip;
+        }
         if self.replies_only && !self.carried_answer(&event) {
             return Wanted::Skip;
         }

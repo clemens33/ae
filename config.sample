@@ -120,6 +120,10 @@ version_probe = on
 # `ae features <name> on` sets it here. Global-only, exact lowercase on or off.
 # compose = on
 
+# [telegram]
+# Files are off by default. Only the owner sets this list in the global config.
+# allowed_file_topics = "#ae-research"
+
 [prompt]
 # ae already injects the full workspace protocol into every agent — the roster, the helper
 # commands (send/ask/spawn/…), the delegation and comms rules — see the generated

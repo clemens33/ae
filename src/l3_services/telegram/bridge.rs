@@ -395,6 +395,29 @@ pub(crate) fn chat_scope(config: &Path, dir: &Path, census: Census) -> ChatScope
 /// Liveness is shared per typed server within this pass, never across passes.
 struct ForwardingMachine(Machine);
 
+pub(super) fn file_scope(
+    paths: &Paths,
+    dir: &Path,
+    scope: &super::scope::Scope,
+    census: Census,
+) -> bool {
+    if scope.mode == super::scope::Mode::All {
+        return true;
+    }
+    let world = ForwardingMachine(Machine::under(paths.roots()).with_census(census));
+    let Seat::Held { dir: seat, .. } = world.seat() else {
+        return false;
+    };
+    let running = if scope.also.is_empty() {
+        vec![]
+    } else {
+        world.running()
+    };
+    scope
+        .admitted_in(&seat, &running)
+        .is_some_and(|dirs| dirs.contains(dir))
+}
+
 impl World for ForwardingMachine {
     fn running(&self) -> Vec<RunningSession> {
         // Use the same meta reader as Machine, including its symlink verdict.
