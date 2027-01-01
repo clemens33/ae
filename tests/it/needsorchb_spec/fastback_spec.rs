@@ -74,6 +74,17 @@ impl Desk {
         assert_eq!(out.0, Some(0), "SETUP: state: {}", words(&out));
     }
 
+    /// The orchestrator is done for the first time. The watchdog then hands over its instructions in
+    /// one turn. Returns the receipt after that turn.
+    fn rests(&self, steps: &mut Stepper) -> String {
+        self.declares("done");
+        steps.steps(3);
+        let receipt = self.fx.receipt();
+        let turns = receipt.matches(CHARTER_HEAD).count();
+        assert_eq!(turns, 1, "SETUP: the instructions, once: {receipt}");
+        receipt
+    }
+
     /// Each recent second of the checkpoint becomes `age` seconds old. No watchdog runs now. Returns
     /// the new second.
     fn moves_clock(&self, age: i64) -> i64 {
@@ -168,8 +179,7 @@ fn names(turn: &str, ids: &[&str]) {
 fn fastback_a_reply_wakes_the_idle_orchestrator_once_at_the_next_look() {
     let desk = Desk::new("fb-once");
     let (wd, mut steps) = desk.fx.start("fb-once-a");
-    let first = desk.fx.receipt();
-    desk.declares("done");
+    let first = desk.rests(&mut steps);
     let id = desk.relays();
     desk.declares("done");
     steps.step();
@@ -374,7 +384,7 @@ fn fastback_only_an_unread_reply_is_early_and_the_rest_rides_along() {
 fn fastback_declared_work_holds_the_reply_until_it_ends() {
     let desk = Desk::new("fb-work");
     let (_wd, mut steps) = desk.fx.start("fb-work");
-    let first = desk.fx.receipt();
+    let first = desk.rests(&mut steps);
     let id = desk.relays();
     desk.declares("working");
     desk.replies(&id, "Done.");
