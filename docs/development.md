@@ -23,7 +23,7 @@ docs/               — this site; `docs/reference/contract.md` holds the
                       detail AGENTS.md indexes (module map, helpers, tool notes, doors,
                       invariants, config)
 mkdocs.yml          — docs site config (read by Zensical and by Material for MkDocs)
-overrides/          — the start page of the site
+overrides/          — the start page of the site and its repository link
 ```
 
 ## Toolchain
@@ -46,6 +46,8 @@ overrides/          — the start page of the site
 1. Run `zensical build --clean --strict`.
 2. Draw each `<pre class="mermaid">` block in `site/` once with Mermaid 12.4.1, and replace the block with that SVG.
    The sources in `docs/` stay Mermaid, because GitHub draws them. With a block left, that page loads Mermaid from another server.
+   Put each SVG in this frame. `W` is three quarters of the `viewBox` width, rounded up: the 16px letters are then never below 12px.
+   `<div class="mermaid" style="--w:Wpx"><p class="hint" aria-hidden="true">Scroll sideways to see the whole diagram →</p><div class="scroll" tabindex="0" role="group" aria-label="Diagram, scrolls sideways when it is wider than the page">SVG</div></div>`
 3. Remove `site/assets/images/favicon.png`. No page uses it. `site/` must hold no binary file and no file above 2 MiB.
 4. When the Zensical version changes, update `docs/assets/site-licences.txt`: the versions and the licence texts. The list in
    `site/assets/javascripts/LICENSE` is not complete. Find the version of `zensical-ui` that Zensical installs and read two places at

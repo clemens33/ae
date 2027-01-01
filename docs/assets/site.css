@@ -32,4 +32,8 @@
 .ae .honest ul{margin:12px 0 18px;padding:0;list-style:none}.ae .honest li{margin:0 0 12px;padding-left:18px;border-left:3px solid var(--ae-line)}
 @media(max-width:700px){.ae .br{display:none}.ae{padding:0 18px 48px;font-size:16px}.ae .hero{padding:40px 0 28px}.ae .lead{font-size:18px}.ae .points{grid-template-columns:1fr;gap:26px;margin-bottom:52px}.ae ol li{grid-template-columns:1fr;gap:2px}.ae .how .wide{display:none}.ae .how .tall{display:block;max-width:360px;margin-inline:auto}.ae .shot{margin-bottom:48px}}
 .ae .note{margin:12px 0 18px;padding:2px 0 2px 18px;border-left:3px solid var(--ae-line);color:var(--ae-dim)}.ae .note strong{color:var(--ae-ink)}
-:root{--md-mermaid-font-family:Arial,"Liberation Sans",sans-serif}.md-typeset .mermaid svg{max-width:100%;height:auto}
+:root{--md-mermaid-font-family:Arial,"Liberation Sans",sans-serif}.md-typeset .mermaid svg{display:block;max-width:100%;height:auto}
+/* A drawn diagram scrolls in its own box below --w, the width at which its letters are 12px. The hint shows only then. */
+.md-typeset .mermaid{container-type:inline-size;margin:1em 0}.md-typeset .mermaid .scroll{overflow-x:auto}.md-typeset .mermaid .scroll svg{min-width:var(--w);margin:0 auto}
+.md-typeset .mermaid .hint{margin:0;overflow:hidden;font-size:14px;line-height:24px;max-height:clamp(0px,calc((var(--w) - 100cqw)*99),24px);color:var(--md-default-fg-color--light)}
+@media print{.md-typeset .mermaid .scroll svg{min-width:0}.md-typeset .mermaid .hint{display:none}}
