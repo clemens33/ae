@@ -67,6 +67,7 @@ b-starts|event_msg|"type":"task_started","turn_id":"b","root_turn_id":"b","turn_
 b-below-a|event_msg|"type":"task_started","turn_id":"b","root_turn_id":"a","turn_attribution":{"turn_id":"b","parent_turn_id":"a","root_turn_id":"a"}
 a-ends|event_msg|"type":"task_complete","turn_id":"a","root_turn_id":"a","last_agent_message":"__S__"
 b-ends|event_msg|"type":"task_complete","turn_id":"b","root_turn_id":"a","last_agent_message":"__S__"
+c-starts|event_msg|"type":"task_started","turn_id":"c","root_turn_id":"c","turn_attribution":{"turn_id":"c","parent_turn_id":null,"root_turn_id":"c"}
 aborts|event_msg|"type":"turn_aborted","turn_id":null,"reason":"interrupted"
 "#;
 
@@ -853,4 +854,375 @@ fn asklimit165_l3_l5_a_codex_limit_needs_two_looks_in_its_own_thread() -> std::i
     }));
     check(1);
     Ok(())
+}
+
+// ---- paircount179: the counts of the hook state compare the file and the screen of one moment ----
+//
+// ORACLE: brief `paircount179` with its change of 08:08Z. A count compares what was read beside the
+// screen, and the later read is for display. A source that no other source answers is no count. A
+// difference that still stands at the next look writes one row `hook-difference` into the journal,
+// once for each time it comes, and the owner hears nothing of it. `hookstate.json` is version 2 and
+// keeps no list; an older one reads as empty.
+
+/// The action of the journal row of a difference that lasts.
+const HS_DIFFERENCE: &str = "hook-difference";
+/// The sources of the counts, in the order of their rank.
+const HS_SOURCES: [&str; 3] = ["hook", "file", "screen"];
+
+impl World {
+    fn hooked(&self) {
+        self.switch(Some("off\nhookstate = on"));
+    }
+
+    fn hs_path(&self) -> PathBuf {
+        self.rig.tool.dir.join("hookstate.json")
+    }
+
+    /// `hookstate.json`: a small private file without a word of a turn, a conversation id, a path or
+    /// a list.
+    #[track_caller]
+    fn hs_read(&self) -> Value {
+        let path = self.hs_path();
+        let node = fs::symlink_metadata(&path).expect("a published state");
+        assert!(node.file_type().is_file(), "a regular file");
+        assert_eq!(node.permissions().mode() & 0o777, 0o600, "private");
+        let text = fs::read_to_string(&path).expect("the state is text");
+        assert!(text.len() <= CAP, "{} bytes", text.len());
+        self.hs_is_private(&text);
+        let doc = parse(text.trim()).unwrap_or_else(|why| panic!("JSON: {why:?}: {text}"));
+        assert_eq!(number(doc.get("v")), 2, "{text}");
+        assert!(doc.get("last").is_none(), "no list: {text}");
+        doc
+    }
+
+    #[track_caller]
+    fn hs_is_private(&self, text: &str) {
+        let root = self.rig.root.display().to_string();
+        let ids = self.seats.iter().map(|(_, talk)| talk.id.as_str());
+        for word in [SECRET, ".jsonl", root.as_str()].into_iter().chain(ids) {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+    }
+
+    /// The agreements and disagreements of `source`.
+    #[track_caller]
+    fn hs_count(&self, source: &str) -> (usize, usize) {
+        let doc = self.hs_read();
+        let of = doc.get("counts").and_then(|counts| counts.get(source));
+        let of = of.unwrap_or_else(|| panic!("no counts of {source}: {}", doc.render()));
+        (number(of.get("agree")), number(of.get("disagree")))
+    }
+
+    /// The summaries of the journal rows of differences that lasted, sorted.
+    #[track_caller]
+    fn hs_rows(&self) -> Vec<String> {
+        let dir = &self.rig.tool.dir;
+        let text = fs::read_to_string(dir.join("events.jsonl")).unwrap_or_default();
+        for line in text.lines().filter(|line| line.contains(HS_DIFFERENCE)) {
+            self.hs_is_private(line);
+        }
+        let mut rows = journal(dir);
+        rows.retain(|row| row.action == HS_DIFFERENCE);
+        let mut said: Vec<String> = rows
+            .into_iter()
+            .map(|row| {
+                assert_eq!(row.actor, "watchdog", "{row:?}");
+                assert_eq!(row.target.as_deref().unwrap_or_default(), "", "{row:?}");
+                row.summary.unwrap_or_default()
+            })
+            .collect();
+        said.sort();
+        said
+    }
+
+    /// The lines of `ae doctor` about the hook state.
+    fn hs_doctor(&self) -> Vec<String> {
+        let mut doctor = private(ae(), &self.rig, None);
+        doctor.arg(ae::cli::DOCTOR).arg("--global");
+        doctor.arg(self.rig.root.join("config"));
+        let said = doctor.output().expect("doctor runs");
+        let text = String::from_utf8_lossy(&said.stdout).into_owned();
+        let own = |line: &str| Some(line[line.find("hook state")?..].trim_end().to_owned());
+        text.lines().filter_map(own).collect()
+    }
+
+    /// The activity clock of the session in `ae list --json`, and whether it wants a person.
+    #[track_caller]
+    fn hs_listed(&self) -> (usize, bool) {
+        let mut list = private(ae(), &self.rig, None);
+        let out = list.args(["list", "--json"]).output().expect("list runs");
+        let list = parse(String::from_utf8_lossy(&out.stdout).trim()).expect("list");
+        let Some(Value::Arr(sessions)) = list.get("sessions") else {
+            panic!("{}", list.render())
+        };
+        let own = &sessions[0];
+        let clock = number(own.get("last_active_epoch"));
+        let wanted = own.get("needs_attention") == Some(&Value::Bool(true));
+        (clock, wanted)
+    }
+
+    /// The seat number `at` runs ae's module: its launch gets an id that can name a record folder.
+    fn hs_module(&self, at: usize) -> PathBuf {
+        let (slot, name) = (format!("worker.{}", at + 1), &self.seats[at].0.name);
+        let launch = format!("7c9e6679-7425-40de-944b-e07fc1f90a{at:02}");
+        let dir = &self.rig.tool.dir;
+        let meta = fs::read_to_string(dir.join("meta")).expect("SETUP: the meta");
+        let meta = meta.replace(&format!("tok-{name}"), &launch);
+        fs::write(dir.join("meta"), meta).expect("SETUP: the launch of a module");
+        let folder = dir.join("hookstate").join(format!("{slot}.{launch}"));
+        fs::create_dir_all(&folder).expect("SETUP: the record folder");
+        folder.join("state")
+    }
+
+    /// What the module of the seat number `at` records now, with the `phase` of its turn.
+    fn hs_record(&self, at: usize, phase: &str) -> String {
+        let (seat, talk) = &self.seats[at];
+        let pid = fs::read_to_string(seat.dir.join("ready")).expect("SETUP: the tool");
+        let (pid, id) = (pid.trim(), &talk.id);
+        let now = SystemTime::UNIX_EPOCH
+            .elapsed()
+            .expect("a time")
+            .as_millis();
+        format!(
+            r#"{{"v":1,"n":1,"pid":{pid},"session":"{id}","prompt":"","phase":"{phase}","class":"","at":{now}}}"#
+        )
+    }
+}
+
+/// Each count line of `ae doctor` and each line that it had before; no line of a pair.
+#[track_caller]
+fn hs_only_counts(said: &[String]) {
+    for line in said {
+        let old = line.contains(": agree ")
+            || line.contains("has no record of its module")
+            || line.contains("its screen is unknown");
+        assert!(old, "counts only: {said:?}");
+    }
+}
+
+/// Kills: a count of the file or the record that a cycle read after its own delivery, a row for it,
+/// and a published state that no longer shows the later read.
+#[test]
+fn paircount179_a_turn_that_a_delivery_starts_is_no_difference() {
+    let cases = [
+        ["reader", "idle", "", "user end", ""],
+        ["module", "idle", "old", "user end", ""],
+    ];
+    let world = World::new("pc-deliver", "claude", &cases);
+    world.hooked();
+    let path = world.rig.tool.dir.join("meta");
+    let meta = fs::read_to_string(&path).expect("SETUP: the meta");
+    fs::write(&path, meta + "idle_nudge_secs=1\n").expect("SETUP: an early nudge");
+    let record = world.hs_module(1);
+    fs::write(&record, world.hs_record(1, "ended")).expect("SETUP: a record");
+    // At the delivery each client starts a turn, before the cycle reads again.
+    let talk = &world.seats[0].1;
+    let row = talk.line("user", &stamp(SystemTime::now()));
+    let moves = format!("row\t{}\t{row}", talk.file.display());
+    let next = world.hs_record(1, "running");
+    let second = format!("file\t{}\t{next}", record.display());
+    for (at, moves) in [(0, moves), (1, second)] {
+        world.seats[at].0.write("at_submit", &moves);
+        world.seats[at].0.write("answer", DONE);
+    }
+
+    let mut watch = world.watch();
+    let mut over = [false; 2];
+    for cycle in 0..12 {
+        if cycle > 0 {
+            watch.step();
+        }
+        for at in [0, 1] {
+            if over[at] || world.seats[at].0.turns().is_empty() {
+                continue;
+            }
+            let doc = world.hs_read();
+            let slot = format!("worker.{}", at + 1);
+            let seat = doc.get("seats").and_then(|seats| seats.get(&slot));
+            let state = seat.and_then(|seat| seat.get_str("state"));
+            assert_eq!(
+                state,
+                Some("running"),
+                "the later read shows: {}",
+                doc.render()
+            );
+            // The turn ends before the next look.
+            if at == 0 {
+                let end = world.seats[0].1.line("end", &stamp(SystemTime::now()));
+                let mut file = fs::File::options()
+                    .append(true)
+                    .open(&world.seats[0].1.file);
+                let file = file.as_mut().expect("SETUP: the session file");
+                writeln!(file, "{end}").expect("SETUP: the end of the turn");
+            } else {
+                fs::write(&record, world.hs_record(1, "ended")).expect("SETUP: a record");
+            }
+            over[at] = true;
+        }
+        if over == [true; 2] {
+            break;
+        }
+    }
+    assert_eq!(
+        over, [true; 2],
+        "SETUP: the watchdog sent a turn to each seat"
+    );
+    watch.steps(2);
+    for source in ["hook", "file"] {
+        let (agree, disagree) = world.hs_count(source);
+        assert!(agree > 0 && disagree == 0, "{source}: {agree} {disagree}");
+    }
+    assert!(world.hs_rows().is_empty(), "{:?}", world.hs_rows());
+}
+
+/// Kills: a difference that counts again at the next look, a row that is missing, doubled or holds
+/// more than the names, a difference that reaches a person, and a doctor line of a pair.
+#[test]
+fn paircount179_a_difference_that_lasts_is_counted_once_and_written_once() {
+    let cases = [
+        ["runs", "idle", "", "user", ""],
+        ["works", "busy", "", "user end", ""],
+        ["rests", "idle", "", "user end", ""],
+        ["module", "busy", "old", "user end", ""],
+    ];
+    let world = World::new("pc-lasting", "claude", &cases);
+    world.hooked();
+    let record = world.hs_module(3);
+    fs::write(&record, world.hs_record(3, "ended")).expect("SETUP: a record");
+    let mut watch = world.watch();
+    watch.steps(4);
+    let rows = [
+        "worker.1 claude file running screen idle",
+        "worker.2 claude file ended screen busy",
+        "worker.4 claude hook ended screen busy",
+    ];
+    assert_eq!(world.hs_rows(), rows);
+    assert_eq!(world.hs_count("file"), (1, 2));
+    assert_eq!(world.hs_count("hook"), (0, 1));
+    let journal = journal(&world.rig.tool.dir);
+    let told = |row: &Event| ["alert", "human-prompt"].contains(&row.action.as_str());
+    assert!(!journal.iter().any(told), "{journal:?}");
+    assert!(!world.hs_listed().1, "no person is wanted");
+    let said = world.hs_doctor();
+    hs_only_counts(&said);
+    let file = "hook state file: agree 1, disagree 2";
+    assert!(said.iter().any(|line| line == file), "{said:?}");
+}
+
+/// Kills: a row for a difference of one look, one row for two times, a row that is activity of the
+/// session, and a count that does not come back after an agreement.
+#[test]
+fn paircount179_each_time_the_difference_comes_back_is_one_row() {
+    let world = World::new("pc-again", "codex", &[["runs", "idle", "", "a-starts", ""]]);
+    world.hooked();
+    let mut watch = world.watch();
+    let talk = &world.seats[0].1;
+    // One look only: the turn ends before the next one.
+    talk.write("", "a-starts a-ends");
+    watch.steps(2);
+    assert!(world.hs_rows().is_empty(), "{:?}", world.hs_rows());
+    assert_eq!(world.hs_count("file"), (1, 1));
+
+    let row = "worker.1 codex file running screen idle";
+    let (clock, _) = world.hs_listed();
+    std::thread::sleep(Duration::from_millis(1100));
+    talk.write("", "a-starts a-ends b-starts");
+    watch.step();
+    assert!(world.hs_rows().is_empty(), "the first look writes nothing");
+    watch.steps(3);
+    assert_eq!(world.hs_rows(), [row]);
+    assert_eq!(world.hs_listed().0, clock, "the row is no activity");
+
+    talk.write("", "a-starts a-ends b-starts b-ends");
+    watch.steps(2);
+    talk.write("", "a-starts a-ends b-starts b-ends c-starts");
+    watch.steps(3);
+    assert_eq!(world.hs_rows(), [row, row]);
+    assert_eq!(world.hs_count("file"), (2, 3));
+}
+
+/// Kills: an agreement of one source with itself, on the file, the record or the screen.
+#[test]
+fn paircount179_an_answer_that_nobody_corroborates_is_no_agreement() {
+    let cases = [
+        ["unseen", "idle", "", "user end", ""],
+        ["blind", "idle", "old", "user end", ""],
+        ["hooked", "idle", "old", "user end", ""],
+        ["plain", "idle", "", "user end", ""],
+    ];
+    let world = World::new("pc-alone", "claude", &cases);
+    world.hooked();
+    let record = world.hs_module(2);
+    fs::write(&record, world.hs_record(2, "ended")).expect("SETUP: a record");
+    for at in [0, 2] {
+        let seat = &world.seats[at].0;
+        seat.write("bottom", "unclear");
+        seat.shows("", "");
+    }
+    let mut watch = world.watch();
+    watch.steps(3);
+    let counts = HS_SOURCES.map(|source| world.hs_count(source));
+    assert_eq!(
+        counts,
+        [(0, 0), (1, 0), (0, 0)],
+        "{}",
+        world.hs_read().render()
+    );
+    assert!(world.hs_rows().is_empty(), "{:?}", world.hs_rows());
+}
+
+/// A published state of version 2 with the counts of the file.
+fn hs_store(agree: usize, disagree: usize) -> String {
+    let now = SystemTime::UNIX_EPOCH
+        .elapsed()
+        .expect("a time")
+        .as_millis();
+    let none = r#"{"agree":0,"disagree":0}"#;
+    format!(
+        r#"{{"v":2,"at":{now},"every":3600,"seats":{{}},"counts":{{"hook":{none},"file":{{"agree":{agree},"disagree":{disagree}}},"screen":{none}}}}}"#
+    )
+}
+
+/// Kills: counts from before the repair that a doctor shows or a watchdog carries on, and a damaged,
+/// foreign or linked file that stops the counts or is written through. A file of version 2 goes on.
+#[test]
+fn paircount179_an_older_or_damaged_state_starts_at_zero() {
+    let world = World::new("pc-store", "claude", &SEAT);
+    world.hooked();
+    let (path, victim) = (world.hs_path(), world.rig.root.join("victim"));
+    let place = |text: &str| {
+        fs::write(&path, text).expect("SETUP: a state");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("SETUP: private");
+    };
+    let whole = hs_store(900, 50);
+    let old = whole.replacen(r#""v":2"#, r#""v":1"#, 1);
+    place(&old);
+    let said = world.hs_doctor();
+    assert!(said.iter().all(|line| !line.contains("900")), "{said:?}");
+    for (why, text) in [
+        ("older", old),
+        ("cut", whole[..whole.len() / 2].to_owned()),
+        ("newer", whole.replacen(r#""v":2"#, r#""v":3"#, 1)),
+        ("too big", whole.clone() + &" ".repeat(CAP)),
+        ("not ours", "agree = 900\n".to_owned()),
+        ("a link", whole.clone()),
+    ] {
+        place(&text);
+        if why == "a link" {
+            fs::rename(&path, &victim).expect("SETUP: a file of somebody else");
+            symlink(&victim, &path).expect("SETUP: a link to it");
+        }
+        let _watch = world.watch();
+        assert_eq!(world.hs_count("file"), (1, 0), "{why}");
+    }
+    assert_eq!(fs::read_to_string(&victim).expect("the file"), whole);
+    place(&whole);
+    let _watch = world.watch();
+    assert_eq!(
+        world.hs_count("file"),
+        (901, 50),
+        "a restart keeps the counts"
+    );
+    let file = "hook state file: agree 901, disagree 50";
+    assert!(world.hs_doctor().iter().any(|line| line == file));
 }

@@ -417,9 +417,21 @@ sub update {
     draw();
     unlink("$dir/update");
 }
+# A test can move the client's files at a submit, as a real client does at a new turn: a line is
+# `row` or `file`, a path and a text, with tabs. A row is appended, a file is rewritten.
+sub moves {
+    for my $line (split(/\n/, slurp('at_submit'))) {
+        my ($how, $path, $text) = split(/\t/, $line, 3);
+        open(my $file, $how eq 'row' ? '>>:raw' : '>:raw', $path) or die $!;
+        print $file $how eq 'row' ? "$text\n" : $text;
+        close($file) or die $!;
+    }
+    unlink("$dir/at_submit");
+}
 sub submit {
     return if $box eq '';
     add('turns', "$box\0");
+    moves();
     (my $echo = $box) =~ s/\n/\n  /g;
     my $tag = slurp('tag');
     $echo =~ s/\[[0-9a-f]{12}\]/[$tag]/ if $tag ne '';
