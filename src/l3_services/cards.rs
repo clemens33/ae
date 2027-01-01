@@ -475,9 +475,12 @@ pub(crate) fn pass(p: &Paths, now: i64) {
     if state.save(&c).is_some() {
         state.note = match state.exchange(&c, p, now) {
             Err(why) if why == github::UNREACHABLE => {
-                let t = Timestamp::from_epoch(now).to_string();
-                let since = state.note.strip_prefix(SINCE).unwrap_or(&t[11..17]);
-                format!("{SINCE}{since}")
+                if state.note.starts_with(SINCE) {
+                    state.note
+                } else {
+                    let minute = now.rem_euclid(86_400) / 60;
+                    format!("{SINCE}{:02}:{:02}Z", minute / 60, minute % 60)
+                }
             }
             result => result.err().unwrap_or_default(),
         };
