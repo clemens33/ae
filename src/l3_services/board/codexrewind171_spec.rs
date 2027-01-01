@@ -610,9 +610,9 @@ fn billed(seen: &crate::usage::Observation) -> [u64; 3] {
 /// The known tokens and the coverage of each of the six hours of the seat.
 fn hours(report: &str) -> Vec<(i64, String)> {
     use crate::json::Value;
-    fn items(value: &Value, key: &str) -> Vec<Value> {
+    fn items(value: &crate::json::Value, key: &str) -> Vec<crate::json::Value> {
         match value.get(key) {
-            Some(Value::Arr(items)) => items.clone(),
+            Some(crate::json::Value::Arr(items)) => items.clone(),
             other => panic!("{key}: {other:?}"),
         }
     }
