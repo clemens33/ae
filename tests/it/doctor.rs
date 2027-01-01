@@ -222,6 +222,64 @@ fn doctor_fails_and_exits_one_when_the_config_is_missing() {
     );
 }
 
+/// smalls177 (23): a checkout run reads the global config that `CONFIG_FILE` names, as the other
+/// verbs do, and `--global` wins over it.
+#[test]
+fn smalls177_doctor_reads_the_declared_config_file_and_global_wins() {
+    let rig = Rig::new("declared");
+    // Both files have a profile of their own, and the declared file one line that doctor warns of.
+    let mut declared = std::fs::read_to_string(&rig.config).expect("base config");
+    declared.push_str("auto_restart_orchestrator = maybe\n");
+    std::fs::write(&rig.config, declared).expect("declared config");
+    let own = rig.home.join("config");
+    std::fs::write(
+        &own,
+        "[profiles]\nathome = \"/bin/sh -c :\"\n\n[roster]\nlead = athome\n\n[workspace]\nmain = lead\nworkers = \n",
+    )
+    .expect("the config of the state root");
+    let read = |declared: bool, tail: &[&str]| {
+        let mut doctor = ae();
+        doctor
+            .env("AE_HOME", &rig.home)
+            .env_remove("TMUX")
+            .env_remove("TMUX_PANE")
+            .arg(ae::cli::DOCTOR)
+            .args(tail);
+        if declared {
+            doctor.env("CONFIG_FILE", &rig.config);
+        }
+        let out = doctor.output().expect("the ae binary should run");
+        let report = String::from_utf8_lossy(&out.stdout).into_owned();
+        let levels = [
+            "agent:sh",
+            "agent:athome",
+            "workspace.auto_restart_orchestrator",
+        ]
+        .map(|label| level_of(&report, label));
+        (levels, report)
+    };
+    let ok = || Some("OK".to_owned());
+    let (levels, report) = read(true, &[]);
+    assert_eq!(
+        levels,
+        [ok(), None, Some("WARN".to_owned())],
+        "the declared file: {report}"
+    );
+    // A third file, so that the flag is told from both paths above.
+    let named = rig.scratch.join("named-config");
+    std::fs::write(
+        &named,
+        "[profiles]\nthird = \"/bin/sh -c :\"\n\n[roster]\nlead = third\n\n[workspace]\nmain = lead\nworkers = \n",
+    )
+    .expect("the named config");
+    let named = named.display().to_string();
+    let (levels, report) = read(true, &["--global", &named]);
+    assert_eq!(levels, [None, None, None], "--global wins: {report}");
+    assert_eq!(level_of(&report, "agent:third"), ok(), "{report}");
+    let (levels, report) = read(false, &[]);
+    assert_eq!(levels, [None, ok(), None], "no CONFIG_FILE: {report}");
+}
+
 /// The layout is the one a launch from here reads: the project file wins.
 #[test]
 fn doctor_accepts_a_single_lead_without_workers_and_still_warns_for_a_pair() {
