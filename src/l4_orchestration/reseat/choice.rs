@@ -352,7 +352,9 @@ pub(super) fn settle(ask: &Ask<'_>, seat: &Admitted<'_>, err: &mut impl Write) -
             return Ok(());
         }
         let agent = &at.agent;
-        format!("'{agent}' works in {now}, a copy that ae has just recorded: run the command again")
+        format!(
+            "'{agent}' works in {now}, a conversation that ae has just recorded: run the command again"
+        )
     };
     writeln!(err, "Error: {why}.")?;
     Err(Halt::End(Ended::Refused(CauseClass::Other)))

@@ -1,6 +1,6 @@
-//! Which conversation a live Claude seat works in. Claude's answer to its
-//! account question makes a copy with an id of its own. Claude's record of its
-//! running process names it, and its rows name the conversation it came from.
+//! Which conversation a live seat works in. Codex names it in the pane title.
+//! Claude's account question makes a copy with an id of its own. Its process
+//! record names it, and its rows name the conversation it came from.
 
 use crate::inventory::ServerId;
 use crate::refresh_facts::{only, only_str, parsed, strict_record, with_line};
@@ -150,6 +150,9 @@ pub(crate) trait World {
     fn record(&self, pid: u32) -> Option<Vec<u8>>;
     /// The first rows of the conversation `id`.
     fn head(&self, id: &str) -> Option<Vec<u8>>;
+    fn user_chat(&self, _old: &str) -> Option<String> {
+        None
+    }
 }
 
 /// The seat as its caller found it, compared again under the meta lock.
@@ -170,7 +173,11 @@ pub(crate) struct Seat<'a> {
 fn seen(seat: &Seat<'_>, world: &impl World) -> Option<(Process, String)> {
     let work_dir = crate::doors::canonical_strict_dir(seat.work_dir).ok()?;
     let process = world.process()?;
-    let id = named(&world.record(process.pid)?, process, &work_dir)?;
+    let id = if ToolKind::from_binary_name(seat.binary) == ToolKind::queued() {
+        world.user_chat(seat.conversation)?
+    } else {
+        named(&world.record(process.pid)?, process, &work_dir)?
+    };
     (world.process()? == process).then_some((process, id))
 }
 
@@ -185,12 +192,20 @@ fn origin(world: &impl World, id: &str) -> Parent {
 /// when another reader was first. A copy that could not be recorded is `Unknown`.
 fn settled(seat: &Seat<'_>, world: &impl World) -> Option<(Verdict, String)> {
     let (process, id) = seen(seat, world)?;
-    let mut verdict = judge(seat.conversation, &id, |id| origin(world, id));
+    let mut verdict = if ToolKind::from_binary_name(seat.binary) == ToolKind::queued() {
+        Verdict::Moved(id.clone())
+    } else {
+        judge(seat.conversation, &id, |id| origin(world, id))
+    };
     if matches!(verdict, Verdict::Moved(_)) {
         match record(seat, world, process, &id) {
             Some(true) => {
                 let (slot, old) = (seat.slot, seat.conversation);
-                let why = "the running tool works in this copy of it";
+                let why = if ToolKind::from_binary_name(seat.binary) == ToolKind::queued() {
+                    "the title names this chat"
+                } else {
+                    "the running tool works in this copy of it"
+                };
                 let summary = format!("{slot}: recorded {old} replaced by {id}; {why}");
                 note(seat.dir, (slot, seat.agent), &summary);
             }
@@ -220,6 +235,9 @@ fn still(seat: &Seat<'_>, meta: &[u8]) -> bool {
 /// strict line first, so that no start takes the new id for a fresh one, then
 /// the meta, then the proof. `Some(false)` when it is recorded already.
 fn record(seat: &Seat<'_>, world: &impl World, process: Process, id: &str) -> Option<bool> {
+    if ToolKind::from_binary_name(seat.binary) == ToolKind::queued() {
+        crate::deliver::direct::drain_queue(seat.dir, seat.slot, Some(seat));
+    }
     let _held = crate::meta::lock(seat.dir).ok()?;
     let text = String::from_utf8(crate::meta::read_bytes(seat.dir).ok()?).ok()?;
     if !still(seat, text.as_bytes()) || seen(seat, world)? != (process, id.to_owned()) {
@@ -398,6 +416,19 @@ impl World for Pane<'_> {
         Some(Process { pid, born })
     }
 
+    fn user_chat(&self, old: &str) -> Option<String> {
+        use crate::deliver::direct;
+        let title = crate::transport::observe_pane_title(self.server, self.at)?;
+        if !direct::elsewhere(&title, old) {
+            return None;
+        }
+        let row = direct::titled(&self.store, &title)?;
+        let id = only_str(&row, "id")?;
+        (only_str(&row, "thread_source")? == "user"
+            && Path::new(only_str(&row, "cwd")?) == self.work_dir)
+            .then(|| id.to_owned())
+    }
+
     fn record(&self, pid: u32) -> Option<Vec<u8>> {
         let bytes = process_record(&self.store, pid)?;
         // On Linux two namespaces can hold one pid with one start.
@@ -428,18 +459,22 @@ pub(crate) fn head(path: &Path) -> Option<Vec<u8>> {
 
 /// [`settled`] for the seat in `slot`; an unrecorded conversation is named.
 pub(crate) fn settle_pane(dir: &Path, server: &ServerId, pane: &str, slot: &str) -> Verdict {
-    let seen = in_pane(dir, server, (pane, slot), |seat, world| {
-        match settled(seat, world)? {
+    let seen = in_pane(
+        dir,
+        server,
+        (pane, slot),
+        true,
+        |seat, world| match settled(seat, world)? {
             (Verdict::Unknown, id) if id != seat.conversation => Some(Verdict::Unsettled(id)),
             (verdict, _) => Some(verdict),
-        }
-    });
+        },
+    );
     seen.unwrap_or(Verdict::Unknown)
 }
 
 /// What may be said of a ready tool that was started to resume `expected`.
 pub(crate) fn opened_in(dir: &Path, server: &ServerId, at: (&str, &str), expected: &str) -> Opened {
-    in_pane(dir, server, at, |seat, world| {
+    in_pane(dir, server, at, false, |seat, world| {
         observed(seat, world, expected)
     })
     .unwrap_or(Opened::Unchecked)
@@ -461,18 +496,19 @@ fn observed(seat: &Seat<'_>, world: &impl World, expected: &str) -> Option<Opene
 /// Whether the live tool proves that it works in the recorded `id`, and a copy
 /// of it could be recorded: what every key of ae's own answer needs.
 pub(crate) fn may_copy(dir: &Path, server: &ServerId, at: (&str, &str), id: &str) -> bool {
-    in_pane(dir, server, at, |seat, world| {
+    in_pane(dir, server, at, false, |seat, world| {
         guarded(seat, &"0".repeat(id.len()))?;
         (seat.conversation == id && seen(seat, world)?.1 == id).then_some(())
     })
     .is_some()
 }
 
-/// Ask `look` of the Claude seat in `slot`, as the session's meta describes it.
+/// Ask `look` of the live seat in `slot`, as the session's meta describes it.
 fn in_pane<T>(
     dir: &Path,
     server: &ServerId,
     (pane, slot): (&str, &str),
+    follow: bool,
     look: impl FnOnce(&Seat<'_>, &Pane<'_>) -> Option<T>,
 ) -> Option<T> {
     let meta = crate::meta::read_bytes(dir).ok()?;
@@ -481,7 +517,11 @@ fn in_pane<T>(
         std::str::from_utf8(value).ok()
     };
     let binary = row("agent_bin")?;
-    if !ToolKind::from_binary_name(binary).names_its_conversation() {
+    let tool = ToolKind::from_binary_name(binary);
+    let pinned = follow
+        && tool == ToolKind::queued()
+        && (crate::deliver::direct::pins(dir) || crate::run::steer::admitted(&meta, slot).is_ok());
+    if !tool.names_its_conversation() && !pinned {
         return None;
     }
     let parsed = crate::meta::Meta::parse(&String::from_utf8_lossy(&meta));

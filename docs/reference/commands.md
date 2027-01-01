@@ -2207,11 +2207,11 @@ Each command reads the global config again.
   class of a failure and ids, never text. The watchdog decides each Claude seat's state from that
   record, the seat's session file and its screen, and publishes it in `<session>/hookstate.json`.
   It decides each Codex seat's state the same way from the rollout and the screen, without a mod.
-  For a Codex seat, a limit or an expired login from the rollout, and the hold from it, need
-  `direct = on`, because ae proves the conversation by the pane title that `direct` pins; otherwise
-  the screen decides.
-  After `/new` in a Codex seat, ae still reads the old rollout, so a failed turn of the new
-  conversation can read `ended`.
+  At startup, `hookstate` or `direct` pins the Codex conversation id in the pane title unless you set your own title.
+  A limit or an expired login from the rollout can hold delivery only while the title names that conversation.
+  After `/new`, ae uses the screen while the title names a different chat.
+  Once Codex writes its session file, ae can [follow the new conversation](helpers.md#how-send-delivers).
+  A seat with an ordinary title keeps its file as a source for the published state.
   An open command, patch or MCP approval dialog of Codex 0.180.0 counts as a question.
   `ae list --json` names the source of each state in `state_source` (`hook`, `file` or `screen`).
   `ae doctor` counts per source the states where the other sources agreed or disagreed, names each

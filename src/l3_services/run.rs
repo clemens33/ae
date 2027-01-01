@@ -2509,13 +2509,10 @@ fn record_version(
     Ok(())
 }
 
-/// The Codex queue serves a seat only while its pane title names the recorded thread
-/// ([`crate::deliver::direct`]), so a start pins that title while the queue is on. A title the
+/// The queue and the state reader use the title to follow the chat. A title the
 /// person set stays theirs, and the steer's pin, which holds it, is not repeated.
 fn pin_queue_title(dir: &Path, plan: &mut Plan) {
-    let queued = plan.tool == ToolKind::queued()
-        && crate::config::global_config_of(dir)
-            .is_some_and(|global| crate::features::on(&global, crate::features::Feature::Direct));
+    let queued = plan.tool == ToolKind::queued() && crate::deliver::direct::pins(dir);
     if queued && !plan_layers(plan).titled() {
         steer::pin_title(&mut plan.argv, plan.tool);
     }

@@ -3585,8 +3585,25 @@ impl Cycle<'_> {
                 .and_then(|((table, pid), (launch, bin))| {
                     crate::autotrust::start_of(table, pid, (&slot, launch), bin)
                 });
+            let elsewhere = tool == crate::tool::ToolKind::queued()
+                && (hooked
+                    || switches.value(crate::features::Feature::Direct).0
+                    || crate::run::steer::admitted(&meta, &slot).is_ok())
+                && self
+                    .roster
+                    .iter()
+                    .find(|row| row.slot == slot)
+                    .and_then(|row| row.harness_session.as_deref())
+                    .is_some_and(|id| {
+                        crate::transport::observe_pane_title(self.server, &pane.pane_id)
+                            .is_some_and(|title| crate::deliver::direct::elsewhere(&title, id))
+                    });
             let told = &mut carried.other_conversation;
-            self.follow_copy(told, start.as_deref(), &slot, &pane.pane_id);
+            if elsewhere && start.is_some() {
+                crate::forkid::settle_pane(self.meta_dir, self.server, &pane.pane_id, &slot);
+            } else if tool.names_its_conversation() {
+                self.follow_copy(told, start.as_deref(), &slot, &pane.pane_id);
+            }
             // A failure keyed to a start, read against the one proven now.
             // A dead verdict hides the failure until this very recovery cycle.
             let failed_elsewhere = alerts
@@ -3635,7 +3652,7 @@ impl Cycle<'_> {
                 if judged {
                     let screen = holds::hook_screen(&capture, bin, tool, screen);
                     let module = start.clone().filter(|_| tool.names_its_conversation());
-                    shown.push((slot.clone(), module, screen));
+                    shown.push((slot.clone(), module, screen, elsewhere));
                     if let Some(start) = start.as_deref() {
                         (paste_hold, failed, ended) = crate::hookfile::held(
                             self.meta_dir,

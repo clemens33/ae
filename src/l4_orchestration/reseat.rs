@@ -2154,15 +2154,13 @@ fn stop_running_tool(
     let who = &target.agent;
     let late = match &works {
         Verdict::Unsettled(id) => Some(format!(
-            "{id}, and ae could not prove or record it as a copy of the one it holds; look at {}",
+            "{id}, and ae could not prove or record it; look at {}",
             crate::run::must_resume_marker(dir, &target.slot).display()
         )),
         _ if now != crate::lifecycle::meta_value(bytes, &key)
             && crate::forkid::copy_recorded(dir, &target.slot) =>
         {
-            Some(format!(
-                "{now}, a copy of the one it recorded, and ae has recorded it now"
-            ))
+            Some(format!("{now}, a conversation that ae has just recorded"))
         }
         _ => None,
     };

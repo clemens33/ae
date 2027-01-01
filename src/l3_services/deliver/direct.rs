@@ -202,12 +202,13 @@ impl Target {
 
     /// The seat left the thread: take the item back while Codex can. An item it took already
     /// may run out of sight, so ae does not know.
-    fn withdraw(&self, client: &str) -> Result<DeliveryVerification, &'static str> {
+    fn withdraw(&self, dir: &Path, client: &str) -> Result<DeliveryVerification, &'static str> {
         let removed = self.queue().is_some_and(|(mut queue, mut rows)| {
             let id = rows.remove(client).flatten();
             id.is_some_and(|id| queue.delete(&self.thread, &id))
         });
         if removed {
+            resolve(dir, self, "", client, true, &[]);
             Err("the Codex conversation changed; ae withdrew the message")
         } else {
             Ok(DeliveryVerification::Unverifiable(
@@ -223,6 +224,23 @@ pub(crate) fn names(title: Option<&str>, thread: &str) -> bool {
     thread
         .get(..29)
         .is_some_and(|head| title == Some(format!("{head}...").as_str()))
+}
+
+pub(crate) fn pins(dir: &Path) -> bool {
+    use crate::features::{Feature, load};
+    crate::config::global_config_of(dir)
+        .and_then(|path| load(&path).ok())
+        .is_some_and(|flags| flags.value(Feature::Direct).0 || flags.value(Feature::Hookstate).0)
+}
+
+/// An ordinary title on a seat started before the pin says nothing.
+pub(crate) fn elsewhere(title: &str, recorded: &str) -> bool {
+    title.strip_suffix("...").is_some_and(|prefix| {
+        prefix.len() == 29
+            && prefix.as_bytes()[14] == b'7'
+            && crate::archive::is_canonical_uuid(&format!("{prefix}0000000"))
+            && !names(Some(title), recorded)
+    })
 }
 
 /// Resolve only a unique original whose head confirms the title. Edit segments share its id.
@@ -268,9 +286,7 @@ pub(crate) fn child(request: &Request<'_>, tool: Option<ToolKind>) -> Option<sup
     let dir = super::target_meta_dir(request);
     let slot = request.pane_slot;
     let raw = crate::meta::read_bytes(&dir).ok()?;
-    let direct = crate::config::global_config_of(&dir)
-        .is_some_and(|path| crate::features::on(&path, crate::features::Feature::Direct));
-    if !direct && crate::run::steer::admitted(&raw, slot).is_err() {
+    if !pins(&dir) && crate::run::steer::admitted(&raw, slot).is_err() {
         return None;
     }
     let meta = crate::meta::Meta::parse(std::str::from_utf8(&raw).ok()?);
@@ -435,7 +451,7 @@ fn codex(
             return Some(if shows {
                 Ok(DeliveryVerification::Verified)
             } else {
-                target.withdraw(&client)
+                target.withdraw(dir, &client)
             });
         }
         if over {
@@ -507,6 +523,11 @@ fn resolve(
 
 /// A failed removal never prevents a resume. A missing row can have landed.
 pub(crate) fn before_resume(dir: &Path, slot: &str) {
+    drain_queue(dir, slot, None);
+}
+
+/// A conversation left open in the background can still run an unlisted message.
+pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Seat<'_>>) {
     let Ok(drain) =
         crate::events::EventLog::discover(dir).drain_all(crate::events::Cursor::default())
     else {
@@ -530,7 +551,10 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     let Some(target) = Target::read(dir, slot) else {
         return;
     };
-    if target.tool != ToolKind::queued() {
+    if target.tool != ToolKind::queued()
+        || old
+            .is_some_and(|seat| seat.conversation != target.thread || seat.launch != target.launch)
+    {
         return;
     }
     let mut owned = pending
@@ -551,7 +575,17 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     };
     let key = crate::events::SessionKey::new(session, &target.session_id);
     let open = crate::requests::ledger::open_requests(&drain.events, key);
-    let delivered = board::rollout_clients(&target.entry, &target.thread, None).unwrap_or_default();
+    let mut delivered =
+        board::rollout_clients(&target.entry, &target.thread, None).unwrap_or_default();
+    for row in &drain.events {
+        if row.action == "direct-cleanup"
+            && let Some(summary) = row.summary.as_deref()
+            && let Some((_, id)) = summary.split_once(" not delivered: ")
+            && let Some(client) = id.split_whitespace().next_back()
+        {
+            delivered.insert(client.to_owned());
+        }
+    }
     let mut waiting = owned
         .filter(|row| {
             row.outcome.as_deref().is_some_and(|client| {
@@ -567,10 +601,11 @@ pub(crate) fn before_resume(dir: &Path, slot: &str) {
     for row in waiting {
         let client = row.outcome.as_deref().unwrap_or_default();
         if let Some((queue, rows)) = &mut listed {
-            let Some(id) = rows.remove(client) else {
+            let item = rows.remove(client);
+            if item.is_none() && old.is_none() {
                 continue;
-            };
-            if let Some(id) = id
+            }
+            if let Some(Some(id)) = item
                 && queue.delete(&target.thread, &id)
             {
                 resolve(

@@ -1485,9 +1485,10 @@ pub(crate) fn rollout_clients(
         current = rollout_cursor(entry, home).ok()?;
         (&current, 0)
     };
-    let (path, metadata) = reopen(cursor, entry, home, &mut Rollouts::default()).ok()?;
+    let mut parts = Rollouts::default();
+    let (path, metadata) = reopen(cursor, entry, home, &mut parts).ok()?;
     let mut clients = std::collections::BTreeSet::new();
-    stream_transcript(&path, &metadata, from, FNV_BASIS, &mut |line| {
+    let mut collect = |line: Line| {
         if let LineBody::Full(bytes) = line.body
             && let Ok(text) = std::str::from_utf8(&bytes)
             && (since.is_some() || text.contains("client_id"))
@@ -1496,8 +1497,13 @@ pub(crate) fn rollout_clients(
         {
             clients.insert(client.to_owned());
         }
-    })
-    .ok()?;
+    };
+    if since.is_none() {
+        for prior in &parts.file.as_ref()?.earlier {
+            stream_transcript(prior.path(), prior.metadata(), 0, FNV_BASIS, &mut collect).ok()?;
+        }
+    }
+    stream_transcript(&path, &metadata, from, FNV_BASIS, &mut collect).ok()?;
     Some(clients)
 }
 

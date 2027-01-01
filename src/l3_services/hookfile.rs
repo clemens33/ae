@@ -84,8 +84,8 @@ pub(crate) fn read(session_dir: &Path, seat: &Seat<'_>) -> Option<Record> {
 }
 
 /// What a judged seat showed in a cycle: its slot, the proven start `slot:launch:pid` of a seat
-/// that runs the module, and its screen.
-pub(crate) type Shown = (String, Option<String>, Screen);
+/// that runs the module, its screen and whether another conversation is visible.
+pub(crate) type Shown = (String, Option<String>, Screen, bool);
 /// What the decision keeps of each slot.
 pub(crate) type Memories = BTreeMap<String, Memory>;
 
@@ -146,7 +146,7 @@ pub(crate) fn held(
     let Some(entry) = meta.roster().iter().find(|entry| entry.slot == slot) else {
         return (Held::Free, None, None);
     };
-    // A Codex file counts only while the title names its thread: ae does not see `/new`.
+    // A Codex file counts only while the title names its thread: a hold needs proof.
     let shows = || {
         let title = crate::transport::observe_pane_title(server, pane);
         let thread = entry.harness_session.as_deref();
@@ -194,12 +194,12 @@ pub(crate) fn publish(
     let held = before.filter(current);
     let mut seats = Vec::new();
     let mut prior = std::mem::take(memories);
-    for (slot, start, screen) in shown {
+    for (slot, start, screen, elsewhere) in shown {
         let Some(entry) = meta.roster().iter().find(|entry| entry.slot == *slot) else {
             continue;
         };
         let record = start.as_deref().and_then(|start| bound(dir, entry, start));
-        let file = filestate::fact(files, slot);
+        let file = filestate::fact(files, slot).filter(|_| !*elsewhere);
         let launch = meta.launch_id(slot).unwrap_or_default();
         let mut memory = prior.remove(slot).unwrap_or_default();
         let (hook, file) = (record.as_ref(), file.as_ref());
