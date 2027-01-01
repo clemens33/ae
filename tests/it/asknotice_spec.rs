@@ -13,8 +13,8 @@ const ASK: &str = "────────────────────�
   ↑/↓ to navigate · enter to select · esc to cancel\n";
 const QUESTION: &str = "Claude asks a question — press: your choice in its pane";
 const PERMISSION: &str = "Claude asks for permission — press: your choice in its pane";
-const SESSION: &str = "0199c0de-3122-4890-abcd-ef0123456789";
-fn seat(tag: &str) -> Rig {
+pub(super) const SESSION: &str = "0199c0de-3122-4890-abcd-ef0123456789";
+pub(super) fn seat(tag: &str) -> Rig {
     let rig = heldprompt_rig(tag);
     let cfg = rig.root.join("config");
     write(&cfg, format!("{}[features]\nhookstate = on\n", text(&cfg)));
@@ -23,7 +23,7 @@ fn seat(tag: &str) -> Rig {
     rig.repaint(ASK);
     rig
 }
-fn record(rig: &Rig, n: u32, phase: &str, class: &str, age: i64, session: &str) {
+pub(super) fn record(rig: &Rig, n: u32, phase: &str, class: &str, age: i64, session: &str) {
     let pid = text(rig.root.join("ready"));
     let at = i64::try_from(UNIX_EPOCH.elapsed().expect("clock").as_millis()).expect("ms") - age;
     let dir = rig.dir.join(format!("hookstate/main.{UUID}"));

@@ -738,3 +738,41 @@ fn hookstate165_codex_rollouts_feed_the_watchdog_without_a_hook() -> std::io::Re
     assert!(!fs::read_to_string(path)?.contains("unseen_since"));
     Ok(())
 }
+
+#[test]
+fn askhold165_h8_only_the_titled_thread_can_hold_the_first_idle_look() {
+    let cases = [
+        ["same", "idle", "", "a-starts", "running"],
+        ["away", "idle", "", "a-starts", "running"],
+    ];
+    let world = World::new("ah-thread", "codex", &cases);
+    world.switch(Some("off\nhookstate = on"));
+    let rig = &world.rig;
+    let dir = &rig.tool.dir;
+    let title = format!("{}...", &world.seats[0].1.id[..29]);
+    let now = Timestamp::now().epoch();
+    let ts = Timestamp::from_epoch(now - 300);
+    let at = Timestamp::from_epoch(now - 10);
+    for (i, (seat, _)) in world.seats.iter().enumerate() {
+        let name = &seat.name;
+        let slot = i + 1;
+        let id = if i == 0 {
+            &title
+        } else {
+            "0199c0de-7777-4890-abcd-00000..."
+        };
+        rig.tmux(&["select-pane", "-t", &seat.pane, "-T", id]);
+        writes(
+            dir,
+            &format!(
+                r#"{{"ts":"{ts}","actor":"{name}","actor_slot":"worker.{slot}","actor_session":"{}","action":"state","ref":"working","quiet_until":"{at}","summary":"building"}}"#,
+                rig.home
+            ),
+        );
+    }
+    let mut watch = world.watch();
+    let wakes = |name| rows(dir, "quiet-wake", name).len();
+    assert_eq!((wakes("same"), wakes("away")), (0, 1));
+    watch.steps(1);
+    assert_eq!((wakes("same"), wakes("away")), (1, 1));
+}

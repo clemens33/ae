@@ -2352,7 +2352,13 @@ mod unreach {
     const MODEL: &str = include_str!("../fixtures/codex-warning/model-80.txt");
     const EMPTY: &str = include_str!("../fixtures/codex-warning/empty-80.txt");
 
-    fn line(at: i64, actor: &str, action: &str, summary: &str, reference: &str) -> String {
+    pub(super) fn line(
+        at: i64,
+        actor: &str,
+        action: &str,
+        summary: &str,
+        reference: &str,
+    ) -> String {
         let mut fields = vec![
             (
                 "ts".into(),
@@ -2380,7 +2386,7 @@ mod unreach {
         Value::Obj(fields).render() + "\n"
     }
 
-    fn append(rig: &Rig, record: &str) {
+    pub(super) fn append(rig: &Rig, record: &str) {
         write(
             rig.dir.join("events.jsonl"),
             text(rig.dir.join("events.jsonl")) + record,
@@ -5360,6 +5366,9 @@ mod trustbelow_spec;
 
 #[path = "asknotice_spec.rs"]
 mod asknotice_spec;
+
+#[path = "askhold_spec.rs"]
+mod askhold_spec;
 
 #[path = "wttrust_live_spec.rs"]
 mod wttrust_live_spec;
