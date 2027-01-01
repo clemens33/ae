@@ -54,7 +54,8 @@ fn rollout(bench: &Bench, thread: &str, born: u64, head: &str, rows: &str) -> Pa
     file
 }
 
-/// [`Bench::bind`] for a conversation that began `days` ago, so its sub-agents are younger.
+/// [`Bench::bind`] for a conversation that began `days` ago, so its sub-agents are younger. The
+/// seat is as old as its conversation.
 fn bound_since(bench: &mut Bench, days: u64) {
     let born = now_ms() - days * DAY * 1000;
     bench.thread = id_at(born, "7da2-b14e-2f2efe68f5b5");
@@ -62,6 +63,11 @@ fn bound_since(bench: &mut Bench, days: u64) {
     let key = format!("launch_id.{SLOT}=");
     let launch = meta.lines().find_map(|line| line.strip_prefix(&key));
     let launch = launch.unwrap_or_else(|| panic!("SETUP: a launch id: {meta}"));
+    // Capture takes no conversation that began before the launch of the seat.
+    let floor = (born / 1000 - 60).to_string();
+    let row = format!("capture_floor.{SLOT}");
+    let older = ae::meta::rewrite(&bench.rig.dir(bench.session), &row, Some(&floor));
+    assert!(older.is_ok(), "SETUP: an older seat: {older:?}");
     let at = Timestamp::from_epoch(i64::try_from(born / 1000).unwrap_or_default());
     let marker = format!(
         "{{\"timestamp\":\"{at}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"AE_CODEX_LAUNCH_ID={launch}\"}}]}}}}\n"
