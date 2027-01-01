@@ -3953,7 +3953,7 @@ impl Cycle<'_> {
                     booked.next.undelivered_streak = 0;
                 }
             }
-            if complete && in_lead_pair(&slot, self.lead_pair) && paste_hold != Held::All {
+            if complete && in_lead_pair(&slot, self.lead_pair) {
                 let recent =
                     input.is_some_and(|at| now.saturating_sub(at) < crate::deliver::VIEW_GRACE);
                 let typing = recent || clients.is_none();

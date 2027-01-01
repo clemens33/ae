@@ -382,6 +382,10 @@ impl Cycle<'_> {
         let journal = self.journal();
         let (draft, cause) = self.box_occupancy(sight, dead);
         let covered = self.tell_unreachable(sight, launch, (draft, cause), typing, err)?;
+        // A seat that asks gets no alert for its box; the owner still hears that it is cut off.
+        if self.helper.asks(sight.slot) {
+            return Ok(());
+        }
         let seat = (sight.agent, sight.slot);
         let Some(active) = blockage(
             sight.events,

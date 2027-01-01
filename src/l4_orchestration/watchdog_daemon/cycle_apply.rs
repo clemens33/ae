@@ -1866,8 +1866,7 @@ impl Cycle<'_> {
     ) -> crate::error::Result<()> {
         let mut ready: Vec<(i64, String, String)> = Vec::new();
         let record = crate::meta::read_bytes(self.meta_dir).ok();
-        let free = |e: &&crate::meta::RosterEntry| !self.helper.holds_work(&e.slot);
-        for entry in self.roster.iter().filter(free) {
+        for entry in &self.roster {
             if entry.profile.as_deref().is_some_and(|p| p.contains(':'))
                 && record
                     .as_deref()
@@ -1894,6 +1893,8 @@ impl Cycle<'_> {
                 continue;
             }
             match reading {
+                // A held seat keeps its brief and takes no turn of the rotation.
+                Ok(_) if self.helper.holds_work(&entry.slot) => {}
                 Ok(record) => ready.push((record.created, entry.slot.clone(), entry.name.clone())),
                 Err(damaged) => {
                     self.set_damaged_aside(&entry.name, &entry.slot, damaged, events, now, err)?;
