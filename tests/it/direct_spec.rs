@@ -336,13 +336,13 @@ impl Bench {
             crate::warm::script(&file);
         }
         let bin = rig.bin.display();
-        // `hooks` and `ownhooks` have only `hookstate` on; `watched` has both switches on.
+        // `hooks` and `ownhooks` have only `hookstate` on.
         let direct = if matches!(mode, "off" | "hooks" | "ownhooks") {
             "off"
         } else {
             "on"
         };
-        let hooks = if matches!(mode, "hooks" | "ownhooks" | "watched") {
+        let hooks = if matches!(mode, "hooks" | "ownhooks") {
             "\nhookstate = on"
         } else {
             ""

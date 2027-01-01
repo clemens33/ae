@@ -33,13 +33,14 @@ fn resolved(folder: &Path) -> PathBuf {
     fs::canonicalize(folder).unwrap_or_else(|why| panic!("SETUP: {}: {why}", folder.display()))
 }
 
-/// The rollout of a new chat `thread`, as the client writes it at its first turn: the head with the
-/// folder and the source, then the developer text with the launch marker.
-fn write_chat(bench: &Bench, thread: &str, folder: &Path) {
-    let at = Timestamp::now().to_string();
+/// The rollout of the chat `thread` of the person in the day folder of its birth, as the client
+/// writes it: the head with the folder and the source, then the developer text with the launch
+/// marker.
+fn write_chat(bench: &Bench, thread: &str, folder: &Path, launch: &str) {
+    let born = u64::from_str_radix(&thread.replace('-', "")[..12], 16).unwrap_or_default();
+    let at = Timestamp::from_epoch(i64::try_from(born / 1000).unwrap_or_default()).to_string();
     let day = bench.home.join("sessions").join(at[..10].replace('-', "/"));
     assert!(fs::create_dir_all(&day).is_ok(), "SETUP: a day");
-    let launch = meta_row(bench, &format!("launch_id.{SLOT}"));
     let rows = format!(
         "{{\"timestamp\":\"{at}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"{thread}\",\"cwd\":\"{}\",\"thread_source\":\"user\"}}}}\n\
          {{\"timestamp\":\"{at}\",\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"developer\",\"content\":[{{\"type\":\"input_text\",\"text\":\"AE_CODEX_LAUNCH_ID={launch}\"}}]}}}}\n",
@@ -49,18 +50,28 @@ fn write_chat(bench: &Bench, thread: &str, folder: &Path) {
     assert!(fs::write(day.join(name), rows).is_ok(), "SETUP: {thread}");
 }
 
+/// The marker of this start of the worker.
+fn launch_of(bench: &Bench) -> String {
+    meta_row(bench, &format!("launch_id.{SLOT}"))
+}
+
 /// A new chat of the person in the work folder of the worker, shown by the title.
 fn switched(bench: &Bench, tail: &str) -> String {
     let thread = id_at(now_ms(), tail);
-    write_chat(bench, &thread, &resolved(&bench.rig.project));
+    let folder = resolved(&bench.rig.project);
+    write_chat(bench, &thread, &folder, &launch_of(bench));
     bench.title(&title_of(&thread));
     thread
 }
 
-/// Whether the journal has a `direct-cleanup` row that says `result` about the request `id`.
+/// Whether the journal has a `direct-cleanup` row for the lead that says `result` about the request
+/// `id`.
 fn cleanup_said(bench: &Bench, result: &str, id: &str) -> bool {
     bench.journal().lines().any(|row| {
-        row.contains("\"action\":\"direct-cleanup\"") && row.contains(result) && row.contains(id)
+        row.contains("\"action\":\"direct-cleanup\"")
+            && row.contains("\"target\":\"lead\"")
+            && row.contains(result)
+            && row.contains(id)
     })
 }
 
@@ -80,7 +91,8 @@ fn codexfollow171_the_new_chat_is_followed_once_its_file_exists() {
     sleep(Duration::from_secs(4));
     assert_eq!(recorded(&bench), bench.thread, "no file, no follow");
     assert_eq!(bench.queue().len(), 1, "the message waits without a follow");
-    write_chat(&bench, &new, &resolved(&bench.rig.project));
+    let folder = resolved(&bench.rig.project);
+    write_chat(&bench, &new, &folder, &launch_of(&bench));
     bench.until("the new chat is recorded", || recorded(&bench) == new);
     let prior = meta_row(&bench, &format!("harness_session_prior.{SLOT}"));
     assert!(prior.contains(&bench.thread), "the old id is kept: {prior}");
@@ -98,10 +110,8 @@ fn codexfollow171_the_new_chat_is_followed_once_its_file_exists() {
     assert!(!bench.typed("for the old chat"), "nor typed");
     bench.mark("window", "open");
     bench.send("for the new chat").outcome("sent");
-    let adds = bench.calls().into_iter().filter(|call| call.1 == ADD);
-    let to = adds
-        .last()
-        .and_then(|call| call.2.get_str("threadId").map(str::to_owned));
+    let last = bench.calls().into_iter().rfind(|call| call.1 == ADD);
+    let to = last.and_then(|call| call.2.get_str("threadId").map(str::to_owned));
     assert_eq!(to, Some(new), "the queue of the new chat");
 }
 
@@ -175,19 +185,45 @@ fn codexfollow171_a_title_that_fits_no_one_chat_changes_nothing() {
     bench.title(&title_of(&child));
     kept("the view of a sub-agent");
     let elsewhere = id_at(now_ms(), "7c4c-8ddd-eeeeeeeeeeee");
-    write_chat(&bench, &elsewhere, &resolved(&bench.rig.scratch));
+    let launch = launch_of(&bench);
+    write_chat(&bench, &elsewhere, &resolved(&bench.rig.scratch), &launch);
     bench.title(&title_of(&elsewhere));
     kept("a chat of another folder");
     let first = id_at(now_ms(), "7c5c-8ddd-eeeee0000001");
     let second = format!("{}0000002", &first[..29]);
-    write_chat(&bench, &first, &resolved(&bench.rig.project));
-    write_chat(&bench, &second, &resolved(&bench.rig.project));
+    let folder = resolved(&bench.rig.project);
+    write_chat(&bench, &first, &folder, &launch);
+    write_chat(&bench, &second, &folder, &launch);
     bench.title(&title_of(&first));
     kept("two chats behind one title");
     assert!(!bench.journal().contains("session-id-replaced"));
     // The control: this watchdog follows a title that fits one chat.
     let one = switched(&bench, "7c6c-8ddd-eeeeeeeeeeee");
     bench.until("the one chat is recorded", || recorded(&bench) == one);
+}
+
+/// `/resume` of an older chat: it began days ago, under another start, and the title names it at
+/// once.
+///
+/// Kills: a follow that wants the marker of this start, or the folder of today.
+#[test]
+fn codexfollow171_an_older_chat_that_is_resumed_is_followed() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("cxfollowold");
+    let born = now_ms() - 3 * 24 * 60 * 60 * 1000;
+    let old = id_at(born, "7cac-8ddd-eeeeeeeeeeee");
+    let folder = resolved(&bench.rig.project);
+    write_chat(
+        &bench,
+        &old,
+        &folder,
+        "019a0000-0000-7000-8000-000000000000",
+    );
+    bench.title(&title_of(&old));
+    let _watchdog = bench.watch();
+    bench.until("the older chat is recorded", || recorded(&bench) == old);
 }
 
 /// Kills: a follow, or a look for one, while both switches are off, by the watchdog or at a stop.
@@ -260,7 +296,8 @@ fn codexfollow171_the_published_state_leaves_the_file_of_a_chat_left_behind() {
     if skip() {
         return;
     }
-    let mut bench = Bench::profile("cxfollowfile", "watched");
+    // Only `hookstate`: a seat of before this start had no pin.
+    let mut bench = Bench::profile("cxfollowfile", "hooks");
     bench.bind();
     let at = Timestamp::now().to_string();
     let turn = "01a2c754-e794-7c73-961e-000000000001";
