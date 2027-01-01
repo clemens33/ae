@@ -183,10 +183,15 @@ fn firsthour_no_other_answer_changes() {
         assert!(!said.contains("could not check"), "{said}");
         assert!(!said.contains("No confirmed requests"), "{said}");
     }
+    let empty = format!(
+        "{{\"schema_version\":2,\"generated_at\":\"{}\",\"sessions\":[],\
+         \"inventory_complete\":true}}\n",
+        now()
+    );
     for flags in ASKS {
         let flags = [flags, &["--json"]].concat();
-        let document = list(&unread, &flags);
-        assert_eq!(document, list(&read, &flags), "{flags:?}");
-        assert!(document.contains("\"sessions\":[]"), "{document}");
+        for sessions in [&unread, &read] {
+            assert_eq!(list(sessions, &flags), empty, "{flags:?}");
+        }
     }
 }

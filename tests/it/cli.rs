@@ -5286,15 +5286,38 @@ impl NextFixture {
         )
     }
 
-    /// The watchdog's own mark on the seat of `name`: it read an empty input box.
-    fn reads_screen_of(&self, name: &str) {
+    /// One tmux command on this fixture's own server; its output.
+    fn tmux(&self, tail: &[&str]) -> String {
         let server =
             ae::inventory::ServerId::Selected(ae::meta::Selector::Socket(self.socket.clone()));
         let mut args = ae::tmux::server_args(&server);
-        for word in ["set-option", "-p", "-t", name, "@ae_observed", "idle"] {
-            args.push(word.to_owned());
+        args.extend(tail.iter().map(|arg| (*arg).to_owned()));
+        let (ok, out) = run_tmux(&args, &self.scratch);
+        assert!(ok, "SETUP: {tail:?}: {out}");
+        out.trim().to_owned()
+    }
+
+    /// Give the roster seat `gone` of `nx-hot` a pane of its own; the pane's id.
+    fn second_seat(&self) -> String {
+        let split = [
+            "split-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "nx-hot",
+        ];
+        let pane = self.tmux(&split);
+        for (option, value) in [("@ae_slot", "worker.0"), ("@ae_agent", "gone")] {
+            self.tmux(&["set-option", "-p", "-t", &pane, option, value]);
         }
-        assert!(run_tmux(&args, &self.scratch).0, "SETUP: {name}");
+        pane
+    }
+
+    /// The watchdog's own mark on `pane`: it read an empty input box.
+    fn reads_screen_of(&self, pane: &str) {
+        self.tmux(&["set-option", "-p", "-t", pane, "@ae_observed", "idle"]);
     }
 
     /// The `observed:unknown` rows of `ae list`, then what `next`, `jump` and the filter say.
@@ -5344,12 +5367,15 @@ fn next_names_the_top_running_session_needing_attention_under_both_spellings() {
 #[test]
 fn next_refuses_when_no_running_session_needs_a_human() {
     // The whole fixture minus what makes either session ask for anything: the
-    // roster seat with no pane, and the blocked declaration.
+    // roster seat gets its pane, and the blocked declaration goes. Two seats of
+    // one session keep a count of seats apart from a count of sessions.
     let fixture = NextFixture::plant("quiet");
+    let second = fixture.second_seat();
     std::fs::write(
         fixture.root.join("sessions").join("nx-hot").join("meta"),
         format!(
             "session=nx-hot\nmode=local\nseat.main=lead\nprofile.main=cl\n\
+             seat.worker.0=gone\nprofile.worker.0=cl\n\
              tmux_server_kind=socket\ntmux_server={}\n",
             fixture.socket.display()
         ),
@@ -5363,10 +5389,10 @@ fn next_refuses_when_no_running_session_needs_a_human() {
             .join("events.jsonl"),
     )
     .expect("the planted ledger goes");
-    // No watchdog has read a screen yet. Then it reads one seat, then the other (firsthourfix194).
+    // No watchdog has read a screen yet. Then it reads one seat after the other (firsthourfix194).
     let mut told = vec![fixture.answers_of_nobody()];
-    for name in ["nx-hot", "nx-mild"] {
-        fixture.reads_screen_of(name);
+    for pane in ["nx-mild", &fixture.hot_pane, &second] {
+        fixture.reads_screen_of(pane);
         told.push(fixture.answers_of_nobody());
     }
     fixture.tear_down();
@@ -5375,6 +5401,7 @@ fn next_refuses_when_no_running_session_needs_a_human() {
         format!("No confirmed requests. ae could not check {seats}. Run ae list for details.\n")
     };
     for ((rows, next, jump, list), (seats, answer, listed)) in told.iter().zip([
+        (3, unread("3 seats"), unread("3 seats")),
         (2, unread("2 seats"), unread("2 seats")),
         (1, unread("1 seat"), unread("1 seat")),
         (
