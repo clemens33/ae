@@ -2,6 +2,34 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.4] - 2027-01-01
+Release proof: hp whole receipt of 71f05eec7b7b6efe6aa8550ad8615526b155ecb8; repeated 3 times after one failure: macOS ae::it watchdog_step_spec::a_step_inside_a_held_move_retries_and_only_the_original_session_resumes
+- Wait for the drawn dialog and the shown frame in two load-only cells
+- Hand the two question-hold frames to the fake by rename
+- Give the background release check 20 seconds for the manifest
+- Pin that an edited Codex conversation is read from its newest file
+- Pin the limit windows and the launch proof of an edited Codex chat
+- Pin that same-day edits of a Codex chat are followed
+- Follow Codex rewinds across dated rollout segments
+- Wait a folder tick before a same-folder edit in the Codex edit test
+- Pin that the replies view of an edited Codex chat keeps only answers
+- Mark UUIDv7 as code in the rollout ordering comment
+- Pin that no words reach the sub-agent view of a Codex seat
+- Pin that a refused interrupt in a sub-agent view fails
+- Pin that a steered main seat holds for its sub-agent view
+- Hold Codex delivery while the pane shows a sub-agent and reuse launch history proof
+- Document Codex sub-agent holds and quota lookup after edits
+- Pin that a look which found no sub-agent file is asked again
+- Retry Codex title lookup until a rollout head proves the view
+- Pin that usage and tool counts hold every file of an edited Codex chat
+- Use full paths in the hour reader of the usage cells
+- Pin the start values of a long edited message and of a slim start after an edit
+- Count each edited Codex rollout from its own inherited baseline
+- Name the Mac subset member of the direct delivery bench helpers
+- Declare the Codex view cache first and name each hourly transcript kind
+- Report an unreadable Codex rollout when its name identifies no regular file
+- Give the aged conversation cells a seat as old as their conversation
+
 ## [v2027.1.3] - 2027-01-01
 Release proof: hp whole receipt of a20cbf0db514135c9964d8244a3d1fd986243c7a; repeated 3 times after one failure: macOS ae::it autotrust_spec::askhold_spec::askhold165_h3_to_h6_h10_h12_only_a_live_hold_stops_a_due_challenge
 - Test that the drift check keeps the start row and drops only the model baseline
