@@ -48,6 +48,22 @@ pub(crate) struct Seen {
 }
 
 impl Seen {
+    /// Start over when the start or the conversation of the seat changed; whether it did.
+    fn renew(&mut self, entry: &Seat, start: &str) -> bool {
+        let id = entry.harness_session.as_deref();
+        let changed = start != self.start || id != Some(self.id.as_str());
+        if changed {
+            let id = id.unwrap_or_default().to_owned();
+            let start = start.to_owned();
+            *self = Self {
+                start,
+                id,
+                ..Self::default()
+            };
+        }
+        changed
+    }
+
     fn bind(&mut self, meta: &Meta, entry: &Seat, tool: ToolKind) -> Option<()> {
         use crate::meta::RecordedConfigHome::{Implicit, Path};
         let slot = &entry.slot;
@@ -342,7 +358,7 @@ pub(crate) fn fact(carry: &Carry, slot: &str) -> Option<crate::hookstate::FileFa
     fact_of(seen.pair?.0, seen)
 }
 
-/// The same, read now for the start `start`; [`observe`] binds the entry and reads it again.
+/// The same, read now for the start `start`, so that a new watchdog has it in its first cycle.
 pub(crate) fn fact_now(
     carry: &mut Carry,
     dir: &Path,
@@ -351,9 +367,9 @@ pub(crate) fn fact_now(
     tool: ToolKind,
     start: &str,
 ) -> Option<crate::hookstate::FileFact> {
-    let seen = carry.get_mut(&entry.slot)?;
-    let same = seen.start == start && entry.harness_session.as_deref() == Some(seen.id.as_str());
-    if !same || seen.path.as_os_str().is_empty() {
+    let seen = carry.entry(entry.slot.clone()).or_default();
+    // A binding that failed waits for the retry of `observe`.
+    if !seen.renew(entry, start) && seen.path.as_os_str().is_empty() {
         return None;
     }
     let word = seen.read(dir, meta, entry, tool).unwrap_or(seen.why);
@@ -600,14 +616,7 @@ pub(crate) fn observe(
             continue;
         };
         let mut seen = prior.remove(&slot).unwrap_or_default();
-        let start = start.unwrap_or_default();
-        if start != seen.start || entry.harness_session.as_deref() != Some(seen.id.as_str()) {
-            seen = Seen {
-                start,
-                id: entry.harness_session.clone().unwrap_or_default(),
-                ..Seen::default()
-            };
-        }
+        seen.renew(entry, &start.unwrap_or_default());
         let file = seen.read(dir, &meta, entry, tool).unwrap_or(seen.why);
         let pair = (file, screen);
         if Some(pair) != seen.pair {
