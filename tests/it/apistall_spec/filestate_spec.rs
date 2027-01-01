@@ -776,3 +776,72 @@ fn askhold165_h8_only_the_titled_thread_can_hold_the_first_idle_look() {
     watch.steps(1);
     assert_eq!((wakes("same"), wakes("away")), (1, 1));
 }
+
+#[test]
+fn asklimit165_l3_l5_a_codex_limit_needs_two_looks_in_its_own_thread() -> std::io::Result<()> {
+    let cases = [
+        ["here", "idle", "", "a-starts a-ends", "failed"],
+        ["away", "idle", "", "a-starts a-ends", "failed"],
+    ];
+    let world = World::new("al-title", "codex", &cases);
+    world.switch(Some("off\nhookstate = on"));
+    let rig = &world.rig;
+    let dir = &rig.tool.dir;
+    for (i, (seat, talk)) in world.seats.iter().enumerate() {
+        let body = fs::read_to_string(&talk.file)?;
+        let error = r#""error":{"codex_error_info":"usage_limit_exceeded","message":"marzipan"}"#;
+        let message = format!(r#""last_agent_message":"{SECRET}""#);
+        fs::write(&talk.file, body.replace(&message, error))?;
+        let title = if i == 0 {
+            &talk.id
+        } else {
+            "0199c0de-7777-4890-abcd-000000000001"
+        };
+        let title = format!("{}...", &title[..29]);
+        rig.tmux(&["select-pane", "-t", &seat.pane, "-T", &title]);
+    }
+    let check = |expected| {
+        let events = journal(dir);
+        let lines: Vec<_> = events
+            .iter()
+            .filter(|row| {
+                row.action == "chat"
+                    && row
+                        .reference
+                        .as_deref()
+                        .is_some_and(|key| key.starts_with("limit:"))
+            })
+            .collect();
+        assert_eq!(rows(dir, "limit", "here").len(), expected, "{events:?}");
+        assert_eq!(lines.len(), expected, "{events:?}");
+        for row in lines {
+            let line = row.summary.as_deref().expect("owner message");
+            assert!(
+                line.contains("here") && line.contains("Codex usage limit"),
+                "{line}"
+            );
+            assert!(
+                !line.contains("away") && !line.contains("marzipan"),
+                "{line}"
+            );
+        }
+        assert!(rows(dir, "limit", "away").is_empty());
+    };
+    let mut watch = world.watch();
+    check(0);
+    watch.step();
+    check(1);
+    watch.steps(2);
+    check(1);
+    assert!(rows(dir, "alert-cleared", "here").is_empty());
+    world.seats[0].1.write("", "a-starts a-ends b-starts");
+    world.shows(0, "busy");
+    watch.steps(2);
+    assert!(rows(dir, "alert-cleared", "here").iter().any(|e| {
+        e.summary
+            .as_deref()
+            .is_some_and(|word| word.contains("usage limit cleared"))
+    }));
+    check(1);
+    Ok(())
+}

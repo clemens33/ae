@@ -1751,3 +1751,123 @@ fn codexlogin161_a_new_recorded_login_source_ends_the_mark() {
     step.step();
     seat.counts(1, 1, 1);
 }
+
+fn report_turn(seat: &SeatRig, n: u32, prompt: &str, class: &str) {
+    let dir = seat.rig.dir.join(format!("hookstate/{SLOT}.{LAUNCH}"));
+    fs::create_dir_all(&dir).expect("hook folder");
+    let pid = seat.rig.tool_pid(&seat.pane, "claude").expect("seat");
+    let phase = if class.is_empty() { "ended" } else { "failed" };
+    let id = seat.rig.meta_row(&format!("harness_session.{SLOT}"));
+    let at = Timestamp::now().epoch() * 1000;
+    let row = format!(
+        r#"{{"v":1,"n":{n},"pid":{pid},"session":"{id}","prompt":"{prompt}","phase":"{phase}","class":"{class}","at":{at}}}"#
+    );
+    fs::write(dir.join("tmp"), row).expect("record");
+    fs::rename(dir.join("tmp"), dir.join("state")).expect("publish");
+}
+
+fn reported(tag: &str, class: &str, used: u8, moves: bool, on: bool) -> SeatRig {
+    let seat = SeatRig::profile(tag, "claude", "claude-a", &move_frame(DONE));
+    let rig = &seat.rig;
+    let cfg = rig.scratch.join("config");
+    let mut body = read(&cfg).replace("quota = off\n", "");
+    if moves {
+        body.push_str("auto_reseat = on\nauto_reseat_grace_secs = 0\n[auto_reseat]\nfake-claude-a = fake-claude-b\n");
+    }
+    if on {
+        body.push_str("[features]\nhookstate = on\n");
+    }
+    fs::write(cfg, body).expect("fixture switches");
+    sample_quota(rig, "home-a", used);
+    sample_quota(rig, "home-b", 10);
+    let id = "33333333-3333-4333-8333-333333333333";
+    ae::meta::rewrite(&rig.dir, &format!("harness_session.{SLOT}"), Some(id)).expect("bind");
+    let work = rig.scratch.join("work").canonicalize().expect("project");
+    write_claude_transcript(rig, id, &work);
+    report_turn(&seat, 2, UUID, class);
+    seat
+}
+
+fn limit_chats(seat: &SeatRig) -> usize {
+    seat.events()
+        .iter()
+        .filter(|e| {
+            e.action == "chat"
+                && e.reference
+                    .as_deref()
+                    .is_some_and(|key| key.starts_with("limit:"))
+        })
+        .count()
+}
+
+#[test]
+fn asklimit165_l1_a_rate_error_with_room_neither_tells_nor_moves() {
+    let seat = reported("alfree", "limit", 20, true, true);
+    let pid = seat.rig.tool_pid(&seat.pane, "claude").expect("source");
+    let (_daemon, mut step) = seat.daemon("al-free", false);
+    step.steps(5);
+    let snapshot = read(seat.rig.dir.join("hookstate.json"));
+    assert!(snapshot.contains(r#""state":"failed""#), "{snapshot}");
+    assert!(seat.seat_events("limit").is_empty());
+    assert_eq!(limit_chats(&seat), 0);
+    assert!(seat.seat_events(ae::autoreseat::ATTEMPT_ACTION).is_empty());
+    assert_eq!(seat.rig.tool_pid(&seat.pane, "claude"), Some(pid));
+    // The same account can move on actual screen proof.
+    seat.draw(&move_frame("  ⎿  You've hit your session limit"));
+    assert!(
+        step.step_until_within(BOUND, || {
+            !seat.seat_events(ae::autoreseat::ATTEMPT_ACTION).is_empty()
+        })
+        .is_some(),
+        "{}",
+        seat.rig.events()
+    );
+}
+
+#[test]
+fn asklimit165_l2_the_spent_account_and_the_screen_share_one_limit() {
+    let seat = reported("alspent", "limit", 100, false, true);
+    let (_daemon, mut step) = seat.daemon("al-spent", false);
+    step.steps(3);
+    assert_eq!(seat.seat_events("limit").len(), 1, "{}", seat.rig.events());
+    assert_eq!(limit_chats(&seat), 1);
+    seat.draw(&raw_frame(LIMIT));
+    step.steps(3);
+    assert_eq!(seat.seat_events("limit").len(), 1);
+    assert_eq!(limit_chats(&seat), 1);
+}
+
+#[test]
+fn asklimit165_l4_one_login_until_a_later_ended_turn() {
+    let seat = reported("allogin", "login", 20, false, true);
+    let (_daemon, mut step) = seat.daemon("al-login", false);
+    seat.counts(0, 0, 0);
+    step.step();
+    seat.counts(1, 0, 1);
+    assert_eq!(seat.login_messages()[0].summary.as_deref(), Some(MESSAGE));
+    seat.draw(FRAME);
+    step.steps(3);
+    seat.counts(1, 0, 1);
+    seat.draw(&move_frame(DONE));
+    let onset = seat.seat_events(SUSPECTED)[0].ts.epoch();
+    until("a later turn", || Timestamp::now().epoch() > onset);
+    // SessionStart also writes ended, but no prompt ran.
+    report_turn(&seat, 3, "", "");
+    step.steps(2);
+    seat.counts(1, 0, 1);
+    report_turn(&seat, 4, "44444444-4444-4444-8444-444444444444", "");
+    step.steps(2);
+    seat.counts(1, 1, 1);
+}
+
+#[test]
+fn asklimit165_l6_without_the_switch_the_record_counts_for_neither_path() {
+    let seat = reported("aloff", "limit", 100, false, false);
+    let (_daemon, mut step) = seat.daemon("al-off", false);
+    step.steps(3);
+    assert!(seat.seat_events("limit").is_empty());
+    assert_eq!(limit_chats(&seat), 0);
+    report_turn(&seat, 3, UUID, "login");
+    step.steps(3);
+    seat.counts(0, 0, 0);
+}
