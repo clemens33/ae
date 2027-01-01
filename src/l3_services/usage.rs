@@ -3023,9 +3023,13 @@ fn hourly_source(
                 rollout_read(find_codex_rollout(root, id, &mut budget))?.ok_or_else(unreadable)?;
             let mut scan = hourly::Scan::default();
             for part in file.earlier.iter().chain([&file]) {
-                let edit = rollout_segment(part.path(), id) != Some("");
+                let transcript = if rollout_segment(part.path(), id) == Some("") {
+                    hourly::Transcript::Codex
+                } else {
+                    hourly::Transcript::CodexEdit
+                };
                 let (bytes, boundary, whole) = hourly_tail(part.path(), part.metadata(), left)?;
-                let next = hourly::scan(&bytes, boundary, whole, now, true, edit);
+                let next = hourly::scan(&bytes, boundary, whole, now, transcript);
                 scan.merge(next, &std::collections::HashSet::new());
             }
             Ok(scan)

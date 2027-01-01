@@ -258,6 +258,10 @@ pub(crate) fn titled(home: &Path, title: &str) -> Option<V> {
 
 /// The last title of each seat on this delivery thread, scoped to its launch.
 pub(crate) fn child(request: &Request<'_>, tool: Option<ToolKind>) -> Option<super::DeferHeld> {
+    type Views = BTreeMap<(PathBuf, String), (String, Option<String>, bool)>;
+    thread_local! {
+        static VIEWS: std::cell::RefCell<Views> = const { std::cell::RefCell::new(BTreeMap::new()) };
+    }
     if tool != Some(ToolKind::queued()) {
         return None;
     }
@@ -272,10 +276,6 @@ pub(crate) fn child(request: &Request<'_>, tool: Option<ToolKind>) -> Option<sup
     let meta = crate::meta::Meta::parse(std::str::from_utf8(&raw).ok()?);
     let launch = meta.launch_id(slot)?;
     let title = crate::transport::observe_pane_title(request.server, request.pane);
-    type Views = BTreeMap<(PathBuf, String), (String, Option<String>, bool)>;
-    thread_local! {
-        static VIEWS: std::cell::RefCell<Views> = const { std::cell::RefCell::new(BTreeMap::new()) };
-    }
     VIEWS.with_borrow_mut(|views| {
         let last = views.entry((dir, slot.to_owned())).or_default();
         if last.0 != launch || last.1 != title {

@@ -227,19 +227,32 @@ fn winner(calls: &mut BTreeMap<(String, String), Call>, key: (String, String), m
     }
     calls.insert(key, call);
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Transcript {
+    Claude,
+    Codex,
+    CodexEdit,
+}
+
 /// Parse a bounded Claude or Codex tail; counters remain in file order.
 #[must_use]
 pub fn parse(bytes: &[u8], boundary: bool, whole: bool, now: i64, codex: bool) -> Scan {
-    scan(bytes, boundary, whole, now, codex, false)
+    let source = if codex {
+        Transcript::Codex
+    } else {
+        Transcript::Claude
+    };
+    scan(bytes, boundary, whole, now, source)
 }
 pub(super) fn scan(
     bytes: &[u8],
     boundary: bool,
     whole: bool,
     now: i64,
-    codex: bool,
-    edit: bool,
+    source: Transcript,
 ) -> Scan {
+    let codex = !matches!(source, Transcript::Claude);
     let records = records(bytes, boundary, codex);
     let witness = records
         .iter()
@@ -252,7 +265,7 @@ pub(super) fn scan(
         ..Scan::default()
     };
     let mut baseline = (whole && zero).then_some([0; 4]);
-    if edit && whole {
+    if whole && matches!(source, Transcript::CodexEdit) {
         let Some(first) = first else {
             return scan;
         };
