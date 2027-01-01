@@ -41,7 +41,8 @@ pub(super) struct Watch {
     /// The class of a failed turn that last cycle's record or session file named.
     reported: Option<Class>,
     /// The login row that a done turn left on the screen, as [`Sight::row`] names it: it opens
-    /// no second episode.
+    /// no second episode. It is not stored: after a watchdog restart, or when the screen could not
+    /// be read at the release, that row may tell the owner once more.
     spent: Option<(String, Option<String>, bool)>,
 }
 
