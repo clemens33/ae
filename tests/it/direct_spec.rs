@@ -39,6 +39,9 @@ use crate::support::is_shell;
 #[path = "codexchild171_spec.rs"]
 mod codexchild171_spec;
 
+#[path = "codexfollow171_spec.rs"]
+mod codexfollow171_spec;
+
 const PEER: &str = "peer";
 const SLOT: &str = "spawned.0";
 const LIST: &str = "thread/queue/list";
@@ -333,13 +336,23 @@ impl Bench {
             crate::warm::script(&file);
         }
         let bin = rig.bin.display();
-        let direct = if mode == "off" { "off" } else { "on" };
+        // `hooks` and `ownhooks` have only `hookstate` on; `watched` has both switches on.
+        let direct = if matches!(mode, "off" | "hooks" | "ownhooks") {
+            "off"
+        } else {
+            "on"
+        };
+        let hooks = if matches!(mode, "hooks" | "ownhooks" | "watched") {
+            "\nhookstate = on"
+        } else {
+            ""
+        };
         let pin = if mode == "unpinned" { "" } else { " -m sol" };
         let config = format!(
             "[clients]\nclaude = {bin}/claude\n\
              cx-work = {bin}/codex config_home=$HOME/.codex-work\n\n\
              [profiles]\nleadp = \"claude --model fable\"\npeerp = \"cx-work{pin}\"\n\n\
-             [features]\ndirect = {direct}\n\n[roster]\nlead = leadp\n\n\
+             [features]\ndirect = {direct}{hooks}\n\n[roster]\nlead = leadp\n\n\
              [workspace]\nmain = lead\nlayout = vertical\nwatchdog = false\nchat = off\n\
              auto_upgrade = off\nauto_reseat = off\n"
         );
@@ -352,7 +365,7 @@ impl Bench {
             thread: String::new(),
             rollout: PathBuf::new(),
         };
-        if mode == "own" {
+        if mode == "own" || mode == "ownhooks" {
             let tui = "[tui]\nterminal_title = [\"model\"]\n";
             assert!(fs::write(bench.home.join("config.toml"), tui).is_ok());
         }

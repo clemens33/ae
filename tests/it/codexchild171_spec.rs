@@ -17,7 +17,7 @@ use super::*;
 
 const DAY: u64 = 24 * 60 * 60;
 
-fn now_ms() -> u64 {
+pub(super) fn now_ms() -> u64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     since.map_or(0, |since| {
         u64::try_from(since.as_millis()).unwrap_or_default()
@@ -25,13 +25,13 @@ fn now_ms() -> u64 {
 }
 
 /// A thread id of the time `born`, as codex 0.180.0 makes them.
-fn id_at(born: u64, tail: &str) -> String {
+pub(super) fn id_at(born: u64, tail: &str) -> String {
     let hex = format!("{born:012x}");
     format!("{}-{}-{tail}", &hex[..8], &hex[8..])
 }
 
 /// What the pane title shows for `thread` with the pin of ae.
-fn title_of(thread: &str) -> String {
+pub(super) fn title_of(thread: &str) -> String {
     format!("{}...", &thread[..29])
 }
 
@@ -86,7 +86,7 @@ fn bound_since(bench: &mut Bench, days: u64) {
 }
 
 /// A sub-agent of the conversation of the worker that began now, as codex writes its head.
-fn sub_agent(bench: &Bench) -> (String, PathBuf) {
+pub(super) fn sub_agent(bench: &Bench) -> (String, PathBuf) {
     let born = now_ms();
     let thread = id_at(born, "7aaa-8bbb-cccccccccccc");
     let main = &bench.thread;
