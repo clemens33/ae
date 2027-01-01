@@ -257,6 +257,8 @@ ae checks the live process, launch marker and conversation.
 Codex keeps the old conversation open after `/new`, so ae queues only while the pane title names the recorded one.
 A Codex seat that starts with `direct` or `hookstate` on pins its title (`tui.terminal_title`), unless your Codex config sets one.
 After `/new` or `/resume`, ae follows the title when it identifies one user conversation in the seat’s working directory.
+If another seat in the session records that conversation, ae keeps both ids and reads the state from the screen.
+A message in the old queue can still run in the background. ae leaves it there without a delivery report.
 The watchdog checks each cycle. A stop or reseat also checks before it closes the window.
 A new chat needs a first turn before Codex writes its file. Until then ae keeps the previous id for resume.
 When ae changes the recorded id, it tries to remove waiting messages from the old chat.

@@ -235,7 +235,15 @@ fn still(seat: &Seat<'_>, meta: &[u8]) -> bool {
 /// strict line first, so that no start takes the new id for a fresh one, then
 /// the meta, then the proof. `Some(false)` when it is recorded already.
 fn record(seat: &Seat<'_>, world: &impl World, process: Process, id: &str) -> Option<bool> {
-    if ToolKind::from_binary_name(seat.binary) == ToolKind::queued() {
+    let codex = ToolKind::from_binary_name(seat.binary) == ToolKind::queued();
+    let taken = |row: &crate::meta::RosterEntry| {
+        row.slot != seat.slot && row.harness_session.as_deref() == Some(id)
+    };
+    if codex {
+        let session = crate::session::read_meta(seat.dir).ok()?;
+        if session.roster().iter().any(taken) {
+            return None;
+        }
         crate::deliver::direct::drain_queue(seat.dir, seat.slot, Some(seat));
     }
     let _held = crate::meta::lock(seat.dir).ok()?;
@@ -248,10 +256,10 @@ fn record(seat: &Seat<'_>, world: &impl World, process: Process, id: &str) -> Op
     if now == id.as_bytes() {
         return Some(false);
     }
-    if now != seat.conversation.as_bytes() {
+    let meta = crate::meta::Meta::parse(&text);
+    if now != seat.conversation.as_bytes() || (codex && meta.roster().iter().any(taken)) {
         return None;
     }
-    let meta = crate::meta::Meta::parse(&text);
     let priors = meta.harness_session_prior(seat.slot);
     let priors = crate::meta::prior_with(&priors, seat.conversation, seat.binary)?;
     guard(seat, id)?;
@@ -418,10 +426,8 @@ impl World for Pane<'_> {
 
     fn user_chat(&self, old: &str) -> Option<String> {
         use crate::deliver::direct;
-        let title = crate::transport::observe_pane_title(self.server, self.at)?;
-        if !direct::elsewhere(&title, old) {
-            return None;
-        }
+        let title = crate::transport::observe_pane_title(self.server, self.at)
+            .filter(|title| direct::elsewhere(title, old))?;
         let row = direct::titled(&self.store, &title)?;
         let id = only_str(&row, "id")?;
         (only_str(&row, "thread_source")? == "user"
