@@ -3222,14 +3222,18 @@ pub(crate) fn conversation_file(
             found
         }
         StoreProbe::DatedRollouts => {
-            let mut every = |path| {
-                hits.push(path);
+            let mut parts = std::collections::BTreeMap::new();
+            let found = walk(&home.join("sessions"), id, 4, true, &mut |path| {
+                if let Some(part) = crate::quota::rollout_segment(&path, id)
+                    && let Some(other) = parts.insert(part.to_owned(), path)
+                {
+                    hits.push(other);
+                    return ControlFlow::Break(());
+                }
                 ControlFlow::Continue(())
-            };
-            match walk(&home.join("sessions"), id, 4, true, &mut every) {
-                ControlFlow::Continue(found) => found,
-                ControlFlow::Break(()) => Probe::Found,
-            }
+            });
+            hits.extend(parts.pop_last().map(|(_, path)| path));
+            found.continue_value().unwrap_or(Probe::Found)
         }
         StoreProbe::ConversationDatabase | StoreProbe::RecordedId => Probe::Unprobed,
     };

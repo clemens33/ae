@@ -21,6 +21,7 @@ enum Header {
 
 #[derive(Default)]
 pub(crate) struct Seen {
+    rollouts: super::Rollouts,
     start: String,
     id: String,
     path: PathBuf,
@@ -80,7 +81,7 @@ impl Seen {
         let super::BoardSpec::Stream(stream) = tool.adapter().board else {
             return None;
         };
-        let (path, _) = super::locate_seat(stream, tool, entry, None).ok()?;
+        let (path, _) = super::locate_seat(stream, tool, entry, None, &mut self.rollouts).ok()?;
         if tool.names_its_conversation() {
             let (Implicit(home) | Path(home)) = &entry.config_home else {
                 return None;
@@ -92,8 +93,12 @@ impl Seen {
             }
             self.process = Some((home.clone(), pid));
         }
-        self.path = path;
         self.retry = 0;
+        if self.path == path {
+            return Some(());
+        }
+        self.stamp = None;
+        self.path = path;
         self.header = Header::Unseen;
         self.offset = 0;
         Some(())
@@ -110,7 +115,8 @@ impl Seen {
         if self.retry > 0 {
             return None;
         }
-        if self.path.as_os_str().is_empty() {
+        if self.path.as_os_str().is_empty() || tool == ToolKind::steered() && !self.start.is_empty()
+        {
             self.retry = 8;
             self.bind(meta, entry, tool)?;
         } else if let Some((store, pid)) = &self.process
@@ -164,6 +170,14 @@ impl Seen {
         self.stamp = Some(stat);
         self.offset = from;
         let clean = self.scan(&data, at, tail, tool, launch, id);
+        if self.header == Header::Unseen
+            && clean
+            && let Some(file) = &self.rollouts.file
+            && !file.earlier.is_empty()
+            && super::launch_proved(file, id, launch)
+        {
+            self.header = Header::Mine;
+        }
         let torn = !more && self.offset != until;
         // A short prefix may still grow a marker. Only the writer can tear the last row.
         if self.header == Header::Unseen && clean && !torn && until > 256 * 1024 {
@@ -447,14 +461,14 @@ pub(crate) fn ends_mid_turn(
     let super::BoardSpec::Stream(stream) = tool.adapter().board else {
         return false;
     };
-    let Ok((path, _)) = super::locate_seat(stream, tool, entry, home) else {
-        return false;
-    };
     let mut seen = Seen {
-        path,
         since,
         ..Seen::default()
     };
+    let Ok((path, _)) = super::locate_seat(stream, tool, entry, home, &mut seen.rollouts) else {
+        return false;
+    };
+    seen.path = path;
     // A long Codex rollout takes two readings: its head names the launch, its tail the turn.
     let mut word = seen.read(dir, meta, entry, tool);
     if word == Some("prefix") {

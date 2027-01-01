@@ -2288,6 +2288,7 @@ fn codex_find(round: &mut Round, root: PathBuf, id: String) {
             &id,
             &mut Budget::local(u64::MAX),
             &mut round.days,
+            false,
         )
     } else {
         Ok(Bounded::Truncated)

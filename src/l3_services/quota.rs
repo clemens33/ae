@@ -2443,6 +2443,7 @@ struct FleetRollouts {
 }
 
 pub(crate) struct RolloutFile {
+    pub(crate) earlier: Vec<Self>,
     path: PathBuf,
     metadata: std::fs::Metadata,
     modified: Option<SystemTime>,
@@ -5109,7 +5110,8 @@ fn codex_groups(
     now: i64,
     budget: &mut Budget,
 ) -> CodexGroups {
-    let candidates = scope_rollouts(scope, fleet);
+    let mut candidates = scope_rollouts(scope, fleet);
+    candidates.sort_by(|a, b| b.id.cmp(&a.id));
     let total = candidates.len();
     let mut truncated = fleet.status == FleetStatus::Truncated;
     let located = locate_rollouts(scope, &candidates, budget, &mut truncated);
@@ -5222,7 +5224,7 @@ fn locate_rollouts<'a>(
         };
         let source = match sessions {
             Some(sessions) => {
-                match find_codex_rollout_listed(sessions, &rollout.id, budget, &mut listed) {
+                match find_codex_rollout_listed(sessions, &rollout.id, budget, &mut listed, true) {
                     Ok(Bounded::Ready(Some(file))) => RolloutSource::File(Box::new(file)),
                     Ok(Bounded::Ready(None)) => RolloutSource::Missing,
                     Ok(Bounded::Truncated) => {
@@ -6054,6 +6056,7 @@ fn bounded_tail(
     let modified = metadata.modified().ok();
     bounded_tail_after_lstat(
         &RolloutFile {
+            earlier: Vec::new(),
             path: path.to_owned(),
             metadata,
             modified,
@@ -6166,13 +6169,31 @@ fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
     true
 }
 
+type Listing = Option<(std::fs::Metadata, Vec<std::ffi::OsString>)>;
+
 /// The file names of each Codex day directory already listed, so rollouts that
 /// share a day read it once. Only a complete listing is kept: a directory that
 /// is absent is remembered as such, and neither a refusal nor a cut listing is.
 #[derive(Default)]
-pub(crate) struct DayListings(std::collections::HashMap<PathBuf, Option<Vec<std::ffi::OsString>>>);
+pub(crate) struct DayListings(std::collections::HashMap<PathBuf, Listing>);
 
 impl DayListings {
+    pub(crate) fn revalidate(&mut self, budget: &mut Budget) {
+        self.0.retain(|dir, listing| {
+            let Some((old, names)) = listing else {
+                return false;
+            };
+            let Ok(now) = crate::store::node_meta(dir) else {
+                return false;
+            };
+            budget.files_left = budget.files_left.saturating_sub(names.len() + 1);
+            same_file(old, &now)
+                && now
+                    .modified()
+                    .is_ok_and(|at| old.modified().ok() == Some(at))
+        });
+    }
+
     pub(crate) fn names(
         &mut self,
         dir: &Path,
@@ -6187,24 +6208,24 @@ impl DayListings {
             }
         }
         Ok(Bounded::Ready(
-            self.0.get(dir).and_then(|names| names.as_deref()),
+            self.0
+                .get(dir)
+                .and_then(Option::as_ref)
+                .map(|(_, names)| names.as_slice()),
         ))
     }
 }
 
 /// One day directory's entry names, each entry claimed against the budget.
 /// `None` is a directory that is not there.
-fn list_day(
-    dir: &Path,
-    budget: &mut Budget,
-) -> io::Result<Bounded<Option<Vec<std::ffi::OsString>>>> {
+fn list_day(dir: &Path, budget: &mut Budget) -> io::Result<Bounded<Listing>> {
     if !budget.claim_file() {
         return Ok(Bounded::Truncated);
     }
     crate::usage::receipt::stat(1);
     #[allow(
         clippy::disallowed_methods,
-        reason = "a door: quota lstat classifies only the three UTC neighbours of the Codex id day"
+        reason = "a door: quota lstat classifies the bounded Codex conversation days"
     )]
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
@@ -6222,7 +6243,7 @@ fn list_day(
     crate::usage::receipt::listing();
     #[allow(
         clippy::disallowed_methods,
-        reason = "a door: bounded enumeration of three possible local-clock days for one exact Codex id"
+        reason = "a door: bounded enumeration of the days of one exact Codex id and its rewinds"
     )]
     let entries = std::fs::read_dir(dir)?;
     let mut names = Vec::new();
@@ -6232,7 +6253,7 @@ fn list_day(
         }
         names.push(entry?.file_name());
     }
-    Ok(Bounded::Ready(Some(names)))
+    Ok(Bounded::Ready(Some((metadata, names))))
 }
 
 pub(crate) fn find_codex_rollout(
@@ -6240,7 +6261,7 @@ pub(crate) fn find_codex_rollout(
     id: &str,
     budget: &mut Budget,
 ) -> io::Result<Bounded<Option<RolloutFile>>> {
-    find_codex_rollout_listed(root, id, budget, &mut DayListings::default())
+    find_codex_rollout_listed(root, id, budget, &mut DayListings::default(), false)
 }
 
 /// [`find_codex_rollout`] over day listings the caller keeps across rollouts:
@@ -6251,15 +6272,15 @@ pub(crate) fn find_codex_rollout_listed(
     id: &str,
     budget: &mut Budget,
     listed: &mut DayListings,
+    edits: bool,
 ) -> io::Result<Bounded<Option<RolloutFile>>> {
-    let Some(dirs) = codex_rollout_dirs(root, id) else {
+    let Some(dirs) = rollout_days(root, id, edits) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "recorded Codex id carries no usable start time",
         ));
     };
-    let mut found = None;
-    let suffix = format!("-{id}.jsonl");
+    let mut found = std::collections::BTreeMap::new();
     for dir in dirs {
         let names = match listed.names(&dir, budget)? {
             Bounded::Ready(Some(names)) => names,
@@ -6267,7 +6288,9 @@ pub(crate) fn find_codex_rollout_listed(
             Bounded::Truncated => return Ok(Bounded::Truncated),
         };
         for name in names {
-            if name.to_string_lossy().ends_with(&suffix) {
+            if let Some(segment) = rollout_segment(Path::new(name), id)
+                && (edits || segment.is_empty())
+            {
                 let path = dir.join(name);
                 crate::usage::receipt::stat(1);
                 #[allow(
@@ -6281,36 +6304,59 @@ pub(crate) fn find_codex_rollout_listed(
                         "recorded rollout is not a regular file",
                     ));
                 }
-                if found.is_some() {
+                let modified = metadata.modified().ok();
+                let file = RolloutFile {
+                    earlier: Vec::new(),
+                    path,
+                    metadata,
+                    modified,
+                };
+                if found.insert(segment.to_owned(), file).is_some() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "recorded rollout id is not unique",
                     ));
                 }
-                let modified = metadata.modified().ok();
-                found = Some(RolloutFile {
-                    path,
-                    metadata,
-                    modified,
-                });
             }
         }
     }
-    if budget.expired() {
+    if budget.expired() || budget.files_left == 0 {
         return Ok(Bounded::Truncated);
     }
-    Ok(Bounded::Ready(found))
+    Ok(Bounded::Ready(found.pop_last().map(|(_, mut file)| {
+        file.earlier = found.into_values().collect();
+        file
+    })))
+}
+
+/// The original sorts first. A rewind writes a UUIDv7 segment in local clock time,
+/// which can go backwards, so only the segment id orders two edits.
+pub(crate) fn rollout_segment<'a>(path: &'a Path, id: &str) -> Option<&'a str> {
+    let stem = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+    let (base, segment) = stem.rsplit_once('_').unwrap_or((stem, ""));
+    base.strip_suffix(id)?.strip_suffix('-')?;
+    let edit =
+        segment.as_bytes().get(14) == Some(&b'7') && crate::archive::is_canonical_uuid(segment);
+    (base == stem || edit).then_some(segment)
 }
 
 pub(crate) fn codex_rollout_dirs(root: &Path, id: &str) -> Option<Vec<PathBuf>> {
+    rollout_days(root, id, false)
+}
+
+fn rollout_days(root: &Path, id: &str, edits: bool) -> Option<Vec<PathBuf>> {
     if !crate::archive::is_canonical_uuid(id) || id.as_bytes().get(14) != Some(&b'7') {
         return None;
     }
     let millis = u64::from_str_radix(&format!("{}{}", id.get(..8)?, id.get(9..13)?), 16).ok()?;
     let seconds = i64::try_from(millis / 1_000).ok()?;
-    [0, -86_400, 86_400]
+    let today = Timestamp::now().epoch().div_euclid(86_400);
+    let age = today - seconds.div_euclid(86_400);
+    let last = if edits { age + 1 } else { 1 };
+    [0, -1]
         .into_iter()
-        .map(|offset| dated_dir(root, seconds.saturating_add(offset)))
+        .chain(1..=last.clamp(1, 4096))
+        .map(|days| dated_dir(root, seconds + days * 86_400))
         .collect()
 }
 

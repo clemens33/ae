@@ -31,7 +31,7 @@ use std::io::{BufRead, BufReader, Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 
 use crate::json::Value;
-use crate::quota::{Bounded, Budget};
+use crate::quota::{Bounded, Budget, DayListings, RolloutFile};
 use crate::session_launch::capture::opencode_export_argv;
 use crate::tool::{
     BoardFollow, BoardLocator, BoardParser, BoardSpec, BoardStream, RepliesLeg, ToolKind,
@@ -1289,7 +1289,7 @@ pub(crate) fn rollout_cursor(
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
 ) -> Result<RolloutCursor, String> {
-    let (path, metadata) = locate_rollout(entry, home)?;
+    let (path, metadata) = locate_rollout(entry, home, &mut Rollouts::default())?;
     let open = open_located(&path, &metadata).map_err(|failure| door_reason(failure).to_owned())?;
     let mut first = None;
     stream_span(
@@ -1428,26 +1428,45 @@ pub(crate) fn launch_cursor(
 ) -> Option<RolloutCursor> {
     let home = crate::doors::home();
     let cursor = rollout_cursor(entry, home.as_deref()).ok()?;
-    let (path, metadata) = reopen(&cursor, entry, home.as_deref()).ok()?;
+    let mut parts = Rollouts::default();
+    reopen(&cursor, entry, home.as_deref(), &mut parts).ok()?;
+    launch_proved(parts.file.as_ref()?, &cursor.conversation, launch).then_some(cursor)
+}
+
+fn launch_proved(file: &RolloutFile, id: &str, launch: &str) -> bool {
     let marker = format!("AE_CODEX_LAUNCH_ID={launch}");
-    let mut proved = false;
-    stream_span(
-        &path,
-        &metadata,
-        0,
-        cursor.at.min(4 * 1024 * 1024),
-        FNV_BASIS,
-        &mut |line| {
-            if !proved
-                && let LineBody::Full(bytes) = line.body
-                && let Ok(text) = std::str::from_utf8(&bytes)
-            {
-                proved = codex::developer_record_carries(text, &marker);
-            }
-        },
-    )
-    .ok()?;
-    proved.then_some(cursor)
+    let mut budget = Budget::new();
+    for part in std::iter::once(file).chain(file.earlier.iter().rev()) {
+        let Ok(Bounded::Ready(bytes)) =
+            crate::quota::bounded_head_after_lstat(part, 4 * 1024 * 1024, &mut budget)
+        else {
+            return false;
+        };
+        let mut lines = bytes
+            .split(|b| *b == b'\n')
+            .filter_map(|line| std::str::from_utf8(line).ok());
+        let head = lines.next().unwrap_or_default();
+        if codex::conversation_id(head.as_bytes()).as_deref() != Some(id) {
+            return false;
+        }
+        if let Some(line) =
+            lines.rfind(|line| codex::developer_record_carries(line, "AE_CODEX_LAUNCH_ID="))
+        {
+            return codex::developer_record_carries(line, &marker);
+        }
+        let Ok(row) = crate::json::parse(head) else {
+            return false;
+        };
+        if row
+            .get("payload")
+            .and_then(|p| p.get("history_base"))
+            .and_then(|b| b.get_str("thread_id"))
+            != Some(id)
+        {
+            return false;
+        }
+    }
+    false
 }
 
 /// Only new receipts count after an add. Before resume, read the whole
@@ -1466,7 +1485,7 @@ pub(crate) fn rollout_clients(
         current = rollout_cursor(entry, home).ok()?;
         (&current, 0)
     };
-    let (path, metadata) = reopen(cursor, entry, home).ok()?;
+    let (path, metadata) = reopen(cursor, entry, home, &mut Rollouts::default()).ok()?;
     let mut clients = std::collections::BTreeSet::new();
     stream_transcript(&path, &metadata, from, FNV_BASIS, &mut |line| {
         if let LineBody::Full(bytes) = line.body
@@ -1496,7 +1515,7 @@ pub(crate) fn rollout_receipt(
     payload: &str,
     id: &str,
 ) -> codex::Receipt {
-    let (path, metadata) = match reopen(cursor, entry, home) {
+    let (path, metadata) = match reopen(cursor, entry, home, &mut Rollouts::default()) {
         Ok(found) => found,
         Err(why) => return codex::Receipt::Doubt(why),
     };
@@ -1550,8 +1569,9 @@ fn reopen(
     cursor: &RolloutCursor,
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
+    parts: &mut Rollouts,
 ) -> Result<(PathBuf, std::fs::Metadata), &'static str> {
-    let Ok((path, metadata)) = locate_rollout(entry, home) else {
+    let Ok((path, metadata)) = locate_rollout(entry, home, parts) else {
         return Err("the seat's rollout cannot be located");
     };
     if path != cursor.path || identity_of(&metadata) != cursor.identity {
@@ -1614,7 +1634,7 @@ pub(crate) fn assess_since(
     let (codex::TurnState::Open(turn), Some(opened_at)) = (&cursor.turn, cursor.opened_at) else {
         return (Since::Doubt("the cursor proved no open turn"), None);
     };
-    let (path, metadata) = match reopen(cursor, entry, home) {
+    let (path, metadata) = match reopen(cursor, entry, home, &mut Rollouts::default()) {
         Ok(found) => found,
         Err(why) => return (Since::Doubt(why), None),
     };
@@ -1722,10 +1742,11 @@ fn since_in(
 fn locate_rollout(
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
+    parts: &mut Rollouts,
 ) -> Result<(PathBuf, std::fs::Metadata), String> {
     let tool = ToolKind::steered();
     match tool.adapter().board {
-        BoardSpec::Stream(stream) => locate_seat(stream, tool, entry, home),
+        BoardSpec::Stream(stream) => locate_seat(stream, tool, entry, home, parts),
         BoardSpec::Export { .. } | BoardSpec::Unsupported { .. } => {
             Err("codex declares no rollout stream".to_owned())
         }
@@ -2120,6 +2141,22 @@ fn observe_priors(
     hidden
 }
 
+fn append_generation(
+    rows: &mut Vec<Row>,
+    generation: u8,
+    mut shown: Vec<Row>,
+    gaps: Vec<Coverage>,
+    mut cover: impl FnMut(String),
+) {
+    for row in &mut shown {
+        row.generation = generation;
+    }
+    rows.append(&mut shown);
+    for gap in gaps {
+        cover(gap.reason);
+    }
+}
+
 /// Read one generation of one roster seat: locate it through THE one locator,
 /// stream it through the door, read it with the one dispatch for its tool,
 /// then hide every ae-injected turn this generation's read produced. Every
@@ -2179,19 +2216,14 @@ fn observe_generation(
         BoardSpec::Export { .. } => {
             let (seat_rows, seat_coverage) =
                 read_opencode(&actor, entry, tool, replies == Replies::All);
-            let (mut seat_rows, hidden_rows): (Vec<Row>, Vec<Row>) =
+            let (seat_rows, hidden_rows): (Vec<Row>, Vec<Row>) =
                 seat_rows.into_iter().partition(|row| !hidden(row, None));
-            for row in &mut seat_rows {
-                row.generation = generation;
-            }
-            rows.append(&mut seat_rows);
-            for item in seat_coverage {
-                cover(item.reason);
-            }
+            append_generation(rows, generation, seat_rows, seat_coverage, cover);
             return hidden_rows;
         }
     };
-    let (path, metadata) = match locate_seat(stream, tool, entry, home) {
+    let mut rollouts = Rollouts::default();
+    let (path, metadata) = match locate_seat(stream, tool, entry, home, &mut rollouts) {
         Ok(located) => located,
         Err(reason) => {
             cover(reason);
@@ -2204,58 +2236,60 @@ fn observe_generation(
     // that verdict. With the flag off the leg never runs, and a read for the
     // replies to the human skips it: the transcript carries no human turn to
     // attribute a reply to.
-    let (mut leg_rows, leg_coverage) = match stream.replies_leg {
+    let (mut leg_rows, mut leg_coverage) = match stream.replies_leg {
         Some(RepliesLeg::AgyBrain) if replies == Replies::All => {
             read_agy_transcript(&actor, entry, home, tool)
         }
         Some(RepliesLeg::AgyBrain) | None => (Vec::new(), Vec::new()),
     };
-    let file = file_identity(&path, &metadata);
     let binding = Binding::default()
         .for_seat(entry.harness_session.as_deref().unwrap_or_default())
         .with_replies(replies)
         .with_text(scope.text)
         .with_assistant_rows_found(!leg_rows.is_empty());
-    let read = read_located(&path, &metadata, &binding, stream.follow, |feed| {
-        reader_for(stream.parser)(feed, &binding, &actor, &file, tool)
-    });
-    let (mut seat_rows, mut seat_coverage, commit, hold) = match read {
+    let passive = passive_turn(tool, &session.path, &entry.slot);
+    let read = |path: &Path, metadata: &std::fs::Metadata| {
+        let file = file_identity(path, metadata);
+        read_located(path, metadata, &binding, stream.follow, |feed| {
+            reader_for(stream.parser)(feed, &binding, &actor, &file, tool)
+        })
+    };
+    for prior in rollouts.file.iter().flat_map(|file| &file.earlier) {
+        match read(prior.path(), prior.metadata()) {
+            Ok((mut rows, gaps, ..)) => {
+                if binding.windowed {
+                    rows = answered(rows, passive.as_deref(), false).0;
+                }
+                leg_rows.append(&mut rows);
+                leg_coverage.extend(gaps);
+            }
+            Err(error) => cover(door_reason(error).to_owned()),
+        }
+    }
+    let (mut seat_rows, mut seat_coverage, commit, hold) = match read(&path, &metadata) {
         Ok(read) => read,
         Err(failure) => {
             // A failed history door refuses the generation — but the leg
             // already read from a different file, so its rows stay: a
             // partial board that says so, never a silent subset.
-            for row in &mut leg_rows {
-                row.generation = generation;
-            }
-            rows.append(&mut leg_rows);
-            for item in leg_coverage {
-                cover(item.reason);
-            }
+            append_generation(rows, generation, leg_rows, leg_coverage, &mut cover);
             cover(door_reason(failure).to_owned());
             return Vec::new();
         }
     };
-    let passive = passive_turn(tool, &session.path, &entry.slot);
     let mut window = false;
     if binding.windowed {
         (seat_rows, window) = answered(seat_rows, passive.as_deref(), false);
     }
     seat_rows.extend(leg_rows);
     seat_coverage.extend(leg_coverage);
-    let (mut seat_rows, hidden_rows): (Vec<Row>, Vec<Row>) = seat_rows
+    let (seat_rows, hidden_rows): (Vec<Row>, Vec<Row>) = seat_rows
         .into_iter()
         .partition(|row| !hidden(row, passive.as_deref()));
-    for row in &mut seat_rows {
-        row.generation = generation;
-    }
     if generation == 0 {
         seeds.push(seed(&actor, &metadata, &commit, hold, &seat_rows, window));
     }
-    rows.append(&mut seat_rows);
-    for item in seat_coverage {
-        cover(item.reason);
-    }
+    append_generation(rows, generation, seat_rows, seat_coverage, cover);
     hidden_rows
 }
 
@@ -2448,6 +2482,12 @@ fn lstat_regular(candidate: &Path) -> Result<Option<std::fs::Metadata>, String> 
     Ok(Some(metadata))
 }
 
+#[derive(Default)]
+struct Rollouts {
+    days: DayListings,
+    file: Option<RolloutFile>,
+}
+
 /// THE seat locator, one owner for the one-shot read and every follow poll:
 /// prove the recorded id before any path, resolve the store the row names,
 /// then its current transcript. The returned reason IS the coverage row's text.
@@ -2456,6 +2496,7 @@ fn locate_seat(
     tool: ToolKind,
     entry: &crate::meta::RosterEntry,
     home: Option<&Path>,
+    rollouts: &mut Rollouts,
 ) -> Result<(PathBuf, std::fs::Metadata), String> {
     let Some(id) = crate::usage::valid_id(entry.harness_session.as_deref()) else {
         return Err("invalid or missing conversation id".to_owned());
@@ -2463,10 +2504,13 @@ fn locate_seat(
     match stream.locator {
         BoardLocator::RolloutScan => {
             let root = crate::usage::source_for(entry, UsageSource::CodexRollout, home)?;
+            let days = &mut rollouts.days;
             let mut budget = Budget::new();
-            match crate::quota::find_codex_rollout(&root, &id, &mut budget) {
+            days.revalidate(&mut budget);
+            match crate::quota::find_codex_rollout_listed(&root, &id, &mut budget, days, true) {
                 Ok(Bounded::Ready(Some(rollout))) => {
-                    Ok((rollout.path().to_owned(), rollout.metadata().clone()))
+                    let file = rollouts.file.insert(rollout);
+                    Ok((file.path().to_owned(), file.metadata().clone()))
                 }
                 Ok(Bounded::Ready(None)) => Err("rollout not found".to_owned()),
                 Ok(Bounded::Truncated) => Err("rollout scan truncated".to_owned()),
@@ -2696,7 +2740,7 @@ fn follow_seat(
             };
         }
     };
-    let (path, metadata) = match locate_seat(stream, tool, entry, home) {
+    let (path, metadata) = match locate_seat(stream, tool, entry, home, &mut Rollouts::default()) {
         Ok(located) => located,
         Err(reason) => {
             return follow::Snapshot {
