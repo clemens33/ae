@@ -793,3 +793,35 @@ fn cards_list_doctor_names_a_damaged_state_only_when_on_and_asks_nobody() {
     let called = rig.scratch.join("called").exists();
     assert!(!called, "the doctor started the program");
 }
+
+/// Kills a doctor that never warns of an old own card, always warns, or trusts the last turn.
+#[test]
+fn cards_text_doctor_warns_when_the_own_card_is_old() {
+    let rig = Switches::new("age", None);
+    let folder = rig.scratch.join("state/cards");
+    let state = folder.join("state");
+    std::fs::create_dir_all(&folder).expect("the folder");
+    std::fs::write(&state, "").expect("the state");
+    for (path, mode) in [(&folder, 0o700), (&state, 0o600)] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("rights");
+    }
+    let config = format!(
+        "{LAUNCHABLE}[features]\ncards = on\n[cards]\nname = alpha\n\
+         repo = example-owner/example-cards\ninstances = alpha:12, beta:13\n\
+         awake = 08:00-20:00\ngh = /nonexistent/gh\n"
+    );
+    let now = ae::time::Timestamp::now().epoch();
+    for (age, old) in [(1_200, true), (600, false)] {
+        let (seen, at) = (now - age, ae::time::Timestamp::from_epoch(now - age));
+        let text = format!(
+            "repo: example-owner/example-cards\nname: alpha:12\nrev: 42\nlast: {now}\nnote: \n\n\
+             seen: {seen} 12\ncard v1\nname: alpha\nrev: 42\nat: {at}\nversion: 2027.1.4\n\
+             awake: 08:00-20:00\ndecisions: 0\nneeds: 0"
+        );
+        std::fs::write(&state, text).expect("the state");
+        let (_, mut lines) = rig.doctor(&config);
+        lines.retain(|line| line.contains(" cards "));
+        let late = lines.concat().contains(" no new own card since ");
+        assert_eq!((lines.len(), late), (usize::from(old), old), "{lines:?}");
+    }
+}

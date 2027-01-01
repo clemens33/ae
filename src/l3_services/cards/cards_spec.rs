@@ -560,3 +560,121 @@ fn cards_list_a_hanging_flooding_or_talking_program_ends_as_a_plain_cause() {
     assert!(rig.noted("calls").contains("PATCH"), "the write was tried");
     assert!(tidy(&rig), "the file of a failed write is gone");
 }
+
+/// One orchestrator whose board holds a decision for each line, with the numbers D1, D2 and so on.
+fn decide(rig: &Rig, texts: &str) {
+    let dir = rig.paths().ae_home.join("sessions/review-desk");
+    fs::create_dir_all(&dir).expect("a session");
+    let base = rig.base.display();
+    let meta = format!(
+        "schema=2\nsession_id=0199c0de-1111-4890-abcd-ef0123456789\nlayout=lead-pair\n\
+         seat.main=lead\nseat.worker.0=colead\ntmux_server_kind=socket\ntmux_server={base}/s\n\
+         local_config={base}/orchestrator.config\nmeta_agent=true\n"
+    );
+    fs::write(dir.join("meta"), meta).expect("its meta");
+    let rows = (1..).zip(texts.lines());
+    let rows = rows.map(|(id, text)| format!("D{id}\t{text}\n"));
+    let desk = "ae-desk 1\nupdated 2027-01-01T11:00:00Z\n".to_owned() + &rows.collect::<String>();
+    fs::write(dir.join("desk-record"), desk).expect("its board");
+}
+
+/// Kills an open text on GitHub, a fence that a text can close, and a path that leaves the machine.
+#[test]
+fn cards_text_goes_out_in_one_fence_and_without_a_path() {
+    let (rig, link) = (Rig::new(), "Use A, B (or C): https://example.invalid?");
+    rig.edit("[cards]\n", "[cards]\ntext = on\n");
+    let held = "Read /srv/plan\nRead ~/plan\nSet at=/srv/plan\nRead \"/srv/plan\" now\n\
+                Ask (/srv/plan)\nUse `plan` now";
+    decide(&rig, &format!("{link}\nDo 3/4 and/or wait\n{held}"));
+    rig.run(0, 0);
+    let (body, card) = (rig.gh.own(), own(&rig));
+    let fenced = body.starts_with("```") && body.trim_end().ends_with("\n```");
+    assert!(fenced && body.matches('`').count() == 6, "{body}");
+    assert!(!body.contains("plan"), "{body}");
+    let sent: Vec<&str> = card.text.iter().map(|(_, text)| text.as_str()).collect();
+    let right = (8, vec![link, "Do 3/4 and/or wait"]);
+    assert_eq!((card.decisions, sent), right);
+    // GitHub keeps the old bodies, so no later one may say the text again.
+    rig.edit("text = on", "text = off");
+    rig.gh.take("");
+    rig.run(5, 10);
+    let later = rig.gh.take("PATCH");
+    let said: String = later.iter().map(|call| call.body.as_str()).collect();
+    assert!(later.len() == 2 && !said.contains(link), "{said}");
+}
+
+/// Kills a fourth decision, an endless one, an active one, and a text that its owner took back.
+#[test]
+fn cards_text_shows_three_passive_decisions_of_a_peer() {
+    let rig = Rig::new();
+    let texts = format!(
+        "decision: D1 Choose the name {}\ndecision: D2 Ping @all [go](https://example.invalid) \
+         /stop\ndecision: D3 Ring\u{7} now\ndecision: D4 Fourth\n",
+        "é".repeat(400)
+    );
+    let card = peer(GAMMA, 5, NOW).replace("decisions: 2", "decisions: 4");
+    rig.gh.put(GAMMA, format!("```\n{card}{texts}```\n"));
+    // A card without a fence counts, but its text stays hidden.
+    rig.gh
+        .put(BETA, peer(BETA, 5, NOW) + "decision: D1 Open text\n");
+    rig.run(0, 0);
+    line(&rig, 0, "gamma");
+    assert!(line(&rig, 0, "beta").contains("2 decisions"));
+    let shown = board(&rig, 0);
+    for there in ["Choose the name", "D2", "D3"] {
+        assert!(shown.contains(there), "{there}: {shown}");
+    }
+    for hidden in ["Open", "Ping", "Ring", "/stop", "@", "`", "Fourth", "D4"] {
+        assert!(!shown.contains(hidden), "{hidden}: {shown}");
+    }
+    let letters = shown.matches('é').count();
+    assert!((100..=160).contains(&letters), "{letters}");
+    let (cache, text) = (rig.base.join("ae/cards/state"), rig.noted("ae/cards/state"));
+    fs::write(&cache, text.replace("Choose the name", "Ask @all")).expect("a changed cache");
+    assert!(text.contains("Choose the name") && !board(&rig, 0).contains("@all"));
+    fs::write(&cache, &text).expect("the cache again");
+    rig.gh.put(GAMMA, peer(GAMMA, 6, rig.at(5)));
+    rig.run(5, 5);
+    let state = rig.noted("ae/cards/state");
+    let left = (state.clone() + &board(&rig, 5)).contains("Choose the name");
+    assert!(!state.is_empty() && !left, "{state}");
+}
+
+/// Kills an age that stands still, a limit that is off by one, and "1 decisions".
+#[test]
+fn cards_text_the_doctor_ages_the_own_card_and_one_decision_is_singular() {
+    let rig = Rig::new();
+    for (issue, count) in [(BETA, "1"), (GAMMA, "2")] {
+        let card = peer(issue, 5, NOW).replace("decisions: 2", &format!("decisions: {count}"));
+        rig.gh.put(issue, card);
+    }
+    let never = doctor(&rig, 0);
+    rig.run(0, 0);
+    assert_ne!(never, doctor(&rig, 0), "no own card yet");
+    let (one, two) = (line(&rig, 0, "beta"), line(&rig, 0, "gamma"));
+    let right = one.contains("1 decision") && !one.contains("decisions");
+    assert!(right && two.contains("2 decisions"), "{one} {two}");
+    let after = |seconds: i64| doctor_line(&rig.paths(), NOW + seconds).unwrap_or_default();
+    let late = "no new own card since 12:00Z";
+    assert_ne!(after(60), after(900), "an age");
+    assert!(!after(900).contains(late) && after(901).contains(late));
+}
+
+/// Kills a file that stays after a killed bridge, and a cleaning that does not hold the lock.
+#[test]
+fn cards_text_a_left_input_file_goes_under_the_lock_alone() {
+    let rig = Rig::new();
+    rig.run(0, 0);
+    let (cards, leaf) = (rig.base.join("ae/cards"), rig.base.join("ae/cards/input"));
+    std::os::unix::fs::symlink(rig.base.join("token"), &leaf).expect("a link at its place");
+    let held = crate::store::lock(&cards.join("lock"), Duration::ZERO).expect("a free lock");
+    rig.gh.fail(None, ""); // Only the cleaning can touch the file.
+    rig.run(5, 5);
+    assert!(leaf.is_symlink(), "cleaned without the lock");
+    drop(held);
+    rig.run(5, 5);
+    assert!(tidy(&rig) && rig.noted("token") == "000:example\n");
+    fs::copy(cards.join("state"), &leaf).expect("a private plain file");
+    rig.run(10, 10);
+    assert!(tidy(&rig), "a plain file stays");
+}
