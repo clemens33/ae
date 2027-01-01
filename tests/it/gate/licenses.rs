@@ -64,8 +64,10 @@ fn package(rows: &mut Notices, package: &Value) {
         (_, other) if other != "MIT" && other.split(" OR ").any(|part| part == "MIT") => {
             ("MIT", "LICENSE-MIT")
         }
-        (_, "MIT" | "Zlib" | "Apache-2.0 AND ISC" | "ISC")
-        | (_, "BSD-3-Clause" | "CDLA-Permissive-2.0") => (license, "LICENSE"),
+        (
+            _,
+            "MIT" | "Zlib" | "Apache-2.0 AND ISC" | "ISC" | "BSD-3-Clause" | "CDLA-Permissive-2.0",
+        ) => (license, "LICENSE"),
         _ => panic!("choose a license for {name} {version}: {license}"),
     };
     let mut texts = vec![read(&dir.join(file))];
