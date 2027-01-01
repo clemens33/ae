@@ -994,8 +994,8 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   orchestrator. Every cell's console check counts a `/favicon.ico` error like any other, and each
   wide cell checks the page's icon (`favicon`).
 - The layout fit cases follow on a listener of their own (`p7-*`). At 360 and 759 px the three
-  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip stays
-  32 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
+  views stay as they were, the narrow composer bar keeps 12 px at each side and the chip is
+  44 px high. At 3176, 1440 and 1920 px dark and 3176 and 1440 px light, the three columns fill the
   window, the agent's bubble shares both edges with the composer bar and the owner's its right
   edge, and under a long draft a 16-character tag shows whole with its **×** inside the chip. The
   chip has the draft's font and sits under the draft at the left, **Send** sits under the draft
@@ -1024,8 +1024,10 @@ when `AE_WEB_SMOKE=1`, which only the recipe sets.
   then the Revisit line. A tagged decision shows its question or its text without the trailing
   tag, and its topic link is compact on a desktop and 44 px high on a phone. The search box lines
   up with the new-topic line, and an empty preview takes no room. The scroll bars are thin, and a disabled Send, Ask and
-  Answer have no fill and muted text at 4.5:1. A Needs-you row with one decision is one line
-  high, its count in the need colour at rest and in the text colour when hovered or selected.
+  Answer have no fill and muted text at 4.5:1. The title and the
+  count of a Needs-you row with one decision share one line, with the count in the need colour at
+  rest and in the text colour when hovered or selected. When the event log proves since when the
+  decision waits, the row has a second line with that time.
 - The plain label cases follow on a listener of their own (`pe-*`). At 1588 x 671 the side
   panel starts with the **ae** row, which is selected and shows the whole chat, then the
   **Topics** heading above the groups. The rows below the heading keep their size and sit at most
