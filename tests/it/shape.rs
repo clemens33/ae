@@ -648,6 +648,13 @@ fn an_internal_entry_pays_the_install_gate_and_publishes_nothing() {
         !rig.home.join(".ae").join("upgrade.check").exists(),
         "a refused automatic check published state"
     );
+    let (code, stdout, stderr) = rig.run(&[], &["_cards-publish"]);
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(stderr.contains("SHA256SUMS"), "{stderr}");
+    assert!(
+        !rig.home.join(".ae/cards").exists(),
+        "a refused card turn wrote state"
+    );
 }
 
 #[test]

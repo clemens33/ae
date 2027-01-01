@@ -9,6 +9,13 @@ mod cards_spec;
 pub(crate) mod fake_gh;
 mod github;
 
+#[cfg(test)]
+mod cardsalone_spec;
+#[cfg(test)]
+mod observer {
+    pub(super) fn publish(_p: &super::Paths, _now: i64) {}
+}
+
 /// The bridge whose loop runs a pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Bridge {

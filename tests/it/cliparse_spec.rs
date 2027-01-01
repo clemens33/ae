@@ -234,6 +234,14 @@ const FORWARD: &[Case] = &[
         "Autoupgrade { tail: [\"x\"] } exit=None dir=None",
     ),
     (
+        &["_cards-publish"],
+        "CardsPublish { tail: [] } exit=None dir=None",
+    ),
+    (
+        &["_cards-publish", "x"],
+        "CardsPublish { tail: [\"x\"] } exit=None dir=None",
+    ),
+    (
         &["_watchdog", "start", "s"],
         "Watchdog { tail: [\"start\", \"s\"] } exit=None dir=None",
     ),

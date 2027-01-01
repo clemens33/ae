@@ -794,6 +794,24 @@ fn cards_list_doctor_names_a_damaged_state_only_when_on_and_asks_nobody() {
     assert!(!called, "the doctor started the program");
 }
 
+/// An enabled but idle installation needs a local clock source.
+#[test]
+fn cards_alone_doctor_names_the_boundary_without_a_session_or_bridge() {
+    let rig = Switches::new("cardquiet", None);
+    let config = format!(
+        "{LAUNCHABLE}[features]\ncards = on\n[cards]\nname = alpha\n\
+         repo = example-owner/example-cards\ninstances = alpha:12, beta:13\n\
+         awake = 08:00-20:00\ngh = /nonexistent/gh\n"
+    );
+    let (_, lines) = rig.doctor(&config);
+    assert!(
+        lines.iter().any(|line| line.contains(" cards ")
+            && line.contains("no running publisher found: start a session watchdog or a bridge")),
+        "{lines:?}"
+    );
+    assert!(!rig.scratch.join("state/cards").exists());
+}
+
 /// Kills a doctor that never warns of an old own card, always warns, or trusts the last turn.
 #[test]
 fn cards_text_doctor_warns_when_the_own_card_is_old() {

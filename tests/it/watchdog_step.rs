@@ -453,7 +453,13 @@ mod regressions {
         let text = std::fs::read_to_string(&config).expect("fixture config");
         std::fs::write(&config, format!("{text}quota = off\n")).expect("quota off, receipts kept");
         std::fs::write(rig.scratch.join("step-trace"), "").expect("fresh receipt file");
-        super::super::cli::ae()
+        let mut runner = super::super::cli::ae();
+        let bin = rig.scratch.join("record");
+        if bin.is_dir() {
+            let path = super::super::cli::shadowed_path();
+            runner.env("PATH", format!("{}:{path}", bin.display()));
+        }
+        runner
             .arg(ae::cli::WATCHDOG_RUN)
             .arg(&rig.dir)
             .args(["--interval", "1"])
@@ -470,6 +476,7 @@ mod regressions {
             .env("AE_HOME", &rig.scratch)
             .env("CONFIG_FILE", &config)
             .env("AE_TEST_QUOTA_TRACE", rig.scratch.join("step-trace"))
+            .env_remove("AE_NO_AUTOSTART")
             .env_remove("TMUX")
             .env_remove("TMUX_PANE")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -479,6 +486,182 @@ mod regressions {
             .stderr(std::fs::File::create(rig.scratch.join("step-err")).expect("daemon log"))
             .spawn()
             .expect("real stepped watchdog")
+    }
+
+    fn card_session(tag: &str, switch: &str) -> super::super::seat_relaunch::Rig {
+        use std::os::unix::fs::PermissionsExt as _;
+        let rig = super::super::seat_relaunch::Rig::new(tag);
+        // Count launches even if the child reads the switch and immediately exits.
+        let bin = rig.scratch.join("record");
+        std::fs::create_dir(&bin).expect("private PATH entry");
+        let shim = bin.join("nohup");
+        std::fs::write(
+            &shim,
+            r#"#!/bin/sh
+if [ "$2" = "_cards-publish" ]; then
+  printf '%s\n' "$#" "$@" >> "$AE_HOME/launches"
+fi
+exec /usr/bin/nohup "$@"
+"#,
+        )
+        .expect("record the turn");
+        std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("recorder");
+        std::fs::write(rig.scratch.join("launches"), "").expect("empty launch log");
+        let gh = rig.scratch.join("gh");
+        // The private PATCH waits for our release. Even after an assertion failure the
+        // removal of the fixture or the finite loop frees the detached writer.
+        std::fs::write(&gh, r#"#!/bin/sh
+d="${0%/*}"
+printf '%s\n' "$5" >> "$d/calls"
+case "$5:$6" in
+GET:repos/owner/cards) printf '{"full_name":"owner/cards","private":true}' ;;
+GET:repos/owner/cards/issues/12) printf '{"number":12,"url":"https://api.github.com/repos/owner/cards/issues/12","body":null}' ;;
+PATCH:repos/owner/cards/issues/12)
+  body=$(/bin/cat "$8") || exit 91
+  : > "$d/blocked"
+  i=0
+  while [ ! -e "$d/go" ] && [ -d "$d" ] && [ "$i" -lt 140 ]; do
+    /bin/sleep 0.1
+    i=$((i + 1))
+  done
+  [ -e "$d/go" ] || exit 92
+  printf '{"number":12,"url":"https://api.github.com/repos/owner/cards/issues/12",%s' "${body#?}" ;;
+*) exit 93 ;;
+esac
+"#).expect("the private gh");
+        std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).expect("executable");
+        let file = rig.scratch.join("config");
+        let original = std::fs::read_to_string(&file).expect("the session config");
+        std::fs::write(
+            file,
+            format!(
+                "[cards]\nname = alpha\nrepo = owner/cards\n\
+            instances = alpha:12\nawake = 08:00-20:00\ngh = {}\n[features]\ncards = {switch}\n{original}",
+                gh.display()
+            ),
+        )
+        .expect("cards config");
+        rig
+    }
+
+    fn launches(home: &std::path::Path) -> String {
+        std::fs::read_to_string(home.join("launches")).expect("publisher argv")
+    }
+
+    fn stop_card_session(
+        rig: &super::super::seat_relaunch::Rig,
+        channel: &str,
+        child: &mut OwnedChild,
+    ) {
+        std::fs::remove_file(rig.dir.join("meta")).expect("ordinary stop");
+        assert!(signal(&rig.sock, channel));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(status) = child.try_wait().expect("watchdog status") {
+                assert!(status.success(), "{status}");
+                return;
+            }
+            assert!(Instant::now() < deadline, "watchdog joined the writer");
+            std::thread::sleep(POLL);
+        }
+    }
+
+    #[test]
+    fn cards_alone_a_blocked_publish_outlives_the_watchdog_and_its_next_duty() {
+        let rig = card_session("cardturn", "on");
+        let home = &rig.scratch;
+        let channel = "cards-first";
+        let mut child = stepped_daemon(&rig, channel);
+        let mut steps = Stepper::with_timeout(&rig.sock, channel, Duration::from_secs(5));
+        steps.ready();
+        let held = || {
+            ae::store::lock(&home.join("cards/lock"), Duration::ZERO)
+                .err()
+                .map(|error| error.kind())
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while launches(home).is_empty() {
+            assert!(
+                Instant::now() < until,
+                "no publisher launch, log {:?}",
+                std::fs::read_to_string(home.join("step-err"))
+            );
+            std::thread::sleep(POLL);
+        }
+        while !home.join("blocked").exists() {
+            assert!(
+                Instant::now() < until,
+                "no PATCH, calls {:?}, log {:?}",
+                std::fs::read_to_string(home.join("calls")),
+                std::fs::read_to_string(home.join("step-err"))
+            );
+            std::thread::sleep(POLL);
+        }
+        steps.step();
+        assert_eq!(
+            std::fs::read_to_string(home.join("step-trace")).expect("duties"),
+            "skipped\nskipped\n"
+        );
+        stop_card_session(&rig, channel, &mut child);
+        let core = std::fs::canonicalize(env!("CARGO_BIN_EXE_ae")).expect("this core");
+        assert_eq!(
+            launches(home),
+            format!("2\n{}\n_cards-publish\n", core.display())
+        );
+        assert_eq!(
+            held(),
+            Some(std::io::ErrorKind::WouldBlock),
+            "the exchange lost its owner or the bounded PATCH fixture expired"
+        );
+        std::fs::write(home.join("go"), "").expect("release PATCH");
+        super::super::support::evidence("the surviving writer confirms its own issue", || {
+            let state =
+                std::fs::read_to_string(home.join("cards/state")).map_err(|why| why.to_string())?;
+            if state.contains(" 12\ncard v1\nname: alpha\n") && held().is_none() {
+                Ok(())
+            } else {
+                Err(state)
+            }
+        });
+        let receipt = super::super::cli::ae()
+            .env("AE_HOME", home)
+            .env("HOME", home)
+            .env_remove("AE_NO_AUTOSTART")
+            .arg("_cards-publish")
+            .output()
+            .expect("another publisher");
+        assert!(receipt.status.success(), "{receipt:?}");
+        assert_eq!(
+            std::fs::read_to_string(home.join("calls")).expect("one turn"),
+            "GET\nGET\nPATCH\n"
+        );
+    }
+
+    #[test]
+    fn cards_alone_the_child_rechecks_the_autostart_veto() {
+        let rig = card_session("cardveto", "on");
+        let answer = super::super::cli::ae()
+            .env("AE_HOME", &rig.scratch)
+            .env("HOME", &rig.scratch)
+            .env("AE_NO_AUTOSTART", "1")
+            .arg("_cards-publish")
+            .output()
+            .expect("the hidden writer");
+        assert!(answer.status.success(), "{answer:?}");
+        assert!(!rig.scratch.join("calls").exists() && !rig.scratch.join("cards").exists());
+    }
+
+    #[test]
+    fn cards_alone_off_creates_neither_a_turn_nor_a_lock() {
+        let rig = card_session("cardoff", "off");
+        let channel = "cards-off";
+        let mut child = stepped_daemon(&rig, channel);
+        let mut steps = Stepper::new(&rig.sock, channel);
+        steps.ready();
+        steps.steps(2);
+        stop_card_session(&rig, channel, &mut child);
+        assert_eq!(launches(&rig.scratch), "");
+        assert!(!rig.scratch.join("calls").exists() && !rig.scratch.join("cards").exists());
     }
 
     #[test]
