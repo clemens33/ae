@@ -682,6 +682,73 @@ return {ok:note && saw.sent.length===4 && saw.sent[3]==='preserved' && saw.box==
     wait(tab, CASE, restored, parked)
 }
 
+const CARD168: &str = r"
+const panel = document.querySelector('[data-panel=topic][data-slug=heads]');
+const head = panel?.querySelector('.fld > h3')?.textContent.trim();
+const note = [...(panel?.querySelectorAll('p.note') || [])]
+  .map(p => p.textContent.trim()).find(text => text.includes('cannot be closed'));
+const saw = {head, note, text: panel?.textContent};
+return {ok: head + ' / ' + note === want && saw.text.includes('Answered: 1) Ship'), saw};";
+
+const COUNT168: &str = r"
+const section = document.querySelector('[data-panel=all] [data-section=decisions]');
+const count = section?.querySelector('.grp > span + span')?.textContent || 'none';
+const need = !!section?.querySelector('.grp.need');
+const line = section?.querySelector('[data-item=D81]')?.textContent || '';
+const saw = {count, need, line};
+return {ok: count === want && need === (want !== 'none') && line.includes('Answered: 1) Ship'), saw};";
+
+/// webheads168: an answered decision waits on nobody. Its card says so and the
+/// count keeps the open ones; an open decision beside it heads the card as a wait
+/// again.
+fn answered_heads(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CASE: &str = "webheads168";
+    const ASKED: &str =
+        "DECIDE\nD81 | Ship it? 1) Ship 2) Hold #heads\nD82 | Rename it? 1) Yes 2) No\n";
+    const TAB: &str = "document.querySelector('[data-role=view-panel]').click()";
+    let publish = |board: &str| {
+        let items = ae::desk::parse_input(board.as_bytes()).expect("webheads168 decisions");
+        publish_board(rig, items);
+    };
+    let show = |t: &mut Tab, slug: &str| {
+        t.click_selector(CASE, TOPICS_VIEW)?;
+        select(t, CASE, slug)?;
+        script(t, CASE, TAB)
+    };
+    // A press looks once, so it waits until the page shows an enabled target.
+    let press = |t: &mut Tab, selector: &str| {
+        let ready = "const el = document.querySelector(want); \
+             return {ok: !!el && !el.matches(':disabled'), saw: !!el};";
+        wait(t, CASE, ready, selector)?;
+        t.click_selector(CASE, selector)
+    };
+    memo(rig, "heads", "title: Heads | state: moving");
+    publish(ASKED);
+    // The delayed receipt stage left every send held.
+    script(tab, CASE, "window.delay166 = false")?;
+    let listed = "return {ok: !!document.querySelector(want)};";
+    wait(tab, CASE, listed, "[data-role=side-row][data-slug=heads]")?;
+    show(tab, "heads")?;
+    press(
+        tab,
+        "[data-panel=topic] [data-item=D81] button[data-choice='1']",
+    )?;
+    let answered =
+        "Answered / This topic still has an answered decision, so it cannot be closed from here.";
+    wait(tab, CASE, CARD168, answered)?;
+    show(tab, "")?;
+    wait(tab, CASE, COUNT168, "1")?;
+    press(
+        tab,
+        "[data-panel=all] [data-item=D82] button[data-choice='2']",
+    )?;
+    wait(tab, CASE, COUNT168, "none")?;
+    publish(&format!("{ASKED}D83 | Announce it? 1) Yes 2) No #heads\n"));
+    show(tab, "heads")?;
+    let open = "Waits for you / This topic is under Needs you, so it cannot be closed from here.";
+    wait(tab, CASE, CARD168, open)
+}
+
 const FLEET166: &str = r"
 // Reload a real desk and hold only the fleet sample fixed across polls.
 (() => {
@@ -744,7 +811,8 @@ pub(super) fn check_webneeds(tab: &mut Tab) -> Checked {
         wait(tab, "webneeds166-ready", READY, "")?;
         tab.click_selector("webneeds166-count", TOPICS_VIEW)?;
         needs_page(tab, &rig)?;
-        drafts(tab, &rig)
+        drafts(tab, &rig)?;
+        answered_heads(tab, &rig)
     })();
     tab.call("Emulation.setTouchEmulationEnabled", touch(false));
     if let Some(id) = injected.get_str("identifier") {

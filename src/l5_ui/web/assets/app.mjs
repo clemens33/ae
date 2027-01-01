@@ -1145,7 +1145,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
     <${NewTopic} lines=${lines} route=${route} desk=${desk} />
     ${desk.decide.length
       ? html`<section class="decisions" data-section="decisions">
-          <div class="grp need"><span>Decisions</span><span>${desk.decide.length}</span></div>
+          <div class=${owed.size ? "grp need" : "grp"}><span>Decisions</span>${owed.size ? html`<span>${owed.size}</span>` : null}</div>
           ${untagged.length
             ? html`<div data-section="untagged">
                 ${untagged.map(
@@ -1165,6 +1165,7 @@ function AllPanel({ desk, lists, open, revisit, lines, route }) {
           ${tagged.map(
             (row) => html`<div class="dline" key=${row.item} data-item=${row.item}>
               <p class="dq-text"><span class="mute sm">${row.item}</span> ${row.choices ? row.choices.question : decisionLine(row)}</p>
+              ${row.answered && !row.needs_you ? html`<p class="dq-text">Answered: ${row.answered.n}) ${row.answered.label}</p>` : null}
               <p class="dlinks">
                 ${row.tags.map(
                   (tag) => html`<button
@@ -1251,6 +1252,8 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
   const closable = Boolean(card.verdict);
   const needs = card.group === "needs_you";
   const blocked = needs || (card.waits.length > 0 && !["closed", "unreadable"].includes(card.group));
+  // A decision the person answered waits on them no more: its answer is on its way or done.
+  const done = (wait) => decide.some((row) => row.item === wait.item && row.text === wait.text && !row.needs_you);
   const stranded = closable && !route;
   return html`<aside class="panel card" data-panel="topic" data-slug=${card.slug} aria-label="Topic">
     <div class="hd">
@@ -1273,9 +1276,10 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
     </p>
     ${WAITS.map(([kind, name]) => {
       const waits = card.waits.filter((wait) => wait.kind === kind);
+      const over = waits.every(done);
       return waits.length
-        ? html`<div class="fld need" key=${kind}>
-            <h3>${name}</h3>
+        ? html`<div class=${over ? "fld" : "fld need"} key=${kind}>
+            <h3>${over ? "Answered" : name}</h3>
             <ul class=${kind === "decide" ? "dqs" : ""}>${waits.map((wait, at) =>
               html`<li key=${kind + at}>${kind === "decide" && wait.item
                 ? html`<${DecisionAnswer}
@@ -1327,7 +1331,7 @@ function Card({ card, closeLine, outcome, lines, route, decide, compose, pinned,
     ${stranded ? html`<p class="note" data-role="no-route">${NO_ROUTE}</p>` : null}
     ${outcome ? html`<p class="note cl-note" role="status">${outcome}</p>` : null}
     ${blocked
-      ? html`<p class="note">${needs ? "This topic is under Needs you" : "This topic waits for a reply"}, so it cannot be closed from here.</p>`
+      ? html`<p class="note">${needs ? "This topic is under Needs you" : card.waits.every(done) ? "This topic still has an answered decision" : "This topic waits for a reply"}, so it cannot be closed from here.</p>`
       : null}
   </aside>`;
 }
