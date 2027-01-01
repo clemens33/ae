@@ -128,10 +128,10 @@ fn askhold165_h3_to_h6_h10_h12_only_a_live_hold_stops_a_due_challenge() {
 }
 
 #[test]
-fn askhold165_h2_h3_no_notice_reservation_while_asking_but_news_while_running() {
+fn askhold165_h2_h3_one_held_copy_while_asking_but_news_while_running() {
     for phase in ["asks", "running"] {
         let mut rig = seat(&format!("ah-{phase}"));
-        let (lead, _, _) = consent_notice_recipients(&rig);
+        let (lead, orch, _) = consent_notice_recipients(&rig);
         rig.replace_meta("launch_id.main", UUID);
         rig.replace_meta("harness_session.main", SESSION);
 
@@ -147,14 +147,11 @@ fn askhold165_h2_h3_no_notice_reservation_while_asking_but_news_while_running() 
         write(rig.root.join("ready"), &original);
         rig.start_stepped();
         rig.wait_five_cycles();
-        if phase == "asks" {
-            assert!(
-                !rig.events()
-                    .iter()
-                    .any(|e| e.action == "account-consent-told"
-                        && e.target.as_deref() == Some("lead"))
-            );
-            assert_eq!(consent_notice_count(&lead), 0);
+        assert_eq!(consent_notice_count(&orch), 1);
+        let asking = phase == "asks";
+        let expected = usize::from(!asking);
+        assert_eq!(consent_notice_count(&lead), expected);
+        if asking {
             write(rig.root.join("ready"), text(lead.join("ready")));
             std::fs::remove_file(lead.join("repainted")).expect("reset screen acknowledgement");
             write(lead.join("repaint"), CLAUDE_IDLE);
@@ -163,7 +160,29 @@ fn askhold165_h2_h3_no_notice_reservation_while_asking_but_news_while_running() 
             write(rig.root.join("ready"), &original);
             rig.wait_five_cycles();
         }
-        assert_eq!(consent_notice_count(&lead), 1, "{phase}");
+        assert_eq!(consent_notice_count(&lead), expected, "{phase}");
+        let rows = rig.events();
+        let copies: Vec<_> = rows
+            .iter()
+            .filter(|e| {
+                e.target.as_deref() == Some("lead") && e.action.starts_with("account-consent-")
+            })
+            .collect();
+        assert_eq!(copies.len(), 1, "{rows:?}");
+        if asking {
+            assert_eq!(copies[0].action, "account-consent-undelivered");
+            assert!(
+                copies[0]
+                    .summary
+                    .as_deref()
+                    .is_some_and(|s| s.contains("held: the seat waits at a question"))
+            );
+        } else {
+            assert_eq!(copies[0].action, "account-consent-told");
+        }
+        for action in ["notice-waits", "notice-paid", "delivery-abandoned"] {
+            assert_eq!(rig.count(action), 0, "{rows:?}");
+        }
         assert_eq!(rig.count("account-consent-notice"), 1);
     }
 }
@@ -199,6 +218,28 @@ fn askhold165_h2_a_dead_teammate_is_told_once_after_the_question() {
     record(&rig, 3, "ended", "", MS, SESSION);
     rig.until("the dead notice", || rig.count("dead-notice") > 0);
     assert_eq!(rig.count("dead-notice"), 1);
+}
+
+#[test]
+fn askhold165_an_asking_lead_still_gets_the_unreachable_line_for_the_owner() {
+    let mut rig = seat("ah-owner");
+    rig.repaint("unclear");
+    mark(&rig, "asks", MS);
+    rig.start_stepped();
+    let alert = "nudge unreachable/occupied — 3 undelivered attempts (idle 5m)";
+    append(
+        &rig,
+        &line(Timestamp::now().epoch(), "watchdog", "alert", alert, ""),
+    );
+    rig.wait_five_cycles();
+    assert_eq!(rig.count("human-prompt"), 1);
+    let journal = text(rig.dir.join("events.jsonl"));
+    assert_eq!(
+        journal.matches("is unreachable since").count(),
+        1,
+        "{journal}"
+    );
+    assert!(rig.wire().is_empty());
 }
 
 #[test]
