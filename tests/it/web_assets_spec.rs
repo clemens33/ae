@@ -360,10 +360,14 @@ fn weblines162_only_the_tab_can_keep_a_draft_alongside_its_session() {
     ] {
         assert_eq!(app.matches(call).count(), 1, "{call}");
     }
+    // The unread marks read the stored times, then compare them before writing.
+    assert_eq!(app.matches(r#"constSEEN_KEY="ae-web-seen";"#).count(), 1);
+    assert_eq!(app.matches("localStorage.getItem(SEEN_KEY)").count(), 2);
+    assert_eq!(app.matches("localStorage.setItem(SEEN_KEY,").count(), 1);
     assert_eq!(app.matches("sessionStorage").count(), 6);
-    assert_eq!(app.matches("localStorage").count(), 6);
-    assert_eq!(app.matches(".getItem(").count(), 4, "storage reads");
-    assert_eq!(app.matches(".setItem(").count(), 4, "storage writes");
+    assert_eq!(app.matches("localStorage").count(), 9);
+    assert_eq!(app.matches(".getItem(").count(), 6, "storage reads");
+    assert_eq!(app.matches(".setItem(").count(), 5, "storage writes");
     assert_eq!(app.matches(".removeItem(").count(), 4, "storage removal");
 }
 
