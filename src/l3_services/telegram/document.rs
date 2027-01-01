@@ -145,9 +145,9 @@ fn read(path: &Path, home: &Path) -> Option<String> {
     // A same-user writer who swaps a parent twice during this call can evade these
     // path checks. Scanning, hashing and uploading all use just the held snapshot.
     let file = store::open_regular(&given).ok()?;
-    let stat = file.metadata().ok()?;
-    if std::os::unix::fs::MetadataExt::nlink(&stat) != 1
-        || stat.len() > LIMIT
+    let metadata = file.metadata().ok()?;
+    if std::os::unix::fs::MetadataExt::nlink(&metadata) != 1
+        || metadata.len() > LIMIT
         || !store::names_file(&canonical, &file).ok()?
     {
         return None;
