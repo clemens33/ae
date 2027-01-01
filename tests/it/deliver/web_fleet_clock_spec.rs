@@ -123,11 +123,7 @@ fn a_held_refresh_keeps_a_fresh_count_and_expires_a_stale_count() {
         working: 2,
         background: 0,
         needy: 1,
-        partial: false,
-        unavailable: false,
-        unread_relays: None,
-        dead: Vec::new(),
-        dead_total: 0,
+        ..Count::default()
     };
     let (entered, witnessed) = mpsc::channel();
     let (release, held) = mpsc::channel::<()>();

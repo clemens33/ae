@@ -21,6 +21,8 @@ use ae::json::{self, Value};
 use super::{Rig, await_evidence};
 use crate::cli::{self, OwnedChild};
 
+#[path = "topiclive_spec.rs"]
+pub(super) mod topiclive_spec;
 #[path = "web_fleet_clock_spec.rs"]
 mod web_fleet_clock_spec;
 
@@ -229,13 +231,37 @@ struct Web {
 
 impl Web {
     fn start(root: &Path, socket: &Path, gates: &Path) -> (OwnedChild, Self) {
+        let (child, port, link) = Self::listen(root, socket, gates, None);
+        let (_, code) = link
+            .split_once("#c=")
+            .unwrap_or_else(|| panic!("no startup code"));
+        (child, Self::login(port, code))
+    }
+
+    /// The listener process alone: its port and its unspent startup link.
+    /// `front` is a directory the process searches before its own PATH.
+    fn listen(
+        root: &Path,
+        socket: &Path,
+        gates: &Path,
+        front: Option<&Path>,
+    ) -> (OwnedChild, u16, String) {
         let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .and_then(|listener| listener.local_addr())
             .map_or_else(
                 |error| panic!("bind fixture port: {error}"),
                 |addr| addr.port(),
             );
-        let mut child = cli::ae()
+        let mut command = cli::ae();
+        if let Some(front) = front {
+            let path = command
+                .get_envs()
+                .find_map(|(name, value)| (name == "PATH").then_some(value?))
+                .map(|path| format!("{}:{}", front.display(), path.to_string_lossy()))
+                .unwrap_or_else(|| panic!("the runner sets a PATH"));
+            command.env("PATH", path);
+        }
+        let mut child = command
             .env("AE_HOME", root)
             .env("CONFIG_FILE", root.join("config"))
             .env("AE_TMUX_SERVER_KIND", "socket")
@@ -253,20 +279,16 @@ impl Web {
             .unwrap_or_else(|| panic!("listener output"));
         let (send, receive) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut line = String::new();
+            let mut first = String::new();
             let mut output = BufReader::new(stdout);
-            let _ = output.read_line(&mut line);
-            let _ = send.send(line);
+            let _ = output.read_line(&mut first);
+            let _ = send.send(first);
             let _ = std::io::copy(&mut output, &mut std::io::sink());
         });
         let link = receive
             .recv_timeout(WAIT)
             .unwrap_or_else(|error| panic!("listener link: {error}"));
-        let (_, code) = link
-            .trim()
-            .split_once("#c=")
-            .unwrap_or_else(|| panic!("no startup code"));
-        (child, Self::login(port, code))
+        (child, port, link.trim().to_owned())
     }
 
     fn login(port: u16, code: &str) -> Self {

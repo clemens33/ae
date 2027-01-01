@@ -652,6 +652,10 @@ fn live_web_smoke() {
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
     if failure.is_none() && plant.is_none() {
+        let ran = web_topiclive_browser_spec::check_topiclive(&mut tab);
+        failure = later_stage(&mut tab, out.as_deref(), ran);
+    }
+    if failure.is_none() && plant.is_none() {
         let ran = web_restart_browser_spec::check_restart(&mut tab);
         failure = later_stage(&mut tab, out.as_deref(), ran);
     }
@@ -1773,6 +1777,9 @@ mod web_restart_browser_spec;
 
 #[path = "web_topic_progress_browser_spec.rs"]
 mod web_topic_progress_browser_spec;
+
+#[path = "web_topiclive_browser_spec.rs"]
+mod web_topiclive_browser_spec;
 
 #[path = "web_queue_browser_spec.rs"]
 mod web_queue_browser_spec;
