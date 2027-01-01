@@ -98,14 +98,13 @@ impl SocketPaths {
     ) -> Option<bool> {
         let cached = |server| self.seen.iter().find(|(known, _)| known == server);
         let path = cached(recorded)?.1.as_deref()?;
-        let other = match cached(app) {
-            Some((_, answer)) => answer.as_deref()?,
-            None => {
-                let inventory::ServerId::Selected(meta::Selector::Socket(socket)) = app else {
-                    return None;
-                };
-                socket.to_str()?
-            }
+        let other = if let Some((_, answer)) = cached(app) {
+            answer.as_deref()?
+        } else {
+            let inventory::ServerId::Selected(meta::Selector::Socket(socket)) = app else {
+                return None;
+            };
+            socket.to_str()?
         };
         Some(path == other)
     }
