@@ -883,6 +883,8 @@ fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
     for option in ["@ae_attn_rank", "@ae_attn_glyph", "@ae_agents"] {
         rig.tmux(&["set-option", "-u", "-t", FOREIGN, option]);
     }
+    // A launch leaves this mark on its session. Without it no read takes the session as running.
+    rig.tmux(&["set-environment", "-t", FOREIGN, "AE_SESSION", "1"]);
     rig.at(
         &other,
         &[
