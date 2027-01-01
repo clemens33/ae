@@ -5,7 +5,8 @@
 //! holds a message like one for a busy seat, so the message goes out when the main chat is back,
 //! and its words name the sub-agent. Interrupt is refused. ae keeps the conversation id. A title
 //! that names another chat of the person keeps today's behaviour, and so does a seat whose title
-//! ae does not pin. One look answers for a title until the title changes.
+//! ae does not pin. A look that read the head answers for a title until the title changes. A look
+//! that found none is asked again.
 
 use std::process::Stdio;
 use std::thread::sleep;
@@ -275,4 +276,62 @@ fn codexchild171_one_look_answers_for_a_title_that_stays() {
     assert!(bench.adds().is_empty());
     bench.title(&title_of(&bench.thread));
     ended(send).outcome("sent");
+}
+
+/// [`WORKING`] without its status row: an idle box.
+fn idle() -> &'static str {
+    WORKING.split_once('\n').map_or("", |(_, rest)| rest)
+}
+
+/// `send` from a shell outside ae in the background, ready to wait `seconds`. No seat sends it, so
+/// there is no queue for it and it waits for the box.
+fn from_outside(bench: &Bench, words: &str, seconds: &str) -> OwnedChild {
+    let verb = bench.rig.dir(bench.session).join("send");
+    let mut send = bench.outside(helper(&verb), &[PEER, words]);
+    send.env("AE_SEND_DEFER_SEC", seconds);
+    send.stdout(Stdio::piped());
+    send.stderr(Stdio::piped());
+    send.spawn()
+        .unwrap_or_else(|why| panic!("the send runs: {why}"))
+}
+
+/// Kills: a look that found no file of the thread, kept as "no sub-agent" while the title stays.
+#[test]
+fn codexchild171_a_look_that_found_nothing_is_asked_again() {
+    if skip() {
+        return;
+    }
+    let mut bench = Bench::unbound("cxchildlate");
+    bound_since(&mut bench, 3);
+    bench.mark("window", "open");
+    let (child, file) = sub_agent(&bench);
+    let away = bench.home.join("away.jsonl");
+    assert!(
+        fs::rename(&file, &away).is_ok(),
+        "SETUP: no file of the thread yet"
+    );
+    // The words of the person stand in the box, before and after the file arrives.
+    bench.show("", DRAFT, idle(), DRAFT);
+    bench.title(&title_of(&child));
+    let before = bench.keys();
+    let mut send = from_outside(&bench, "late head", "40");
+    sleep(Duration::from_secs(4));
+    assert!(
+        send.try_wait().is_ok_and(|done| done.is_none()),
+        "SETUP: the draft holds the send"
+    );
+    assert!(fs::rename(&away, &file).is_ok(), "SETUP: the file arrives");
+    sleep(Duration::from_secs(1));
+    // The box is empty now, and the view still shows the sub-agent.
+    bench.show("", "", idle(), "Ask");
+    sleep(Duration::from_secs(5));
+    assert!(
+        send.try_wait().is_ok_and(|done| done.is_none()),
+        "the send waits"
+    );
+    assert_eq!(bench.keys(), before, "no key in a child view");
+    assert!(bench.adds().is_empty());
+    bench.title(&title_of(&bench.thread));
+    ended(send).outcome("sent");
+    assert!(bench.typed("late head"));
 }
