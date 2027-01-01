@@ -867,3 +867,49 @@ fn stopped_selection_names_resume_command_and_does_not_resume() {
     );
     assert!(!running, "R3 stopped sessions are never resumed by open");
 }
+
+/// The sidebar names why a session has no seat facts. A session of this tmux server whose watchdog
+/// publishes nothing is not a session of another server.
+///
+/// Kills: "on another tmux server" for every session without a rank, and a repair that calls a
+/// session of another server one that publishes nothing.
+#[test]
+fn smalls177_the_sidebar_names_why_seat_facts_are_missing() {
+    let mut rig = Rig::new("nofacts");
+    let other = rig.scratch.join("other.sock");
+    rig.scratch.add_tmux_server(other.clone());
+    // As with the watchdog off: the session runs here and holds neither the rank nor the roster.
+    rig.foreign();
+    for option in ["@ae_attn_rank", "@ae_attn_glyph", "@ae_agents"] {
+        rig.tmux(&["set-option", "-u", "-t", FOREIGN, option]);
+    }
+    rig.at(
+        &other,
+        &[
+            "-f",
+            "/dev/null",
+            "new-session",
+            "-d",
+            "-s",
+            "openaway",
+            "sleep",
+            "600",
+        ],
+    );
+    let away = "0199c0de-aaaa-4890-abcd-ef0123456789";
+    rig.meta("openaway", away, &other, "spawned.0");
+    let app = rig.app(&rig.socket);
+    // The seats of the home session come from the same read as the facts of every session. Before
+    // that read each session shows that nothing is published.
+    rig.agents(&app);
+    for (session, want) in [
+        (FOREIGN, "No seat facts: watchdog publishes none."),
+        ("openaway", "No seat facts: on another tmux server."),
+    ] {
+        rig.click(&app, session, false);
+        let shown = rig.wait_screen(&app, "GUARD the session without facts is selected", |s| {
+            s.contains(&format!("to {session}")) && s.contains("No seat facts: ")
+        });
+        assert!(shown.contains(want), "{session}:\n{shown}");
+    }
+}

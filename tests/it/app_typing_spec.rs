@@ -352,7 +352,7 @@ fn word_on_a_stopped_selection(word: &str) {
     // The existing k/Up in quick moves from stopped to the preceding home.
     // Pin both the expected selection and its exact Agents body.
     let (selected, agents) = if word == "quick" {
-        (rig.name.as_str(), "No seat facts: on another tmux server.")
+        (rig.name.as_str(), "No seat facts: watchdog publishes none.")
     } else {
         ("zzzstopped", "Not running: no seat facts.")
     };
