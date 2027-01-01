@@ -20,9 +20,13 @@ ae my-app
 
 Select `my-app` in the app. Press **Enter** to write to the lead. Paste this request, then press **Enter** to send it.
 
+<div class="request" markdown="1">
+
 ```text
 Start a second agent named reader. Ask it to read only greeting.txt and tell me the first line. Neither of you should change any files.
 ```
+
+</div>
 
 Watch for `reader` under `my-app`. Compare the answer with `Hello from my-app.`
 In another terminal, check whether an agent needs you:
@@ -50,9 +54,13 @@ Helpers and `workspace.md` regenerate from the currently-installed ae on every s
 
 Give the lead a second task in the same chat:
 
+<div class="request" markdown="1">
+
 ```text
 Ask a new agent named checker to count the words in greeting.txt. Have it read only that file. Tell me the count, then retire checker. Change nothing.
 ```
+
+</div>
 
 The answer should be **three**. The lead chooses a profile and runs the commands for you.
 

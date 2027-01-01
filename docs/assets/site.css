@@ -37,3 +37,5 @@
 .md-typeset .mermaid{container-type:inline-size;margin:1em 0}.md-typeset .mermaid .scroll{overflow-x:auto}.md-typeset .mermaid .scroll svg{min-width:var(--w);margin:0 auto}
 .md-typeset .mermaid .hint{margin:0;overflow:hidden;font-size:14px;line-height:24px;max-height:clamp(0px,calc((var(--w) - 100cqw)*99),24px);color:var(--md-default-fg-color--light)}
 @media print{.md-typeset .mermaid .scroll svg{min-width:0}.md-typeset .mermaid .hint{display:none}}
+/* A request to paste into the chat (div.request) wraps, so its end is never cut. The copied text stays one line. */
+.md-typeset .request code{white-space:pre-wrap;overflow-wrap:anywhere;padding-right:3em}
