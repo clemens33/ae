@@ -780,6 +780,94 @@ window.type166 = value => {
 })();
 ";
 
+// smalls177: a topic's place in the side panel and its row under All topics. `want` is that
+// row's whole text; the reply group holds the topic exactly when the row counts a reply.
+const ROW177: &str = r"
+const slug = want.split(' ')[0].slice(1);
+const side = '[data-role=side-row][data-slug=' + slug + ']';
+const listed = !!document.querySelector(side);
+const reply = !!document.querySelector('[data-group=reply] ' + side);
+const row = [...document.querySelectorAll('[data-panel=all] button.row .ln')]
+  .map(line => line.textContent).find(line => line.split(' ')[0] === '#' + slug);
+const saw = {listed, reply, row};
+return {ok: listed && reply === want.includes('waiting for a reply') && row === want, saw};";
+
+/// A console ask that is still open and tags `slug`: a reply the owner waits for.
+fn console_ask(rig: &Rig, number: u8, slug: &str) {
+    let ask = Value::obj([
+        ("ts", Value::str("2026-11-24T10:00:00Z")),
+        ("actor", Value::str(ae::tracked::CONSOLE_SINK)),
+        ("action", Value::str("ask")),
+        ("target", Value::str("lead")),
+        ("target_slot", Value::str("main")),
+        ("target_session", Value::str(&rig.session)),
+        (
+            "ref",
+            Value::str(&format!("ae-20261124T100000Z-000001{number}")),
+        ),
+        (
+            "summary",
+            Value::str(&format!("#{slug} say what comes next")),
+        ),
+    ]);
+    ae::store::open(&rig.dir)
+        .append_event(&format!("{}\n", ask.render()))
+        .expect("smalls177 fixture ask");
+}
+
+/// smalls177 (S6): an answered decision is no reply wait. Its topic leaves the reply group and
+/// its row counts nothing; an open ask beside it counts one; the walk says of each what holds
+/// the topic.
+fn answered_replies(tab: &mut Tab, rig: &Rig) -> Checked {
+    const CASE: &str = "smalls177";
+    const ASKED: &str =
+        "DECIDE\nD81 | Ship it? 1) Ship 2) Hold #heads\nD82 | Rename it? 1) Yes 2) No\n";
+    const THERE: &str = "return {ok: !!document.querySelector(want)};";
+    const WHY: &str = "const saw = document.querySelector('.walk .w-gone')?.textContent || ''; \
+         return {ok: saw.endsWith(want), saw};";
+    // The walk covers the page, so a choice behind it takes a DOM click.
+    const CHOOSE: &str = "const el = document.querySelector(want); \
+         if (!el || el.matches(':disabled')) return {ok: false, saw: !!el}; \
+         el.click(); return {ok: true, saw: true};";
+    let publish = |board: &str| {
+        let items = ae::desk::parse_input(board.as_bytes()).expect("smalls177 decisions");
+        publish_board(rig, items);
+    };
+    let all_topics = |t: &mut Tab| {
+        t.click_selector(CASE, TOPICS_VIEW)?;
+        select(t, CASE, "")?;
+        script(
+            t,
+            CASE,
+            "document.querySelector('[data-role=view-panel]').click()",
+        )
+    };
+    publish(ASKED);
+    all_topics(tab)?;
+    wait(tab, CASE, ROW177, "#heads")?;
+    console_ask(rig, 77, "heads");
+    wait(tab, CASE, ROW177, "#heads · waiting for a reply (1)")?;
+    // A topic that waits cannot be walked, so the walk opens before this one waits.
+    memo(rig, "calm168", "title: Calm | state: quiet");
+    wait(tab, CASE, MARK_ROW, "calm168")?;
+    open_row(tab, CASE, "calm168")?;
+    tab.click_selector(CASE, "[data-panel=topic] .cl-line")?;
+    wait(tab, CASE, THERE, ".walk")?;
+    publish(&format!("{ASKED}D85 | Drop it? 1) Yes 2) No #calm168\n"));
+    wait(
+        tab,
+        CASE,
+        CHOOSE,
+        "[data-panel=topic] [data-item=D85] button[data-choice='1']",
+    )?;
+    wait(tab, CASE, WHY, "still has an answered decision.")?;
+    console_ask(rig, 78, "calm168");
+    wait(tab, CASE, WHY, "waits for a reply.")?;
+    tab.click_selector(CASE, ".walk .w-stop")?;
+    all_topics(tab)?;
+    wait(tab, CASE, ROW177, "#calm168 · waiting for a reply (1)")
+}
+
 pub(super) fn check_webneeds(tab: &mut Tab) -> Checked {
     let rig = smoke_rig();
     memo(&rig, "now", "title: Now | state: needs");
@@ -812,7 +900,8 @@ pub(super) fn check_webneeds(tab: &mut Tab) -> Checked {
         tab.click_selector("webneeds166-count", TOPICS_VIEW)?;
         needs_page(tab, &rig)?;
         drafts(tab, &rig)?;
-        answered_heads(tab, &rig)
+        answered_heads(tab, &rig)?;
+        answered_replies(tab, &rig)
     })();
     tab.call("Emulation.setTouchEmulationEnabled", touch(false));
     if let Some(id) = injected.get_str("identifier") {

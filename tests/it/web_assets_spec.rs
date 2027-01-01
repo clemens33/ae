@@ -235,23 +235,26 @@ fn the_side_panel_names_the_whole_chat_ae_above_the_topics_heading() {
     assert!(app.contains(
         r#"{id:"needs",label:"Needsyou",has:(row,pins,owed)=>row.state==="needs"||decides(row,owed)>0},"#
     ));
-    assert!(app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>replies(row)>0},"#));
+    // Which waits the group counts is the browser cell's; here only its place and name.
+    assert!(app.contains(r#"{id:"reply",label:"Waitingforareply",has:(row)=>"#));
     assert!(app.contains(r#"aria-label="Messagetoae""#));
 }
 
-/// An answered decision waits for no reply: the reply group and the row's `waiting for a
-/// reply` count the open asks only, and the walk says of an answered one what the card says.
+/// An answered decision waits for no reply: the reply group and the row do not count every
+/// wait, and the walk has words for it. What they show is the browser cell's
+/// (`answered_replies`), which no gate runs.
 #[test]
 fn smalls177_an_answered_decision_is_not_counted_as_a_reply_wait() {
     let app = compact(&source("app.mjs"));
-    for mark in [
-        r#"constreplies=(row)=>row.waits.filter((wait)=>wait.kind==="ask").length;"#,
-        "constwaits=replies(row);",
-        // The card's note ends `decision, so it cannot be closed`; the period is the walk's.
-        "stillhasananswereddecision.",
+    for old in [
+        r"has:(row)=>row.waits.length>0}",
+        "constwaits=row.waits.length;",
     ] {
-        assert_eq!(app.matches(mark).count(), 1, "{mark}");
+        assert!(!app.contains(old), "{old}");
     }
+    // The card's note ends `decision, so it cannot be closed`; the period is the walk's.
+    let words = "still has an answered decision.".replace(' ', "");
+    assert!(app.contains(&words), "{words}");
 }
 
 /// A paused draft's controls: Withdraw always, and Retry only where the server's 202 offers
