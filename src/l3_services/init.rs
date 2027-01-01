@@ -156,9 +156,15 @@ impl Choices {
 
     fn next_steps(&self, added: &[Home]) -> String {
         let name = |seat: Option<&Seat>| seat.map_or_else(|| "none".to_owned(), Seat::name);
+        let start = if self.orchestrator.is_some() && !self.ask_first {
+            "The orchestrator starts with your first session. \
+             ae list shows it, ae stop orchestrator stops it until you start ae again.\n"
+        } else {
+            ""
+        };
         format!(
             "Lead: {} ({})\nColead: {} ({})\nOrchestrator: {} ({})\nPalette: {}\n\
-             {}Next, in your project folder: ae <name>\n",
+             {}{start}Next, in your project folder: ae <name>\n",
             self.lead.name(),
             Role::Lead.description(),
             name(self.colead.as_ref()),
@@ -818,6 +824,13 @@ fn prompt_role(
     };
     if parts.model.is_none() || parts.effort.is_none() {
         writeln!(out, "{role:?}: {}", role.description())?;
+        if role == Role::Orchestrator {
+            writeln!(
+                out,
+                "It is a separate agent for all sessions and uses the same account. \
+                 Choose none for a single agent."
+            )?;
+        }
     }
     let mut say =
         |step: &str, default: &str, options: &[&str], unoffered: &[&str], escape: Option<&str>| {
@@ -1326,6 +1339,7 @@ fn run_with(
             "no supported harness on PATH; ae launches: {}",
             SUPPORTED.join(", ")
         )?;
+        writeln!(err, "Install one of them, sign in, then run ae init again.")?;
         return Ok(EXIT_FAILED);
     };
     let mut choices = match apply_args(defaults, &args, found) {

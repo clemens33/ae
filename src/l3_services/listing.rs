@@ -283,7 +283,7 @@ pub(crate) fn render_list(args: &ListArgs, world: &World) -> (String, &'static s
         (out, "")
     } else {
         let mut out = if selected.is_empty() {
-            frozen_empty_listing(args).to_owned()
+            empty_listing(args, world)
         } else {
             table_at(&selected, world.now)
         };
@@ -325,11 +325,33 @@ pub(crate) fn name_crashed(body: String, crashed: impl FnOnce() -> (Vec<String>,
     )
 }
 
-/// Frozen's three observed messages for an empty human selection.
-const fn frozen_empty_listing(args: &ListArgs) -> &'static str {
+/// Count the unknown observations in plain `ae list` before any attention or activity filter.
+pub(crate) fn unchecked_seats(world: &World) -> Option<String> {
+    let count = world
+        .sessions
+        .iter()
+        .filter(|session| session.status != Status::Stopped)
+        .flat_map(|session| &session.agents)
+        .filter(|agent| agent.observed == crate::harness_state::HarnessState::Unknown)
+        .count();
+    let noun = match count {
+        0 => return None,
+        1 => "seat",
+        _ => "seats",
+    };
+    Some(format!(
+        "No confirmed requests. ae could not check {count} {noun}. Run ae list for details."
+    ))
+}
+
+fn empty_listing(args: &ListArgs, world: &World) -> String {
     if args.selection.needs_attention {
-        "No running sessions need your attention.\n"
-    } else if args.selection.active_within_secs.is_some() {
+        return unchecked_seats(world).map_or_else(
+            || "No running sessions need your attention.\n".to_owned(),
+            |line| format!("{line}\n"),
+        );
+    }
+    if args.selection.active_within_secs.is_some() {
         "No recently active sessions.\n"
     } else if matches!(args.selection.scope, Scope::Running) {
         NOTHING_RUNNING
@@ -338,6 +360,7 @@ const fn frozen_empty_listing(args: &ListArgs) -> &'static str {
     } else {
         "No stopped ae sessions.\n"
     }
+    .to_owned()
 }
 
 /// The tabular view — three nouns.

@@ -8,118 +8,76 @@ With **1**, ae also confirms folder trust for you.
 
 ## Start a session
 
+Use a fresh folder for this example. First [install ae](install.md) and sign in to a supported agent CLI.
+If you already ran `ae init`, skip that line. This example assumes you have no session called `my-app` yet.
+
 ```bash
-cd ~/projects/my-app
+cd "$(mktemp -d "$HOME/ae-demo.XXXXXX")"
+printf '%s\n' 'Hello from my-app.' > greeting.txt
 ae init
 ae my-app
 ```
 
-By default, `ae init` proposes one lead and no standing workers (`layout = lead-solo`).
-If you skip it, the first launch still creates the broad default config. Session names are
-explicit, so the same directory can host distinct sessions. Outside tmux, redirecting input
-starts the session and prints the attach command, just like `--no-attach`.
+Select `my-app` in the app. Press **Enter** to write to the lead. Paste this request, then press **Enter** to send it.
 
-To choose both standing leads, use `--colead` on first launch with no configured workers:
-
-```bash
-ae my-app --lead opus56x --colead sol62x
+```text
+Start a second agent named reader. Ask it to read only greeting.txt and tell me the first line. Neither of you should change any files.
 ```
 
-`opus56x` and `sol62x` are seeded rows under `[profiles]`, and you can add your own. The same general form is
-`--seat <agent>=<profile>` and may be repeated. The selection persists when you stop and resume
-the session. For a single review, the lead can [spawn a critic](../reference/delegation.md).
+Watch for `reader` under `my-app`. Compare the answer with `Hello from my-app.`
+In another terminal, check whether an agent needs you:
 
-On first launch, a client may still ask for something else. Run `ae my-app --tmux` and answer in that agent's pane.
+```bash
+ae list --needs-attn
+```
+
+This list shows requests for you. To see all running agents, including any that ae could not check, run `ae list`.
+
+On its first launch, a client may ask you a question. Run `ae my-app --tmux` and answer in that agent's pane.
 
 Leave the app with `qq` (or `^C`); with `--tmux`, detach with `Ctrl+b d`. Agents keep running.
 
 ## Reattach
 
 ```bash
-ae                # open the app on your fleet
-ae my-app         # reattach this named session
-ae my-feature     # start or reattach another named session
+ae                # open the app on all sessions
+ae my-app         # return to the same folder and chat
 ```
 
 Helpers and `workspace.md` regenerate from the currently-installed ae on every start, so upgrades propagate for free.
 
 ## Ask agents to collaborate
 
-Just talk to your main agent. It already knows how to spawn others and coordinate. Examples that work as-is:
+Give the lead a second task in the same chat:
 
-- *"Get a second agent to review the changes in `src/`."*
-- *"Spin up a pair programmer to help refactor auth."*
-- *"Ask codex to verify my test plan."*
-
-Agents pick descriptive names, show up in own tmux windows, and talk to each other through generated shell helpers — no manual wiring.
-
-Under the hood, a complete first round trip looks like this:
-
-### Human terminal
-
-You need installed `ae`, tmux, git, and at least one logged-in agent CLI on `PATH`. Run `ae init` and accept or edit its proposed `[profiles]` and `[roster]`; those profile names are local configuration, not universal names. `ae init` discovers executables but does not authenticate or check model access.
-
-```bash
-cd ~/projects/my-app
-ae init
-ae doctor
-ae my-app
+```text
+Ask a new agent named checker to count the words in greeting.txt. Have it read only that file. Tell me the count, then retire checker. Change nothing.
 ```
 
-`ae my-app` starts, resumes or reattaches the named session and opens the app on it. Leave with `qq`; run it again later to return. The default launch mode is local; a `--worktree` launch additionally needs a Git repository.
+The answer should be **three**. The lead chooses a profile and runs the commands for you.
 
-### Lead and worker panes
+<details markdown="1">
+<summary>How the lead and the worker exchange a message</summary>
 
-These panes run AI TUIs, not shell prompts. Ask the lead agent to execute the commands below; the worker executes its generated reply footer. You need only run the Human terminal block. Seeing the result arrive in the lead session is proof of life.
-
-Ask the lead agent to execute a harmless read-only spawn. Replace the quoted `PROFILE` placeholder with a bare profile listed in this session's `workspace.md` before pasting:
-
-```bash
-~/.ae/sessions/my-app/spawn fact-check --using "PROFILE" -- \
-  'Read README.md; report its first heading; edit nothing.'
-```
-
-`spawn --using` also takes `profile@client` (a profile on another account) once the human approved the pair under `[client_pairs]`. By default, `spawn` uses the session's work directory. To choose another directory, use `spawn fact-check --using PROFILE --dir <absolute path>`.
-
-Use the full helper paths shown here, or the short form `ae @my-app <helper> ...`. If you type `ae state` alone, ae opens an existing session named `state` or exits 2 and shows how to run the helper. To create that session, run `ae state --local`.
-
-Ask the lead agent to execute this tracked request:
+This example uses a session whose lead has the Claude Code profile `opus56-high`.
+These are the commands the lead runs to start the worker and check the request:
 
 ```bash
-~/.ae/sessions/my-app/ask fact-check "What heading did you find? Reply in one line."
+ae @my-app spawn checker --using opus56-high -- "Read only greeting.txt. Count its words. Change nothing."
+ae @my-app requests
 ```
 
-The worker receives a generated request id and exact reply footer. The live footer already contains the real request id: copy it verbatim and replace only its message text. The illustrative form below uses `REQUEST_ID` for that already-filled id; replace `REPLACE_WITH_OBSERVED_HEADING` with the exact heading observed, never a canned heading:
+The worker uses the reply command at the end of its task. ae supplies the request ID.
+Once the lead receives the answer, it can close the worker’s pane:
 
 ```bash
-~/.ae/sessions/my-app/reply --as "fact-check" "REQUEST_ID" \
-  'Observed first heading: REPLACE_WITH_OBSERVED_HEADING'
+ae @my-app retire checker
 ```
 
-The example uses a single-quoted message body so observed text stays one argument. If it contains a single quote, have the agent serialize or escape the helper argument rather than hand-edit shell quotes.
+The [spawn helper](../reference/helpers.md) uses the session folder unless you choose another with `--dir <absolute path>`.
+Outside a session, a helper needs a session name. If no session has the name `state`, the bare helper `ae state` exits with code 2.
 
-`reply` validates the request id against the replying slot and session, then routes the answer to the asker. `--as` is advisory for the name, is recorded as the replier in the durable reply event, and is the identity fallback when pane detection fails; it cannot override slot or session checks.
-
-The worker declares its pane finished:
-
-```bash
-~/.ae/sessions/my-app/state done "Read-only check complete; no files changed."
-```
-
-After the lead accepts the answer, ask the lead agent to preserve the accepted observed result before cleanup:
-
-```bash
-~/.ae/sessions/my-app/memo add --topic fact-check \
-  'Accepted observed result: REPLACE_WITH_OBSERVED_HEADING; no files changed.'
-```
-
-Replace the memo placeholder with the same observed heading before running it; use the same safe quoting rule. Then ask the lead agent to retire the worker only after acceptance and memo preservation:
-
-```bash
-~/.ae/sessions/my-app/retire fact-check
-```
-
-Retiring removes the spawned pane and seat metadata. Workers do not self-retire; the lead owns cleanup. Retiring also closes requests involving that worker, so preserve the accepted result first. In this walkthrough's local mode, `ae end my-app` archives memory and removes ae state but does not commit, push, or own a worktree. Commit/push and managed copy/worktree cleanup belong to `--copy` and `--worktree` sessions. `ae stop my-app` preserves state for resume.
+</details>
 
 ## Check on agents without attaching
 

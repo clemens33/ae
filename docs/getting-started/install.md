@@ -94,18 +94,29 @@ Sessions, running or stopped, are migrated and relinked in the same publish (see
 
 ## Uninstall
 
-**Stop every ae session first.** Running sessions pin `ae_core` to `~/.ae/versions/V/ae-core`; deleting immutable versions while they run strands their helpers (`spawn`, `retire`, `watchdog`, and re-entry). The default uninstall removes only the public selector and leaves immutable version leaves in place:
+On macOS, if you enabled [login start](#start-sessions-at-mac-login), run `ae login-start off` first.
+
+Stop any active bridges with `ae telegram stop` or `ae teams stop`.
+Stop `ae web` with Ctrl+C in its terminal. If you started it from the app, [attach to its session](../web.md#started-by-the-app) first.
+
+Wait for your agents to finish. From a terminal outside ae, stop all sessions and confirm with `y`:
 
 ```bash
-# Default: remove only the public selector; keep immutable version leaves.
+ae stop all
+ae list
+```
+
+Continue only when `ae list` confirms that no sessions are running. Remove the command:
+
+```bash
 rm ~/.local/bin/ae
 ```
 
-After confirming that all ae sessions are stopped, remove immutable leaves if you also want to reclaim installed generations:
+To free the disk space too, give yourself write permission on the read-only versions and remove them:
 
 ```bash
-# Safe only after every ae session is stopped.
-rm -rf ~/.ae/versions
+chmod -R u+w ~/.ae/versions
+rm -r ~/.ae/versions
 ```
 
-`~/.ae/` holds your session state, config, and shared session memory; these commands do not remove that data.
+Your config, session history and shared memory stay in `~/.ae/`.

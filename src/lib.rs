@@ -5553,7 +5553,11 @@ fn run_next(
         .or_else(|| next_unsent(world))
         .or_else(|| next_ask(world));
     let Some((line, name, reason)) = named else {
-        writeln!(err, "{}", next::NOTHING)?;
+        if let Some(line) = listing::unchecked_seats(world) {
+            writeln!(err, "ae next: {line}")?;
+        } else {
+            writeln!(err, "{}", next::NOTHING)?;
+        }
         return Ok(next::EXIT_NONE);
     };
     if !args.attach {

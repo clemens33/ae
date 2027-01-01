@@ -812,6 +812,9 @@ screen, as `ae app` does: `no current status` for an empty input box, `working` 
 running turn. Where that word is not the declared one, the words follow as
 `said <state>:` (`no current status · said working: review · 12m`).
 
+If `ae list --needs-attn` finds no confirmed requests, it counts the seats marked `observed:unknown` in plain `ae list`.
+When that count is positive, ae tells you how many seats it could not check.
+
 For each damaged `meta` or `events.jsonl`, ae prints one warning on stderr.
 ae checks every session in the selected group, even when a filter such as `--needs-attn`
 hides a session. If the warning says that states are unknown, ae cannot show the seat states
@@ -1445,6 +1448,8 @@ When there is no such line either, `ae next` names a running session where an id
 owes an answer to an ask from before the session's last start:
 `<session>  attn:ask  rank:0  <seat>`, also with exit code 0. The app shows the asker under
 that seat in the sidebar.
+
+If ae has no session to name, it reports any seats it could not check, just as [`ae list --needs-attn`](#ae-list) does.
 
 A damaged journal can hide a session that needs attention. Check stderr for warnings about
 `meta` and `events.jsonl` in running sessions and sessions whose status is unknown.
