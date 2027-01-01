@@ -15,6 +15,7 @@ use std::path::PathBuf;
 /// A `UUIDv7` of 2026-09-08, and segment ids that carry the later times of the edits.
 const ID: &str = "01a08046-1974-7352-ade3-81a786200795";
 const SAME_DAY: &str = "01a0805a-59c0-7000-8000-000000000001"; // 2026-09-08 09:30 UTC
+const SAME_DAY_AGAIN: &str = "01a08068-1560-7000-8000-000000000001"; // 2026-09-08 09:45 UTC
 const LATER: &str = "01a099fe-ae80-7000-8000-000000000001"; // 2026-09-13 09:00 UTC
 const LATEST: &str = "01a09a35-9d00-7000-8000-000000000001"; // 2026-09-13 10:00 UTC
 const NEXT_MONTH: &str = "01a0fc0e-7100-7000-8000-000000000001"; // 2026-10-02 10:00 UTC
@@ -344,6 +345,30 @@ fn codexrewind171_a_bound_reading_moves_to_a_newer_file_and_follows_it() {
     rig.write(&newest, &[edited_head(L0), started(L1, "b")]);
     assert_eq!(rig.later(&mut carry, Turn::Running), Some(Turn::Running));
     rig.append(&newest, &completed(L1, "b"));
+    assert_eq!(rig.later(&mut carry, Turn::Ended), Some(Turn::Ended));
+}
+
+#[test]
+fn codexrewind171_edits_on_the_same_day_are_followed_in_their_folder() {
+    // The usual edit: the new file lies beside the first one, and the next edit beside both.
+    let rig = Rig::new("sameday");
+    rig.write(&first(), &first_rows());
+    let mut carry = Carry::new();
+    assert_eq!(
+        rig.turn(&mut carry),
+        Some(Turn::Ended),
+        "bound to the first file"
+    );
+    let once = edit("2026-09-08", "09-30-00", SAME_DAY);
+    rig.write(&once, &[edited_head(E0), started(E1, "b")]);
+    assert_eq!(rig.later(&mut carry, Turn::Running), Some(Turn::Running));
+    assert_eq!(rig.turn(&mut Carry::new()), Some(Turn::Running), "fresh");
+    let twice = edit("2026-09-08", "09-45-00", SAME_DAY_AGAIN);
+    let at = "2026-09-08T09:45:00.000Z";
+    rig.write(
+        &twice,
+        &[edited_head(at), started(at, "c"), completed(at, "c")],
+    );
     assert_eq!(rig.later(&mut carry, Turn::Ended), Some(Turn::Ended));
 }
 
