@@ -401,6 +401,25 @@ pub(super) struct FleetRead {
 }
 
 impl FleetRead {
+    fn local_sessions(
+        &mut self,
+        snapshot: &crate::liveness::Snapshot,
+        sockets: &crate::fleet_read::SocketPaths,
+        app: Option<&ServerId>,
+    ) {
+        // The picker skips sessions without an attention rank. The fleet still
+        // saw those sessions and knows which socket answered for each.
+        for session in &snapshot.sessions {
+            if let Some(live) = &session.candidate.live
+                && let Some(server) = app
+                && sockets.known_same(&live.server, server)
+                && let Some(fact @ fleet::Facts::OtherServer) = self.facts.get_mut(&live.name)
+            {
+                *fact = fleet::Facts::NotPublished;
+            }
+        }
+    }
+
     /// An incomplete read can lose the old folder before it sees the new one.
     /// Keep the last proven id of home through that gap.
     pub(super) fn follow_home(&self, home: &mut Option<String>, proof: &mut Option<String>) {
@@ -1328,6 +1347,7 @@ impl Reader {
             now,
             &mut sources,
         );
+        read.local_sessions(&snapshot, &sockets, self.server.as_ref());
         let lost = |source: &FailedSource| !matches!(source, FailedSource::Server(_));
         read.scanned = !snapshot.incomplete.iter().any(lost);
         self.follow_names(&read);
