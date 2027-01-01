@@ -1120,9 +1120,9 @@ fn paircount179_each_time_the_difference_comes_back_is_one_row() {
     let world = World::new("pc-again", "codex", &[["runs", "idle", "", "a-starts", ""]]);
     world.hooked();
     let hour_ago = Timestamp::from_epoch(Timestamp::now().epoch() - 3600);
-    let seed =
+    let note =
         format!(r#"{{"ts":"{hour_ago}","actor":"lead","action":"memo","summary":"a note"}}"#);
-    writes(&world.rig.tool.dir, &seed);
+    writes(&world.rig.tool.dir, &note);
     let mut watch = world.watch();
     let talk = &world.seats[0].1;
     // One look only: the turn ends before the next one.
