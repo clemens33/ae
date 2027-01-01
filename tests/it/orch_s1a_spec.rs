@@ -2102,6 +2102,31 @@ fn upgrade_reseeds_only_a_byte_known_old_prompt_and_preserves_every_other_byte()
     }
 }
 
+/// CONTROL: the publish of a new release changes no profile, whatever the config
+/// says today. The steps of `ae upgrade` before it have their own unit control.
+#[test]
+fn askfirst_an_upgrade_leaves_the_global_config_byte_for_byte() {
+    for (tag, config) in [
+        (
+            "askfirstyes",
+            "[profiles]\np = \"claude --permission-mode bypassPermissions\"\n[roster]\nlead = p\n",
+        ),
+        (
+            "askfirstno",
+            "[profiles]\np = \"claude\"\n[roster]\nlead = p\n[workspace]\nauto_trust = off\n\
+             orchestrator_autostart = off\n",
+        ),
+    ] {
+        let r = rig(tag);
+        let u = Upgrade::new(&r);
+        let path = u.state().join("config");
+        fs::write(&path, config).expect("a config of the owner");
+        let out = u.publish("2026.10.60");
+        assert_eq!(out.0, Some(0), "{tag}: {}", words(&out));
+        assert_eq!(read(&path), config, "{tag}");
+    }
+}
+
 #[test]
 fn a_stale_or_edited_dispatcher_prompt_never_holds_a_relay() {
     let old = include_str!("../fixtures/orchestrator/s1a-previous.config");

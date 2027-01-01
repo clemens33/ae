@@ -147,3 +147,50 @@ fn an_exact_equal_instance_aware_version_reaches_archive_for_repair() {
     assert!(urls[1].ends_with("/ae-2099.1.1-darwin-arm64.tar.gz"));
     assert_eq!(why, "spec archive reached");
 }
+
+/// CONTROL: `ae upgrade`, from the first look at a release to the handover,
+/// does not ask whether agents may act without asking and writes no config.
+#[test]
+fn askfirst_an_upgrade_asks_nothing_and_leaves_the_config() {
+    let home = super::home_fixture("askfirst", Some("2026.9.150"));
+    let config = home.join(".ae/config");
+    let text = "[profiles]\np = \"claude --permission-mode bypassPermissions\"\n";
+    fs::write(&config, text).expect("a config of the owner");
+    let root = "ae-2026.9.151-darwin-arm64";
+    let bundle = home.join(root);
+    fs::create_dir(&bundle).expect("bundle");
+    for member in [crate::shape::CORE, "install", super::MANIFEST] {
+        let path = bundle.join(member);
+        fs::write(&path, "#!/bin/sh\nexit 0\n").expect("member");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("executable");
+    }
+    let archive = home.join("bundle.tar.gz");
+    let (file, dir) = (archive.to_string_lossy(), home.to_string_lossy());
+    let packed = super::tar(&["-czf", &file, "-C", &dir, root]).expect("tar");
+    assert!(packed.status.success(), "{packed:?}");
+    let bytes = fs::read(&archive).expect("archive");
+    let manifest = format!("{}  {root}.tar.gz\n", crate::install::sha256_hex(&bytes));
+    let mut out = Vec::new();
+    let outcome = upgrade_with(
+        &home,
+        &Pin::Latest,
+        "darwin-arm64",
+        &mut out,
+        &mut |url, _, _| {
+            Ok(if url.ends_with(super::MANIFEST) {
+                manifest.clone().into_bytes()
+            } else {
+                bytes.clone()
+            })
+        },
+    );
+    assert!(
+        matches!(outcome, Ok(super::ManualOutcome::Published(_))),
+        "{:?}",
+        outcome.err()
+    );
+    let said = String::from_utf8_lossy(&out);
+    assert!(!said.contains("May agents"), "{said}");
+    assert_eq!(fs::read_to_string(&config).expect("config"), text);
+    let _ = fs::remove_dir_all(&home);
+}

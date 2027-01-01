@@ -378,6 +378,11 @@ pub(super) fn answer(rig: &Rig, prompt: &str, value: &str) {
     tmux(rig, &["send-keys", "-t", "ui:0.0", "Enter"]);
 }
 
+/// Let agents act without asking: what `ae init` wrote before it asked.
+pub(super) fn agree(rig: &Rig) {
+    answer(rig, "May agents run commands", "yes");
+}
+
 #[test]
 fn terminal_chooses_each_roles_harness_model_and_effort_separately() {
     let rig = Rig::new("roles-terminal", &["claude", "codex"]);
@@ -388,6 +393,7 @@ fn terminal_chooses_each_roles_harness_model_and_effort_separately() {
     answer(&rig, "Colead harness", "claude");
     answer(&rig, "Colead model", "claude-opus-5-6");
     answer(&rig, "Colead effort", "max");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.1-sol", "low");
@@ -404,6 +410,7 @@ fn terminal_accepts_recomputed_model_defaults_after_harness_changes() {
     answer(&rig, "Colead harness", "claude");
     answer(&rig, "Colead model", "");
     answer(&rig, "Colead effort", "");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.2-sol", "high");
@@ -415,6 +422,7 @@ fn terminal_can_choose_solo_and_skip_the_colead_model_and_effort() {
     let rig = Rig::new("roles-terminal-solo", &["claude", "codex"]);
     terminal(&rig, &["--lead", "opus56x"]);
     answer(&rig, "Colead harness", "solo");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     let config = ae::config::parse_identity(&text).expect("INI");
@@ -528,6 +536,7 @@ fn every_role_prompt_offers_the_same_models_of_the_chosen_harness() {
             }
             answer(&rig, &format!("{role} effort"), "");
         }
+        agree(&rig);
         wait_prompt(&rig, "Wrote config to");
     }
 }
@@ -549,6 +558,7 @@ fn the_orchestrator_is_asked_like_a_role_and_defaults_to_astra_at_medium() {
     answer(&rig, "Orchestrator harness", "");
     answer(&rig, "Orchestrator model [gpt-6.3-astra]", "");
     answer(&rig, "Orchestrator effort [medium]", "");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert!(
@@ -579,6 +589,7 @@ fn a_claude_orchestrator_takes_fable_at_medium_without_the_codex_flags() {
     answer(&rig, "Orchestrator harness", "claude");
     answer(&rig, "Orchestrator model [claude-fable-5-2]", "");
     answer(&rig, "Orchestrator effort [medium]", "");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let text = std::fs::read_to_string(&rig.config).expect("interactive config");
     assert_eq!(
@@ -607,6 +618,7 @@ fn the_orchestrator_prompt_takes_none_and_a_harness_without_a_model_list() {
             &["--lead", "opus56x", "--colead", "sol62x", "--palette", "a"],
         );
         answer(&rig, "Orchestrator harness", answered);
+        agree(&rig);
         wait_prompt(&rig, "Wrote config to");
         let text = std::fs::read_to_string(&rig.config).expect("interactive config");
         let config = ae::config::parse_identity(&text).expect("INI");
@@ -644,6 +656,7 @@ fn legacy_model_ids_are_still_accepted_by_flag_and_when_typed() {
     answer(&typed, "Colead harness", "claude");
     answer(&typed, "Colead model", "fable");
     answer(&typed, "Colead effort", "");
+    agree(&typed);
     wait_prompt(&typed, "Wrote config to");
     let text = std::fs::read_to_string(&typed.config).expect("interactive config");
     assert_role(&text, "lead", "codex", "gpt-6.2-astra", "high");
@@ -663,6 +676,7 @@ fn the_palette_prompt_names_each_choice() {
             "--no-orchestrator",
         ],
     );
+    agree(&rig);
     let line = prompt_line(&rig, "Palette [darcula]");
     for name in ["darcula", "a = neutral dark", "b = warmer neutrals"] {
         assert!(line.contains(name), "{name}: {line}");

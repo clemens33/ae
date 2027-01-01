@@ -11,7 +11,7 @@
 )]
 
 use super::Rig;
-use super::initroles_spec::{answer, start_init, tmux, wait_prompt};
+use super::initroles_spec::{agree, answer, start_init, tmux, wait_prompt};
 
 const LEAD: &str = "the agent you talk to";
 const COLEAD: &str = "a second lead that shares the work";
@@ -135,6 +135,7 @@ fn each_role_is_explained_above_its_first_question() {
     ] {
         answer(&rig, question, "");
     }
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let rows = screen(&rig);
     for (role, words) in [
@@ -173,6 +174,7 @@ fn a_role_that_flags_settle_is_not_explained() {
     );
     answer(&rig, "Colead model", "");
     answer(&rig, "Colead effort", "");
+    agree(&rig);
     wait_prompt(&rig, "Wrote config to");
     let rows = screen(&rig);
     let asked = place(&rows, "Colead model [");

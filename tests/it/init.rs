@@ -288,3 +288,42 @@ fn a_symlink_config_is_refused_without_touching_its_target() {
     assert_eq!(std::fs::read(&target).expect("target"), b"target\n");
     assert!(std::fs::symlink_metadata(&rig.config).is_ok_and(|meta| meta.file_type().is_symlink()));
 }
+
+/// The built program at a real terminal and without one. Every row and answer
+/// stands in the unit cells of `initaskfirst_spec`.
+#[test]
+fn askfirst_the_program_asks_a_person_and_takes_the_flag_from_a_script() {
+    let asks_first = |rig: &Rig| {
+        let text = std::fs::read_to_string(&rig.config).expect("written config");
+        assert!(text.contains("\nlead = opus56x\n"), "{text}");
+        for flag in ["bypassPermissions", "--yolo", "-a never"] {
+            assert!(!text.contains(flag), "{flag}: {text}");
+        }
+        assert!(!ae::config::global_auto_trust(Some(&rig.config)).answers());
+    };
+    let settled = [
+        "--lead",
+        "opus56x",
+        "--solo",
+        "--no-orchestrator",
+        "--palette",
+        "a",
+    ];
+    let person = Rig::new("ask-person", &["claude", "codex"]);
+    initroles_spec::start_init(&person, &settled);
+    initroles_spec::answer(&person, "May agents run commands", "no");
+    initroles_spec::wait_prompt(&person, "Wrote config to");
+    asks_first(&person);
+
+    let script = Rig::new("ask-script", &["claude", "codex"]);
+    let mut tail = vec!["init", "--ask-first"];
+    tail.extend(settled);
+    let (code, out, err) = script.run(&tail);
+    assert_eq!(code, Some(1), "{out}\n{err}");
+    assert!(err.contains("rerun with --yes"), "{err}");
+    assert!(!script.config.exists());
+    tail.push("--yes");
+    let (code, out, err) = script.run(&tail);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    asks_first(&script);
+}

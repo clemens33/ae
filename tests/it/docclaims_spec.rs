@@ -204,6 +204,31 @@ fn the_help_of_a_start_says_what_happens_without_a_terminal() {
     }
 }
 
+/// README, "Before you start" and the question of `ae init` use the same words,
+/// for what "yes" asks of the project and for what "no" does, and each of the
+/// two pages names `ae init --ask-first`, the way to say no.
+#[test]
+fn askfirst_the_first_pages_use_the_words_of_the_question() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for page in ["README.md", "docs/getting-started/before-you-start.md"] {
+        let text = std::fs::read_to_string(root.join(page)).unwrap_or_default();
+        let text = text.replace("**", "");
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for words in [
+            "run commands and change files without asking you",
+            "project that is in git",
+            "ask you first",
+            "ae init --ask-first",
+        ] {
+            assert!(text.contains(words), "{page}: {words}");
+        }
+    }
+    assert!(
+        COMMANDS.contains("[--ask-first]"),
+        "commands.md: the usage of ae init"
+    );
+}
+
 /// The first pages against the program: `ae init --colead` takes a profile, `spawn` takes a
 /// directory, a lone helper word starts nothing, ae answers the folder question of codex too, and
 /// a client that starts for the first time can ask something that only its pane shows.

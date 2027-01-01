@@ -13,7 +13,7 @@
 )]
 
 use super::Rig;
-use super::initroles_spec::{answer, start_init, tmux, wait_prompt};
+use super::initroles_spec::{agree, answer, start_init, tmux, wait_prompt};
 
 /// The flags that leave only the home questions open.
 const ROLES_DECIDED: [&str; 7] = [
@@ -122,6 +122,7 @@ fn eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client() {
     ineligible(&rig);
 
     start_init(&rig, &ROLES_DECIDED);
+    agree(&rig);
     for (client, reply) in [
         ("claude-a", "y"),
         ("claude-b", ""),
@@ -185,6 +186,7 @@ fn a_home_of_a_tool_that_is_not_installed_is_not_asked() {
             "a",
         ],
     );
+    agree(&rig);
     answer(&rig, "claude-a", "y");
     wait_prompt(&rig, "Wrote config to");
     let seen = screen(&rig);
@@ -234,6 +236,7 @@ fn yes_and_no_count_as_letters_or_words_in_any_case() {
         home_with(&rig, &format!(".{client}"), "history.jsonl");
     }
     start_init(&rig, &ROLES_DECIDED);
+    agree(&rig);
     for (client, reply, _) in replies {
         answer(&rig, client, reply);
     }
@@ -267,6 +270,7 @@ fn each_added_account_comes_with_a_lead_start_that_works() {
             "a",
         ],
     );
+    agree(&rig);
     for (client, reply) in [("claude-a", "y"), ("claude-b", "n"), ("codex-work", "y")] {
         answer(&rig, client, reply);
     }
@@ -303,6 +307,7 @@ fn the_next_command_stands_below_the_added_accounts() {
     let rig = Rig::new("homes-next", &["claude", "codex"]);
     home_with(&rig, ".claude-a", "history.jsonl");
     start_init(&rig, &ROLES_DECIDED);
+    agree(&rig);
     answer(&rig, "claude-a", "y");
     let seen = ended(&rig);
     let (_, said) = seen
@@ -344,6 +349,7 @@ fn a_forced_replacement_starts_the_lead_picked_at_the_terminal() {
         ("Lead harness", ""),
         ("Lead model", ""),
         ("Lead effort", "xhigh"),
+        ("May agents run commands", "yes"),
         ("claude-a", "y"),
     ] {
         answer(&rig, prompt, reply);
@@ -362,6 +368,7 @@ fn an_answer_that_is_neither_yes_nor_no_writes_nothing() {
     let rig = Rig::new("homes-unclear", &["claude", "codex"]);
     home_with(&rig, ".claude-a", "history.jsonl");
     start_init(&rig, &ROLES_DECIDED);
+    agree(&rig);
     answer(&rig, "claude-a", "maybe");
     wait_prompt(&rig, "config was not written");
     assert!(!rig.config.exists());

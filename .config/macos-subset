@@ -288,6 +288,7 @@ helper tests/it/idlerestart_spec.rs::orders_nothing = idlerestart_spec::drafttur
 helper tests/it/idlerestart_spec.rs::silent = idlerestart_spec::draftturn_spec::a_turn_behind_a_held_question_is_told_as_running_work
 helper tests/it/init.rs::Rig::new = init::initroles_spec::discovered_pair_defaults_to_opus56_high_and_sol62_high
 helper tests/it/init.rs::Rig::run = init::initroles_spec::discovered_pair_defaults_to_opus56_high_and_sol62_high
+helper tests/it/initroles_spec.rs::agree = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
 helper tests/it/initroles_spec.rs::answer = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
 helper tests/it/initroles_spec.rs::start_init = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client
 helper tests/it/initroles_spec.rs::tmux = init::inithomes_spec::eligible_homes_are_asked_in_name_order_and_only_a_yes_adds_a_client

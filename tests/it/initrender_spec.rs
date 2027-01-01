@@ -5,14 +5,14 @@
 
 use super::*;
 
-struct Case {
-    name: &'static str,
-    tools: &'static [&'static str],
-    flags: &'static [&'static str],
-    golden: &'static str,
+pub(super) struct Case {
+    pub(super) name: &'static str,
+    pub(super) tools: &'static [&'static str],
+    pub(super) flags: &'static [&'static str],
+    pub(super) golden: &'static str,
 }
 
-const CASES: &[Case] = &[
+pub(super) const CASES: &[Case] = &[
     Case {
         name: "none",
         tools: &[],
@@ -171,7 +171,7 @@ const CASES: &[Case] = &[
     },
 ];
 
-fn discovered(tools: &[&str]) -> Vec<Discovery> {
+pub(super) fn discovered(tools: &[&str]) -> Vec<Discovery> {
     discover_with(|tool| {
         tools
             .contains(&tool)
@@ -185,12 +185,10 @@ fn choices_for(case: &Case, found: &[Discovery]) -> Choices {
             default_choices(found).is_none(),
             "none is unreachable from ae init"
         );
-        return Choices {
-            lead: Seat::Profile("fable52h".to_owned()),
-            colead: None,
-            orchestrator: None,
-            palette: "darcula".to_owned(),
-        };
+        let mut choices = default_choices(&discovered(&["codex"])).expect("found harness");
+        choices.lead = Seat::Profile("fable52h".to_owned());
+        choices.orchestrator = None;
+        return choices;
     }
     let words: Vec<String> = case.flags.iter().map(|word| (*word).to_owned()).collect();
     let args = parse(&words).expect("documented choice flags");

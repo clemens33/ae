@@ -857,6 +857,7 @@ fn init_terminal_defaults_colead_to_solo_and_opts_in_on_typed_harness() {
     default_solo.answer("Lead effort", "");
     let colead_prompt = default_solo.answer("Colead harness", "");
     assert!(colead_prompt.contains("[solo]"), "{colead_prompt}");
+    default_solo.answer("May agents run commands", "yes");
     default_solo.wait_screen("Wrote config to");
     let solo_text = std::fs::read_to_string(&default_solo.config).expect("solo config");
     assert!(!solo_text.contains("\ncolead = "));
@@ -870,6 +871,7 @@ fn init_terminal_defaults_colead_to_solo_and_opts_in_on_typed_harness() {
     typed_pair.answer("Colead harness [solo]", "codex");
     typed_pair.answer("Colead model", "");
     typed_pair.answer("Colead effort", "");
+    typed_pair.answer("May agents run commands", "yes");
     typed_pair.wait_screen("Wrote config to");
     let pair_text = std::fs::read_to_string(&typed_pair.config).expect("pair config");
     assert!(pair_text.contains("\ncolead = sol62-high\n"));

@@ -1273,6 +1273,10 @@ fn run_with(
 mod initrender_spec;
 
 #[cfg(test)]
+#[path = "../../tests/it/initaskfirst_spec.rs"]
+mod initaskfirst_spec;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,
@@ -1542,8 +1546,8 @@ mod tests {
 
     #[test]
     fn enter_takes_every_default_including_the_orchestrators() {
-        // Lead (3), Colead harness solo (1), Orchestrator (3), Palette (1).
-        let script = "\n".repeat(8);
+        // Lead (3), Colead harness solo (1), Orchestrator (3), the question, Palette (1).
+        let script = format!("{}yes\n\n", "\n".repeat(7));
         let (choices, out, accepted) = prompted(&["claude", "codex"], &script);
         assert!(accepted, "{out}");
         let rendered = render(
@@ -1566,7 +1570,7 @@ mod tests {
     #[test]
     fn catalog_effort_options_omit_ultra_on_sol62_and_astra62() {
         for model in ["gpt-6.2-sol", "gpt-6.2-astra"] {
-            let script = format!("codex\n{model}\nmax\nsolo\nnone\n\n");
+            let script = format!("codex\n{model}\nmax\nsolo\nnone\nyes\n\n");
             let (choices, out, accepted) = prompted(&["codex"], &script);
             assert!(accepted, "{model}: {out}");
             assert!(
@@ -1586,7 +1590,7 @@ mod tests {
     #[test]
     fn a_catalog_word_the_adapter_cannot_render_is_not_offered() {
         let (choices, out, accepted) =
-            prompted(&["codex"], "codex\ngpt-6-luna\nmax\nsolo\nnone\n\n");
+            prompted(&["codex"], "codex\ngpt-6-luna\nmax\nsolo\nnone\nyes\n\n");
         assert!(accepted, "{out}");
         assert!(
             out.contains("Lead effort [high] (low, medium, high, xhigh, max): "),
@@ -1598,7 +1602,7 @@ mod tests {
     #[test]
     fn manually_entered_ultra_remains_valid_outside_the_catalog_options() {
         for (model, stem) in [("gpt-6.2-sol", "sol62"), ("gpt-6.2-astra", "astra62")] {
-            let script = format!("codex\n{model}\nultra\nsolo\nnone\n\n");
+            let script = format!("codex\n{model}\nultra\nsolo\nnone\nyes\n\n");
             let (choices, out, accepted) = prompted(&["codex"], &script);
             assert!(accepted, "{model}: {out}");
             assert_eq!(choices.lead.name(), format!("{stem}-ultra"));
@@ -1613,7 +1617,7 @@ mod tests {
     #[test]
     fn a_harness_change_recomputes_the_model_and_effort_defaults() {
         let (choices, out, accepted) =
-            prompted(&["claude", "codex"], "codex\n\n\nclaude\n\n\n\n\n\n\n");
+            prompted(&["claude", "codex"], "codex\n\n\nclaude\n\n\n\n\n\nyes\n\n");
         assert!(accepted, "{out}");
         assert_eq!(choices.lead.name(), "sol62-high");
         assert_eq!(
@@ -1630,7 +1634,7 @@ mod tests {
 
     #[test]
     fn solo_skips_the_colead_model_and_effort_and_a_flag_skips_its_own_step() {
-        let (choices, out, accepted) = prompted(&["claude", "codex"], "\n\n\nsolo\n\n\n\n\n");
+        let (choices, out, accepted) = prompted(&["claude", "codex"], "\n\n\nsolo\n\n\n\nyes\n\n");
         assert!(accepted && choices.colead.is_none(), "{out}");
         assert!(
             !out.contains("Colead model") && !out.contains("Colead effort"),
@@ -1648,7 +1652,7 @@ mod tests {
         let mut choices = apply_args(default_choices(&discovered).expect("d"), &args, &discovered)
             .expect("applied");
         let mut out = Vec::new();
-        let script = "medium\n\n\n\n\n";
+        let script = "medium\n\n\n\nyes\n\n";
         assert!(
             prompt_choices(
                 &args,
@@ -1703,7 +1707,7 @@ mod tests {
         let discovered = found(&["claude", "codex"]);
         let scratch = Scratch::new("no-scan");
         let path = scratch.0.join("config");
-        let enter = "\n".repeat(10);
+        let enter = format!("{}yes\n\n", "\n".repeat(7));
         let cases: [(&[&str], Option<&str>, bool); 4] = [
             (&["--yes", "--force"], Some(&enter), false),
             (&["--no-such-flag"], Some(&enter), false),
