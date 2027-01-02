@@ -6,10 +6,10 @@ use std::path::PathBuf;
 use crate::inventory::ServerId;
 use crate::meta::Selector;
 
-/// The config `ae` writes on a first run. `config.sample` in the repo is its
+/// The template `ae init` uses. `config.sample` in the repo is its
 /// byte-identical copy, pinned by `config_sample_is_the_seeded_config_byte_for_byte`.
 pub const DEFAULT_CONFIG: &str = concat!(
-    r##"# ae config — auto-created on first run, yours to edit. Also mirrored in the repo as
+    r##"# ae config — created by ae init, yours to edit. Also mirrored in the repo as
 # config.sample. INI-style: [section] headers, key = value, "#" starts a comment.
 # Run `ae init` to discover installed harnesses and propose a smaller starting roster.
 # New sessions read this whole file. Stopping + resuming an existing session (ae stop <name>;

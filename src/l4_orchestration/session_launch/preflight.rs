@@ -1025,8 +1025,8 @@ pub(super) fn read_workspace_values(env: &Env) -> WorkspaceValues {
 }
 
 /// The orchestrator seat's own config, seeded on its first launch once the
-/// global roster names the seat's profile. Asked after the global first-run
-/// seed, but only after the live-session reattach branch: a running seat is
+/// global roster names the seat's profile. Asked after the global config
+/// check and the live-session reattach branch: a running seat is
 /// never rebuilt or revalidated.
 pub(super) fn seed_orchestrator_seat(
     env: &Env,

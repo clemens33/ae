@@ -721,7 +721,7 @@ fn split_frozen_roster(roster: &str) -> (Option<String>, Option<String>) {
 /// The floor refusal a launch of `session` on `server` must print, or `None`
 /// when the launch may proceed.
 ///
-/// THE ONE GATE, so the public path (which seeds a first-run config) and the
+/// THE ONE GATE, so the public path (which can run ae init) and the
 /// `_launch` entry (which migrates a resumable session's meta) refuse in the
 /// same place with the same words, each BEFORE its own first write.
 ///
@@ -943,6 +943,37 @@ macro_rules! step {
     };
 }
 
+/// Ask only on a proved absence and before taking the lifecycle lock.
+pub(crate) fn ensure_config(
+    path: &Path,
+    interactive: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<ControlFlow<u8>> {
+    if !matches!(
+        crate::store::source_presence(path),
+        crate::store::SourcePresence::Absent
+    ) {
+        return Ok(ControlFlow::Continue(()));
+    }
+    if !interactive || !crate::both_terminal() {
+        writeln!(err, "No config yet. Run: ae init")?;
+        writeln!(
+            err,
+            "For scripts, ae init --yes lets agents act without asking. Use ae init --yes --ask-first for tool approvals."
+        )?;
+        return Ok(ControlFlow::Break(EXIT_FAILED));
+    }
+    writeln!(
+        out,
+        "No config yet. Answer the questions of ae init to start your session."
+    )?;
+    match crate::init::first_start(path, out, err)? {
+        0 => Ok(ControlFlow::Continue(())),
+        code => Ok(ControlFlow::Break(code)),
+    }
+}
+
 /// A session's resolved shape, once every refusal has passed.
 struct Session {
     name: String,
@@ -1033,7 +1064,7 @@ fn launch(
     ));
 
     // ---- THE tmux FLOOR, before the first thing this launch would write ----
-    // AHEAD of the lifecycle lock, migration chain and config seed. A resume
+    // AHEAD of the lifecycle lock, migration chain and config questions. A resume
     // first takes a read-only look at its recorded server so the floor is asked
     // of the server this attempt will actually use; the decision is repeated
     // under the lifecycle lock below before anything acts on it.
@@ -1057,8 +1088,15 @@ fn launch(
         running_preflight,
         err
     ));
-    // A labeled spawned seat's recorded authority is judged first: a missing
-    // global config is that seat's own refusal, not the roster's.
+    if !running_preflight && let Some(global) = &env.global {
+        // The picker, recovery, orchestrator and restore collect the launch output.
+        let interactive = restore.is_none()
+            && expected_launch.is_none()
+            && audit.is_none()
+            && env.starter != Starter::Autostart;
+        step!(ensure_config(global, interactive, out, err));
+    }
+    // The recorded seat authority precedes the roster check.
     let spawned_labels = step!(check_spawned_labels(
         plan,
         &dir,
@@ -1447,13 +1485,6 @@ fn launch(
     let seeds_orchestrator_config = session == crate::orchestrator::ORCHESTRATOR_SESSION
         && env.local.as_deref() == Some(orchestrator_config.as_path());
 
-    // The global config may be seeded before a fresh launch claims its name.
-    if let Some(global) = env.global.as_ref()
-        && let Some(code) =
-            crate::seed_default_config(global, crate::entry::DEFAULT_CONFIG, "default", err)?
-    {
-        return Ok(code);
-    }
     let orchestrator_seat = step!(adopt_recorded_config(
         &mut env,
         &dir,

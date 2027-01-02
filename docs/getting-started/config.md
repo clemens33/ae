@@ -1,9 +1,9 @@
 # Configuration
 
 Run `ae init` to discover supported harness executables on `PATH` and propose `~/.ae/config`, with a harness, model and effort picked for the lead and orchestrator (and for a colead, when you opt in with `--colead <profile>`), plus a palette and, on a terminal, any further account homes you confirm.
-It never runs a harness or checks login/model access. A first session launch still auto-creates
-the broad default when the file is absent. Its orchestrator profile is `sol62orch` (GPT-6.2 Sol
-at medium effort). With Codex available, `ae init` defaults to `astra63-medium-orch` (GPT-6.3
+It never runs a harness or checks login/model access. If a session needs a global config and the file is absent, ae asks the same questions on a terminal.
+In a script, run `ae init --yes --ask-first` before the first launch.
+With Codex available, `ae init` defaults to `astra63-medium-orch` (GPT-6.3
 Astra at medium effort). Per-project overrides go in `.ae/config` inside your project directory
 (the project file shadows the global file key by key).
 
@@ -51,7 +51,7 @@ done_confirmations = 2
 instructions = "Always write tests. Prefer TypeScript."
 ```
 
-This example runs a lead pair. The seeded config and `ae init` start a lead alone: they leave out the
+This example runs a lead pair. The sample config and `ae init` start a lead alone: they leave out the
 `colead` roster row, `workers = colead` and `layout = lead-pair`. Add those three lines, or run
 `ae init --colead <profile>`, to opt in. A user config that names a colead keeps it. The fallback for an omitted `layout` is `vertical`.
 
@@ -482,8 +482,8 @@ The threshold and floor grant no peer authority.
 | Key       | Description                                          | Default       |
 |-----------|------------------------------------------------------|---------------|
 | `main`    | `[roster]` name for the standing main seat. Under `lead-pair` this is a *technical* lifecycle anchor (reboot handover, non-retirable), not a rank | `lead` |
-| `workers` | Comma-separated `[roster]` names launched at startup. Under `lead-pair` the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). The first-run template leaves it unset: a lead alone, with builders/reviewers spawned on demand per slice and retired when done. Opt in to a pair with `workers = colead` and `layout = lead-pair` | unset |
-| `layout`  | `lead-pair` (lead and colead each get 50% of the leads' window, other workers share the next one), `lead-solo` (lead alone in its window, workers in the next one), `vertical` (side-by-side splits), `horizontal` (stacked splits). The first-run template writes `layout = lead-solo` | `vertical`    |
+| `workers` | Comma-separated `[roster]` names launched at startup. Under `lead-pair` the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). The sample config leaves it unset: a lead alone, with builders/reviewers spawned on demand per slice and retired when done. Opt in to a pair with `workers = colead` and `layout = lead-pair` | unset |
+| `layout`  | `lead-pair` (lead and colead each get 50% of the leads' window, other workers share the next one), `lead-solo` (lead alone in its window, workers in the next one), `vertical` (side-by-side splits), `horizontal` (stacked splits). The sample config uses `layout = lead-solo` | `vertical`    |
 | `copy`    | Working directory mode (see below). `worktree` is the documented spelling; `git` stays accepted. Any other value earns one note at launch and uses `local` | `local`       |
 | `watchdog`    | Auto-start the watchdog (`true` / `false`)            | `true`        |
 | `quota` | Whether ae acts on vendor quota at all (`on` / `off`); absent means `on`. When `off`, agents are never told about quota, the watchdog books no quota advisory, sends no checkpoint ask and renders no quota throttle line, and the settings menu carries no quota entry. While `on`, a scope entering `low` or worse asks every seat on it, once, to write a durable checkpoint before its subscription runs dry. `ae quota` works identically in both states. `off` wins over `quota_every_secs`; the auto reseat chooser then reads no vendor numbers and moves in declared order | `on` |
@@ -1192,7 +1192,7 @@ install-time defaults, not a statement of which models are current.
 - **CHORES/tests/simple slices:** a chore-tier profile.
 - **Orchestrator seat:** a strong model at medium effort when it decides and
   coordinates for you (recommended); a chore-tier profile only when it merely
-  shows status and passes messages on. The first-run config binds a
+  shows status and passes messages on. The sample config binds a
   cheaper profile; `ae init` proposes a strong one at medium effort.
 - **REVIEWER:** a profile from a different provider than the builder (rule 11) when usage allows.
 

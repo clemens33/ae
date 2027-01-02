@@ -315,6 +315,14 @@ a stopped session named `web` refuses. `webs` becomes a near-miss: creating a se
 
 ## `ae init`
 
+If a launch needs a missing global config, ae asks these questions before it starts a session.
+Both input and output must be terminals. A script can run `ae init --yes --ask-first` first.
+Attaching to a running session skips setup.
+
+For a new name such as `lsit`, ae checks for a command with two adjacent letters swapped.
+It also checks for `start`, `new`, `attach`, `quit`, `exit`, `kill` and `restart`.
+If you meant to create that session, answer yes or use `ae lsit --local`.
+
 `ae init` resolves `claude`, `codex`, `grok`, `agy`, `opencode`, `gemini`, and `muse` through the same
 PATH resolver as `ae doctor`. It runs no child process, performs no network or authentication
 check, and reports those limits, with the tool's sign-in command, beside each found executable.
@@ -414,14 +422,15 @@ the provider-diversity note; OpenCode and Gemini proposals keep provider status 
 With Claude or Codex alone plus a fallback harness, the standing pair remains the same-provider
 default and init names the available reviewer profile.
 
-On a terminal, Enter accepts each bracketed default. EOF, Ctrl-C, an invalid answer, or an
-overlong answer writes nothing. Without a terminal the proposal is printed but writing requires
+On a terminal, Enter accepts each bracketed default. After a wrong answer, ae lists the choices
+and repeats that question. Three wrong answers to one question, EOF, Ctrl-C or
+an overlong answer end init without writing a file. Without a terminal the proposal is printed but writing requires
 `--yes`. `--solo` keeps the lead-only default explicit and refuses `--colead-*`;
 `--no-orchestrator` removes that roster row.
 
 Before the first question, ae tells you what happens to an existing config. It explains each
-role before asking about it. After writing the config, ae lists your choices and shows how
-to start a session in your project folder with `ae <name>`.
+role before asking about it. After writing the config, ae lists your choices. A first launch continues
+with the session you requested. Standalone `ae init` shows how to start a session in your project folder.
 
 An absent config is created exclusively. When a regular config already exists, init leaves it
 byte-identical, creates `<config>.proposed` exclusively, and prints a pure-Rust unified diff.
@@ -5369,9 +5378,7 @@ session state, no worktree); onto an existing session it refuses rather than att
 because "resume this AND inherit that" has two meanings and no safe default.
 
 The parent is proved before anything is created: a refusal leaves no tmux session, no
-session state and no worktree. (On a machine with no `~/.ae/config` yet, ae still writes
-its default config — that bootstrap happens on *every* invocation, `ae help` included,
-and its notice goes to stderr.) The id and the handover/pending counts come back from
+session state and no worktree. The id and the handover/pending counts come back from
 that one proof and are recorded as they were proved, rather than re-read afterwards from
 a file another process may be deleting; an archive that is mid-publication or mid-purge
 is refused outright.

@@ -154,7 +154,12 @@ impl Choices {
             .chain(&self.orchestrator)
     }
 
-    fn next_steps(&self, added: &[Home]) -> String {
+    fn next_steps(&self, added: &[Home], launching: bool) -> String {
+        let next = if launching {
+            ""
+        } else {
+            "Next, in your project folder: ae <name>\n"
+        };
         let name = |seat: Option<&Seat>| seat.map_or_else(|| "none".to_owned(), Seat::name);
         let start = if self.orchestrator.is_some() && !self.ask_first {
             "The orchestrator starts with your first session. \
@@ -164,7 +169,7 @@ impl Choices {
         };
         format!(
             "Lead: {} ({})\nColead: {} ({})\nOrchestrator: {} ({})\nPalette: {}\n\
-             {}{start}Next, in your project folder: ae <name>\n",
+             {}{start}{next}",
             self.lead.name(),
             Role::Lead.description(),
             name(self.colead.as_ref()),
@@ -705,18 +710,20 @@ fn prompt_all(
         choices.ask_first = prompt_permissions(found, input, out)?;
     }
     if args.palette.is_none() {
-        let default = choices.palette.clone();
-        write!(
+        let default = choices.palette.as_str();
+        let question =
+            format!("Palette [{default}] (darcula, a = neutral dark, b = warmer neutrals): ");
+        choices.palette = retry(
+            input,
             out,
-            "Palette [{default}] (darcula, a = neutral dark, b = warmer neutrals): "
+            question.as_bytes(),
+            "darcula, a or b",
+            |answer| match answer {
+                "" => Some(default.to_owned()),
+                "darcula" | "a" | "b" => Some(answer.to_owned()),
+                _ => None,
+            },
         )?;
-        out.flush()?;
-        let Some(answer) = read_answer(input)? else {
-            return Ok(false);
-        };
-        if !answer.is_empty() {
-            choices.palette = answer;
-        }
     }
     Ok(validate_choices(choices, found).is_ok())
 }
@@ -736,42 +743,62 @@ fn prompt_permissions(
     out: &mut impl Write,
 ) -> io::Result<bool> {
     let tools = covered_tools(found);
-    for _ in 0..3 {
+    let mut question = Vec::new();
+    writeln!(
+        question,
+        "May agents run commands and change files without asking you?"
+    )?;
+    writeln!(
+        question,
+        "  1) yes  fewer stops. Use it in a project that is in git."
+    )?;
+    if tools.is_empty() {
         writeln!(
-            out,
-            "May agents run commands and change files without asking you?"
+            question,
+            "  2) no   You decide whether to trust the folder. Each tool keeps its own settings."
         )?;
+    } else {
         writeln!(
-            out,
-            "  1) yes  fewer stops. Use it in a project that is in git."
+            question,
+            "  2) no   each tool uses its own safety rules. You answer in the agent's pane."
         )?;
-        if tools.is_empty() {
-            writeln!(
-                out,
-                "  2) no   You decide whether to trust the folder. Each tool keeps its own settings."
-            )?;
-        } else {
-            writeln!(
-                out,
-                "  2) no   each tool uses its own safety rules. You answer in the agent's pane."
-            )?;
-            for policy in &tools {
-                writeln!(out, "          {} {}", policy.name, policy.effect)?;
-            }
+        for policy in &tools {
+            writeln!(question, "          {} {}", policy.name, policy.effect)?;
         }
-        write!(out, "Your choice (1 or 2): ")?;
+    }
+    write!(question, "Your choice (1 or 2): ")?;
+    retry(
+        input,
+        out,
+        &question,
+        "1, y or yes, or 2, n or no",
+        |answer| match answer.trim().to_ascii_lowercase().as_str() {
+            "1" | "y" | "yes" => Some(false),
+            "2" | "n" | "no" => Some(true),
+            _ => None,
+        },
+    )
+}
+
+fn retry<T>(
+    input: &mut impl Read,
+    out: &mut impl Write,
+    question: &[u8],
+    valid: &str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> io::Result<T> {
+    for _ in 0..3 {
+        out.write_all(question)?;
         out.flush()?;
         let answer = read_answer(input)?.ok_or(io::ErrorKind::InvalidData)?;
-        match answer.trim().to_ascii_lowercase().as_str() {
-            "1" | "y" | "yes" => return Ok(false),
-            "2" | "n" | "no" => return Ok(true),
-            _ => {}
+        if let Some(value) = parse(&answer) {
+            return Ok(value);
         }
+        writeln!(out, "Type {valid}.")?;
     }
     Err(io::ErrorKind::InvalidData.into())
 }
 
-/// One prompt: Enter takes `default`; a missing or unlisted answer is `InvalidData`.
 fn ask(
     input: &mut impl Read,
     out: &mut impl Write,
@@ -782,20 +809,23 @@ fn ask(
     escape: Option<&str>,
 ) -> io::Result<String> {
     let tail = escape.map_or_else(String::new, |word| format!(" or '{word}'"));
-    write!(out, "{label} [{default}] ({}{tail}): ", options.join(", "))?;
-    out.flush()?;
-    let mut answer = read_answer(input)?.ok_or(io::ErrorKind::InvalidData)?;
-    if answer.is_empty() {
-        default.clone_into(&mut answer);
+    let question = format!("{label} [{default}] ({}{tail}): ", options.join(", "));
+    let mut valid = options.to_vec();
+    for word in unoffered.iter().copied().chain(escape) {
+        if !valid.contains(&word) {
+            valid.push(word);
+        }
     }
-    if options.contains(&answer.as_str())
-        || unoffered.contains(&answer.as_str())
-        || escape == Some(answer.as_str())
-    {
-        Ok(answer)
-    } else {
-        Err(io::ErrorKind::InvalidData.into())
-    }
+    retry(
+        input,
+        out,
+        question.as_bytes(),
+        &valid.join(", "),
+        |answer| {
+            let word = if answer.is_empty() { default } else { answer };
+            valid.contains(&word).then(|| word.to_owned())
+        },
+    )
 }
 
 /// Whether init takes `effort` for `tool`'s model row `model` while the catalog's row for it lists
@@ -848,16 +878,18 @@ fn prompt_role(
     if harness.is_none() && parts.model.is_none() {
         let options: Vec<&str> = SUPPORTED
             .into_iter()
-            .filter(|tool| is_found(found, tool))
+            .filter(|tool| {
+                is_found(found, tool)
+                    && parts.effort.as_deref().is_none_or(|effort| {
+                        Pick::resolve(role, tool, None, None, Some(effort)).is_ok()
+                    })
+            })
             .collect();
+        let escape = escape.filter(|_| !parts.any());
         let default = current.map_or_else(|| escape.unwrap_or_default(), Seat::harness);
         let answer = say("harness", default, &options, &[], escape)?;
         let extra = EXTRA_ORDER.into_iter().find(|(tool, _)| *tool == answer);
         if escape == Some(answer.as_str()) || extra.is_some() {
-            // Neither has a model or effort, so a flagged one would be dropped.
-            if parts.any() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
             return Ok(extra.map(|(_, name)| Seat::Profile(name.to_owned())));
         }
         harness = Some(answer);
@@ -872,13 +904,20 @@ fn prompt_role(
         let default = kept
             .filter(|pick| pick.harness == base.harness)
             .unwrap_or(&base);
-        model = Some(say(
-            "model",
-            default.model.id,
-            &base.harness.listed(),
-            &base.harness.unlisted(),
-            None,
-        )?);
+        let mut listed = base.harness.listed();
+        let mut older = base.harness.unlisted();
+        if let Some(flag) = parts.effort.as_deref() {
+            let fits = |id: &&str| resolve(Some(id), Some(flag)).is_ok();
+            listed.retain(fits);
+            older.retain(fits);
+        }
+        let preferred = default.model.id;
+        let suggested = if listed.contains(&preferred) || older.contains(&preferred) {
+            preferred
+        } else {
+            base.model.id
+        };
+        model = Some(say("model", suggested, &listed, &older, None)?);
     }
     let mut effort = parts.effort.clone();
     if effort.is_none() {
@@ -897,7 +936,7 @@ fn prompt_role(
     resolve(model.as_deref(), effort.as_deref()).map(|pick| Some(seat(pick)))
 }
 
-fn read_answer(input: &mut impl Read) -> io::Result<Option<String>> {
+pub(crate) fn read_answer(input: &mut impl Read) -> io::Result<Option<String>> {
     let mut bytes = Vec::new();
     loop {
         let mut byte = [0_u8; 1];
@@ -1173,6 +1212,40 @@ fn unified_diff(old_path: &Path, new_path: &Path, old: &str, new: &str) -> Strin
     diff
 }
 
+fn write_new(
+    path: &Path,
+    proposal: &str,
+    starts: &str,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    if let Some(parent) = path.parent()
+        && let Err(why) = fs::create_dir_all(parent)
+    {
+        writeln!(
+            err,
+            "ae init: could not create {} ({why}).",
+            parent.display()
+        )?;
+        return Ok(EXIT_FAILED);
+    }
+    match create_exclusive(path, proposal.as_bytes(), 0o600) {
+        Ok(()) => {
+            writeln!(out, "Wrote config to {}", path.display())?;
+            write!(out, "{starts}")?;
+            Ok(0)
+        }
+        Err(why) => {
+            writeln!(
+                err,
+                "ae init: could not create {} exclusively ({why}); config left untouched.",
+                path.display()
+            )?;
+            Ok(EXIT_FAILED)
+        }
+    }
+}
+
 fn publish(
     path: &Path,
     proposal: &str,
@@ -1189,32 +1262,8 @@ fn publish(
             return Ok(EXIT_FAILED);
         }
     };
-    if let Some(parent) = path.parent()
-        && let Err(why) = fs::create_dir_all(parent)
-    {
-        writeln!(
-            err,
-            "ae init: could not create {} ({why}).",
-            parent.display()
-        )?;
-        return Ok(EXIT_FAILED);
-    }
     match (old, force) {
-        (None, _) => match create_exclusive(path, proposal.as_bytes(), 0o600) {
-            Ok(()) => {
-                writeln!(out, "Wrote config to {}", path.display())?;
-                write!(out, "{starts}")?;
-                Ok(0)
-            }
-            Err(why) => {
-                writeln!(
-                    err,
-                    "ae init: could not create {} exclusively ({why}); config left untouched.",
-                    path.display()
-                )?;
-                Ok(EXIT_FAILED)
-            }
-        },
+        (None, _) => write_new(path, proposal, starts, out, err),
         (Some(bytes), false) => {
             let Some(proposed) = proposed_path(path) else {
                 writeln!(
@@ -1294,6 +1343,23 @@ pub fn run(
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
+    discover_and_run(path, Some(tail), out, err)
+}
+
+pub(crate) fn first_start(
+    path: &Path,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    discover_and_run(path, None, out, err)
+}
+
+fn discover_and_run(
+    path: &Path,
+    tail: Option<&[String]>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stdin());
     let found = discover();
     let homes = || {
@@ -1301,7 +1367,7 @@ pub fn run(
             homes::candidates(&home, |tool| is_found(&found, tool))
         })
     };
-    run_with(
+    configure(
         path,
         tail,
         &found,
@@ -1312,19 +1378,31 @@ pub fn run(
     )
 }
 
-/// [`run`] with the discovery, the account homes and the terminal injected:
-/// `terminal` is the input to prompt on, or `None` when stdin is not a terminal,
-/// and `homes` is called only to ask about them there.
+#[cfg(test)]
 fn run_with(
     path: &Path,
     tail: &[String],
+    found: &[Discovery],
+    homes: impl FnOnce() -> Vec<Home>,
+    terminal: Option<&mut impl Read>,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> crate::error::Result<u8> {
+    configure(path, Some(tail), found, homes, terminal, out, err)
+}
+
+/// Only a launch has no init command line. It needs an exclusive creation:
+/// a proposal beside another person's concurrent init cannot start a session.
+fn configure(
+    path: &Path,
+    tail: Option<&[String]>,
     found: &[Discovery],
     homes: impl FnOnce() -> Vec<Home>,
     mut terminal: Option<&mut impl Read>,
     out: &mut impl Write,
     err: &mut impl Write,
 ) -> crate::error::Result<u8> {
-    let args = match parse(tail) {
+    let args = match parse(tail.unwrap_or_default()) {
         Ok(args) => args,
         Err(word) => {
             writeln!(err, "ae init: invalid argument or value: {word}")?;
@@ -1364,10 +1442,7 @@ fn run_with(
             None
         };
         let Some(confirmed) = confirmed else {
-            writeln!(
-                err,
-                "ae init: invalid, incomplete, or overlong answer; config was not written."
-            )?;
+            writeln!(err, "ae init: config was not written.")?;
             return Ok(EXIT_FAILED);
         };
         added = confirmed;
@@ -1408,10 +1483,14 @@ fn run_with(
         )?;
         return Ok(EXIT_FAILED);
     }
-    let next = choices.next_steps(&added);
+    let next = choices.next_steps(&added, tail.is_none());
     // Put the permission hint before the final start or review instruction, only on success.
     let mut summary = Vec::new();
-    let status = publish(path, &proposal, &next, args.force, now, &mut summary, err)?;
+    let status = if tail.is_none() {
+        write_new(path, &proposal, &next, &mut summary, err)?
+    } else {
+        publish(path, &proposal, &next, args.force, now, &mut summary, err)?
+    };
     if status == 0 && choices.ask_first {
         writeln!(
             out,

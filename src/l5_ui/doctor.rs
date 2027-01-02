@@ -1121,7 +1121,16 @@ pub fn gather(root: &Path, global: Option<&Path>, local: Option<&Path>) -> Facts
     let (mut config_error, identity, pair) = match read {
         Ok((identity, pair)) => (None, identity, pair),
         Err(why) => (
-            Some(why.to_string()),
+            Some(
+                if matches!(
+                    crate::store::source_presence(&config),
+                    crate::store::SourcePresence::Absent
+                ) {
+                    "No config yet. Run: ae init".to_owned()
+                } else {
+                    why.to_string()
+                },
+            ),
             crate::config::IdentityConfig::default(),
             false,
         ),

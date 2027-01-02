@@ -201,6 +201,10 @@ pub(crate) fn doctor_row(report: &mut doctor::Report) {
             Ok(state @ ("on" | "off")) => (Level::Ok, state),
             _ => (Level::Warn, "refused"),
         };
+        if word == "off" {
+            report.push(level, "login-start", word);
+            return;
+        }
         let words = if home.is_ok_and(|home| elsewhere(&home)) {
             ELSEWHERE
         } else {

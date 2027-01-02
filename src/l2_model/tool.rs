@@ -2849,6 +2849,19 @@ impl ToolKind {
         self.adapter().measured_version
     }
 
+    pub(crate) fn theme_picker(self, buf: &str) -> Option<PanelSpec> {
+        (self == Self::Claude && buf.contains("To change this later, run /theme")).then_some(
+            PanelSpec {
+                title: "Choose the text style that looks best with your terminal",
+                counted: ("Choose the text style ", ""),
+                hint: "↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting",
+                window: 19,
+                bodies: &[],
+                slot_bytes: 0,
+            },
+        )
+    }
+
     /// The capabilities of this harness.
     #[must_use]
     pub(crate) const fn adapter(self) -> &'static ToolAdapter {

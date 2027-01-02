@@ -688,8 +688,7 @@ impl Cells {
 
 /// The Agents body: per seat one label row, a second when its label does not
 /// fit beside its name and state, and a dim detail row under them for its
-/// newest declaration's own reason and age (`no reason given` when it left
-/// none, `reason unavailable` when the journal could not be read). The label
+/// newest declaration's own reason and age (blank for a missing reason, `reason unavailable` when the journal could not be read). The label
 /// row carries its mark, name, the client label and the model its frame drew
 /// (a missing one is left out, never guessed) and the effort, each only when
 /// known and never the profile, and its
@@ -1058,8 +1057,7 @@ fn under_name(ctx: &Ctx<'_, '_>, name: &str, words: &str, room: u16) -> Cells {
 /// The dim row under seat `name`: its newest declaration's own reason and the
 /// declaration's age, a clipped reason keeping its age. Nothing when the entry
 /// carries no declaration for it. A source the seat's state cannot be trusted
-/// from says `reason unavailable`, never an absence, and an absent declaration
-/// says `no reason given` with no age: ae never supplies a reason of its own.
+/// from says `reason unavailable`, never an absence, and a missing reason gets no row.
 fn declaration_row(
     ctx: &Ctx<'_, '_>,
     entry: &SessionEntry,
@@ -1068,6 +1066,13 @@ fn declaration_row(
 ) -> Option<Cells> {
     let agent = entry.agents.iter().find(|agent| agent.name == name)?;
     let declaration = agent.declaration.as_ref()?;
+    if entry.agent_state_is_exact()
+        && !matches!(declaration, crate::digest::Declaration::Unreadable)
+        && declaration.task().is_none()
+        && agent.typed_wait(ctx.screen.now).is_none()
+    {
+        return None;
+    }
     let (mut reason, age) = if entry.agent_state_is_exact() {
         declaration.words(ctx.screen.now)
     } else {

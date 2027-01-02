@@ -114,9 +114,8 @@ recorded config first.
   The JSON `state` keeps the seat’s declaration.
   An empty box tells you that the harness accepts input. The seat can still have work. A dim row
   under each seat carries its newest declaration's own reason and the age of the
-  declaration (`colimafix result · 12m`); `no reason given` when it left none,
-  `reason unavailable` when the journal could not be read, never a reason ae
-  made up. A seat that is idle and still owes an answer to an ask from before the session's last
+  declaration (`colimafix result · 12m`). The app omits the row when the agent gave no reason.
+  If ae cannot read the journal, the row says `reason unavailable`. A seat that is idle and still owes an answer to an ask from before the session's last
   start gets one more dim row, `open ask from <name>`. A seat at its usage limit whose reset
   the watchdog recorded has a row `resets 16:45` directly under its name. The tmux picker and pane border omit the reason and age. The picker
   says `waiting on an agent`. The border names the target when the seat declared

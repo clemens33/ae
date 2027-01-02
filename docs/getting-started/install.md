@@ -29,7 +29,11 @@ once installed), and `~/.local/bin/ae` is pointed straight at that version's
 `ae-core` — a plain symlink, and the only pointer: there is no separate
 `core/current` or `~/.ae/current` to keep in sync. Switching versions later is
 one atomic rename of that symlink. Make sure `~/.local/bin` is on your `PATH`.
-Set `AE_VERSION=2026.8.2` to pin a release.
+To install a specific release, put the version on the right of the pipe.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/clemens33/ae/main/install | AE_VERSION=2026.8.2 bash
+```
 
 Discover installed agent harnesses and write the starting config:
 

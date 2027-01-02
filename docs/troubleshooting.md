@@ -1,5 +1,9 @@
 # Troubleshooting
 
+## No config yet
+
+Run `ae init` to choose your agents and their permissions. For scripts, use `ae init --yes --ask-first` to keep each tool’s own safety rules.
+
 ## `tmux` not found
 
 Install tmux and rerun `ae doctor`. ae fails fast on startup if tmux is missing.

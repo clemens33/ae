@@ -3068,6 +3068,15 @@ fn restore_sessions(
     if launching {
         deps = doctor::check_deps(&[], err)?;
     }
+    // Restores capture individual launch output. Ask once on the caller's streams.
+    if launching
+        && deps == 0
+        && !login
+        && let Some(path) = &preamble.global
+        && let ControlFlow::Break(code) = session_launch::ensure_config(path, true, out, err)?
+    {
+        return Ok((report, code));
+    }
     if deps != 0 {
         err.flush()?;
         for v in verdicts.iter().filter(|v| v.guard.is_some()) {
@@ -4007,6 +4016,64 @@ fn finish_dispatch(
     Ok(code)
 }
 
+/// A named command from another CLI, or exactly one transposition.
+fn likely_command(name: &str) -> Option<&'static str> {
+    match name {
+        "start" | "new" | "attach" => return Some("<name>"),
+        "quit" | "exit" => return Some("stop"),
+        "kill" => return Some("end"),
+        "restart" => return Some("reboot"),
+        _ => {}
+    }
+    let &verb = entry::ROUTED_VERBS.iter().find(|verb| {
+        let mut pairs = name.bytes().zip(verb.bytes()).skip_while(|(a, b)| a == b);
+        name.len() == verb.len()
+            && matches!((pairs.next(), pairs.next()), (Some((a,b)), Some((c,d))) if a == d && b == c)
+            && pairs.all(|(a,b)| a == b)
+    })?;
+    Some(match verb {
+        "status" => "list",
+        "hub" => "orchestrator",
+        "transfer" => "help",
+        command => command,
+    })
+}
+
+fn confirm_new_name(
+    preamble: &entry::Preamble,
+    name: &str,
+    err: &mut impl Write,
+) -> std::io::Result<bool> {
+    let Some(command) = likely_command(name) else {
+        return Ok(true);
+    };
+    let session_meta = preamble.sessions().join(name).join(store::META);
+    if store::source_presence(&session_meta) != store::SourcePresence::Absent
+        || archive::kept_archives(&preamble.home).is_ok_and(|rows| rows.iter().any(|row| {
+            matches!(store::read_capped_in(&row.path, store::META, 1 << 20), Ok(store::SourceRead::Ready(bytes))
+                if meta::first_value(&bytes, "source_session") == Some(name.as_bytes()))
+        }))
+    {
+        return Ok(true);
+    }
+    let folder = board::terminal_text(&goal::printable(&preamble.cwd.to_string_lossy()));
+    let hint = format!("No session '{name}'. Did you mean ae {command}?");
+    if !both_terminal() {
+        writeln!(
+            err,
+            "{hint} To start a new session '{name}' in {folder}, run: ae {name} --local"
+        )?;
+        return Ok(false);
+    }
+    write!(
+        err,
+        "{hint} Start a new session '{name}' in {folder}? [y/N] "
+    )?;
+    err.flush()?;
+    Ok(init::read_answer(&mut std::io::stdin().lock())?
+        .is_some_and(|answer| matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")))
+}
+
 /// [`run_launch`], with the gate its served `_launch` crosses.
 #[allow(
     clippy::too_many_arguments,
@@ -4067,10 +4134,7 @@ fn run_launch_as(
         err.flush()?;
         return Ok(deps);
     }
-    // The first-run config SEEDING is not here: it is a write, and every write
-    // a launch makes belongs below the tmux floor gate. `session_launch::launch`
-    // does both, in that order, so there is exactly ONE floor decision per
-    // launch and nothing can happen between the two.
+    // The launch asks the config questions after it checks the tmux floor.
     // The NAME grammar is the launch's own and answers first, so a traversal
     // name is refused as a name rather than as a path object and the message
     // says what is actually wrong.
@@ -4081,6 +4145,13 @@ fn run_launch_as(
         write_unsafe_path(&preamble.sessions().join(hint), err)?;
         err.flush()?;
         return Ok(entry::EXIT_FAILED);
+    }
+    if user.len() == 1
+        && matches!(&gate, Gate::Caller(_, session_launch::LaunchRoute::Entry))
+        && landing_name(hint)
+        && !confirm_new_name(preamble, hint, err)?
+    {
+        return Ok(entry::EXIT_USAGE);
     }
     if land
         && plan.setup.is_none()
@@ -4433,11 +4504,7 @@ fn lstat_kind(path: &std::path::Path) -> Option<PathKind> {
     })
 }
 
-/// Write the default config, once, if there is none.
-///
-/// Called from `session_launch::launch`, BELOW its floor gate: this is the
-/// first thing a launch writes, and a machine ae will not run on has to be told
-/// so before ae leaves anything behind.
+/// Seed the orchestrator overlay only after the floor and reattach gates.
 pub(crate) fn seed_default_config(
     path: &std::path::Path,
     contents: &str,

@@ -876,6 +876,7 @@ fn approval_question(block: &str) -> bool {
 fn legacy_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPrompt> {
     if let Some(panel) = adapter
         .panel
+        .or_else(|| adapter.kind.theme_picker(buf))
         .and_then(|panel| panel_shown(buf, adapter.input, panel))
     {
         return Some(panel);
@@ -11863,6 +11864,38 @@ tail line
     /// The detector as the watchdog calls it for a claude seat.
     fn claude(buf: &str) -> Option<super::HumanPrompt> {
         super::human_prompt_class(buf, "claude")
+    }
+
+    #[test]
+    fn claude_first_start_needs_a_theme_choice_and_never_accepts_a_key_from_ae() {
+        // First start, rows 20 to 38. Only the horizontal rules are shortened.
+        let screen = r#" Choose the text style that looks best with your terminal
+ To change this later, run /theme
+
+ ❯ ✔ Auto (match terminal)
+     Dark mode
+     Light mode
+     Dark mode (colorblind-friendly)
+     Light mode (colorblind-friendly)
+     Dark mode (ANSI colors only)
+     Light mode (ANSI colors only)
+
+ ╌╌╌
+  1  function greet() {
+  2 -  console.log("Hello, World!");
+  2 +  console.log("Hello, Claude!");
+  3  }
+ ╌╌╌
+
+ ↑/↓ to navigate · enter to continue · ctrl+t to disable highlighting"#;
+        let prompt = claude(screen).expect("the theme picker");
+        assert!(prompt.question.contains("text style"));
+        assert!(!prompt.dismiss && prompt.trust.is_none());
+        assert!(claude(&screen.replacen('\n', "\n\n", 1)).is_none());
+        assert!(claude(&format!("{screen}\nReady")).is_none());
+        assert!(claude(&screen.replace("/theme", "/other")).is_none());
+        assert!(claude(&screen.replace("Choose", "Quote")).is_none());
+        assert!(codex(screen).is_none());
     }
 
     /// claude's window, read from its own adapter row.

@@ -104,21 +104,26 @@ pub(super) fn confirm(
 ) -> io::Result<Option<Vec<Home>>> {
     let mut confirmed = Vec::new();
     for home in homes {
-        write!(
-            out,
+        let question = format!(
             "Add client {} for account home ~/{}? [y/N]: ",
             home.client(),
             home.dir
-        )?;
-        out.flush()?;
-        let Some(mut answer) = super::read_answer(input)? else {
-            return Ok(None);
-        };
-        answer.make_ascii_lowercase();
-        match answer.as_str() {
-            "y" | "yes" => confirmed.push(home.clone()),
-            "" | "n" | "no" => {}
-            _ => return Ok(None),
+        );
+        match super::retry(
+            input,
+            out,
+            question.as_bytes(),
+            "yes or no",
+            |answer| match answer.to_ascii_lowercase().as_str() {
+                "y" | "yes" => Some(true),
+                "" | "n" | "no" => Some(false),
+                _ => None,
+            },
+        ) {
+            Ok(true) => confirmed.push(home.clone()),
+            Ok(false) => {}
+            Err(why) if why.kind() == io::ErrorKind::InvalidData => return Ok(None),
+            Err(why) => return Err(why),
         }
     }
     Ok(Some(confirmed))

@@ -1211,7 +1211,7 @@ pub fn run(
             )?;
             writeln!(
                 out,
-                "ae {} installed: ~/.local/bin/ae — if `ae` is not found, open a new shell or add ~/.local/bin to PATH",
+                "ae {} installed: ~/.local/bin/ae\nIf your shell cannot find ae, copy this line to your shell and its startup file:\nexport PATH=\"$HOME/.local/bin:$PATH\"\nNext: ae init",
                 published.version
             )?;
             // A WARNING, never a refusal: the install has to land on a machine
