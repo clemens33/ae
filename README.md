@@ -2,7 +2,7 @@
 
 **Run several coding agents. See at once who needs you.**
 
-[![Release: 2027.1.11](https://img.shields.io/badge/release-2027.1.11-blue.svg)](https://github.com/clemens33/ae/releases)
+[![Release: 2027.1.12](https://img.shields.io/badge/release-2027.1.12-blue.svg)](https://github.com/clemens33/ae/releases)
 [![Install: curl | bash](https://img.shields.io/badge/install-curl%20%7C%20bash-orange.svg)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 

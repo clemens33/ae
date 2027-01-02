@@ -2,6 +2,43 @@
 
 All notable changes to this project will be documented in this file.
 
+## [v2027.1.12] - 2027-01-02
+Release proof: hp whole receipt of b737a2c5590b9bc7f247b2a8ed4662ce20f2f00d
+- Cover saved card turns, bridge scheduling and doctor publisher detection
+- Read the captured bridge test report from stderr and show the exit status
+- Add the acceptance tests for a resumed Codex seat that its file decides
+- Recognize an exact live resume when the rollout retains an older launch marker
+- Collect the decided seats and refute a foreign marker between birth and stamp
+- Freeze the acceptance of lost queued messages and owed replies at done
+- Pin the shared helpers of the lost message tests on the Mac
+- Freeze a sender that moves and a journal in use at a queue loss
+- Tell the sending seat of a proved queue loss and show human replies owed at done
+- Share one two-second journal deadline across confirmed queue removals
+- Show what needs you before the memo topics in ae brief and only the newest ten topics
+- Say only 'instructions not proved' in ae list and keep those seats out of the orchestrator sweep
+- Show one ae quota row per Codex home, window and reset, with the newest reading
+- Send no orchestrator sweep for workers that only left done
+- Say that the newest trusted reading is the ae quota row
+- Hold the journal for less than the time ae waits for it
+- Give each feature link of the README a page of two minutes and end the quick start after the second task
+- Say when ae end archives and pushes, where to continue and how to leave the write box
+- Name the files that a purge removes and the CLIs that need a profile by hand
+- Wait for the box of a client only, not of the pane of the events
+- Say in ae help that reboot --digest-only ends the session and name the real preview
+- Say in ae help what end, upgrade and the transfer advice also do
+- Name in ae help what reboot starts, when end pushes and what a refused refresh keeps
+- Pin the first start without a config, repeated init questions and mistyped commands
+- Keep the first start on a terminal in the Mac subset
+- Pin where a restore asks without a config and a flag that limits later answers
+- Expect the sample config to name ae init as its writer
+- Ask before first launch and confirm likely mistyped session names
+- Use the launch terminal checks at the existing layer boundary
+- Review the self-start of the card test and drop a covered-by-nothing end row
+- Compare the recorded folder by its place and expect needs you above the agents
+- Print the recorded folder by its display form
+- Give the old launch tests a config and read the way out from ae brief
+- Give the reason for the order of refusals in the test comments
+
 ## [v2027.1.11] - 2027-01-01
 Release proof: hp whole receipt of f9ba420b24338eb216841932343e188775a79f7e
 - Pin recovery for an unanswered spawn question and run the dead seat advice through retire
