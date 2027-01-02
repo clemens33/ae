@@ -14,7 +14,7 @@ ae my-app    # start or resume this session
 ae           # see all your sessions
 ```
 
-The list of sessions needs a window of at least 90 columns and 20 rows. A smaller window shows only the chat:
+The list of sessions needs a window of at least 90 columns and 20 rows. A smaller window shows only the chat, down to 40 columns and 8 rows:
 
 ![The ae app in a narrow window: only the chat of one session, with the lead agent's answer and its question.](../assets/app-phone.svg)
 
@@ -28,7 +28,7 @@ The list of sessions needs a window of at least 90 columns and 20 rows. A smalle
 | `Esc` | Stops writing. The app keeps your text |
 | `qq` | Leaves the app. Your agents keep running |
 
-While you write, letters are text. So press `Esc` first, then `qq`, to leave.
+While you write, letters are text. So press `Esc` until the last row says `Enter writes`, then press `q` twice within two seconds.
 Press `?` outside the write box for the list of all keys.
 
 ## When an agent needs you

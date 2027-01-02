@@ -7,36 +7,42 @@ The [quick start](quick-start.md) ends with a running session called `my-app`. T
 ```bash
 ae list                 # running sessions with per-agent health
 ae list --needs-attn    # only the ones needing you
-ae next                 # name the top session needing attention
+ae next                 # name the session to look at next
 ```
 
 `ae @my-app peek reader` prints the recent output of the agent `reader`.
 
 ## Finish up
 
+First see what ae would archive. This ends nothing and writes nothing:
+
 ```bash
-ae end my-app      # archive its memory, then remove its state
-ae rm my-app       # the same command under another name
+ae archive preview my-app
 ```
+
+Then end the session:
+
+```bash
+ae end my-app --keep-history    # archive its memory, then remove its state
+```
+
+`ae rm` is the same command under another name.
+ae archives the goal, memo, event log and request payloads to `~/.ae/archive/<session-uuid>/` and prints the ID and the path.
+If ae cannot write the archive, the end fails and ae deletes nothing.
+Without `--keep-history`, the setting `purge_agent_history = true` skips the archive and deletes the agents' conversation files. It is off by default.
 
 Session state is in `~/.ae/sessions/`, not in your project.
-A session that you started with `--copy` or `--worktree` also commits new work. If `origin` exists, ae pushes it to the branch `ae/my-app`.
+A session that you started with `--copy` or `--worktree` also commits new work.
+If `origin` exists and no remote branch has that commit yet, ae pushes it to the branch `ae/my-app`.
 
-Before it removes that state, `ae end` **archives the session's memory** — goal, memo,
-event log, request payloads — to `~/.ae/archive/<session-uuid>/`, and prints the id and
-path. The archive is mandatory: if it cannot be written, the end fails and nothing is
-deleted. See what it would contain first, without ending anything:
+To continue later, go back to the project folder and start a new session from the archive:
 
 ```bash
-ae archive preview my-app      # stdout is the digest; writes nothing
-```
-
-Pick it up later in a fresh session — the new lead is told to read the digest before it
-starts:
-
-```bash
+cd <your project folder>
 ae my-app --from <archive-uuid>
 ```
+
+The archive gives the new session its memory and goal, not its folder. ae tells the new lead to read the archive first.
 
 When the agent is out of context but the *work* isn't, do both in one move — archive, end,
 and relaunch the same name continuing from that archive:
