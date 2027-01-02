@@ -898,9 +898,9 @@ fn init_without_force_never_rewrites_existing_colead_config() {
 }
 
 #[test]
-fn seeded_default_config_is_solo_and_first_launch_records_solo_lead_role() {
+fn the_sample_config_is_solo_and_a_launch_on_it_records_the_solo_lead_role() {
     assert_eq!(DEFAULT_CONFIG, include_str!("../../config.sample"));
-    let cfg = parse_identity(DEFAULT_CONFIG).expect("seeded INI");
+    let cfg = parse_identity(DEFAULT_CONFIG).expect("sample INI");
     assert_eq!(cfg.main.as_deref(), Some("lead"));
     assert_eq!(cfg.workers, None);
     assert!(!cfg.roster.iter().any(|(r, _)| r == "colead"));
@@ -913,7 +913,7 @@ fn seeded_default_config_is_solo_and_first_launch_records_solo_lead_role() {
 
     let rig = SessRig::new("seeded-launch");
     rig.install_claude();
-    std::fs::remove_file(&rig.config).ok();
+    std::fs::write(&rig.config, DEFAULT_CONFIG).expect("the sample config");
     let (code, out, err) = rig.run(&["--local", "seedsolo", "--no-attach"]);
     assert_eq!(code, Some(0), "{out}\n{err}");
     let meta = rig.meta("seedsolo");

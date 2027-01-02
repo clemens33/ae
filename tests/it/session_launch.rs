@@ -2171,15 +2171,13 @@ fn seat_profile_flags_refuse_unknown_words_before_session_state_is_written() {
 }
 
 #[test]
-fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() {
+fn a_fresh_home_validates_seat_profiles_against_the_config_before_it_writes_state() {
     if skip() {
         return;
     }
     let rig = Rig::new("seat-fresh-default", &["claude", "codex"], None);
-    assert!(
-        std::fs::remove_file(&rig.config).is_ok(),
-        "config starts absent"
-    );
+    let kept = || std::fs::read_to_string(&rig.config).unwrap_or_default();
+    std::fs::write(&rig.config, ae::entry::DEFAULT_CONFIG).expect("the sample config");
 
     let (code, stdout, stderr) = rig.launch(&["--local", "lnfreshbad", "--lead", "missing"]);
     assert_eq!(code, Some(2), "stdout: {stdout}\nstderr: {stderr}");
@@ -2187,10 +2185,14 @@ fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() 
         stderr.contains("unknown profile 'missing'")
             && stderr.contains("Known profiles:")
             && stderr.contains("fable52h"),
-        "the embedded defaults decide the refusal: {stderr}"
+        "the sample config decides the refusal: {stderr}"
     );
     assert!(!rig.home.exists(), "an invalid override writes no state");
-    assert!(!rig.config.exists(), "an invalid override seeds no config");
+    assert_eq!(
+        kept(),
+        ae::entry::DEFAULT_CONFIG,
+        "an invalid override changes no config"
+    );
 
     let mut command = rig.launch_command_with_server(
         "socket",
@@ -2216,13 +2218,13 @@ fn a_fresh_home_validates_seat_profiles_against_the_default_before_seeding_it() 
         "stdout: {stdout}\nstderr: {stderr}"
     );
     assert_eq!(
-        std::fs::read_to_string(&rig.config).unwrap_or_default(),
+        kept(),
         ae::entry::DEFAULT_CONFIG,
-        "validation and seeding use the same snapshot"
+        "a launch changes no config"
     );
     assert!(
         rig.meta("lnfreshgood").contains("profile.main=fable52h\n"),
-        "the validated default override reaches meta"
+        "the validated override reaches meta"
     );
 }
 

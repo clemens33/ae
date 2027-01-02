@@ -362,9 +362,20 @@ impl Boxed {
             .to_owned()
     }
 
-    /// What `ae list` says of this seat when ae can resume its conversation. The
-    /// records of the watchdog stay as they are.
-    fn listed_with_a_conversation(&self) -> String {
+    /// The line of `ae brief` about the instructions of this seat. `ae list` says only
+    /// that they are not proved.
+    fn briefed(&self) -> Option<String> {
+        let card = command(&self.rig, &["brief", &self.rig.home]);
+        assert!(card.contains(self.agent), "the card shows the seat: {card}");
+        let seat = format!(": {} ", self.agent);
+        card.lines()
+            .find(|line| line.starts_with("  instructions ") && line.contains(&seat))
+            .map(str::to_owned)
+    }
+
+    /// What `ae list` and `ae brief` say of this seat when ae can resume its
+    /// conversation. The records of the watchdog stay as they are.
+    fn told_with_a_conversation(&self) -> (String, Option<String>) {
         let dir = &self.rig.tool.dir;
         let meta = dir.join("meta");
         let bare = read(&meta);
@@ -384,15 +395,20 @@ impl Boxed {
             ae::meta::rewrite(dir, &format!("{key}.{slot}"), Some(value))
                 .expect("SETUP: a row of its conversation");
         }
-        let line = self.listed();
+        let told = (self.listed(), self.briefed());
         fs::write(&meta, bare).expect("SETUP: the records as they were");
-        line
+        told
     }
 
     /// The way out that works: a refresh refuses while the box holds text, so a
     /// person clears the input box first.
     fn assert_way_out(&self) {
-        let line = self.listed_with_a_conversation();
+        let (listed, briefed) = self.told_with_a_conversation();
+        assert!(
+            listed.ends_with(" · instructions not proved"),
+            "the list says only the short words: {listed}"
+        );
+        let line = briefed.expect("the brief names the instructions of the seat");
         let refresh = format!("ae refresh {} {}", self.rig.home, self.agent);
         let (first, _) = line
             .split_once(&refresh)
@@ -795,7 +811,7 @@ fn a_scrolled_box_gets_no_enter() {
 }
 
 #[test]
-fn an_old_box_without_a_receipt_stays_and_the_list_names_the_way_out() {
+fn an_old_box_without_a_receipt_stays_and_the_brief_names_the_way_out() {
     let seat = pair("fbold", WIDE);
     let old = format!(
         "⟦ae:msg from watchdog⟧[-] LONG BODY 25807 B in your session dir: messages/context-1798436250-{LAUNCH}.instructions-update.2ab5d8.txt — INSTRUCTIONS UPDATE (ae 2026.12.137): read it fully; it replaces your session instructions ⟧-⟧"
@@ -815,6 +831,8 @@ fn an_old_box_without_a_receipt_stays_and_the_list_names_the_way_out() {
     seat.drawn("an empty box", |screen| !screen.contains("⟧-⟧"));
     stepper.steps(2);
     seat.assert_landed(INSTRUCTIONS, 0);
-    let line = seat.listed().to_lowercase();
-    assert!(!line.contains("clear"), "nothing is left to clear: {line}");
+    for line in [Some(seat.listed()), seat.briefed()].into_iter().flatten() {
+        let line = line.to_lowercase();
+        assert!(!line.contains("clear"), "nothing is left to clear: {line}");
+    }
 }

@@ -189,12 +189,12 @@ fn launchx2_running_reattach_ignores_launch_only_config_errors_without_republish
 }
 
 #[test]
-fn launchx2_foreign_live_name_refuses_before_config_seed_or_session_state() {
+fn launchx2_foreign_live_name_refuses_before_session_state() {
     require_tmux();
     let rig = Rig::idle("lx2-foreign");
     let session = "lx2Foreign";
     let pane = bare_session(&rig, &rig.sock, session);
-    std::fs::remove_file(&rig.config).expect("unseeded config");
+    let config = std::fs::read(&rig.config).expect("the config of this person");
     let mut launch = command(&rig, session, None);
     let log = launchx_trace_command(&mut launch, &rig.scratch);
     let result = launch.output().expect("foreign-session refusal");
@@ -204,7 +204,11 @@ fn launchx2_foreign_live_name_refuses_before_config_seed_or_session_state() {
         String::from_utf8_lossy(&result.stderr),
         "Error: tmux session 'lx2Foreign' exists but is not an ae session.\n"
     );
-    assert!(!rig.config.exists(), "refusal seeded config");
+    assert_eq!(
+        std::fs::read(&rig.config).expect("the same config"),
+        config,
+        "refusal changed the config"
+    );
     assert!(
         !rig.dir(session).exists(),
         "refusal published session state"
@@ -227,12 +231,12 @@ fn launchx2_foreign_live_name_refuses_before_config_seed_or_session_state() {
 }
 
 #[test]
-fn launchx2_reserved_main_and_worker_actors_refuse_before_default_seed() {
+fn launchx2_reserved_main_and_worker_actors_refuse_before_session_state() {
     require_tmux();
     for (actor, worker) in [("human", false), ("watchdog", true), ("ae", false)] {
         let rig = Rig::idle("lx2-actor");
         let session = "lx2Actor";
-        std::fs::remove_file(&rig.config).expect("unseeded global config");
+        let config = std::fs::read(&rig.config).expect("the global config");
         let local = rig.scratch.join("identity-overlay");
         std::fs::write(&local, format!(
             "[profiles]\nidle = \"sleep 600\"\n[roster]\nlead = idle\n{actor} = idle\n[workspace]\nmain = {}\nworkers = {}\n",
@@ -249,13 +253,63 @@ fn launchx2_reserved_main_and_worker_actors_refuse_before_default_seed() {
                 "Error: agent name '{actor}' is reserved for ae's journal actors; pick another name.\n"
             )
         );
-        assert!(
-            !rig.config.exists(),
-            "reserved actor seeded the global config"
+        assert_eq!(
+            std::fs::read(&rig.config).expect("the same global config"),
+            config,
+            "reserved actor changed the global config"
         );
         assert!(!rig.dir(session).exists(), "reserved actor published state");
         assert!(!rig.home.join("sessions/.lifecycle.lx2Actor.lock").exists());
         assert!(!launchx_trace_text(&log, &rig.scratch, false).contains("\tnew-session\t"));
+    }
+}
+
+/// Without a config ae names `ae init` before it judges anything else of the line. The owner accepts
+/// this order, because ae writes nothing and leaves the foreign session alone. The two tests above
+/// hold the refusals of a person who has a config.
+#[test]
+fn launchx2_a_missing_config_is_named_before_any_other_refusal() {
+    require_tmux();
+    for case in ["foreign name", "reserved actor", "unknown profile"] {
+        let rig = Rig::idle("lx2-noconfig");
+        let session = "lx2NoConfig";
+        std::fs::remove_file(&rig.config).expect("no config");
+        let name = if case == "foreign name" {
+            session
+        } else {
+            "keeper"
+        };
+        let pane = bare_session(&rig, &rig.sock, name);
+        let overlay = rig.scratch.join("identity-overlay");
+        std::fs::write(
+            &overlay,
+            "[profiles]\nidle = \"sleep 600\"\n[roster]\nhuman = idle\n[workspace]\nmain = human\n",
+        )
+        .expect("an overlay with a reserved name");
+        let mut launch = command(
+            &rig,
+            session,
+            (case == "reserved actor").then_some(overlay.as_path()),
+        );
+        if case == "unknown profile" {
+            launch.args(["--lead", "missing"]);
+        }
+        let result = launch.output().expect("launch without a config");
+        assert_eq!(result.status.code(), Some(1), "{case}: {result:?}");
+        assert!(result.stdout.is_empty(), "{case}: {result:?}");
+        let why = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            why.starts_with("No config yet. Run: ae init\n"),
+            "{case}: {why}"
+        );
+        assert!(!why.contains("Error:"), "{case}: one reason: {why}");
+        assert!(!rig.config.exists(), "{case}: a config was written");
+        assert!(!rig.dir(session).exists(), "{case}: session state");
+        let lock = format!("sessions/.lifecycle.{session}.lock");
+        assert!(!rig.home.join(lock).exists(), "{case}: a lock stays");
+        assert_eq!(rig.sessions(), [name], "{case}: no session more or less");
+        let (ok, there) = rig.tmux(&["display-message", "-p", "-t", &pane, "#{pane_id}"]);
+        assert!(ok && there.trim() == pane, "{case}: {there}");
     }
 }
 
@@ -455,6 +509,7 @@ fn launchx2_solo_with_a_managed_flag_keeps_the_colead() {
     stop(&rig, session);
     let solo = |flags: &[&str]| {
         ae().env("AE_HOME", &rig.home)
+            .env("CONFIG_FILE", &rig.config)
             .env("AE_NO_AUTOSTART", "1")
             .env("AE_TMUX_SERVER", &rig.sock)
             .env_remove("AE_SESSION")
@@ -467,7 +522,10 @@ fn launchx2_solo_with_a_managed_flag_keeps_the_colead() {
     let record = || ["meta", "events.jsonl"].map(|file| std::fs::read(rig.dir(session).join(file)));
     let before = record().map(Result::ok);
     for flag in ["--worktree", "--copy"] {
-        assert_eq!(solo(&[flag]).status.code(), Some(1), "{flag}");
+        let denied = solo(&[flag]);
+        assert_eq!(denied.status.code(), Some(1), "{flag}: {denied:?}");
+        let why = String::from_utf8_lossy(&denied.stderr);
+        assert!(why.contains("is local. Resume with --local"), "{why}");
         assert_eq!(record().map(Result::ok), before, "{flag}: record changed");
     }
     assert!(rig.meta(session).contains("seat.worker.0=colead"));
