@@ -621,7 +621,7 @@ fn firststart_a_mistyped_command_at_a_terminal_asks_first() {
     first.starts_in_the_project("lsit");
 }
 
-/// CONTROL: the owner types new names every day and wants no question there.
+/// CONTROL: people type new names every day. An ordinary new name needs no question.
 ///
 /// Kills: a rule for one wrong, missing or added letter.
 #[test]

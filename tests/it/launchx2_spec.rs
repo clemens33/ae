@@ -264,9 +264,9 @@ fn launchx2_reserved_main_and_worker_actors_refuse_before_session_state() {
     }
 }
 
-/// Without a config ae names `ae init` before it judges anything else of the line. The owner accepts
-/// this order, because ae writes nothing and leaves the foreign session alone. The two tests above
-/// hold the refusals of a person who has a config.
+/// Without a config ae names `ae init` before it looks at a foreign session of that name, at the
+/// roster or at a profile flag. This order is safe, because ae writes nothing and leaves the foreign
+/// session alone. With a config, the two tests above and the test of a fresh home hold the refusals.
 #[test]
 fn launchx2_a_missing_config_is_named_before_any_other_refusal() {
     require_tmux();
