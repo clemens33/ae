@@ -207,12 +207,12 @@ function keepSeen(book, rows, active, write) {
       }
     }
   }
-  if (!write || book.paused) {
+  if (!write) {
     return;
   }
-  if (!active) {
-    seen.all = Math.max(seen.all, book.high);
-  } else if (newestOf(rows, active) > seenOf(seen, active)) {
+  if (!active && book.atEnd()) {
+    seen.all = Math.max(seen.all, book.allHigh);
+  } else if (active && newestOf(rows, active) > seenOf(seen, active)) {
     seen.topics.set(active, newestOf(rows, active));
   }
   const kept = [...seen.topics].sort().sort((one, other) => other[1] - one[1]).slice(0, SEEN_MAX);
@@ -262,6 +262,8 @@ function admit(book, state) {
   });
   // A turn stamped later than the server read it must not make later turns old.
   book.high = Math.max(book.high, Math.min(newest, state.read_at * 1000000));
+  // The host gives the read second, but a reply within it can have a fraction.
+  book.allHigh = Math.min(newest, state.read_at * 1000000 + 999999);
   // A missing turn is remembered while it is recent enough to pass for new when it
   // returns, as the turns of a transcript that one poll could not read do. The
   // ones that went missing last come first here; past MISSING_MAX the rest are
@@ -654,6 +656,7 @@ function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
+  book.atEnd = () => pinned.current && !document.hidden && box.current?.clientHeight > 0;
   // The state's turns of this view, the rows it shows, and the keys it showed
   // when the reader was last at the newest turn.
   const liveRows = useRef([]);
@@ -662,15 +665,14 @@ function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   const [unseen, setUnseen] = useState(0);
   const mark = () => new Set(shownRows.current.map((row) => row.key));
   const caught = () => {
-    if (book.paused) {
-      book.paused = false;
+    if (!pinned.current) {
+      pinned.current = true;
       keepRead.current(true);
     }
     seen.current = mark();
     setUnseen(0);
   };
   const toNewest = useCallback(() => {
-    pinned.current = true;
     caught();
     if (end.current) {
       end.current.scrollIntoView({ block: "end" });
@@ -682,11 +684,13 @@ function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   useEffect(() => () => report(null), []);
   const onScroll = useCallback((event) => {
     const box = event.currentTarget;
-    pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
-    if (pinned.current) {
+    if (!box.clientHeight) {
+      return;
+    }
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 48) {
       caught();
     } else {
-      book.paused = true;
+      pinned.current = false;
     }
   }, []);
   useEffect(() => {
@@ -719,13 +723,14 @@ function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   liveRows.current = live;
   shownRows.current = rows;
   if (!seen.current) {
-    book.paused = false;
     seen.current = mark();
   }
   if (boundary.current === undefined && chat.rows.length) {
     boundary.current = first;
   }
-  if (!pinned.current && !boundary.current) {
+  if (!tag && !book.atEnd() && !boundary.current) {
+    boundary.current = first;
+  } else if (tag && !pinned.current && !boundary.current) {
     boundary.current = live.find((row) => row.voice !== "you" && !seen.current.has(row.key))?.key || null;
   }
   // Two copies can share a key. Only the first gets the line.
@@ -3949,7 +3954,7 @@ function App() {
   const [, reread] = useState(0);
   const keepRead = useRef(null);
   keepRead.current = (write) => state && keepSeen(book.current, state.chat.rows, active, write);
-  useEffect(() => void keepRead.current(true), [state, active]);
+  useEffect(() => void keepRead.current(true), [state, active, view]);
   useEffect(() => {
     const changed = (event) => {
       if (event.key === SEEN_KEY) {
@@ -4283,6 +4288,7 @@ function App() {
     };
     const wake = () => {
       if (ready && !document.hidden) {
+        keepRead.current(true);
         poll();
       }
     };
