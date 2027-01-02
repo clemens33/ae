@@ -527,20 +527,20 @@ fn hidden_chat(tab: &mut Tab, path: &Path) -> Checked {
     two_replies(tab, path, 16, "#t2-01 ")
 }
 
-fn two_replies(tab: &mut Tab, path: &Path, second: u8, tag: &str) -> Checked {
+fn two_replies(tab: &mut Tab, path: &Path, second: u8, prefix: &str) -> Checked {
     const CHECK: &str = "t2-background-poll";
     let first = format!("T2 away {second}");
     let next = format!("T2 returned {second}");
     // The background poll brings the first reply. The wake poll brings the second.
     wait(tab, CHECK, FRESH_READ, "")?;
     script(tab, CHECK, HIDE)?;
-    turn(path, second, "T2 away", &format!("{tag}{first}"));
+    turn(path, second, "T2 away", &format!("{prefix}{first}"));
     let shown = |text: &str| format!(r#"[{{"t2-02":"3"}},"{text}"]"#);
     wait(tab, CHECK, BADGES, &shown(&first))?;
     let unread = "return {ok: localStorage.getItem('ae-web-seen') === window.__t2Read};";
     tab.holds(CHECK, unread, "")?;
     wait(tab, CHECK, FRESH_READ, "")?;
-    turn(path, second + 1, "T2 back", &format!("{tag}{next}"));
+    turn(path, second + 1, "T2 back", &format!("{prefix}{next}"));
     script(tab, CHECK, SHOW)?;
     wait(tab, CHECK, BADGES, &shown(&next))?;
     tab.holds(CHECK, BOUNDARY, &first)
