@@ -403,6 +403,8 @@ The Gemini CLI adapter is legacy and agy supersedes it. The supported clients ar
 | **Paste chip** (`InputSpec::paste_chip`) | `[Pasted text #K +N lines]` (2.1.332). Version 2.1.358 draws `+1 line` for one break. ae accepts `line` or `lines` for the exact positive count N of CR and LF characters. With none, both versions draw `[Pasted text #K]`. | `[Pasted Content N chars]`, N = the payload's Unicode scalar values (0.172.0) | none | none | none | none: unmeasured, exact text only | none |
 | **`_run` re-run** | exact resume when the recorded id passes the tool's store probe (or the tool has no probe); a gone conversation takes the fallback above; the installed pane line names the command link, so the re-run survives `ae upgrade`. The `relaunch` helper is that re-run performed FOR a proven-dead seat, under the lifecycle lock | same | same | same | same | same | same |
 
+- For Codex file state, the watchdog also accepts an exact `resume UUID` when the recorded process birth and rollout ID match.
+  A foreign developer marker dated at or after that birth vetoes this proof in the bounded prefix and tail or subsequent reads. The reader skips the middle.
 - **Claude keeps the prompt of the first request.** Claude Code 2.1.267 and later records the system
   prompt at the first request of a conversation and sends that record again on each resume. An exact
   resume adds `--system-prompt-snapshot off` when the record can differ from this start's prompt: the

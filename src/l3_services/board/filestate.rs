@@ -30,6 +30,8 @@ pub(crate) struct Seen {
     path: PathBuf,
     stamp: Option<std::fs::Metadata>,
     since: i64,
+    /// Process birth for an exact Codex resume, proved once for this binding.
+    resumed: Option<i64>,
     /// The id of the last turn: Codex's turn, or the prompt of Claude's last user row.
     turn: String,
     /// The time of the last Claude row that decided, in milliseconds.
@@ -50,6 +52,51 @@ pub(crate) struct Seen {
     /// Codex supplies the hook state with a class even for ends without a start.
     /// A Grok failure stays with the measurement.
     end: Option<Class>,
+}
+
+/// ps flattens arguments. Accept only the measured prefix: ae moves config pairs
+/// behind the id, and a prompt or a config value can itself say "resume <id>".
+fn resume_args(args: &str, id: &str) -> bool {
+    let mut words = args.split_ascii_whitespace();
+    let Some(program) = words.next() else {
+        return false;
+    };
+    if program.rsplit('/').next() != Some("codex") || !crate::archive::is_canonical_uuid(id) {
+        return false;
+    }
+    loop {
+        match words.next() {
+            Some("--yolo" | "--dangerously-bypass-approvals-and-sandbox") => {}
+            Some("-m" | "--model" | "-a" | "--ask-for-approval" | "-s" | "--sandbox")
+                if words.next().is_some_and(|value| !value.starts_with('-')) => {}
+            Some(flag) if flag.strip_prefix("--model=").is_some_and(|m| !m.is_empty()) => {}
+            Some("resume") => {
+                return words.next() == Some(id)
+                    && words.next().is_none_or(|w| {
+                        matches!(w, "-c" | "--config" | "-C") || w.starts_with("--config=")
+                    });
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn resume_birth(pid: u32, stamp: i64, id: &str) -> Option<i64> {
+    let (true, raw) = crate::transport::run_ps_observed(&crate::procs::PsArgv::args_of(&[pid]))?
+    else {
+        return None;
+    };
+    // The injected instructions can span lines. Only the first line names the subcommand.
+    let table = crate::procs::parse_stat_table(raw.lines().next()?)?;
+    let [(process, state)] = table.as_slice() else {
+        return None;
+    };
+    if process.pid != pid || state.starts_with(['Z', 'X']) || !resume_args(&process.comm, id) {
+        return None;
+    }
+    // ae stamps the launch after observing exec. ps can round the birth up one second.
+    let born = crate::forkid::epoch(pid)?;
+    (born <= stamp.saturating_add(1)).then_some(born.min(stamp))
 }
 
 impl Seen {
@@ -79,9 +126,8 @@ impl Seen {
             return None;
         }
         let pid = self.start.rsplit_once(':')?.1.parse().ok()?;
-        self.since = meta
-            .launch_epoch(slot)
-            .or_else(|| crate::forkid::epoch(pid))?;
+        let stamp = meta.launch_epoch(slot);
+        self.since = stamp.or_else(|| crate::forkid::epoch(pid))?;
         let super::BoardSpec::Stream(stream) = tool.adapter().board else {
             return None;
         };
@@ -100,6 +146,9 @@ impl Seen {
         self.retry = 0;
         if self.path == path {
             return Some(());
+        }
+        if tool == ToolKind::steered() {
+            self.resumed = stamp.and_then(|at| resume_birth(pid, at, &self.id));
         }
         self.stamp = None;
         self.path = path;
@@ -236,6 +285,9 @@ impl Seen {
                 {
                     return false;
                 }
+                if self.resumed.is_some() {
+                    self.header = Header::Mine;
+                }
                 continue;
             }
             let Some(row) = record_text(bytes) else {
@@ -247,6 +299,13 @@ impl Seen {
             }
         }
         clean
+    }
+
+    /// Old markers predate the resume. Appended turns cannot restore a vetoed resume.
+    fn ignore_marker(&self, at: Option<i64>) -> bool {
+        self.resumed.is_some_and(|birth| {
+            self.header == Header::Foreign || at.is_some_and(|epoch| epoch < birth)
+        })
     }
 
     fn consume(
@@ -265,13 +324,14 @@ impl Seen {
         if row.get("schema_version").is_some() || row.get("row_version").is_some() {
             return None;
         }
-        let fresh = || {
-            let at = Timestamp::parse_micros(row.get_str("timestamp")?)?;
-            (at / 1_000_000 >= self.since).then_some(())
-        };
+        let epoch = || Some(Timestamp::parse_micros(row.get_str("timestamp")?)? / 1_000_000);
+        let fresh = || (epoch()? >= self.since).then_some(());
         if tool == ToolKind::steered() {
             if codex::carries(&row, "AE_CODEX_LAUNCH_ID=") {
                 let mine = codex::carries(&row, &format!("AE_CODEX_LAUNCH_ID={launch}"));
+                if self.ignore_marker(epoch()) {
+                    return Some(());
+                }
                 self.header = if mine { Header::Mine } else { Header::Foreign };
                 (self.state, self.end) = ("", None);
             }
