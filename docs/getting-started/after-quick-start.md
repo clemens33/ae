@@ -29,7 +29,7 @@ ae end my-app --keep-history    # archive its memory, then remove its state
 `ae rm` is the same command under another name.
 ae archives the goal, memo, event log and request payloads to `~/.ae/archive/<session-uuid>/` and prints the ID and the path.
 If ae cannot write the archive, the end fails and ae deletes nothing.
-Without `--keep-history`, the setting `purge_agent_history = true` skips the archive and deletes the agents' conversation files. It is off by default.
+Without `--keep-history`, the setting `purge_agent_history = true` skips the archive and deletes the conversation files that ae can identify and remove. It is off by default.
 
 Session state is in `~/.ae/sessions/`, not in your project.
 A session that you started with `--copy` or `--worktree` also commits new work.

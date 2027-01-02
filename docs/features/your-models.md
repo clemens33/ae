@@ -40,6 +40,6 @@ You use this name when you want a certain model: “Start a reviewer with the pr
 
 If ae cannot find the old conversation, the agent starts a new one.
 Where ae cannot check the input box, a message can meet text that you typed there but did not send.
-Claude Code and Codex have the deepest support. CLIs outside this table need a [profile by hand](../getting-started/config.md#profiles) and get fewer features.
+Claude Code and Codex have the deepest support. CLIs that `ae init` does not recognize need a [profile by hand](../getting-started/config.md#profiles) and get fewer features.
 
 **How it works:** [the full table per tool](https://github.com/clemens33/ae/blob/main/docs/reference/contract.md#agent-tool-capabilities) and the [configuration](../getting-started/config.md).
