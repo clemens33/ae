@@ -304,7 +304,9 @@ Usage:
   ae end|rm [-f] [--purge-history|--keep-history] [name]
                          End session. With --copy or --worktree, commit new work and
                          push to ae/<name> if origin exists. ARCHIVE its memory to
-                         ~/.ae/archive/<session-uuid>/, then remove ae state. The archive
+                         ~/.ae/archive/<session-uuid>/, then remove ae state and the
+                         session's own copy or worktree. That directory stays unless ae
+                         proves the push and that nothing in it would be lost. The archive
                          is mandatory: if it cannot be written, the end fails and nothing
                          is deleted. KEEPS the claude/codex/agy conversation files by default
                          (token history); --purge-history deletes them AND writes no
@@ -313,6 +315,8 @@ Usage:
                          --assume-stopped ends a named session whose tmux server does not answer:
                          only after a restart of this machine, or with no server record.
   ae upgrade             Install the latest tagged immutable release; takes no arguments.
+                         It also moves every session it can place to the new version and
+                         restarts the companion daemons; running agents stay running.
                          AE_VERSION=<calver> pins one release; unpinned, it exits
                          already-current when the latest is not newer
   ae licenses            Print the licenses and notices for this platform offline
@@ -321,7 +325,7 @@ Usage:
 
 Modes: --local (default), --copy (full cp -a), --worktree (git worktree).
 Sessions persist across reboots. Agents with session support resume conversations; others start fresh.
-When inside an ae session, stop/end/reboot work without specifying the name.
+When inside an ae session, stop and end work without specifying the name.
 
 Config: ~/.ae/config (per-project override: .ae/config in project dir)
 Session helpers, in every session dir: send, relay, ask, review, reply, withdraw, accept,
@@ -367,7 +371,7 @@ pub const RETIRED_STATUS: &str =
 pub const RETIRED_ORCHESTRATOR: &str = "Error: 'ae hub' was retired.\nThe orchestrator seat is 'ae orchestrator'; the fleet picker is 'ae orchestrator --popup'.\n";
 
 /// `ae transfer` — CUT rather than ported, and the arm is the refusal.
-pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name> --keep-history' commits and pushes work from --worktree or --copy to the 'ae/<name>' branch,\nthen start a session from that branch on the other machine.\n";
+pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name> --keep-history' commits and pushes work from --worktree or --copy to the 'ae/<name>' branch\nand ends the session here. Then start a session from that branch on the other machine.\n";
 
 /// `ae archive`'s usage, for a second word that is not `preview`.
 pub const ARCHIVE_USAGE: &str = "Usage: ae archive preview [session-name]\n";

@@ -36,7 +36,9 @@ ae list [--all|--stopped|--needs-attn]
 ae login-start on|off|status
                        Restore eligible sessions at Mac login (off by default)
 ae upgrade             Install the latest tagged immutable release; no extra arguments;
-                       unpinned exits already-current when latest is not newer
+                       unpinned exits already-current when latest is not newer.
+                       Also moves every session it can place to the new version and
+                       restarts the companion daemons
 ae next [--attach]     Name the top running session needing attention (read-only;
                        alias: ae jump). --attach jumps to it. Non-zero when none.
 ae brief [name] [--all] [--since <dur>] [--full] [--seat <agent>]
@@ -147,7 +149,9 @@ ae reboot [-f] [--digest-only] [--keep-history] [name]
 ae end|rm [-f] [--purge-history|--keep-history] [name]
                        End session. With --copy or --worktree, commit new work and
                        push to ae/<name> if origin exists. ARCHIVE the session's memory
-                       to ~/.ae/archive/<session-uuid>/, then remove ae state. KEEPS the
+                       to ~/.ae/archive/<session-uuid>/, then remove ae state and the
+                       session's own copy or worktree, if ae proves the push and
+                       that nothing in it would be lost. KEEPS the
                        per-session claude/codex conversation files by default (token history);
                        --purge-history deletes them AND writes no archive.
 ae end <name> --keep-history --expect-uuid <uuid>
