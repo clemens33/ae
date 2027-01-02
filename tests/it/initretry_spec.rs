@@ -303,3 +303,30 @@ fn initretry_a_choice_that_would_drop_a_flag_is_asked_again() {
         assert!(body(&run).contains(kept), "{prompt}: {}", body(&run));
     }
 }
+
+/// An effort given as a flag limits the harnesses and the models that fit. Any other one is a
+/// wrong answer, which is asked again.
+///
+/// RED on `306f9b936`.
+///
+/// Kills: an init that ends without a reason after the last answer.
+#[test]
+fn initretry_a_choice_that_cannot_take_the_effort_of_a_flag_is_asked_again() {
+    let tail = [
+        "--colead-effort",
+        "ultra",
+        "--lead",
+        "opus56x",
+        "--no-orchestrator",
+        "--palette",
+        "a",
+        "--ask-first",
+    ];
+    let typed = "claude\ncodex\ngpt-6-luna\ngpt-6.2-sol\nn\n";
+    let run = init("effort", &TOOLS, &tail, typed);
+    assert_eq!(run.code, 0, "{}\n{}", run.out, run.err);
+    for prompt in ["Colead harness [", "Colead model ["] {
+        assert_eq!(run.out.matches(prompt).count(), 2, "{prompt}: {}", run.out);
+    }
+    assert!(body(&run).contains("sol62-ultra"), "{}", body(&run));
+}

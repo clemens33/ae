@@ -159,6 +159,28 @@ impl First {
         self.rig.tmux(&["has-session", "-t", &format!("={name}")]).0
     }
 
+    /// The machine goes down one minute after the last sign of life of session `name`.
+    fn crash(&self, name: &str) {
+        let now = ae::time::Timestamp::now().epoch();
+        let dir = self.rig.home.join("sessions").join(name);
+        std::fs::write(dir.join(".launch-attempt"), format!("{}\n", now - 600))
+            .expect("a launch ten minutes ago");
+        let beat = std::fs::File::create(dir.join(".watchdog-beat")).expect("the last beat");
+        let at = u64::try_from(now - 60).expect("a positive epoch");
+        beat.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(at))
+            .expect("a beat one minute ago");
+        let (ok, pid) = self.rig.tmux(&["display-message", "-p", "#{pid}"]);
+        let pid = pid.trim().parse::<u32>().expect("the private server's pid");
+        assert!(ok && pid > 1, "a proven private server");
+        let _ = self.rig.tmux(&["run-shell", &format!("kill -KILL {pid}")]);
+        evidence("the private server is gone", || {
+            match self.rig.tmux(&["list-sessions"]) {
+                (false, _) => Ok(()),
+                (true, names) => Err(names),
+            }
+        });
+    }
+
     fn starts(&self) -> String {
         std::fs::read_to_string(&self.started).unwrap_or_default()
     }
@@ -413,6 +435,38 @@ fn firststart_a_running_session_needs_no_config_and_a_stopped_one_does() {
     First::sent_to_init(&run, "a resume");
     assert!(!first.config().exists(), "a resume wrote a config");
     assert!(!first.lives("my-app"), "a resume without a config");
+}
+
+/// The machine went down while a session ran, and the config is gone. A restore collects what its
+/// launches say, so a question in there is one that nobody sees while `ae` waits for the answer.
+///
+/// RED on `306f9b936`: no question, and the restore says that the config cannot be read.
+///
+/// Kills: a question into the collected output, and a start after aborted questions.
+#[test]
+fn firststart_a_restore_without_a_config_asks_where_the_person_sees_it() {
+    let first = First::new("restore", "garden", Some(CONFIG));
+    let run = first.piped(&["my-app", "--no-attach"]);
+    assert_eq!(run.code, Some(0), "SETUP: {}", run.stderr);
+    first.crash("my-app");
+    std::fs::remove_file(first.config()).expect("the config goes away");
+
+    let pane = first.typed("restore", &first.path, "");
+    first.until(&pane, "the first question of ae init", |text| {
+        text.contains(FIRST_QUESTION)
+    });
+    first.keys(&pane, &["C-d"]);
+    assert_ne!(pane.code(), "0");
+    assert!(!first.config().exists(), "aborted questions wrote a config");
+    assert!(!first.lives("my-app"), "aborted questions restored");
+
+    let run = first.piped(&[]);
+    let said = format!("{}{}", run.stdout, run.stderr);
+    assert!(run.code.is_some_and(|code| code != 0), "{said}");
+    assert!(said.contains(LINE), "{said}");
+    assert!(!said.contains(FIRST_QUESTION), "{said}");
+    assert!(!first.config().exists(), "a script wrote a config");
+    assert!(!first.lives("my-app"), "a script restored");
 }
 
 /// The commands that never made a config still make none and say nothing about it. Only doctor,
