@@ -2835,9 +2835,9 @@ ae quota
 
 Rows preserve canonical tool, config home, vendor bucket, actual window and reset time even when
 their display labels wrap. Several Codex rollouts of one home often tell the same window. The table
-shows one row for it: the newest reading of the rollouts it shows, its age and the seat that holds
-it. At the same moment the
-higher percentage wins. Another home, another reset time or a missing reset time stays its own row.
+shows one row for it: the newest trusted reading of the rollouts it shows, its age and the seat that
+holds it. A clock-skewed reading is the row only when no trusted one tells the window. Of two equally
+trusted readings at the same moment the higher percentage wins. Another home, another reset time or a missing reset time stays its own row.
 What any of those rollouts says about credits or a spend cap counts for the row. `--json` keeps each
 single reading, and so does every choice that ae makes from quota.
 Scopes are keyed by tool and canonical vendor source path, so client
