@@ -148,10 +148,11 @@ ae reboot [-f] [--digest-only] [--keep-history] [name]
                        continuing from that archive. Local mode only in v1.
 ae end|rm [-f] [--purge-history|--keep-history] [name]
                        End session. With --copy or --worktree, commit new work and
-                       push to ae/<name> if origin exists. ARCHIVE the session's memory
+                       push it to ae/<name>, unless a remote branch already holds it
+                       or there is no origin. ARCHIVE the session's memory
                        to ~/.ae/archive/<session-uuid>/, then remove ae state and the
-                       session's own copy or worktree, if ae proves the push and
-                       that nothing in it would be lost. KEEPS the
+                       session's own copy or worktree, if ae proves that a remote holds
+                       its commit and that nothing in it would be lost. KEEPS the
                        per-session claude/codex conversation files by default (token history);
                        --purge-history deletes them AND writes no archive.
 ae end <name> --keep-history --expect-uuid <uuid>

@@ -272,7 +272,7 @@ Usage:
                          stale or not proved the current ones and keep its
                          conversation: resume it in place, let it save its state,
                          compact it. Without an agent it means the main seat. A seat
-                         that is not provably idle is refused and nothing changes.
+                         that is not provably idle is refused and keeps running.
                          Run it from a shell outside every seat. It takes up to 16 min
   ae reseat <session> <agent> --using <profile[@client]> [--fast|--no-fast] [--no-slim] [--stop-unknown]
   ae reseat <session> <agent> --fast|--no-fast|--no-slim [--stop-unknown]
@@ -294,19 +294,21 @@ Usage:
                          conversation or on nothing; ae does not check how it is
                          related to the one the seat leaves
   ae reboot [-f] [--keep-history] [--digest-only] [name]
-                         Hand this session over to a fresh one: freeze the roster, archive
-                         the memory, end it, and relaunch the same agents against that
+                         Hand this session over to a fresh one: archive the memory, end
+                         it, and start the roster your config names now against that
                          archive. --digest-only does the same without asking the main agent
                          for a handover first. For a preview that changes nothing:
                          ae archive preview [name]
   ae archive preview [name]
                          Print the digest an end would archive (read-only; writes nothing)
   ae end|rm [-f] [--purge-history|--keep-history] [name]
-                         End session. With --copy or --worktree, commit new work and
-                         push to ae/<name> if origin exists. ARCHIVE its memory to
+                         End session. With --copy or --worktree, commit new work and push
+                         it to ae/<name>, unless a remote branch already holds it or there
+                         is no origin. ARCHIVE its memory to
                          ~/.ae/archive/<session-uuid>/, then remove ae state and the
                          session's own copy or worktree. That directory stays unless ae
-                         proves the push and that nothing in it would be lost. The archive
+                         proves that a remote holds its commit and that nothing in it
+                         would be lost. The archive
                          is mandatory: if it cannot be written, the end fails and nothing
                          is deleted. KEEPS the claude/codex/agy conversation files by default
                          (token history); --purge-history deletes them AND writes no
@@ -371,7 +373,7 @@ pub const RETIRED_STATUS: &str =
 pub const RETIRED_ORCHESTRATOR: &str = "Error: 'ae hub' was retired.\nThe orchestrator seat is 'ae orchestrator'; the fleet picker is 'ae orchestrator --popup'.\n";
 
 /// `ae transfer` — CUT rather than ported, and the arm is the refusal.
-pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name> --keep-history' commits and pushes work from --worktree or --copy to the 'ae/<name>' branch\nand ends the session here. Then start a session from that branch on the other machine.\n";
+pub const RETIRED_TRANSFER: &str = "Error: 'ae transfer' was cut, not ported — ae does no cross-machine session sync.\nMove the WORK instead: 'ae end <name> --keep-history' commits the work of a --worktree or --copy session, pushes it to the 'ae/<name>' branch\nunless a remote branch already holds it, and ends the session here. Check which remote branch holds the work,\nthen start a session from that branch on the other machine.\n";
 
 /// `ae archive`'s usage, for a second word that is not `preview`.
 pub const ARCHIVE_USAGE: &str = "Usage: ae archive preview [session-name]\n";
@@ -1608,6 +1610,10 @@ mod tests {
         for harmless in ["writes nothing", "would say", "dry run", "read-only"] {
             assert!(!reboot.contains(harmless), "`{harmless}` in: {reboot}");
         }
+        assert!(
+            reboot.contains("archive the memory, end it, and start the roster"),
+            "{reboot}"
+        );
         assert!(
             reboot.contains("--digest-only does the same without asking the main agent"),
             "{reboot}"
