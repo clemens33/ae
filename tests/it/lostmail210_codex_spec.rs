@@ -17,9 +17,10 @@ use crate::session_launch::claude_direct_spec::CLAUDE;
 use crate::session_launch::claude_direct_spec::lostmail210_spec::{notices, ran, says_send_again};
 
 const KID: &str = "kid";
-/// Another writer of the journal: it has the lock when this command ends, and two seconds longer.
+/// Another writer of the journal: it has the lock when this command ends, and half a second longer. ae
+/// waits two seconds at most for such a writer.
 const WRITER: &str = "open(my $lock, '>>', $ARGV[0]) or die $!; flock($lock, LOCK_EX) or die $!; \
-    exit 0 if fork() // die $!; close($_) for (*STDIN, *STDOUT, *STDERR); sleep 2;";
+    exit 0 if fork() // die $!; close($_) for (*STDIN, *STDOUT, *STDERR); select(undef, undef, undef, 0.5);";
 
 /// A bench with one more worker, which sends the messages.
 fn with_kid(session: &'static str) -> Bench {
