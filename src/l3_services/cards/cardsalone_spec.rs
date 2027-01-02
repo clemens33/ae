@@ -196,3 +196,87 @@ fn cards_alone_a_lock_miss_renews_the_teams_route_inside_the_same_turn() {
     assert_eq!(told, [offered.1]);
     phase(&rig, "sent");
 }
+
+#[test]
+fn cards_alone_a_bridge_waits_for_a_read_before_declaring_silence() {
+    let rig = watched();
+    alone(&rig, 0, 20);
+    publish(&rig.paths(), rig.at(26));
+    rig.gh.put(GAMMA, peer(GAMMA, 6, rig.at(29)));
+    assert_eq!(rig.run(30, 30), [], "no alarm from the old read");
+    assert_eq!(rig.run(31, 31), [], "no return without an alarm");
+}
+
+#[test]
+fn cards_alone_an_interrupted_exchange_defers_the_owed_line() {
+    let rig = watched();
+    alone(&rig, 0, 30);
+    phase(&rig, "due");
+    // The writer reserved the next turn but died before saving the result.
+    let saved = rig.noted("ae/cards/state");
+    let interrupted = saved
+        .replace(
+            &format!("last: {}", rig.at(30)),
+            &format!("last: {}", rig.at(35)),
+        )
+        .replace(
+            &format!("watch: gamma {} due", rig.zero),
+            "watch: gamma 0 due",
+        );
+    std::fs::write(rig.base.join("ae/cards/state"), interrupted).expect("interrupted turn");
+    assert_eq!(rig.run(36, 36), [], "wait for a good read");
+    assert_eq!(
+        rig.run(40, 70),
+        [(70, "no new card from gamma since 12:00Z".to_owned())]
+    );
+}
+
+#[test]
+fn cards_alone_two_ticks_start_one_bridge_turn() {
+    assert!(!crate::doors::no_autostart());
+    let rig = Rig::live();
+    publish(&rig.paths(), rig.at(30));
+    let mut pump = Pump::default();
+    let mut starts = 0;
+    for _ in 0..2 {
+        pump.tick(&rig.paths(), Bridge::Telegram, || {
+            starts += 1;
+            |_: &str| Told::Sent
+        });
+    }
+    let deadline = Instant::now() + Duration::from_secs(12);
+    while pump.task.as_ref().is_some_and(|job| !job.is_finished()) {
+        assert!(
+            Instant::now() < deadline,
+            "bridge still running after {starts} starts"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(starts, 1);
+}
+
+#[test]
+fn cards_alone_the_switch_stops_the_bridge() {
+    if crate::doors::no_autostart() {
+        let rig = Rig::live();
+        Pump::default().tick(&rig.paths(), Bridge::Telegram, || -> fn(&str) -> Told {
+            panic!("a disabled bridge started a turn")
+        });
+        return;
+    }
+    let exe = crate::shape::resolved_exe().expect("test binary");
+    let child = crate::transport::run_background(
+        std::path::Path::new("/usr/bin/env"),
+        &[
+            "AE_NO_AUTOSTART=1",
+            exe.to_str().expect("test path"),
+            "cards_alone_the_switch_stops_the_bridge",
+        ],
+    )
+    .expect("run with the switch");
+    let report = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && report.contains("1 passed"),
+        "{report}"
+    );
+}

@@ -2198,3 +2198,59 @@ fn b7_two_panes_of_one_sibling_seat_name_no_command() {
     assert!(runs, "SETUP: the tool of the moved pane runs on");
     assert!(wrong.is_empty(), "a guess, or another text: {wrong:#?}");
 }
+
+#[test]
+fn cardgaps206_telegram_alone_supplies_the_doctor_publisher() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    for own in [false, true] {
+        let tmp = super::cli::OwnedScratch::root("rl", "cardtmp");
+        let rig = Rig::new("cardtg");
+        let config = rig.scratch.join("config");
+        let settings = "[workspace]\nmain = lead\n[features]\ncards = on\n[cards]\nname = alpha\n\
+                        repo = owner/cards\ninstances = alpha:12\nawake = 08:00-20:00\ngh = /nonexistent/gh\n";
+        assert!(std::fs::write(&config, settings).is_ok());
+        let doctor = || {
+            let out = ae()
+                .env("AE_HOME", &rig.scratch)
+                .env("TMUX_TMPDIR", tmp.path())
+                .arg("doctor")
+                .output()
+                .unwrap_or_else(|why| panic!("doctor: {why}"));
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+        let before = doctor();
+        assert!(
+            before
+                .lines()
+                .any(|row| row.contains(" cards ") && row.contains("no running publisher found")),
+            "{before}"
+        );
+        // The named server has no session record in the home that doctor reads.
+        let named = if own {
+            let socket = super::cli::named_tmux_socket(tmp.path(), "ae");
+            assert!(
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(socket.parent().unwrap_or(tmp.path()))
+                    .is_ok()
+            );
+            Some(Rig::on_server("cardown", Some(socket)))
+        } else {
+            None
+        };
+        let server = named.as_ref().unwrap_or(&rig);
+        assert!(
+            server
+                .tmux(&["new-session", "-d", "-s", "ae-telegram", "sleep", "45"])
+                .0
+        );
+        let after = doctor();
+        assert!(
+            after
+                .lines()
+                .any(|row| row.contains(" cards ") && row.ends_with("no confirmed own card yet")),
+            "own={own}: {after}"
+        );
+    }
+}

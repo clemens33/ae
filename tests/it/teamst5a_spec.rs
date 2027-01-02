@@ -688,3 +688,46 @@ fn i9_stop_busy_while_control_lock_held_then_succeeds_on_release() {
         "daemon must be stopped after release"
     );
 }
+
+#[test]
+#[allow(
+    clippy::disallowed_methods,
+    clippy::expect_used,
+    reason = "private Teams fixture"
+)]
+fn cardgaps206_teams_alone_supplies_the_doctor_publisher() {
+    let rig = Rig::new("cardteams");
+    rig.write_teams_config(false);
+    let config = read_text(&rig.config);
+    fs::write(
+        &rig.config,
+        format!(
+            "{config}\n[features]\ncards = on\n[cards]\nname = alpha\nrepo = owner/cards\n\
+         instances = alpha:12\nawake = 08:00-20:00\ngh = /nonexistent/gh\n"
+        ),
+    )
+    .expect("enable cards");
+    let doctor = || {
+        let child = rig.raw_runner(&["doctor"]).spawn().expect("start doctor");
+        let output = bounded(child, CHILD_BOUND).expect("doctor exceeded 15s");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
+    let before = doctor();
+    assert!(
+        before
+            .lines()
+            .any(|row| row.contains(" cards ") && row.contains("no running publisher found")),
+        "{before}"
+    );
+    let (code, _, err) = rig.run_teams(&rig.sock1, &["teams", "start"]);
+    assert_eq!(code, 0, "start failed: {err}");
+    let after = doctor();
+    let (code, _, err) = rig.run_teams(&rig.sock1, &["teams", "stop"]);
+    assert_eq!(code, 0, "stop failed: {err}");
+    assert!(
+        after
+            .lines()
+            .any(|row| row.contains(" cards ") && row.ends_with("no confirmed own card yet")),
+        "{after}"
+    );
+}
