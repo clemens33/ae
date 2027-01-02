@@ -1571,7 +1571,7 @@ mod tests {
         );
         assert!(LIST_HELP.starts_with("Usage: ae list ["));
         assert!(LIST_HELP.contains("--needs-attn"));
-        assert!(DEFAULT_CONFIG.starts_with("# ae config — auto-created on first run"));
+        assert!(DEFAULT_CONFIG.starts_with("# ae config — created by ae init"));
         assert!(DEFAULT_CONFIG.contains("\n[clients]\n"));
         assert!(DEFAULT_CONFIG.contains("\n[profiles]\n"));
         assert!(DEFAULT_CONFIG.contains("\n[roster]\n"));
