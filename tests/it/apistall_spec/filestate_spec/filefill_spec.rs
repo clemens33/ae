@@ -139,17 +139,20 @@ fn row(talk: &Talk, word: &str, at: &str) -> String {
 }
 
 /// Write the whole file of a seat whose start has the stamp `started`. Before each word stands its
-/// time: `old`, two hours before; `first`, the second of the stamp; `now`; or `undated`.
+/// time: `old`, two hours before; `born`, the second before the stamp, when the process ran already;
+/// `first`, the second of the stamp; `now`; or `undated`.
 fn fill(talk: &Talk, rows: &str, started: i64) {
+    let second = |at: i64| {
+        let whole = Timestamp::from_epoch(at).to_string();
+        format!("{}.000Z", whole.trim_end_matches('Z'))
+    };
     let mut text = String::new();
     for word in rows.split(' ') {
         let (when, word) = word.split_once(':').expect("SETUP: a time and a row");
         let at = match when {
             "old" => stamp(SystemTime::now() - HOUR * 2),
-            "first" => {
-                let second = Timestamp::from_epoch(started).to_string();
-                format!("{}.000Z", second.trim_end_matches('Z'))
-            }
+            "born" => second(started - 1),
+            "first" => second(started),
             "undated" => String::new(),
             _ => stamp(SystemTime::now()),
         };
@@ -176,8 +179,8 @@ fn resumed(tag: &str, cases: &[Fill]) -> World {
         start_as(&world.rig, seat, &argv(case[1], &talk.id));
     }
     let new: Vec<String> = world.seats.iter().map(|(seat, _)| pid_of(seat)).collect();
-    // So the stamp is at least one second later than each birth.
-    std::thread::sleep(Duration::from_millis(1100));
+    // So the second before the stamp is not before a birth, also when `ps` shows it one second late.
+    std::thread::sleep(Duration::from_millis(2100));
     let started = Timestamp::now().epoch();
 
     let path = world.rig.tool.dir.join("meta");
@@ -220,7 +223,8 @@ fn decides(world: &World, cases: &[Fill]) {
     let last = world.last();
     let got: BTreeSet<_> = last
         .iter()
-        .map(|[slot, file, _]| (name(slot), file.clone()));
+        .map(|[slot, file, _]| (name(slot), file.clone()))
+        .collect();
     let want = cases.iter().filter(|case| case[4] != "unknown");
     let want: BTreeSet<_> = want
         .map(|case| (case[0].to_owned(), case[4].to_owned()))
@@ -305,7 +309,8 @@ fn filefill207_another_process_than_the_recorded_one_proves_nothing() {
     decides(&resumed("ff-process", &cases), &cases);
 }
 
-/// Kills: a foreign marker of this start that is passed over, one without a time that counts as old,
+/// Kills: a foreign marker of this start that is passed over, one between the birth of the process
+/// and the stamp that is taken for an older one, one without a time that counts as old,
 /// the file of another conversation, and a turn of an earlier process that runs for ever.
 #[test]
 fn filefill207_a_foreign_marker_since_the_start_refutes_the_file() {
@@ -322,6 +327,13 @@ fn filefill207_a_foreign_marker_since_the_start_refutes_the_file() {
             "behind",
             "resumed",
             "old:meta old:theirs now:a-starts now:a-ends now:theirs",
+            "busy",
+            "unknown",
+        ],
+        [
+            "unstamped-yet",
+            "resumed",
+            "old:meta born:theirs now:a-starts now:a-ends",
             "busy",
             "unknown",
         ],
