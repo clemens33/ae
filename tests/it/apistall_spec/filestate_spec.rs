@@ -1271,3 +1271,5 @@ fn paircount179_an_older_or_damaged_state_starts_at_zero() {
 
 #[path = "grokstate_spec.rs"]
 mod grok;
+
+mod filefill_spec;
