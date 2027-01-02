@@ -239,7 +239,7 @@ fn resolve(dir: &Path, root: &Path, row: &Event) -> Option<()> {
     let untouched = gone && read(&door.join("inbox"), &file, 1 << 22).is_some();
     let lost = untouched || refusal(&door, id).is_some();
     if gone || lost {
-        report(dir, row, id, lost)?;
+        report(dir, row, id, lost, Instant::now())?;
         store::publish_private_in(&door, id, b"done").ok()?;
     }
     Some(())
@@ -296,7 +296,7 @@ fn cleanup_line(
     crate::tracked::event_line_with(fields, "", &[("outcome", id), ("reason", reason)])
 }
 
-pub(super) fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
+pub(super) fn report(dir: &Path, row: &Event, id: &str, lost: bool, until: Instant) -> Option<()> {
     let old = row
         .actor_session
         .value()
@@ -358,12 +358,8 @@ pub(super) fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()
     // recipient's proof as well, even for an untracked cross-session send.
     let retire = (lost && !local && (deleted && sender.is_some() || !reference.is_empty()))
         .then_some((dir, target, deleted));
-    let wait = if deleted {
-        store::LOCK_WAIT
-    } else {
-        Duration::ZERO
-    };
     for (path, key, announce) in std::iter::once(notify).chain(retire) {
+        let wait = until.saturating_duration_since(Instant::now());
         let journal = store::open(path).hold_events_for(wait).ok()?;
         let SourceRead::Ready(bytes) = journal.read() else {
             return None;

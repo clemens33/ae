@@ -613,6 +613,7 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
     }
     let mut listed = target.queue();
     let mut failed = Vec::new();
+    let mut deadline = None;
     for row in waiting {
         let client = row.outcome.as_deref().unwrap_or_default();
         if let Some((queue, rows)) = &mut listed {
@@ -625,7 +626,9 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
             {
                 // A delete cannot be tried again. Preserve the local proof even
                 // if the sender journal cannot currently be located or locked.
-                if claude::report(dir, row, client, true).is_none() {
+                let until =
+                    *deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
+                if claude::report(dir, row, client, true, until).is_none() {
                     let reference = row.reference.as_deref().unwrap_or_default();
                     resolve(dir, &target, reference, client, true, &open);
                 }
