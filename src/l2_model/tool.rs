@@ -126,6 +126,13 @@ impl LaunchSpec {
 /// See `tests/fixtures/prompt224/` for the live dialogs and quoted screens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TurnDialog {
+    /// A single numbered question under a rule, with key hints above the status.
+    Picker {
+        title: &'static str,
+        prefix: &'static str,
+        hint: &'static str,
+        status: &'static str,
+    },
     /// A heading on one or more rails, above no live input box.
     Heading {
         rail: char,
@@ -2602,9 +2609,15 @@ pub(crate) fn steered_release(release: &str) -> Option<&'static SteeredRelease> 
 }
 
 impl ToolKind {
-    /// Measured on `OpenCode` 2.6.7 and Grok Build 1.0.122.
+    /// Measured on `OpenCode` 2.6.7, Grok Build 1.0.122 and agy 1.6.7.
     pub(crate) const fn turn_dialog(self) -> Option<TurnDialog> {
         match self {
+            Self::Agy => Some(TurnDialog::Picker {
+                title: "Question",
+                prefix: "Question 1/1: ",
+                hint: "↑/↓ navigate · enter select · esc skip",
+                status: "esc to cancel ",
+            }),
             Self::OpenCode => Some(TurnDialog::Heading {
                 rail: '┃',
                 box_end: "╹▀",

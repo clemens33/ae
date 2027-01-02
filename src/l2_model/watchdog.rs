@@ -696,8 +696,8 @@ impl TrustSighting {
 /// a quote, even with a draft. Only a person can answer, even with `auto_trust` on.
 ///
 /// During a turn, a heading on a rail counts only below the last input box.
-/// A key hint that owns the last row counts there alone. Both tools draw
-/// these questions in place of the box and can clip the options entirely.
+/// A key hint belongs on the last row, or just above the status for a picker.
+/// All three tools draw these questions in place of the input box.
 ///
 /// For option menus the window is a fixed count of ROWS up from the last non-blank
 /// row, not a trailing run of non-blank rows: a modal carries blank rows between
@@ -731,6 +731,44 @@ pub(crate) fn answer_prompt(buf: &str, agent_bin: &str) -> Option<HumanPrompt> {
     human_prompt_class(buf, agent_bin)
 }
 
+/// The two paragraphs under the title can both wrap in a narrow pane.
+fn picker_question(
+    buf: &str,
+    title: &str,
+    prefix: &str,
+    hint: &str,
+    status: &str,
+) -> Option<String> {
+    let window = bottom_window(buf, 40)?;
+    let [body @ .., keys, footer] = window.as_slice() else {
+        return None;
+    };
+    if keys.trim() != hint || !footer.trim().starts_with(status) {
+        return None;
+    }
+    let mut groups = body
+        .rsplit(|row| row.trim().is_empty())
+        .filter(|group| !group.is_empty());
+    let options = groups.next()?;
+    let ask = startup::joined(groups.next()?);
+    let [heading, rule] = groups.next()? else {
+        return None;
+    };
+    let mut choices = options
+        .iter()
+        .map(|row| row.trim())
+        .filter(|row| numbered(row, '>'));
+    if heading.trim() != title
+        || !rule_covers(rule, &[hint], |row| row.chars().count())
+        || choices.clone().count() < 2
+        || !choices.any(|row| row.starts_with('>'))
+    {
+        return None;
+    }
+    let text = ask.strip_prefix(prefix)?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
 /// Read from the bottom so that a quote above a live question cannot hide
 /// it, and a quote above the composer cannot hold delivery. Focus, feedback
 /// and selection changes keep the same name for the watchdog episode.
@@ -739,7 +777,17 @@ fn turn_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPro
     use DialogKind::{ModelQuestion, Permission};
 
     let mut rows = buf.trim_end().lines().rev().map(str::trim);
+    let mut picker = None;
     let kind = match adapter.kind.turn_dialog()? {
+        TurnDialog::Picker {
+            title,
+            prefix,
+            hint,
+            status,
+        } => {
+            picker = Some((picker_question(buf, title, prefix, hint, status)?, hint));
+            ModelQuestion
+        }
         TurnDialog::Heading {
             rail,
             box_end,
@@ -805,16 +853,22 @@ fn turn_prompt(buf: &str, adapter: &crate::tool::ToolAdapter) -> Option<HumanPro
             }
         }
     };
-    Some(HumanPrompt {
-        kind,
-        warnings: Vec::new(),
-        question: if kind == Permission {
+    let (question, keys) = picker.unwrap_or_else(|| {
+        let ask = if kind == Permission {
             "Allow this action?"
         } else {
             "Which answer should the model use?"
-        }
-        .to_owned(),
-        keys: "Enter only after checking the selected option or text".to_owned(),
+        };
+        (
+            ask.to_owned(),
+            "Enter only after checking the selected option or text",
+        )
+    });
+    Some(HumanPrompt {
+        kind,
+        warnings: Vec::new(),
+        question,
+        keys: keys.to_owned(),
         trust: None,
         dismiss: false,
         differs: None,
