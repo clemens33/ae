@@ -404,9 +404,11 @@ shows **ae**
   tab clears its number in the others. Limits after a reload: a turn that is not newer than the last
   one you saw in its topic, by the second, loses its mark; an old turn that got its tag later can
   count; and past 200 topics the one whose last seen turn is the oldest can show its number again.
-  The folded group shows no total. When you open a topic or **ae**, a **New messages** line
-  marks the first unread reply. The line stays until you leave that chat. **ae** remembers its
-  own place across a reload. Reading a topic leaves that place alone.
+  The folded group shows no total. A **New messages** line marks the first unread reply when you
+  open a topic or **ae**, or when a reply arrives while you scroll back. The line stays until
+  you leave that chat. **ae** remembers its own place only when you can see the newest turn.
+  If you reload while scrolled up or while Topics covers **ae**, the line marks the first reply
+  since you last saw the bottom. Opening a topic clears its number even if you scroll back.
 - **Scrolling.** The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
   select scrolls into view, and stays in view when rows move around it. When you scroll away from
   it, the panel does not pull you back. With many topics, **All topics** and its search reach
@@ -860,9 +862,9 @@ outcome, and does not resend automatically. An older charter may still read the 
   at most 32. When the browser refuses to store the list, the pins live in that page only until
   it is reloaded, and the page stops reading and writing the stored list. What you have seen is in
   `localStorage` under the key `ae-web-seen`: a starting time, the time for **ae**, and for
-  at most 200 topics the slug and the time of the newest turn you saw, as the host recorded it,
-  and no text. The page reads it as
-  untrusted: a value of another shape counts as none, and then nothing is unread.
+  at most 200 topics the slug and the time of the newest turn when you last had that topic open.
+  The browser stores no text there. An older entry without a time for **ae** keeps the topic
+  marks. Then **ae** starts without a line. If the entry is missing or broken, nothing is unread.
 - The kept sign-ins ([Kept sign-ins](#kept-sign-ins)) have these limits:
   - Another process of this machine that binds the port while `ae web` is down receives the session
     secret of an open tab that polls, and it can use that secret against the next `ae web` for up to
