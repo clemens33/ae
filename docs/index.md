@@ -30,8 +30,8 @@ A real screen of `ae app`. The project is invented, and scripts stand in for the
 
 ## Why ae
 
-- **One screen.** [`ae app`](app.md) lists your sessions, their agents and your chat with the lead agent. It marks who waits for you.
-- **Agents talk to each other.** They [send messages by name](reference/helpers.md), ask each other questions and can start new agents.
+- **One screen.** [`ae app`](features/one-screen.md) lists your sessions, their agents and your chat with the lead agent. It marks who waits for you.
+- **Agents talk to each other.** They [send messages by name](features/a-team.md), ask each other questions and can start new agents.
 - **Work that lasts.** Stop a session or reboot, then start it again by name. Conversations continue where the agent CLI can resume them.
 - **One agent over all sessions.** The [orchestrator](reference/commands.md#ae-orchestrator) reads your sessions and relays for you. With the optional [Telegram bridge](reference/telegram.md#talking-to-the-orchestrator) you can talk to it from your phone.
 - **A clean project.** ae keeps its files in `~/.ae/`, not in your project.
@@ -45,6 +45,8 @@ A real screen of `ae app`. The project is invented, and scripts stand in for the
 - Muse Code
 - [OpenCode](https://github.com/anomalyco/opencode)
 - Other agent CLIs, with a config by hand and without most integrations
+
+[Your models](features/your-models.md) shows what each tool can do.
 
 ## Next
 

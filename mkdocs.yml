@@ -54,8 +54,12 @@ nav:
       - Before you start: getting-started/before-you-start.md
       - Install: getting-started/install.md
       - Quick start: getting-started/quick-start.md
+      - After the quick start: getting-started/after-quick-start.md
       - Configuration: getting-started/config.md
   - Use:
+      - One screen: features/one-screen.md
+      - A team: features/a-team.md
+      - Your models: features/your-models.md
       - The app: app.md
       - The chat: chat.md
       - Delegation: reference/delegation.md

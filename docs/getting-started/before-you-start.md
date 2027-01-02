@@ -16,7 +16,7 @@ More agents use more.
 
 ## Agents can act without asking
 
-`ae init` lists the installed tools that this choice covers. With all three installed, it asks
+`ae init` lists the installed tools that this choice covers. With Claude Code, Codex and Muse Code installed, it asks
 
 ```text
 May agents run commands and change files without asking you?

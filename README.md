@@ -16,9 +16,9 @@ It is for developers who already use a coding agent in the terminal and want to 
 
 ## What you get
 
-- **One screen.** [`ae app`](docs/app.md) lists your sessions, their agents and your chat with the lead agent. It marks who waits for you.
-- **A team.** Agents [ask each other by name](docs/reference/helpers.md) and get the answer back. Your lead agent can start a reviewer on another model when you ask for it.
-- **Your models.** Use Claude Code, Codex, Antigravity, Grok Build, OpenCode and Muse Code together. [Support differs per tool](docs/reference/contract.md#agent-tool-capabilities).
+- **One screen.** [`ae app`](docs/features/one-screen.md) lists your sessions, their agents and your chat with the lead agent. It marks who waits for you.
+- **A team.** Agents [ask each other by name](docs/features/a-team.md) and get the answer back. Your lead agent can start a reviewer on another model when you ask for it.
+- **Your models.** Use Claude Code, Codex, Antigravity, Grok Build, OpenCode and Muse Code together. [Support differs per tool](docs/features/your-models.md).
 - **Work that lasts.** Stop a session or reboot, then start it again by name. Conversations continue where the agent CLI can resume them.
 - **A clean project.** ae keeps its files in `~/.ae/`, not in your project.
 
@@ -34,10 +34,10 @@ Put `~/.local/bin` on your `PATH`. The [install guide](docs/getting-started/inst
 
 > [!IMPORTANT]
 > Agents can run commands and change files **without asking you**.
-> By default ae also confirms folder trust for you, starts the orchestrator and updates itself.
+> By default ae also confirms folder trust for you, starts the orchestrator (one extra agent that looks after all your sessions) and updates itself.
 > [Before you start](docs/getting-started/before-you-start.md) explains how to change these settings.
 
-`ae init` lists the installed tools that this choice covers. With all three installed, it asks
+`ae init` lists the installed tools that this choice covers. With Claude Code, Codex and Muse Code installed, it asks
 
 ```text
 May agents run commands and change files without asking you?
@@ -62,7 +62,7 @@ ae list --needs-attn     # from any other shell: which sessions need you
 Then tell your lead agent what you want, for example *"Get a second agent to review the changes in src/"*.
 
 On its first start, a client may ask something that ae does not answer. Run `ae my-app --tmux` and answer in that agent's pane.
-Leave the app with `qq`. The agents keep running. If something looks wrong, run `ae doctor`.
+To leave the app, press `Esc`, then `qq`. The agents keep running. If something looks wrong, run `ae doctor`.
 
 ## Status
 
