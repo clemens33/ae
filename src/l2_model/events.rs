@@ -140,6 +140,9 @@ pub struct Event {
     /// member, or any member on another record, reads as `None` and never costs
     /// the record.
     pub paste: Option<PasteReceipt>,
+    /// Only a single opening verb on a `direct-pending` row proves the message
+    /// opened its request. Older rows and plain mentions can carry the same `ref`.
+    pub direct_opener: bool,
 }
 
 /// The facts of one paste whose submit ae did not see, as its own row records
@@ -758,7 +761,15 @@ impl Event {
             login_source: None,
             quiet_until: None,
             paste: None,
+            direct_opener: false,
         };
+        if event.action == "direct-pending" {
+            let mut verbs = fields.iter().filter(|(key, _)| key == "direct_action");
+            event.direct_opener = matches!(
+                (verbs.next(), verbs.next()),
+                (Some((_, Value::Str(verb))), None) if matches!(verb.as_str(), "ask" | "review")
+            );
+        }
         if event.action == "state" && event.reference.as_deref() == Some("waiting-agent") {
             event.wait_on = wait_on_of(fields);
         }
@@ -2361,6 +2372,29 @@ mod tests {
             assert_eq!(event.actor, "console:local");
             assert_eq!(event.action, "ask");
             assert_eq!(event.origin.as_deref(), expected, "{member}");
+        }
+    }
+
+    #[test]
+    fn only_a_single_opening_command_on_a_pending_message_allows_closure() {
+        let opens = |action: &str, extra: &str| {
+            let line = format!(
+                r#"{{"ts":"2026-05-19T07:29:45Z","actor":"a","action":"{action}"{extra}}}"#
+            );
+            Event::parse_line(&line)
+                .expect("keep the row")
+                .direct_opener
+        };
+        let ask = r#","direct_action":"ask""#;
+        assert!(opens("direct-pending", ask));
+        assert!(opens("direct-pending", r#","direct_action":"review""#));
+        assert!(!opens("send", ask));
+        assert!(!opens("direct-pending", ""));
+        assert!(!opens("direct-pending", &format!("{ask}{ask}")));
+        for value in [r#""send""#, r#""ASK""#, "7", "null"] {
+            let member = format!(r#","direct_action":{value}"#);
+            assert!(!opens("direct-pending", &member));
+            assert!(!opens("direct-pending", &format!("{ask}{member}")));
         }
     }
 

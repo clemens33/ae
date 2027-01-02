@@ -374,7 +374,7 @@ pub(super) fn report(dir: &Path, row: &Event, id: &str, lost: bool, until: Insta
             let line = cleanup_line(row, &prior, &fields, id, owed);
             journal.append_event(&line).ok()?;
         }
-        if !lost || reference.is_empty() {
+        if !lost || !row.direct_opener || reference.is_empty() {
             continue;
         }
         if let Some(open) = crate::requests::ledger::open_requests(&prior, key)

@@ -195,6 +195,9 @@ NOTE — production also emits `chat`, `focus`, `refused`, `delivery-failed` and
 
 `events_parse` also drives `requests::states` over the hostile journal bytes. The `seat-launch-keys` seed carries both optional seat-incarnation fields; the strict event reader rejects duplicate or non-string launch keys and preserves absent versus empty values. Older cores treat the new keys as unknown data.
 
+The `direct-action-damaged` seed for `events_parse` repeats `direct_action` with a number after
+`"ask"`. The reader keeps the pending message and loses permission to close the request.
+
 ### The two R15 readers
 
 `sanitize_field` and `request_id_select` are the seat-compact verb's readers

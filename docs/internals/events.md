@@ -213,7 +213,9 @@ spends the ask for this session, even on failure. Only solo requests for distinc
 Before a Codex queue add, ae appends one `direct-pending` row in the recipient session.
 The `outcome` field holds the generated client message id. The `summary` holds the conversation id.
 `target_session_id`, `target_slot` and `target_launch_id` identify the seat at submission.
-`ref` identifies the request when present. Older cores must ignore the row. It records ownership
+`ref` can also name a request that the message only mentions. Both clients record the command
+in `direct_action`. Only a single `ask` or `review` value lets a proved loss close the request.
+Older rows lack this field, so their loss leaves the request open. The row records ownership
 and gives no proof of acceptance or delivery.
 
 Before the same conversation resumes, ae matches the listed client ids to these rows.
@@ -226,17 +228,18 @@ For Claude Code, ae writes `direct-pending` before it publishes a message in the
 The directory can contain colons. The summary identifies the conversation. These fields let
 ae check the original transcript even after the seat changes accounts or tools.
 A matching plugin record proves delivery. A refusal or an unclaimed file after restart proves
-loss. Only a proved loss closes the request. If the client claimed the message and proof is
-missing at restart, the result is `uncertain`. The request stays open.
+loss. If the client claimed the message and proof is missing at restart, the result is
+`uncertain`. The request stays open.
 Both clients record the sending session id and slot and a screened, shortened notice in
 `direct-pending.reason`. A proved late loss copies the notice to `direct-cleanup.reason` in the
 sender session. The sender’s watchdog uses the message id in `outcome` to settle the notice once.
 Uncertain results and cleanups for a retired sender carry no notice. The session id follows
 a rename. If a complete search proves the sender session ended, ae records the loss in the
-recipient journal and closes its copy of the request. An incomplete search defers Claude cleanup.
+recipient journal and closes its copy if the message opened the request. An incomplete search
+defers Claude cleanup.
 After a Codex delete, ae keeps the client id in the recipient journal to prevent a later
 drain from treating the removal as uncertain. If ae cannot write to the sender journal, it
-still records the deletion and closes the local request using the recipient journal.
+still records the deletion and closes the local request if the deleted message opened it.
 
 ## Actions
 
