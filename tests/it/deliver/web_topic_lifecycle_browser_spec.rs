@@ -501,30 +501,48 @@ return {ok: saw.top === 0 && saw.extra > 48, saw};",
     Ok(())
 }
 
+const HIDE: &str = "window.__t2Read = localStorage.getItem('ae-web-seen');
+    Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+    document.dispatchEvent(new Event('visibilitychange'))";
+const SHOW: &str = "delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))";
+// The listener can reuse a snapshot for a second. The wake poll must see the appended turn.
+const FRESH_READ: &str = r"
+const last = performance.getEntriesByType('resource').filter(r => r.name.endsWith('/api/state')).at(-1);
+const saw = last && performance.now() - last.responseEnd;
+return {ok: saw > 1000, saw};";
+
 fn hidden_chat(tab: &mut Tab, path: &Path) -> Checked {
     const CHECK: &str = "t2-hidden-chat";
-    const HIDE: &str = "window.__t2Read = localStorage.getItem('ae-web-seen');
-        Object.defineProperty(document, 'hidden', {configurable:true, value:true});
-        document.dispatchEvent(new Event('visibilitychange'))";
-    const SHOW: &str =
-        "delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))";
     // The first poll after sleep brings the reply.
+    wait(tab, CHECK, FRESH_READ, "")?;
     script(tab, CHECK, HIDE)?;
     turn(path, 13, "T2 asleep", "T2 after sleep");
     script(tab, CHECK, SHOW)?;
     wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 after sleep"]"#)?;
     tab.holds(CHECK, BOUNDARY, "T2 after sleep")?;
-    // A poll can also finish while a topic is still in the background.
+    two_replies(tab, path, 14, "")?;
     tab.click_selector(CHECK, TOPICS_VIEW)?;
     select(tab, CHECK, "t2-01")?;
     tab.holds(CHECK, BOUNDARY, "")?;
+    two_replies(tab, path, 16, "#t2-01 ")
+}
+
+fn two_replies(tab: &mut Tab, path: &Path, second: u8, tag: &str) -> Checked {
+    const CHECK: &str = "t2-background-poll";
+    let first = format!("T2 away {second}");
+    let next = format!("T2 returned {second}");
+    // The background poll brings the first reply. The wake poll brings the second.
     script(tab, CHECK, HIDE)?;
-    turn(path, 14, "T2 away", "#t2-01 T2 background");
-    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 background"]"#)?;
+    turn(path, second, "T2 away", &format!("{tag}{first}"));
+    let shown = |text: &str| format!(r#"[{{"t2-02":"3"}},"{text}"]"#);
+    wait(tab, CHECK, BADGES, &shown(&first))?;
     let unread = "return {ok: localStorage.getItem('ae-web-seen') === window.__t2Read};";
     tab.holds(CHECK, unread, "")?;
+    wait(tab, CHECK, FRESH_READ, "")?;
+    turn(path, second + 1, "T2 back", &format!("{tag}{next}"));
     script(tab, CHECK, SHOW)?;
-    tab.holds(CHECK, BOUNDARY, "T2 background")
+    wait(tab, CHECK, BADGES, &shown(&next))?;
+    tab.holds(CHECK, BOUNDARY, &first)
 }
 
 fn stored_marks(tab: &mut Tab) -> Checked {
