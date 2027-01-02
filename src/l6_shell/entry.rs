@@ -245,7 +245,7 @@ Usage:
                          Status button and prefix a bindings supply the client name
   ae doctor [--refresh [name|all]]
                          Check local environment and optionally refresh existing session helpers
-  ae init [--yes]        Discover installed harnesses and propose a global config
+  ae init [--yes]        Discover installed harnesses and propose or write a global config
                          --ask-first uses each tool's own safety rules.
   ae login-start on|off|status  Restore sessions at the next Mac login (off by default)
   ae rename [old] <new>  Rename a running session
@@ -296,7 +296,9 @@ Usage:
   ae reboot [-f] [--keep-history] [--digest-only] [name]
                          Hand this session over to a fresh one: freeze the roster, archive
                          the memory, end it, and relaunch the same agents against that
-                         archive. --digest-only writes nothing and prints what it would say
+                         archive. --digest-only does the same without asking the main agent
+                         for a handover first. For a preview that changes nothing:
+                         ae archive preview [name]
   ae archive preview [name]
                          Print the digest an end would archive (read-only; writes nothing)
   ae end|rm [-f] [--purge-history|--keep-history] [name]
@@ -1544,7 +1546,7 @@ mod tests {
             crate::seatcompact::INITIATING_SEAT
         )));
         assert!(HELP.contains(
-            "  ae init [--yes]        Discover installed harnesses and propose a global config\n"
+            "  ae init [--yes]        Discover installed harnesses and propose or write a global config\n"
         ));
         assert!(HELP.ends_with("regenerate existing session helpers.\n"));
         assert!(
@@ -1585,6 +1587,32 @@ mod tests {
             DEFAULT_CONFIG.ends_with("# \"\"\"\n"),
             "the seeded config ends on the block example's closer"
         );
+    }
+
+    /// `ae reboot --digest-only` archives, ends and relaunches the session, and so does every
+    /// other form of `ae reboot`. Only `ae archive preview` changes nothing.
+    ///
+    /// Kills: a help that calls a reboot flag a preview, and one that names no real preview.
+    #[test]
+    fn the_reboot_help_calls_no_form_harmless_and_names_the_preview() {
+        let words = |verb: &str| {
+            let asked = [verb.to_owned(), "--help".to_owned()];
+            let text = super::command_help(&asked).expect("the verb has a help");
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let reboot = words("reboot");
+        for harmless in ["writes nothing", "would say", "dry run", "read-only"] {
+            assert!(!reboot.contains(harmless), "`{harmless}` in: {reboot}");
+        }
+        assert!(
+            reboot.contains("--digest-only does the same without asking the main agent"),
+            "{reboot}"
+        );
+        assert!(
+            reboot.ends_with("For a preview that changes nothing: ae archive preview [name]"),
+            "{reboot}"
+        );
+        assert!(words("archive").contains("ae archive preview [name]"));
     }
 
     /// #280: the seeded comments recommend no retired profile and grade none
