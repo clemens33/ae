@@ -274,7 +274,29 @@ fn sender_path(dir: &Path, old: &str, uuid: &str) -> io::Result<Option<PathBuf>>
     }
 }
 
-fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
+fn cleanup_line(
+    row: &Event,
+    prior: &[Event],
+    fields: &EventFields<'_>,
+    id: &str,
+    owed: bool,
+) -> String {
+    let slot = fields.target_slot;
+    let reason = if owed
+        && row.actor_slot.value() == Some(slot)
+        && row.actor.rsplit(':').next() == Some(fields.target)
+        && !prior
+            .iter()
+            .any(|e| e.action == "retire" && e.target_slot.value() == Some(slot) && e.ts >= row.ts)
+    {
+        row.reason.as_deref().unwrap_or_default()
+    } else {
+        ""
+    };
+    crate::tracked::event_line_with(fields, "", &[("outcome", id), ("reason", reason)])
+}
+
+pub(super) fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
     let old = row
         .actor_session
         .value()
@@ -306,9 +328,14 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
     } else {
         (old, "", "")
     };
-    let result = if lost { "not delivered" } else { "uncertain" };
     let reference = row.reference.as_deref().unwrap_or_default();
-    let summary = format!("{result}: {reference} {id}");
+    let deleted = row.outcome.as_deref() == Some(id);
+    let result = if lost { "not delivered" } else { "uncertain" };
+    let summary = if deleted {
+        format!("{} {result}: {reference} {id}", row.target.as_deref()?)
+    } else {
+        format!("{result}: {reference} {id}")
+    };
     let mut fields = EventFields::new(
         crate::time::Timestamp::now(),
         "ae",
@@ -326,10 +353,18 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
     let source = SessionKey::new(session, fields.target_session_id);
     let target = SessionKey::new(row.target_session.value()?, row.target_session_id.value()?);
     // Release one journal before taking the next. On retry each fold sees its own closure.
-    let notify = sender.as_deref().map(|path| (path, source, true));
-    let retire = (lost && !reference.is_empty() && !local).then_some((dir, target, false));
-    for (path, key, announce) in notify.into_iter().chain(retire) {
-        let journal = store::open(path).hold_events_for(Duration::ZERO).ok()?;
+    let notify = (sender.as_deref().unwrap_or(dir), source, true);
+    // A Codex delete leaves no inbox file for the next drain. Keep the
+    // recipient's proof as well, even for an untracked cross-session send.
+    let retire = (lost && !local && (deleted && sender.is_some() || !reference.is_empty()))
+        .then_some((dir, target, deleted));
+    let wait = if deleted {
+        store::LOCK_WAIT
+    } else {
+        Duration::ZERO
+    };
+    for (path, key, announce) in std::iter::once(notify).chain(retire) {
+        let journal = store::open(path).hold_events_for(wait).ok()?;
         let SourceRead::Ready(bytes) = journal.read() else {
             return None;
         };
@@ -339,10 +374,12 @@ fn report(dir: &Path, row: &Event, id: &str, lost: bool) -> Option<()> {
                 .iter()
                 .any(|e| e.action == "direct-cleanup" && e.summary.as_deref() == Some(&summary))
         {
-            journal.append_event(&event_line(&fields)).ok()?;
+            let owed = lost && sender.as_deref() == Some(path);
+            let line = cleanup_line(row, &prior, &fields, id, owed);
+            journal.append_event(&line).ok()?;
         }
         if !lost || reference.is_empty() {
-            break;
+            continue;
         }
         if let Some(open) = crate::requests::ledger::open_requests(&prior, key)
             .into_iter()

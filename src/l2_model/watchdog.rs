@@ -363,7 +363,7 @@ pub(crate) mod startup;
 pub(crate) fn owed_notice(action: &str) -> bool {
     matches!(
         action,
-        "dead-notice" | "brief-notice" | "instructions-notice"
+        "dead-notice" | "brief-notice" | "instructions-notice" | "direct-loss-notice"
     )
 }
 

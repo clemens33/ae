@@ -730,6 +730,29 @@ pub(crate) fn mark_owed(
     }
 }
 
+/// Only the declaring seat sees the human questions still in its inbox.
+pub(crate) fn human_replies(
+    dir: &Path,
+    viewer: &crate::requests::Viewer,
+    now: crate::time::Timestamp,
+    out: &mut impl std::io::Write,
+) -> std::io::Result<()> {
+    if let Some(inbox) = OpenRequests::read(dir) {
+        for (id, row) in inbox.for_seat(&viewer.slot) {
+            if !std::str::from_utf8(&row.from).is_ok_and(crate::tracked::is_human_sink) {
+                continue;
+            }
+            let at = crate::time::Timestamp::parse(&String::from_utf8_lossy(&row.at));
+            let age = crate::time::age(at.map(|ts| ts.seconds_until(now)));
+            let label = crate::tracked::Kind::Ask.reply_label();
+            let reply =
+                crate::tracked::reply_footer_command(dir, inbox.name, &viewer.display, id, label);
+            writeln!(out, "You owe a human a reply ({age} old). Run {reply}")?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn request_block(dir: &Path, slot: &str, agent: &str) -> Option<String> {
     let inbox = OpenRequests::read(dir)?;
     let mut owed = inbox.for_seat(slot);

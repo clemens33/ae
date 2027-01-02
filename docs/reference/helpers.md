@@ -372,7 +372,20 @@ Other known agents can receive the notice without a box check. Their submission 
 
 Every agent pane carries a stable **slot** — `main`, `worker.<n>`, or `spawned.<n>` — stamped as the `@ae_slot` tmux pane option and recorded in the session meta. The slot is the **routing key**: requests and replies are addressed and verified by slot + session, so a reply reaches the right agent even after its display name (`@ae_agent`) changes. The name is display only. `reply` checks the live slot and session against the request. `--as` cannot change the route or the [verified cross-session sender](#cross-session). Live sessions that predate slot stamping get their `@ae_slot` filled in on the next `ae doctor --refresh` or resume.
 
+### When a queued message is lost
+
+If Claude Code drops the message before it runs or ae removes it from the Codex queue,
+the sender’s watchdog tells the sending seat once. The notice gives the recipient,
+the UTC time and the first words. Send the message again if it still matters.
+For an ask or review, ae closes the request as `not delivered`. Ask again with a new request.
+If the sender has gone, ae records the loss in the journal. ae never resends the original message.
+Only a verified agent pane can use these queues. Chat and Telegram questions follow the human reply route.
+
 ## State
+
+When you declare `state done`, ae records the state and prints one line for each human question
+you still owe. The line gives the age and a reply command with the request id.
+An accepted question stays open until it closes, even after you restart the seat.
 
 | Helper | Purpose |
 |---|---|

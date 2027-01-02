@@ -4704,9 +4704,13 @@ fn run_state(
         writeln!(err, "{refusal}")?;
         return Ok(state::EXIT_FAILED);
     }
-    match state::declare(dir, &viewer, &declaration, time::Timestamp::now()) {
+    let now = time::Timestamp::now();
+    match state::declare(dir, &viewer, &declaration, now) {
         Ok(line) => {
             out.write_all(line.as_bytes())?;
+            if declaration.value == "done" && !viewer.slot.is_empty() {
+                launch::human_replies(dir, &viewer, now, out)?;
+            }
             // A wait on a seat this session does not hold is a likely typo,
             // not an error: said once, after the record stands.
             let warning = declaration.on.as_ref().and_then(|_| {

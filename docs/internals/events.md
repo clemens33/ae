@@ -218,7 +218,7 @@ and gives no proof of acceptance or delivery.
 
 Before the same conversation resumes, ae matches the listed client ids to these rows.
 Only a positive delete can close a pending request through `retire-request`.
-A `direct-cleanup` row tells the lead which message ae removed or which one can still arrive.
+A `direct-cleanup` row records which message ae removed or which one can still arrive.
 A row missing from the queue can already have reached the conversation.
 
 For Claude Code, ae writes `direct-pending` before it publishes a message in the recipient inbox.
@@ -228,16 +228,21 @@ ae check the original transcript even after the seat changes accounts or tools.
 A matching plugin record proves delivery. A refusal or an unclaimed file after restart proves
 loss. Only a proved loss closes the request. If the client claimed the message and proof is
 missing at restart, the result is `uncertain`. The request stays open.
-Claude Code cleanup writes one `direct-cleanup` row in the sender session for a loss or
-an uncertain result. It addresses the sending seat or the lead if that seat has retired.
-The recorded session id follows the sender through a rename. If a complete search proves
-the sender has ended, ae skips the notice. A proved loss still closes the recipient's copy
-of the request. An incomplete search defers cleanup to the next cycle.
+Both clients record the sending session id and slot and a screened, shortened notice in
+`direct-pending.reason`. A proved late loss copies the notice to `direct-cleanup.reason` in the
+sender session. The sender’s watchdog uses the message id in `outcome` to settle the notice once.
+Uncertain results and cleanups for a retired sender carry no notice. The session id follows
+a rename. If a complete search proves the sender session ended, ae records the loss in the
+recipient journal and closes its copy of the request. An incomplete search defers Claude cleanup.
+After a Codex delete, ae keeps the client id in the recipient journal to prevent a later
+drain from treating the removal as uncertain. If ae cannot write to the sender journal, it
+still records the deletion and closes the local request using the recipient journal.
 
 ## Actions
 
 | Action | Emitted by | Meaning |
 |---|---|---|
+| `direct-loss-notice` | watchdog | The sender learned of a confirmed queue loss. The reference is `lost-<message id>`. |
 | `send` | `send` helper | One-way message between agents (or from human / watchdog). A `send` with `target` = `ae/orchestrator` and a `report-YYYYMMDDTHHMMSSZ-<8 hex>` `ref` is a report to the orchestrator: actor = the reporting seat of the lead pair, `summary` = the text as every summary is capped, `body_file` = its whole text, no paste. The watchdog's change pulse and `ae brief` take the first such row of each `ref` in the whole journal (`tracked::report_rows`), then keep those of the last 24 hours. |
 | `relay` | `relay` helper | A relay refused before its claim, in the caller ledger: target + full text, no `ref`. |
 | `relay-attempt` | `relay` helper | Caller ledger: the claim, durable before any target key; `ref` = the target ask's id, `body_file` the exact text. |

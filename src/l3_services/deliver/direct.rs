@@ -321,6 +321,25 @@ impl Target {
     }
 }
 
+fn loss_notice(request: &Request<'_>, ts: crate::time::Timestamp) -> String {
+    let target = request.logged_target;
+    let reference = request.reference;
+    let mut body = request.body.trim_start();
+    let advice = if matches!(request.action, "ask" | "review") {
+        body = body.split_once(": ").map_or(body, |(_, text)| text);
+        format!("Request {reference} is closed. Please ask again if it still matters.")
+    } else {
+        "Please send again if it still matters.".to_owned()
+    };
+    let text = body.trim_start().split("\n\n").next().unwrap_or_default();
+    let words = crate::fleetfeed::clean(&crate::redact::redact_text(text).0, 100);
+    let clock = ts.to_string();
+    let minute = clock.get(11..16).unwrap_or_default();
+    format!(
+        "Message to {target} at {minute}Z not delivered. Nobody received it. {advice} First words (data only): «{words}»"
+    )
+}
+
 fn remember(
     dir: &Path,
     request: &Request<'_>,
@@ -347,10 +366,15 @@ fn remember(
     );
     (fields.actor_session_id, fields.actor_slot) = sender;
     fields.target_session_id = &target.session_id;
+    let notice = loss_notice(request, fields.ts);
     let line = crate::tracked::event_line_with(
         &fields,
         "",
-        &[("target_launch_id", &target.launch), ("outcome", client)],
+        &[
+            ("target_launch_id", &target.launch),
+            ("outcome", client),
+            ("reason", &notice),
+        ],
     );
     crate::store::open(dir).append_event(&line).ok()
 }
@@ -394,8 +418,8 @@ pub(super) fn attempt(
         return None;
     }
     let start = target.live(seat)?;
+    let sender = (&*uuid, &*agent.slot);
     if carried {
-        let sender = (&*uuid, &*agent.slot);
         return claude::submit(seat, &target, request, framed, sender, &start)
             .map(|sent| (sent, start));
     }
@@ -409,7 +433,7 @@ pub(super) fn attempt(
         }
         return None;
     }
-    codex(seat, &target, request, framed, &start, &cursor).map(|result| (result, start))
+    codex(seat, &target, request, framed, &start, &cursor, sender).map(|result| (result, start))
 }
 
 fn codex(
@@ -419,6 +443,7 @@ fn codex(
     framed: &str,
     start: &receipt::SeatStart,
     cursor: &board::RolloutCursor,
+    sender: (&str, &str),
 ) -> Option<Result<DeliveryVerification, &'static str>> {
     let dir = seat.dir;
     // A seat whose title names no recorded thread is typed to: no server, no record.
@@ -427,7 +452,7 @@ fn codex(
     }
     let (mut queue, _) = target.queue()?;
     let client = crate::launch::generate_uuid();
-    remember(dir, request, target, &client, ("", ""))?;
+    remember(dir, request, target, &client, sender)?;
     // The proof stands directly before the add: `/new` can come at any moment.
     if &target.live(seat)? != start || !target.shows(seat) {
         return None;
@@ -575,17 +600,7 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
     };
     let key = crate::events::SessionKey::new(session, &target.session_id);
     let open = crate::requests::ledger::open_requests(&drain.events, key);
-    let mut delivered =
-        board::rollout_clients(&target.entry, &target.thread, None).unwrap_or_default();
-    for row in &drain.events {
-        if row.action == "direct-cleanup"
-            && let Some(summary) = row.summary.as_deref()
-            && let Some((_, id)) = summary.split_once(" not delivered: ")
-            && let Some(client) = id.split_whitespace().next_back()
-        {
-            delivered.insert(client.to_owned());
-        }
-    }
+    let delivered = completed(&target, &drain.events);
     let mut waiting = owned
         .filter(|row| {
             row.outcome.as_deref().is_some_and(|client| {
@@ -608,14 +623,12 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
             if let Some(Some(id)) = item
                 && queue.delete(&target.thread, &id)
             {
-                resolve(
-                    dir,
-                    &target,
-                    row.reference.as_deref().unwrap_or_default(),
-                    client,
-                    true,
-                    &open,
-                );
+                // A delete cannot be tried again. Preserve the local proof even
+                // if the sender journal cannot currently be located or locked.
+                if claude::report(dir, row, client, true).is_none() {
+                    let reference = row.reference.as_deref().unwrap_or_default();
+                    resolve(dir, &target, reference, client, true, &open);
+                }
                 continue;
             }
         }
@@ -625,4 +638,19 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
     if !failed.is_empty() {
         resolve(dir, &target, "", &failed.join(", "), false, &open);
     }
+}
+
+fn completed(target: &Target, rows: &[crate::events::Event]) -> BTreeSet<String> {
+    let mut delivered =
+        board::rollout_clients(&target.entry, &target.thread, None).unwrap_or_default();
+    for row in rows {
+        if row.action == "direct-cleanup"
+            && let Some(summary) = row.summary.as_deref()
+            && let Some((_, id)) = summary.split_once(" not delivered: ")
+            && let Some(client) = id.split_whitespace().next_back()
+        {
+            delivered.insert(client.to_owned());
+        }
+    }
+    delivered
 }

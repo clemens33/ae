@@ -6,6 +6,7 @@ use crate::tracked::reserved_action;
 use std::io::Write;
 
 const BRIEF: &str = "brief-notice";
+const LOSS: &str = "direct-loss-notice";
 pub(super) const UPDATE: &str = "instructions-notice";
 const UNCERTAIN: &str = "notice-uncertain";
 
@@ -27,7 +28,7 @@ pub(super) fn told(rows: &[Event], action: &str, reference: &str) -> bool {
 }
 
 impl Cycle<'_> {
-    /// All five legs use the same proof, including a held paste which may
+    /// All notices use the same proof, including a held paste which may
     /// already be in the box. A lost helper without a receipt needs a durable
     /// end as well.
     pub(super) fn pay_notice(
@@ -142,7 +143,9 @@ impl Cycle<'_> {
         for (index, row) in rows.iter().enumerate().rev() {
             if !matches!(
                 row.action.as_str(),
-                crate::watchdog::INSTRUCTIONS_UPDATE_ACTION | crate::brief_retry::GAVE_UP_ACTION
+                crate::watchdog::INSTRUCTIONS_UPDATE_ACTION
+                    | crate::brief_retry::GAVE_UP_ACTION
+                    | "direct-cleanup"
             ) {
                 continue;
             }
@@ -167,9 +170,27 @@ impl Cycle<'_> {
                 .any(|r| r.slot == slot && r.name == agent)
                 || rest.iter().any(|next| {
                     next.target_slot.value() == Some(slot)
-                        && matches!(next.action.as_str(), "spawn" | "reseat")
+                        && (next.action == "spawn"
+                            || next.action == "reseat" && row.action != "direct-cleanup")
                 })
             {
+                continue;
+            }
+            if row.action == "direct-cleanup" {
+                let (Some(id), Some(reason)) = (row.outcome.as_deref(), row.reason.as_deref())
+                else {
+                    continue;
+                };
+                let reference = format!("lost-{id}");
+                if row.actor == "ae"
+                    && row.target_slot.value() == Some(slot)
+                    && !told(rest, LOSS, &reference)
+                    && row.target_session_id.value()
+                        == Some(crate::meta::session_id_in(self.meta_dir).as_str())
+                {
+                    let line = crate::fleetfeed::clean(reason, 420);
+                    self.pay_notice((agent, slot), &line, LOSS, &reference, err)?;
+                }
                 continue;
             }
             let reference = format!(
