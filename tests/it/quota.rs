@@ -157,7 +157,7 @@ fn ae_quota_renders_fixture_caches_missing_scopes_and_unsupported_clients() {
     );
     let rendered = include_str!("../fixtures/quota/expected.stdout");
     assert!(rendered.lines().all(|line| line.chars().count() <= 200));
-    assert_eq!(rendered.matches("unidentified").count(), 2);
+    assert_eq!(rendered.matches("unidentified").count(), 1);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -1755,6 +1755,63 @@ fn fifo_and_symlink_vendor_sources_are_read_errors_without_being_opened() {
     let text = String::from_utf8(stdout).expect("UTF-8 table");
     assert!(text.matches("read-error").count() >= 2, "{text}");
     let _ = std::fs::remove_dir_all(root);
+}
+
+/// Four seats on one home and one seat on another home of the same client, all with the same
+/// percent and reset. The table has one row per home and still counts the rollout past the
+/// display cap. `--json` keeps each reading.
+///
+/// Kills: a row per rollout, one row for two homes, and a fold in what `--json` prints.
+#[test]
+fn one_codex_home_is_one_row_per_window_and_json_keeps_each_reading() {
+    let root = rig("one-row");
+    let fixture = String::from_utf8_lossy(include_bytes!("../fixtures/quota/codex-rollout.jsonl"));
+    let newest = fixture.replace("09:01:00.000Z", "09:04:00.000Z");
+    add_codex_session(&root, "session-2", THIRD_ID, newest.as_bytes());
+    let older = fixture.replace("\"used_percent\":7.0", "\"used_percent\":6.0");
+    add_codex_session(&root, "session-3", FOURTH_ID, older.as_bytes());
+    let text = run_quota(&root);
+    let rows: Vec<&str> = (text.lines())
+        .filter(|line| line.contains("codex (pro) "))
+        .collect();
+    assert_eq!(rows.len(), 1, "{text}");
+    assert!(
+        rows[0].contains(" 7% ") && rows[0].contains(" 6m ago"),
+        "{text}"
+    );
+    assert!(text.contains("(session-2:lead)"), "the newest seat: {text}");
+    assert!(
+        text.contains("+1 rollout not shown"),
+        "the cap stays: {text}"
+    );
+    let document = ae::json::parse(&run_quota_json(&root, NOW)).expect("quota JSON");
+    let single = items(document.get("scopes")).iter().filter(|scope| {
+        scope.get_str("tool") == Some("codex") && scope.get_str("rollout_owner").is_some()
+    });
+    assert_eq!(single.count(), 3, "--json keeps the single readings");
+
+    // The same reading in another home of the client is another account.
+    let day = root.join(".codex-b/sessions/2026/09/08");
+    std::fs::create_dir_all(&day).expect("another Codex home");
+    std::fs::write(
+        day.join(format!("rollout-2026-09-08T09-00-00-{FOURTH_ID}.jsonl")),
+        newest,
+    )
+    .expect("the same reading");
+    let home = std::fs::canonicalize(root.join(".codex-b")).expect("the other home");
+    std::fs::write(
+        root.join("sessions/session-3/meta"),
+        format!(
+            "schema=2\nseat.main=lead\nprofile.main=astrax\nharness_session.main={FOURTH_ID}\nagent_bin.main=codex\nconfig_home.main={}\n",
+            home.display()
+        ),
+    )
+    .expect("a seat of the other home");
+    let text = run_quota(&root);
+    let _ = std::fs::remove_dir_all(&root);
+    let rows = text.lines().filter(|line| line.contains("codex (pro) "));
+    assert_eq!(rows.count(), 2, "one row per home: {text}");
+    assert!(text.contains("(session-3:lead)"), "{text}");
 }
 
 #[test]

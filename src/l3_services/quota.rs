@@ -3562,11 +3562,11 @@ fn run_with(
     let home = observation.home.as_deref().or(inputs.home);
     let advisories = observation.reset_expiry_advisories(&pace);
     match format {
-        Format::Table => write!(
-            out,
-            "{}{blocked}",
-            render_with_pace(groups, &pace, home, observation.now, &advisories)
-        )?,
+        Format::Table => {
+            let groups = one_row_per_window(&groups);
+            let table = render_with_pace(&groups, &pace, home, observation.now, &advisories);
+            write!(out, "{table}{blocked}")?;
+        }
         Format::Json => writeln!(
             out,
             "{}",
@@ -5332,6 +5332,47 @@ fn summarize_codex_groups(
         });
     }
     groups
+}
+
+/// The order of two readings of one window: a trusted one over a clock-skewed one,
+/// then by time, then by the higher percent, as PACE chooses the one it judges.
+fn by_reading(left: &Row, right: &Row) -> std::cmp::Ordering {
+    let trusted = |row: &Row| matches!(row.status, Status::Fresh | Status::Stale);
+    let used = |row: &Row| row_percent(row).unwrap_or(-1.0);
+    (trusted(left), left.observed_at)
+        .cmp(&(trusted(right), right.observed_at))
+        .then_with(|| used(left).total_cmp(&used(right)))
+}
+
+/// The table's groups with one row per Codex home, bucket, window and stated reset:
+/// the newest reading shown, with the account facts of every shown rollout of the
+/// home. A group left without a row still tells its notes. For the table alone.
+fn one_row_per_window(shown: &[&Group]) -> Vec<Group> {
+    let mut kept = Vec::new();
+    for (at, group) in shown.iter().enumerate() {
+        let mut one = Group::clone(group);
+        one.rows.clear();
+        let mut rivals = Vec::new();
+        for (other, held) in shown.iter().enumerate() {
+            let both = group.rollout.is_some() && held.rollout.is_some();
+            if both && settings_same_scope(group, held) {
+                one.policy.absorb(&held.policy);
+                rivals.extend((held.rows.iter().enumerate()).map(|(i, row)| ((other, i), row)));
+            }
+        }
+        for (index, row) in group.rows.iter().enumerate() {
+            let told = rivals.iter().any(|(place, rival)| {
+                let same = row.resets_at.is_some() && row.resets_at == rival.resets_at;
+                let order = by_reading(rival, row).then((at, index).cmp(place));
+                same && settings_same_window(row, rival) && order.is_gt()
+            });
+            if !told {
+                one.rows.push(row.clone());
+            }
+        }
+        kept.push(one);
+    }
+    kept
 }
 
 fn order_located_rollouts(rollouts: &mut [LocatedRollout<'_>]) {
@@ -8640,6 +8681,136 @@ mod tests {
             ["codex · multi", "codex · other"]
         );
         assert_eq!(scopes[0].windows[0].raw.as_deref(), Some("10%"));
+    }
+
+    /// One Codex reading of the home `named` under the seat `owner`, seen at `seen`.
+    fn reading(used: &str, owner: &str, seen: i64) -> super::Group {
+        let mut group = named("home", used, None);
+        group.rollout = Some(owner.to_owned());
+        group.owner = Some(owner.to_owned());
+        group.rows[0].resets_at = Some(20_000);
+        group.rows[0].observed_at = Some(seen);
+        group
+    }
+
+    /// Each row of the folded table: its seat, its percent and the time it was seen.
+    fn folded(shown: &[super::Group]) -> Vec<(String, String, i64)> {
+        let shown: Vec<&super::Group> = shown.iter().collect();
+        super::one_row_per_window(&shown)
+            .into_iter()
+            .filter(|group| group.summary.is_none())
+            .flat_map(|group| {
+                let owner = group.owner.clone().unwrap_or_default();
+                group.rows.into_iter().map(move |row| {
+                    let used = row.used_percent.unwrap_or_default();
+                    (owner.clone(), used, row.observed_at.unwrap_or_default())
+                })
+            })
+            .collect()
+    }
+
+    /// Kills: a row per rollout, the highest instead of the newest reading, the first row of the
+    /// list, a clock-skewed reading that hides a good one, and two rows of one rollout for one
+    /// window.
+    #[test]
+    fn one_codex_window_is_one_row_with_its_newest_reading() {
+        let row = |owner: &str, used: &str, seen| (owner.to_owned(), used.to_owned(), seen);
+        let (old, new) = (reading("24", "old", 9_000), reading("23", "new", 9_900));
+        for order in [[old.clone(), new.clone()], [new.clone(), old.clone()]] {
+            assert_eq!(folded(&order), [row("new", "23", 9_900)]);
+        }
+        let tie = [reading("21", "low", 9_900), reading("40", "high", 9_900)];
+        assert_eq!(folded(&tie), [row("high", "40", 9_900)]);
+        let twins = [reading("5", "first", 9_900), reading("5", "second", 9_900)];
+        assert_eq!(folded(&twins), [row("first", "5", 9_900)]);
+        let mut skewed = reading("1", "skewed", 99_000);
+        skewed.rows[0].status = Status::Unknown;
+        let both = [skewed, new];
+        assert_eq!(folded(&both), [row("new", "23", 9_900)]);
+        for (first, second) in [("7", "9"), ("9", "7"), ("9", "9")] {
+            let mut twice = reading(first, "twice", 9_900);
+            twice
+                .rows
+                .push(reading(second, "twice", 9_900).rows.remove(0));
+            let one = [twice];
+            assert_eq!(folded(&one), [row("twice", "9", 9_900)]);
+        }
+    }
+
+    /// Kills: a fold over another reset, window, bucket or qualifier, over two homes of one client,
+    /// over two scopes without a source, and over readings that state no reset.
+    #[test]
+    fn readings_that_are_not_one_window_of_one_home_stay_apart() {
+        let base = reading("24", "a", 9_900);
+        let changed = |change: fn(&mut super::Group)| {
+            let mut other = reading("24", "b", 9_000);
+            change(&mut other);
+            other
+        };
+        for (what, other) in [
+            (
+                "reset",
+                changed(|group| group.rows[0].resets_at = Some(20_001)),
+            ),
+            (
+                "window",
+                changed(|group| group.rows[0].window_minutes = Some(1)),
+            ),
+            (
+                "bucket",
+                changed(|group| group.rows[0].bucket = "other".to_owned()),
+            ),
+            (
+                "qualifier",
+                changed(|group| group.rows[0].qualifier = Some("team".to_owned())),
+            ),
+            (
+                "home",
+                changed(|group| {
+                    group.home = Some("/other".into());
+                    group.source = Some("/other/sessions".into());
+                }),
+            ),
+        ] {
+            let pair = [base.clone(), other];
+            assert_eq!(folded(&pair).len(), 2, "{what}");
+        }
+        let mut pair = [base.clone(), changed(|_| ())];
+        assert_eq!(folded(&pair).len(), 1, "control: one window");
+        for group in &mut pair {
+            group.rows[0].resets_at = None;
+        }
+        assert_eq!(folded(&pair).len(), 2, "no stated reset");
+        let mut pair = [base, changed(|_| ())];
+        for group in &mut pair {
+            group.source = None;
+        }
+        assert_eq!(folded(&pair).len(), 2, "no proved source");
+    }
+
+    /// Kills: a fold that hides the spend cap an older rollout of the home reported, and one that
+    /// keeps a cap after a newer rollout says it is gone.
+    #[test]
+    fn the_one_row_keeps_what_every_rollout_says_about_the_account() {
+        let capped = |reached, at| Account {
+            spend_control_reached: Some(reached),
+            spend_observed_at: Some(at),
+            ..Account::default()
+        };
+        let new = reading("24", "new", 9_900);
+        let mut old = reading("20", "old", 9_000);
+        old.policy = Policy::for_tests(None, capped(true, 9_000));
+        old.notes = vec!["a note of the scope".to_owned()];
+        let mut lifted = new.clone();
+        lifted.policy = Policy::for_tests(None, capped(false, 9_900));
+        for (newest, word) in [(new, true), (lifted, false)] {
+            let all = [newest, old.clone()];
+            let shown: Vec<&super::Group> = all.iter().collect();
+            let table = render_at(&super::one_row_per_window(&shown), None, 10_000);
+            assert_eq!(table.contains("spend-cap"), word, "{table}");
+            assert!(table.contains("a note of the scope"), "{table}");
+            assert!(!table.contains("(old)"), "one row: {table}");
+        }
     }
 
     #[test]

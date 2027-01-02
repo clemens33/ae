@@ -299,8 +299,8 @@ Menu fit is staged. The original three-item orchestrator menu must fit first. Th
 is added only when every row fits by its actual rendered width and height; otherwise the original
 blank separator becomes one bounded overflow notice, preserving the base item count and selectable
 action. If even the base menu does not fit, settings keeps its original visible refusal. The full
-`ae quota` table remains separate: it preserves per-rollout detail the dialog merges
-into one scope section.
+`ae quota` table remains separate: it names the seat that holds each reading, which the
+dialog merges into one scope section.
 Every menu uses `display-menu -O`. On tmux 3.5 and newer, Down
 opens it with `-M`, the trailing release leaves it open, and rows are
 mouse-selectable. On the supported 3.4 floor, status clicks open on release,

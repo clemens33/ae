@@ -1583,8 +1583,7 @@ overlay rather than the command's working directory. Rows keep `ae quota`'s stab
 scope order. Client labels that resolve to one source share one scope section,
 distinct config homes remain distinct, and several Codex rollout owners under one
 source share one section. That is why the dialog can show fewer sections than
-`ae quota`, whose full table may repeat a scope to preserve each rollout owner's
-provenance.
+`ae quota`, whose table names the seat that holds each reading and may repeat a scope.
 
 The dialog is one table, laid out by the same pure formatter `ae app`'s Settings > Quota
 tab uses (`src/l3_services/quota/view.rs`). A dim column header (`WINDOW`, an 8-cell bar, `USED`,
@@ -2834,8 +2833,14 @@ ae quota
 ~/.ae/sessions/my-feature/quota
 ```
 
-Rows preserve canonical tool, config home, rollout, vendor bucket, and actual window even when
-their display labels wrap. Scopes are keyed by tool and canonical vendor source path, so client
+Rows preserve canonical tool, config home, vendor bucket, actual window and reset time even when
+their display labels wrap. Several Codex rollouts of one home often tell the same window. The table
+shows one row for it: the newest reading of the rollouts it shows, its age and the seat that holds
+it. At the same moment the
+higher percentage wins. Another home, another reset time or a missing reset time stays its own row.
+What any of those rollouts says about credits or a spend cap counts for the row. `--json` keeps each
+single reading, and so does every choice that ae makes from quota.
+Scopes are keyed by tool and canonical vendor source path, so client
 labels whose quota files resolve through the same symlink are grouped together while distinct
 Claude caches stay separate even when their conversation stores coincide. A client-selected scope
 lists its distinct client labels; a raw profile keeps the shortened home label.
@@ -2932,7 +2937,7 @@ means one of: the row is not trusted (`unknown`, expired or clock-skewed; a `sta
 hour old IS trusted), no reusable local history (agy) or no quota (opencode, muse, gemini, or a
 grok whose log holds no usable window), the account
 is unlimited or spend-capped, or the window runs on a credit balance, another row of the same window is newer or higher (the cell sits
-only beside the USED it was computed from; identical rollouts draw one), or that newest row is in
+only beside the USED it was computed from), or that newest row is in
 a rollout the table does not show.
 
 Both ends of the span are judged under the CURRENT policy, so `manual_resets = n` spreads the
@@ -2960,7 +2965,8 @@ At most three Codex rollout groups appear per scope, newest record observation f
 line counts hidden rollouts and reports the oldest known record observation among parsed hidden
 rows. Hidden unreadable rollouts are counted and make the summary `read-error`; if discovery or
 reads exhaust the invocation budget, the summary instead carries `truncated` and reports rollouts
-that could not be read.
+that could not be read. A hidden rollout can hold a newer reading of one window than the row, when
+the shown rollouts are newer in another window only.
 
 `fresh` means the vendor observation is at most 15 minutes old. Older unexpired observations are
 `stale`; expired, missing, or clock-skewed observations are `unknown`. Unexpected file kinds,
@@ -3101,9 +3107,11 @@ The real output is one line; it is wrapped here:
 Numbers are numbers and an absent fact is `null`; nothing is a display string where a number
 exists. Fields are only ever added, under `version`. A new field is absent until its phase ships.
 
-- `scopes`: the table's groups in its order. `scope` is the table's scope name (tool and identity,
+- `scopes`: one entry per client scope, and one per Codex rollout that ae shows (at most three per
+  home), in the table's order. The table folds their equal windows into one row; the document does
+  not. `scope` is the table's scope name (tool and identity,
   without the plan words the table appends), `tool` the client tool, `rollout_owner` the Codex
-  rollout's `<session>:<seat>` when the table shows one.
+  rollout's `<session>:<seat>`.
 - `plan` is `null` unless the client reports a plan for the scope's own account, else
   `{"label":"claude max 20x","reported_at":…}`: the words the table's scope cell shows after `plan:`
   and the epoch it was reported, where `reported_at` is `null` exactly when the table says only
@@ -3120,13 +3128,14 @@ exists. Fields are only ever added, under `version`. A new field is absent until
 - `summary` is non-`null` on the entry that stands for the table's `+N rollouts not shown` line:
   `hidden_rollouts`, `unreadable_rollouts`, `oldest_observed_at`, `not_read` and `status`. That
   entry has no `windows`.
-- Each window mirrors one table row. `window_minutes`, `used_percent`, `effective_percent` and
+- Each window is one reading. `window_minutes`, `used_percent`, `effective_percent` and
   `resets_at` are `null` exactly where the table prints `-` for an untrustworthy row (anything
   but `fresh` or `stale`); `bucket` is `null` on a placeholder row. `observed_at` is `null` when
   the stamp is in the future.
 - `effective_percent` is the percentage ae judges by whenever the window states a usage figure,
-  unrounded: the table's EFFECTIVE cell rounds it to one decimal, so a window at 89.96 reads
-  `90%` there and `89.96` here, which is the figure a threshold classifies. On a scope with
+  unrounded. It reads the credits and the spend cap of its own rollout alone, where the table's row
+  reads those of every shown rollout of the home, so the two can differ. The table's EFFECTIVE cell
+  rounds to one decimal, so a window at 89.96 reads `90%` there and `89.96` here, which is the figure a threshold classifies. On a scope with
   nothing declared or reported it equals `used_percent` and `derivation` is `null`, where the
   cell shows `-`; otherwise `derivation` is `"xN"` (N declared resets), `"unlimited"`,
   `"credits"` (a usable balance carries the window) or `"spend-cap"`.
