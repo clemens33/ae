@@ -274,9 +274,10 @@ fn cards_alone_the_switch_stops_the_bridge() {
         ],
     )
     .expect("run with the switch");
-    let report = String::from_utf8_lossy(&child.stdout);
+    let report = String::from_utf8_lossy(&child.stderr);
     assert!(
         child.status.success() && report.contains("1 passed"),
-        "{report}"
+        "{}: {report}",
+        child.status
     );
 }
