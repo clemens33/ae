@@ -491,6 +491,11 @@ return {ok: saw.top === 0 && saw.extra > 48, saw};",
     wait(tab, CHECK, jump, "")?;
     reload_chat(tab, CHECK)?;
     wait(tab, CHECK, BOUNDARY, "T2 below the fold")?;
+    tab.click_selector(CHECK, TOPICS_VIEW)?;
+    turn(path, 12, "T2 hidden prompt", "T2 behind Topics");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 behind Topics"]"#)?;
+    reload_chat(tab, CHECK)?;
+    tab.holds(CHECK, BOUNDARY, "T2 behind Topics")?;
     ok(CHECK, phone);
     Ok(())
 }
