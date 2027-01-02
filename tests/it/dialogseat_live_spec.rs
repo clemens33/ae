@@ -1193,7 +1193,7 @@ fn dialogseat_a_launch_and_a_resume_report_a_seat_held_at_the_settings_dialog() 
     );
 }
 
-/// The recorded picker sits in a private pane with auto_trust on. Both the watchdog and
+/// The recorded picker sits in a private pane with `auto_trust` on. Both the watchdog and
 /// a real direct delivery see it. The sender can still read the complete refused text.
 #[test]
 fn agyquestion216_the_picker_needs_a_person_keeps_the_message_and_receives_no_key() {
