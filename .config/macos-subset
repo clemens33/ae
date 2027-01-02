@@ -76,6 +76,8 @@ test liveseats_spec::autocompact_list_spec::autocompact_a_roster_without_a_count
 test freebox_spec::resubmit_accepts_a_rules_turn_that_another_release_pasted
 # This one drives every shared helper of the image paste rig.
 test imgpaste_spec::pastesend_spec::a_send_in_the_chat_waits_when_both_keys_arrive_at_once
+# This one drives every shared helper of the first-use rig.
+test entry_first_use_spec::firststart_spec::firststart_a_terminal_answers_init_once_and_gets_what_it_typed
 # These three drive every shared helper of the entry rig.
 test entry_name_app_spec::a_differing_dir_on_a_landing_line_is_usage_and_names_the_recorded_origin
 test entry_name_app_spec::alone_spec::a_terminal_on_standard_input_is_enough_to_attach

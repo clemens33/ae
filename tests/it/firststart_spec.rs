@@ -491,11 +491,11 @@ fn firststart_a_mistyped_command_without_a_terminal_starts_nothing() {
         if !meant.is_empty() {
             let hint = run.stderr.split_once("Did you mean ");
             let hint = hint.unwrap_or_else(|| panic!("{word}: {}", run.stderr)).1;
-            let hit = |command: &&str| {
+            let fits = |command: &&str| {
                 hint.strip_prefix(*command)
                     .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_ascii_alphanumeric()))
             };
-            assert!(meant.iter().any(hit), "{word}: {hint}");
+            assert!(meant.iter().any(fits), "{word}: {hint}");
         }
         first.nothing_started(word);
     }
