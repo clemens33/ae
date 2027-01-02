@@ -492,14 +492,12 @@ fn codex(
 fn resolve(
     dir: &Path,
     target: &Target,
-    deleted: Option<&crate::events::Event>,
+    reference: &str,
     client: &str,
+    deleted: bool,
     open: &[&crate::events::Event],
 ) {
-    let reference = deleted
-        .and_then(|row| row.reference.as_deref())
-        .unwrap_or_default();
-    let result = if deleted.is_some() {
+    let result = if deleted {
         "not delivered"
     } else {
         "may still arrive"
@@ -535,7 +533,7 @@ fn resolve(
     {
         eprintln!("ae: {summary}");
     }
-    if deleted.is_some_and(|row| row.direct_opener)
+    if deleted
         && !reference.is_empty()
         && open.iter().any(|ask| {
             ask.reference.as_deref() == Some(reference)
@@ -632,7 +630,13 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
                 let until =
                     *deadline.get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
                 if claude::report(dir, row, client, true, until).is_none() {
-                    resolve(dir, &target, Some(row), client, &open);
+                    let reference = row.reference.as_deref().unwrap_or_default();
+                    let eligible = if row.direct_opener {
+                        open.as_slice()
+                    } else {
+                        &[]
+                    };
+                    resolve(dir, &target, reference, client, true, eligible);
                 }
                 continue;
             }
@@ -641,7 +645,7 @@ pub(crate) fn drain_queue(dir: &Path, slot: &str, old: Option<&crate::forkid::Se
         failed.push(format!("{reference} {client}"));
     }
     if !failed.is_empty() {
-        resolve(dir, &target, None, &failed.join(", "), &open);
+        resolve(dir, &target, "", &failed.join(", "), false, &open);
     }
 }
 

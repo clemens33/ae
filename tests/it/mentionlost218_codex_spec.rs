@@ -97,3 +97,37 @@ fn mentionlost218_codex_the_way_for_a_busy_journal_leaves_it_open_too() {
     });
     waits(&bench, &asked);
 }
+
+/// The worker opens another chat right after the add of a note. ae takes the note back at once, so its
+/// sender sees a failure, and the row about it is a proved loss. This holds before the slice too.
+///
+/// Kills: a row that says that the note may still arrive, and one that closes the request.
+#[test]
+fn mentionlost218_codex_a_note_that_ae_withdraws_at_once_is_a_proved_loss() {
+    if skip() {
+        return;
+    }
+    let bench = Bench::new("mentiondraw");
+    bench.mark("window", "open");
+    let asked = bench.ask("the question");
+    assert_eq!(bench.arrived().len(), 1, "SETUP: the question arrived");
+    bench.mark("window", "");
+    bench.switch_at("on-add", &format!("{}...", &OTHER_THREAD[..29]));
+    let said = bench.send(&format!("[{asked}] alpha note"));
+    assert!(
+        said.code == Some(1) && said.err.contains("withdrew the message"),
+        "SETUP: ae took it back: {said:?}"
+    );
+    let client = bench.adds().pop().unwrap_or_default();
+    let journal = bench.journal();
+    let about: Vec<&str> = journal
+        .lines()
+        .filter(|row| row.contains("\"action\":\"direct-cleanup\"") && row.contains(&client))
+        .collect();
+    assert!(
+        about.len() == 1 && about[0].contains("not delivered"),
+        "one row, and it is sure: {about:?}"
+    );
+    let (open, shown) = bench.request(&asked);
+    assert!(open && !shown.contains("not delivered"), "{shown}");
+}
