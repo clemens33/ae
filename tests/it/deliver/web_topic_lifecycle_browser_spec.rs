@@ -496,8 +496,35 @@ return {ok: saw.top === 0 && saw.extra > 48, saw};",
     wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 behind Topics"]"#)?;
     reload_chat(tab, CHECK)?;
     tab.holds(CHECK, BOUNDARY, "T2 behind Topics")?;
+    hidden_chat(tab, path)?;
     ok(CHECK, phone);
     Ok(())
+}
+
+fn hidden_chat(tab: &mut Tab, path: &Path) -> Checked {
+    const CHECK: &str = "t2-hidden-chat";
+    const HIDE: &str = "window.__t2Read = localStorage.getItem('ae-web-seen');
+        Object.defineProperty(document, 'hidden', {configurable:true, value:true});
+        document.dispatchEvent(new Event('visibilitychange'))";
+    const SHOW: &str =
+        "delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))";
+    // The first poll after sleep brings the reply.
+    script(tab, CHECK, HIDE)?;
+    turn(path, 13, "T2 asleep", "T2 after sleep");
+    script(tab, CHECK, SHOW)?;
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 after sleep"]"#)?;
+    tab.holds(CHECK, BOUNDARY, "T2 after sleep")?;
+    // A poll can also finish while a topic is still in the background.
+    tab.click_selector(CHECK, TOPICS_VIEW)?;
+    select(tab, CHECK, "t2-01")?;
+    tab.holds(CHECK, BOUNDARY, "")?;
+    script(tab, CHECK, HIDE)?;
+    turn(path, 14, "T2 away", "#t2-01 T2 background");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 background"]"#)?;
+    let unread = "return {ok: localStorage.getItem('ae-web-seen') === window.__t2Read};";
+    tab.holds(CHECK, unread, "")?;
+    script(tab, CHECK, SHOW)?;
+    tab.holds(CHECK, BOUNDARY, "T2 background")
 }
 
 fn stored_marks(tab: &mut Tab) -> Checked {
