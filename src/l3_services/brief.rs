@@ -490,6 +490,15 @@ impl Card {
         self.needs.iter().filter(|need| need.claims_human())
     }
 
+    /// Whether a seat has a suspected expired login or old instructions that ae
+    /// measures: the overview tells it, and no change line of the pulse does.
+    #[must_use]
+    pub fn needs_repair(&self) -> bool {
+        self.agents.iter().any(|agent| agent.login)
+            || (self.owed_instructions.iter())
+                .any(|seat| seat.class != crate::policy::Class::Unmeasured)
+    }
+
     /// Pending intra-session asks and reviews, counted without exposing bodies.
     #[must_use]
     pub fn open_ask_count(&self) -> usize {
@@ -2046,6 +2055,38 @@ mod tests {
             pending_briefs: Vec::new(),
             requested_reseat: None,
         }
+    }
+
+    /// Kills: a login or a stale seat that no longer counts, and an unmeasured tool that does.
+    #[test]
+    fn a_login_or_stale_instructions_need_repair_and_an_unmeasured_tool_does_not() {
+        use crate::policy::Class;
+        let owing = |class| {
+            let mut card = card("ae");
+            card.owed_instructions = vec![super::OwedSeat {
+                name: "lead".to_owned(),
+                class,
+                recover: None,
+            }];
+            card
+        };
+        assert!(!card("ae").needs_repair());
+        assert!(!owing(Class::Unmeasured).needs_repair());
+        assert!(owing(Class::Stale).needs_repair());
+        let mut login = card("ae");
+        login.agents = vec![AgentLine {
+            name: "lead".to_owned(),
+            profile: "x".to_owned(),
+            state: "working".to_owned(),
+            age_secs: None,
+            reason: String::new(),
+            attention: None,
+            observed_attention: None,
+            login: false,
+        }];
+        assert!(!login.needs_repair());
+        login.agents[0].login = true;
+        assert!(login.needs_repair());
     }
 
     #[test]

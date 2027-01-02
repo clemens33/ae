@@ -3957,14 +3957,18 @@ After acknowledgement, routine changes wait until at least 30 minutes after
 the last overview. A longer sweep setting wins. This applies when the change
 block is empty or only shows seats entering or leaving `done`. A main seat
 or a lead-pair colead entering `done` keeps the usual spacing. So does a
-report. The next due overview includes any changes still pending. If a change
+report. When the change block only shows workers that left `done`, no overview
+is sent for it, however long it waits. A main seat or a lead-pair colead that
+leaves `done` still makes one due, and so does a worker while the overview
+tells a suspected expired login or old instructions. The next due overview includes any changes still pending. If a change
 reverts before then, the orchestrator never sees it. For a promised check,
 schedule an explicit [wake row](#owner-configured-wake-turns).
 
 With only routine changes and the default sweep, the first alert for a stuck
 idle orchestrator can take about 41 minutes from the last delivery, up from
 about 16 minutes. An outstanding overview or a failed delivery keeps the
-usual acknowledgement and retry clocks.
+usual acknowledgement and retry clocks. While only workers that left `done`
+wait to be told, no overview is sent, so none can show that it is stuck.
 
 Sweep nudges are **delivery-checked**. A nudge can fail to land — the target's shell
 is dead (refused), or it stayed busy / a human was typing in it (abandoned after

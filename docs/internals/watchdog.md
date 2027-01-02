@@ -257,7 +257,11 @@ except when main enters `done` or a lead-pair colead does so. A changed
 `NEEDS YOU` set still goes first. A missing pulse, an outstanding overview
 or a failed delivery keeps the ordinary spacing, including after escalation.
 The next due overview carries the pending changes. A change that reverts
-before then disappears. Schedule an explicit wake row for a promised check.
+before then disappears. Change lines that all say that a worker left `done`
+make no overview due at any spacing (`pulse::left_done_only`), unless a card
+has a suspected expired login or measured old instructions
+(`Card::needs_repair`). A changed `NEEDS YOU` set, a fresh relay reply, an
+outstanding overview and a failed delivery still make one due. Schedule an explicit wake row for a promised check.
 
 With routine changes alone, a stuck idle orchestrator can take about 41 minutes
 to trigger the first alert after the last delivery at the default sweep,

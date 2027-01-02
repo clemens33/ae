@@ -588,6 +588,21 @@ pub fn churn_only(sighting: &Sighting, pair_done: &BTreeSet<String>) -> bool {
     })
 }
 
+/// Whether this sighting has change lines and each one only says that a seat
+/// outside `pair_done` left `done`. Nobody acts on that, so it waits for a turn
+/// that another change makes due.
+#[must_use]
+pub fn left_done_only(sighting: &Sighting, pair_done: &BTreeSet<String>) -> bool {
+    let before = sighting.shown();
+    let told = episodes(sighting.told.iter().flatten());
+    churn_only(sighting, pair_done)
+        && visible_changes(&before, &sighting.now, &told)
+            .next()
+            .is_some()
+        && visible_changes(&before, &sighting.now, &told)
+            .all(|(key, _, entered)| !entered && !pair_done.contains(key))
+}
+
 /// One pulse page: the change block and the set it claims as told.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {

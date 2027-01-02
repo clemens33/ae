@@ -625,3 +625,42 @@ fn dialoganswer_burst_renders_eight_full_dialog_lines_and_counts_the_rest() {
             })
     );
 }
+
+/// Kills: a hold on a sighting that has no change line, on a `done` that entered, on a seat of the
+/// lead pair, and on a worker that left `done` beside any other change.
+#[test]
+fn only_workers_that_left_done_are_a_change_that_waits_for_another_turn() {
+    use super::{left_done_only, pair_done};
+    let done = |agent: &str| seat("work", agent, SeatKind::Done, "");
+    let pair = pair_done("work", &[("main", "lead"), ("worker.0", "colead")], true);
+    let moved = |told: &[Option<String>], now: &[Option<String>]| {
+        let sights = BTreeMap::from([("work".to_owned(), Sight::Fresh(set(now)))]);
+        left_done_only(&Sighting::read(Some(set(told)), &sights, true), &pair)
+    };
+    let (first, second) = (done("w1"), done("w2"));
+    let both = [first.clone(), second.clone()];
+    assert!(moved(&both, &[]), "two workers left");
+    assert!(
+        moved(&both, std::slice::from_ref(&second)),
+        "one of two left"
+    );
+    assert!(!moved(&both, &both), "no change line");
+    assert!(!moved(&[], &both), "entered");
+    assert!(
+        !moved(std::slice::from_ref(&first), &[second]),
+        "one left, one entered"
+    );
+    for lead in ["lead", "colead"] {
+        assert!(!moved(&[done(lead)], &[]), "{lead} left");
+        assert!(
+            !moved(&[done(lead), first.clone()], &[]),
+            "{lead} and a worker left"
+        );
+    }
+    let asks = waiting("work", "w1", "which one?");
+    assert!(
+        !moved(&[first], std::slice::from_ref(&asks)),
+        "done to waiting-user"
+    );
+    assert!(!moved(&[asks], &[]), "another state left");
+}

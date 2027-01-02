@@ -5446,6 +5446,9 @@ pub struct SweepObservation {
     /// Whether the overview's change is churn alone: nothing in it needs the
     /// seat now, so it can ride in a later turn.
     pub churn_only: bool,
+    /// Whether the change only says that seats left `done`: it rides in a turn
+    /// that something else makes due and never makes one due itself.
+    pub left_done_only: bool,
 }
 
 impl SweepObservation {
@@ -5475,6 +5478,7 @@ impl SweepObservation {
             desk_stale: false,
             persisted_desk_tick: None,
             churn_only: false,
+            left_done_only: false,
         }
     }
 
@@ -5520,6 +5524,13 @@ impl SweepObservation {
     #[must_use]
     pub const fn with_churn_only(mut self, churn: bool) -> Self {
         self.churn_only = churn;
+        self
+    }
+
+    /// Add whether the change only says that seats left `done`.
+    #[must_use]
+    pub const fn with_left_done_only(mut self, left: bool) -> Self {
+        self.left_done_only = left;
         self
     }
 
@@ -5640,7 +5651,10 @@ pub fn sweep_step(
     .flatten()
     .max();
     // Keep the retry clock and any outstanding delivery on ordinary spacing.
-    let spacing = if seen.churn_only && next.fails == 0 && next.outstanding_since.is_none() {
+    let settled = next.fails == 0 && next.outstanding_since.is_none();
+    let spacing = if settled && seen.left_done_only {
+        u64::MAX
+    } else if settled && seen.churn_only {
         knobs.sweep_secs.max(CHURN_SPACING_SECS)
     } else {
         knobs.sweep_secs
@@ -11144,6 +11158,47 @@ tail line
             ready.effects.contains(&SweepEffect::FireSweepNudge),
             "302 + 30 = 332"
         );
+    }
+
+    /// Kills: a turn after any time for seats that only left `done`, and a hold on a changed
+    /// `NEEDS YOU` set, a failed or unacknowledged overview, a fresh reply or the first overview.
+    #[test]
+    fn seats_that_only_left_done_make_no_overview_due_and_hold_nothing_else() {
+        let k = knobs();
+        let settled = SweepState {
+            last_sweep: Some(at(0)),
+            last_delivered: Some(at(0)),
+            ..SweepState::default()
+        };
+        let left = |now| {
+            SweepObservation::new(at(now), Some(at(5)))
+                .with_overview(true, Some(at(0)), Some(at(0)))
+                .with_churn_only(true)
+                .with_left_done_only(true)
+        };
+        let fires = |state: &SweepState, seen: SweepObservation| {
+            let booked = sweep_step(state, &seen, &k).expect("enabled");
+            booked.effects.contains(&SweepEffect::FireSweepNudge)
+        };
+        for now in [300, 1_800, 90_000] {
+            assert!(!fires(&settled, left(now)), "silent at {now}");
+            let other = left(now).with_left_done_only(false).with_churn_only(false);
+            assert!(fires(&settled, other), "another change at {now}");
+        }
+        assert!(fires(&settled, left(10).with_needs_changed(true)));
+        assert!(fires(&settled, left(10).with_reply_due(true)));
+        let failed = SweepState {
+            fails: 1,
+            ..settled
+        };
+        assert!(fires(&failed, left(300)), "a failed overview repeats");
+        let unread = SweepObservation {
+            last_done: None,
+            ..left(300)
+        };
+        assert!(fires(&settled, unread), "an open overview repeats");
+        let first = SweepObservation::new(at(0), None).with_left_done_only(true);
+        assert!(fires(&SweepState::default(), first), "the first overview");
     }
 
     #[test]

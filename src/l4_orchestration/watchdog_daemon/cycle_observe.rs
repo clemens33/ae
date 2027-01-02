@@ -487,12 +487,16 @@ impl Cycle<'_> {
             let due = last.is_none_or(|at| now.saturating_sub(at) >= 60) && pulse.fresh_reply();
             (Some(pulse), due)
         };
-        let churn_only = pulse.as_ref().is_some_and(|sighting| {
-            crate::pulse::churn_only(sighting, &fleet_pair_done(&read, self.session))
-        });
+        let pair_done = fleet_pair_done(&read, self.session);
+        let churn_only =
+            (pulse.as_ref()).is_some_and(|sighting| crate::pulse::churn_only(sighting, &pair_done));
+        let left_done_only = !cards.iter().any(crate::brief::Card::needs_repair)
+            && (pulse.as_ref())
+                .is_some_and(|sighting| crate::pulse::left_done_only(sighting, &pair_done));
         let sight = DeskSight {
             reply_due,
             churn_only,
+            left_done_only,
             booking,
             last_at,
             pulse,
@@ -526,6 +530,7 @@ impl Cycle<'_> {
             .with_needs_changed(overview.is_some_and(OverviewReading::needs_changed))
             .with_reply_due(desk.is_some_and(|sight| sight.reply_due))
             .with_churn_only(desk.is_some_and(|sight| sight.churn_only))
+            .with_left_done_only(desk.is_some_and(|sight| sight.left_done_only))
             .with_desk(
                 desk.is_some_and(|sight| sight.booking.is_some()),
                 desk.and_then(|sight| sight.last_at)
@@ -1235,6 +1240,7 @@ pub(super) fn with_unproven(said: String, unproven: Option<&str>, pinned: Option
 pub(super) struct DeskSight {
     reply_due: bool,
     churn_only: bool,
+    left_done_only: bool,
     pub(super) booking: Option<crate::desktick::Booking>,
     last_at: Option<i64>,
     /// The change pulse the same fleet read saw ([`crate::pulse`]).

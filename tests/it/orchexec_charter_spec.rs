@@ -122,6 +122,10 @@ mod desklive_nudge {
         }
 
         fn event(&self, relative: i64, action: &str, tail: &str) {
+            self.event_of("main", relative, action, tail);
+        }
+
+        fn event_of(&self, slot: &str, relative: i64, action: &str, tail: &str) {
             let ts = Timestamp::from_epoch(self.now + relative).to_string();
             let uuid = uuid_of(PEER);
             let mut journal = fs::OpenOptions::new()
@@ -131,7 +135,7 @@ mod desklive_nudge {
                 .expect("private event journal");
             writeln!(
                 journal,
-                r#"{{"ts":"{ts}","actor":"worker","action":"{action}","actor_slot":"main","actor_session":"{PEER}","actor_session_id":"{uuid}","actor_launch_id":"tok-{PEER}"{tail}}}"#
+                r#"{{"ts":"{ts}","actor":"worker","action":"{action}","actor_slot":"{slot}","actor_session":"{PEER}","actor_session_id":"{uuid}","actor_launch_id":"tok-{PEER}"{tail}}}"#
             )
             .expect("append fixture event");
         }
@@ -1956,6 +1960,88 @@ die "forward real tmux: $!";
         drop(watchdog);
         drop(steps);
         sweepcalm_memo_alone_is_told_after_the_bound(&fixture, &posted);
+    }
+
+    /// The seat `worker` of the peer becomes a worker beside a new main seat.
+    fn with_another_main(fixture: &Fixture) {
+        let meta = fixture.leaf.dir.join("meta");
+        let old = fs::read_to_string(&meta).expect("the peer's roster");
+        let moved = old.replace(".main=", ".worker.0=");
+        let main = "seat.main=lead\nagent_bin.main=gemini\nlaunch_id.main=tok-main\n";
+        fs::write(&meta, format!("{moved}{main}")).expect("a main seat and a worker");
+        let journal = fixture.leaf.dir.join("events.jsonl");
+        let events = fs::read_to_string(&journal).expect("the peer's journal");
+        fs::write(
+            &journal,
+            events.replace(r#""actor_slot":"main""#, r#""actor_slot":"worker.0""#),
+        )
+        .expect("the same records of the worker");
+        let rig = &fixture.rig;
+        let new = "new-window -d -t desk-peer -P -F #{pane_id} sleep 120";
+        let pane = rig.tmux(&new.split(' ').collect::<Vec<_>>());
+        let seats = [
+            (fixture.leaf.pane.as_str(), "worker.0", "worker"),
+            (pane.trim(), "main", "lead"),
+        ];
+        for (pane, slot, name) in seats {
+            rig.tmux(&["set-option", "-p", "-t", pane, "@ae_slot", slot]);
+            rig.tmux(&["set-option", "-p", "-t", pane, "@ae_agent", name]);
+        }
+    }
+
+    /// A worker that left `done` makes no overview due, also past the churn
+    /// bound and after a restart. The turn of the next report tells it.
+    ///
+    /// Kills: a bound that ends the wait, and a change that is never told.
+    #[test]
+    fn a_worker_that_left_done_waits_for_a_turn_that_something_else_makes_due() {
+        const REPORT: &str = "report-20261121T084012Z-00000053";
+        let fixture = Fixture::new("left-done");
+        with_another_main(&fixture);
+        fixture.event_of(
+            "worker.0",
+            -800,
+            "state",
+            r#","ref":"done","summary":"finished the first part""#,
+        );
+        let (watchdog, steps) = fixture.start("left-done-baseline");
+        let baseline = fixture.receipt();
+        assert_eq!(baseline.matches(OVERVIEW_TRAILER).count(), 1, "{baseline}");
+        pulse_line(
+            baseline.trim_start(),
+            &["desk-peer:worker", "entered", "done"],
+        );
+        drop(watchdog);
+        drop(steps);
+        sweepcalm_acknowledge(&fixture);
+        // Past the churn bound of 1800 seconds.
+        fixture.age_overview(2_000);
+        fixture.event_of(
+            "worker.0",
+            -60,
+            "state",
+            r#","ref":"working","summary":"ordinary work resumed""#,
+        );
+        let (_watchdog, mut steps) = fixture.start("left-done-restart");
+        steps.step();
+        assert_eq!(fixture.receipt(), baseline, "no turn for a seat that left");
+
+        fixture.event_of(
+            "worker.0",
+            -50,
+            "send",
+            &format!(
+                r#","ref":"{REPORT}","target":"ae/orchestrator","summary":"a fixture report""#
+            ),
+        );
+        steps.step();
+        let posted = fixture.receipt();
+        let turn = added_turn(&baseline, &posted);
+        assert_eq!(pulse_header(turn), "⟦ae:changes 2⟧");
+        pulse_line(turn, &["desk-peer:worker", "reported", REPORT]);
+        pulse_line(turn, &["desk-peer:worker", "left", "done"]);
+        steps.step();
+        assert_eq!(fixture.receipt(), posted, "both changes are told once");
     }
 
     /// Cell 1, live: a plain change alone on an acknowledged overview is told
