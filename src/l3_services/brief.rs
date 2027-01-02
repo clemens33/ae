@@ -500,15 +500,25 @@ impl Card {
     }
 }
 
-/// The whole output for `cards`, in the order given, one blank line between.
+/// The most memo topics a card shows when no `--since` and no `--full` chose them.
+pub const MAX_TOPICS: usize = 10;
+
+/// The whole output for `cards`, in the order given, one blank line between,
+/// each with its newest [`MAX_TOPICS`] topics.
 #[must_use]
 pub fn render(cards: &[Card]) -> String {
+    render_topics(cards, MAX_TOPICS)
+}
+
+/// [`render`] with the newest `most` topics of each card.
+#[must_use]
+pub fn render_topics(cards: &[Card], most: usize) -> String {
     let mut out = String::new();
     for (index, card) in cards.iter().enumerate() {
         if index > 0 {
             out.push('\n');
         }
-        push_card(&mut out, card);
+        push_card(&mut out, card, most);
     }
     out
 }
@@ -517,7 +527,7 @@ pub fn render(cards: &[Card]) -> String {
 pub const NOTHING: &str = "ae brief: no session to brief\n";
 
 /// Append one card.
-fn push_card(out: &mut String, card: &Card) {
+fn push_card(out: &mut String, card: &Card, most: usize) {
     push_header(out, card, str::to_owned);
     out.push_str("  goal: ");
     out.push_str(&clip(
@@ -526,6 +536,19 @@ fn push_card(out: &mut String, card: &Card) {
         WIDTH - 8,
     ));
     out.push('\n');
+
+    out.push_str("  needs you:");
+    if card.human_needs().next().is_none() {
+        out.push_str(card.empty_section());
+    }
+    out.push('\n');
+    for need in card.human_needs() {
+        push_need(out, need);
+        out.push('\n');
+    }
+    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
+        wrapped(prefix, question, NO_REASON)
+    });
 
     out.push_str("  topics:");
     if card.topics.is_empty() {
@@ -536,13 +559,19 @@ fn push_card(out: &mut String, card: &Card) {
         });
     }
     out.push('\n');
-    for topic in &card.topics {
+    for topic in card.topics.iter().take(most) {
         out.push_str("    ");
         push_padded(out, &topic.topic, 12);
         push_padded(out, &age(topic.age_secs), 6);
         push_padded(out, &topic.author, 14);
         out.push_str(&clip(Some(&topic.text), "", WIDTH - 36));
         out.push('\n');
+    }
+    let older = card.topics.len().saturating_sub(most);
+    if older > 0 {
+        let noun = if older == 1 { "topic" } else { "topics" };
+        let name = &card.name;
+        let _ = writeln!(out, "    and {older} older {noun}: ae brief {name} --full");
     }
 
     out.push_str("  agents:");
@@ -574,18 +603,6 @@ fn push_card(out: &mut String, card: &Card) {
         out.push_str(&clip(Some(reseat), "", WIDTH - 2));
         out.push('\n');
     }
-    out.push_str("  needs you:");
-    if card.human_needs().next().is_none() {
-        out.push_str(card.empty_section());
-    }
-    out.push('\n');
-    for need in card.human_needs() {
-        push_need(out, need);
-        out.push('\n');
-    }
-    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
-        wrapped(prefix, question, NO_REASON)
-    });
     push_reports(out, &card.reports);
 }
 
@@ -1883,6 +1900,27 @@ fn push_full_card(out: &mut String, full: &FullCard) {
     out.push_str(if goal.is_empty() { "none" } else { &goal });
     out.push('\n');
 
+    out.push_str("  needs you:");
+    if card.human_needs().next().is_none() {
+        out.push_str(card.empty_section());
+    }
+    out.push('\n');
+    for need in card.human_needs() {
+        let (prefix, detail, fallback) = need_columns(need, clean_text);
+        out.push_str(&prefix);
+        out.push_str(if detail.is_empty() { fallback } else { &detail });
+        out.push('\n');
+    }
+
+    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
+        let question = if question.is_empty() {
+            NO_REASON
+        } else {
+            question
+        };
+        format!("{prefix}{question}")
+    });
+
     out.push_str("  topics:");
     if let Some(note) = &full.topics_note {
         let _ = write!(out, " {}", clean_text(note));
@@ -1931,26 +1969,6 @@ fn push_full_card(out: &mut String, full: &FullCard) {
         out.push_str(&clean_text(reseat));
         out.push('\n');
     }
-    out.push_str("  needs you:");
-    if card.human_needs().next().is_none() {
-        out.push_str(card.empty_section());
-    }
-    out.push('\n');
-    for need in card.human_needs() {
-        let (prefix, detail, fallback) = need_columns(need, clean_text);
-        out.push_str(&prefix);
-        out.push_str(if detail.is_empty() { fallback } else { &detail });
-        out.push('\n');
-    }
-
-    push_orchestrator_waits(out, &card.orchestrator_waits, |prefix, question| {
-        let question = if question.is_empty() {
-            NO_REASON
-        } else {
-            question
-        };
-        format!("{prefix}{question}")
-    });
     push_reports(out, &card.reports);
 
     out.push_str("  declarations:");
@@ -1991,6 +2009,12 @@ mod tests {
 
     fn words(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| (*item).to_owned()).collect()
+    }
+
+    /// The rows between `needs you:` and `topics:` of the one card in `rendered`.
+    fn needs_section(rendered: &str) -> &str {
+        let (_, below) = rendered.split_once("  needs you:\n").unwrap_or_default();
+        below.split_once("  topics:").map_or("", |(needs, _)| needs)
     }
 
     fn card(name: &str) -> Card {
@@ -2225,9 +2249,7 @@ mod tests {
         ];
         assert_eq!(entry.open_ask_count(), 1);
         let rendered = render(&[entry]);
-        let needs = rendered
-            .split_once("  needs you:\n")
-            .map_or("", |(_, needs)| needs);
+        let needs = needs_section(&rendered);
         assert!(needs.contains("lead"), "{rendered}");
         assert!(needs.contains("main decision"), "{rendered}");
         assert!(needs.contains("colead"), "{rendered}");
@@ -2482,6 +2504,99 @@ mod tests {
         assert_eq!(lines[1].age_secs, None);
     }
 
+    /// Each topic under its own name, filed `n` minutes ago.
+    fn topics(ages: impl Iterator<Item = i64>) -> Vec<TopicLine> {
+        let line = |n: i64| TopicLine {
+            topic: format!("topic-{n}"),
+            age_secs: Some(n * 60),
+            author: "cl:lead".to_owned(),
+            text: format!("text {n}"),
+        };
+        ages.map(line).collect()
+    }
+
+    /// Kills: a card without the cap, one that drops topics in silence, a count that is one off, and
+    /// a last line on a card that shows every topic.
+    #[test]
+    fn a_card_shows_the_newest_ten_topics_and_names_the_command_for_the_rest() {
+        for (held, last) in [
+            (9, None),
+            (10, None),
+            (11, Some("    and 1 older topic: ae brief alpha --full\n")),
+            (
+                252,
+                Some("    and 242 older topics: ae brief alpha --full\n"),
+            ),
+        ] {
+            let mut entry = card("alpha");
+            entry.topics = topics(1..=held);
+            let rendered = render(&[entry]);
+            let (_, below) = rendered.split_once("  topics:\n").expect("the topics");
+            let (shown, _) = below.split_once("  agents:").expect("the agents");
+            let rows = shown.matches(" cl:lead ").count();
+            assert_eq!(rows, usize::try_from(held.min(10)).expect("a count"));
+            assert!(shown.contains(" text 1\n"), "the newest: {shown}");
+            assert_eq!(shown.contains(" text 10\n"), held >= 10, "{shown}");
+            assert!(!shown.contains(" text 11\n"), "{shown}");
+            let tail = shown.lines().last().expect("a last line");
+            match last {
+                Some(line) => assert!(shown.ends_with(line), "{shown}"),
+                None => assert!(!tail.contains("older topic"), "{shown}"),
+            }
+        }
+    }
+
+    /// Kills: a cap that follows the order of the file, so that an old topic with a new record is
+    /// hidden while an older record is shown.
+    #[test]
+    fn the_ten_topics_are_the_ones_with_the_newest_records() {
+        let now = Timestamp::parse("2026-09-06T12:00:00Z").expect("a timestamp");
+        let mut file = String::from("2026-09-01T09:00:00Z\tcl:lead\tparking\tfirst words\n");
+        for n in 10..=30 {
+            let row = format!("2026-09-06T10:{n}:00Z\tcl:lead\ttopic-{n}\ttext {n}\n");
+            file.push_str(&row);
+        }
+        file.push_str("2026-09-06T10:15:30Z\tcl:lead\tlate\ta late record of an early minute\n");
+        file.push_str("2026-09-06T11:00:00Z\tcl:lead\tparking\tresume here: now\n");
+        let mut entry = card("alpha");
+        entry.topics = topic_lines(file.as_bytes(), now, None);
+        assert_eq!(entry.topics.len(), 23, "SETUP: parking, late and 21 topics");
+        let rendered = render(&[entry]);
+        assert!(rendered.contains("resume here: now"), "{rendered}");
+        for n in 10..=30 {
+            let shown = rendered.contains(&format!(" text {n}\n"));
+            assert_eq!(shown, n >= 22, "topic-{n}: {rendered}");
+        }
+        assert!(!rendered.contains("a late record"), "{rendered}");
+        assert!(rendered.contains("    and 13 older topics: "), "{rendered}");
+    }
+
+    /// Kills: what a person must do below the memo topics, in either form of the card.
+    #[test]
+    fn what_needs_a_person_stands_before_the_topics_in_both_cards() {
+        let mut entry = card("alpha");
+        entry.topics = topics(1..=12);
+        entry.needs.push(Need::Seat {
+            owner: "lead".to_owned(),
+            reason: Reason::WaitingUser,
+            age_secs: Some(60),
+            detail: "pick one".to_owned(),
+        });
+        let full = super::render_full(&[super::FullCard {
+            card: entry.clone(),
+            uuid: "u".to_owned(),
+            topics_note: None,
+            declarations: super::Declarations::Seats(Vec::new()),
+        }]);
+        for shown in [&render(&[entry]), &full] {
+            let at = |word: &str| shown.find(word).expect("a section");
+            assert!(at("  goal: ") < at("  needs you:\n"), "{shown}");
+            assert!(at("pick one") < at("  topics:\n"), "{shown}");
+        }
+        assert_eq!(full.matches(" cl:lead ").count(), 12, "{full}");
+        assert!(!full.contains("older topic"), "{full}");
+    }
+
     #[test]
     fn a_long_field_is_clipped_with_an_ellipsis_and_the_card_stays_within_its_width() {
         let mut entry = card("alpha");
@@ -2521,9 +2636,7 @@ mod tests {
             detail: reason,
         });
         let rendered = render(&[entry]);
-        let needs = rendered
-            .split_once("  needs you:\n")
-            .map_or("", |(_, needs)| needs);
+        let needs = needs_section(&rendered);
         assert!(needs.contains("decision"), "{rendered}");
         assert!(!needs.contains('…'), "{rendered}");
         assert_eq!(needs.lines().count(), 13, "{rendered}");
@@ -2689,10 +2802,10 @@ mod tests {
         let rows = "  needs the orchestrator:\n\
                     \x20   lead          3m    keep slice A local\n\
                     \x20   colead        -     no reason given\n";
+        let section = format!("  needs you: none recorded\n{rows}");
         let default = super::render(&[waiting.clone()]);
-        assert!(default.ends_with(rows), "{default}");
         assert!(
-            default.contains("  needs you: none recorded\n"),
+            default.contains(&format!("{section}  topics:")),
             "{default}"
         );
         assert_eq!(waiting.human_needs().count(), 0);
@@ -2702,10 +2815,7 @@ mod tests {
             topics_note: None,
             declarations: super::Declarations::Seats(Vec::new()),
         }]);
-        assert!(
-            full.ends_with(&format!("{rows}  declarations: none waiting\n")),
-            "{full}"
-        );
+        assert!(full.contains(&format!("{section}  topics:")), "{full}");
     }
 
     #[test]
@@ -3170,9 +3280,9 @@ mod tests {
                 "alpha · running · ae 2026.9.5 · created - · started - · active - · main · ~/projects/ae\n\
                  \x20 uuid: {UUID}\n\
                  \x20 goal: a goal with [0m runs\n\
+                 \x20 needs you: none recorded\n\
                  \x20 topics: none recorded\n\
                  \x20 agents: none recorded\n\
-                 \x20 needs you: none recorded\n\
                  \x20 declarations:\n\
                  \x20   lead          waiting-user  view1/x/main/tok-1/2026-11-19T09:00:00Z/0123456789abcdef\n\
                  \x20   scribe        blocked       unavailable (no launch_id recorded for slot spawned.0)\n"

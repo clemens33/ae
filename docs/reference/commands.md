@@ -1187,6 +1187,9 @@ One card per session, plain text, no colour:
 ```text
 my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · started 1h ago · active 14s ago · s1-brief* · ~/projects/my-app
   goal: ship S1 of #113
+  needs you:
+    lead          waiting-user  12m   which layout do you want
+    colead        blocked       4m    gate needs a second provider
   topics:
     decision    12m   lead          gate once per merge, release after both land
     parking     2h    brief         resume here: the renderer is half written
@@ -1194,19 +1197,16 @@ my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · start
     lead          waiting-user  12m   "which layout do you want"
     brief         blocked       8m    "awaiting lead direction"
     colead        blocked       4m    "gate needs a second provider"
-  needs you:
-    lead          waiting-user  12m   which layout do you want
-    colead        blocked       4m    gate needs a second provider
 ```
 
 | Section | What it holds |
 |---|---|
 | header | name, liveness, the `attn:` rollup [`ae list`](#ae-list) shows, the session's ae version, its created/started/active ages, its branch (`*` when the work tree has tracked changes) and its work dir |
 | `goal:` | the session's [`goal`](helpers.md), in full, or `none` |
-| `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below |
-| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions <state>: <agent> · <age> · recover: <way>` line per running seat whose instructions [`ae list`](#ae-list) marks, then one line that names every seat marked for 30 minutes or longer: `2 seats hold instructions that are not proved current: lead, colead` |
 | `needs you:` | one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (`waiting-user`, `blocked` with an escalated `waiting-agent`, `limit`, `throttled`, `dead`): the agent, the reason, its age and the question on screen or the declared reason (or `no reason given`), each full reason wrapped across as many bounded lines as needed. `stale` and unanswered asks/reviews stay out; the header carries the `unanswered:<n>` count. An empty section reads `none recorded` |
 | `needs the orchestrator:` | one row per agent whose current declaration is `waiting-agent --on @orchestrator`: the agent, its age and the whole question. It is left out when there is none. A fresh one is not in `needs you:`; past its `waiting-agent` ceiling the agent is there too, as `blocked` |
+| `topics:` | the **latest** record per `memo` topic, newest topic first — see the topic convention below. The default card shows the newest 10. When it holds more, its last line counts the rest and names the command that shows them: `and 242 older topics: ae brief my-app --full`. With `--since` the card shows every topic of that time |
+| `agents:` | one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one `  instructions <state>: <agent> · <age> · recover: <way>` line per running seat whose instructions [`ae list`](#ae-list) marks, then one line that names every seat marked for 30 minutes or longer: `2 seats hold instructions that are not proved current: lead, colead` |
 | `reports to the orchestrator:` | the reports a seat of the lead pair sent with `send ae/orchestrator '<text>'` in the last 24 hours, newest first, at most five: per report its seat, age and id, then its whole text (at most 65536 bytes) read only from the body file its row names in the session's own `messages/`, or why it cannot be shown. `and <n> older` counts the rest of the 24 hours. It is left out when there is none, it is never a need, and the watchdog's overview never reads it |
 
 ### `--full` — nothing clipped, and the declaration view tokens
@@ -1223,8 +1223,7 @@ ae brief --all --full      # every running session, most actionable first
 - **Whole.** The goal, each topic record, each agent reason and each `needs you:` reason print
   whole, each on ONE line. Nothing is clipped, wrapped or ended with an ellipsis. Every dynamic
   string, the header included, is cleaned the way the card cleans a need: each control character
-  and each run of whitespace becomes one space. The default card is byte-identical to what it
-  was.
+  and each run of whitespace becomes one space. Every topic prints, not only the newest 10.
 - **A `uuid:` line**, second in the card: `  uuid: <session uuid>`. It is the session's own
   identity, the meta's one `session_id`, lower-case, taken from the same read of the session
   that supplied the header, the goal and the roster. It prints on every `--full` card, whether
@@ -1255,7 +1254,7 @@ ae brief --all --full      # every running session, most actionable first
 
 #### `declarations:`
 
-After `needs you:` and any `needs the orchestrator:` rows, one row per roster seat whose **latest** declaration is `waiting-user` or
+At the end of the card, one row per roster seat whose **latest** declaration is `waiting-user` or
 `blocked`: the owner, the state and the declaration's **view token**. The state is the one the
 `agents:` line shows, and the declaration is the one whose reason that line shows. A seat that
 has declared anything else has no row. When the world read the event journal only in part, the

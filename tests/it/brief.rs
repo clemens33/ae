@@ -188,15 +188,15 @@ fn the_card_carries_the_goal_the_latest_record_per_topic_and_who_is_waiting() {
     let expected = format!(
         "brf1 · unknown · attn:waiting-user · ae 2026.9.5 · created - · started - · active {active_age} · s1-brief · ~/work\n\
          \x20 goal: ship S1 of #113\n\
+         \x20 needs you:\n\
+         \x20   lead          waiting-user  12m   which layout do you want\n\
+         \x20   scribe        waiting-user  10m   worker-only layout request\n\
          \x20 topics:\n\
          \x20   decision    {}    human         gate once per merge, release after both land\n\
          \x20   parking     {}    human         resume here: the renderer is half written\n\
          \x20 agents:\n\
          \x20   lead          cl            waiting-user  12m   \"which layout do you want\"\n\
-         \x20   scribe        cx            waiting-user  10m   \"worker-only layout request\"\n\
-         \x20 needs you:\n\
-         \x20   lead          waiting-user  12m   which layout do you want\n\
-         \x20   scribe        waiting-user  10m   worker-only layout request\n",
+         \x20   scribe        cx            waiting-user  10m   \"worker-only layout request\"\n",
         ages[0], ages[1],
     );
     assert_eq!(stdout, expected, "stderr: {stderr}");
@@ -227,6 +227,38 @@ fn since_drops_the_older_topic_and_keeps_the_newer_one() {
     assert_eq!(code, Some(0), "stderr: {stderr}");
     assert!(recent.contains("fresh call"), "{recent}");
     assert!(!recent.contains("old checkpoint"), "{recent}");
+}
+
+/// Kills: a cap that also cuts what `--since` chose or what `--full` prints, and a last line whose
+/// command does not show every topic.
+#[test]
+fn twelve_topics_are_ten_by_default_and_all_twelve_with_since_or_full() {
+    let root = scratch("topiccap");
+    let dir = plant(&root, "brf2b", &root.join("work"));
+    let rows: Vec<String> = (1..=12)
+        .map(|n| format!("{}\thuman\ttopic-{n}\tcheckpoint {n}.\n", ago(n * 60)))
+        .collect();
+    let planted = fs::write(dir.join("memo.tsv"), rows.concat());
+    assert!(planted.is_ok(), "a memo file");
+    let shown = |words: &[&str]| {
+        let (code, stdout, stderr) = run(&root, words);
+        assert_eq!(code, Some(0), "{words:?}: {stderr}");
+        stdout
+    };
+
+    let default = shown(&["brief", "brf2b"]);
+    assert_eq!(default.matches("checkpoint ").count(), 10, "{default}");
+    let older = "    and 2 older topics: ";
+    let rest = default.lines().find_map(|line| line.strip_prefix(older));
+    assert_eq!(rest, Some("ae brief brf2b --full"), "{default}");
+    for words in [
+        &["brief", "brf2b", "--full"][..],
+        &["brief", "brf2b", "--since", "1h"],
+    ] {
+        let all = shown(words);
+        assert_eq!(all.matches("checkpoint ").count(), 12, "{words:?}: {all}");
+        assert!(!all.contains("older topic"), "{words:?}: {all}");
+    }
 }
 
 #[test]
@@ -1216,6 +1248,9 @@ fn full_prints_every_field_the_default_card_clips_whole() {
         "{header}\n\
          \x20 uuid: {FULL_UUID}\n\
          \x20 goal: {goal}\n\
+         \x20 needs you:\n\
+         \x20   lead          waiting-user  12m   {ask}\n\
+         \x20   scribe        blocked       10m   {block}\n\
          \x20 topics:\n\
          \x20   decision    25m   human         {decision}\n\
          \x20   parking     1h    human         {parking}\n\
@@ -1223,9 +1258,6 @@ fn full_prints_every_field_the_default_card_clips_whole() {
          \x20   lead          cl            waiting-user  12m   \"{ask}\"\n\
          \x20   scribe        cx            blocked       10m   \"{block}\"\n\
          \x20   colead        cx            working       5m    \"reviewing the S0 tests against the plan\"\n\
-         \x20 needs you:\n\
-         \x20   lead          waiting-user  12m   {ask}\n\
-         \x20   scribe        blocked       10m   {block}\n\
          \x20 declarations:\n\
          \x20   lead          waiting-user  {lead_view}\n\
          \x20   scribe        blocked       {scribe_view}\n",
@@ -1277,20 +1309,20 @@ fn the_default_card_stays_clipped_and_prints_no_declaration_section() {
     let expected = format!(
         "{header}\n\
          \x20 goal: {goal}\n\
-         \x20 topics:\n\
-         \x20   decision    25m   human         {decision}\n\
-         \x20   parking     1h    human         {parking}\n\
-         \x20 agents:\n\
-         \x20   lead          cl            waiting-user  12m   \"{ask}\"\n\
-         \x20   scribe        cx            blocked       10m   \"{block}\"\n\
-         \x20   colead        cx            working       5m    \"reviewing the S0 tests against the plan\"\n\
          \x20 needs you:\n\
          \x20   lead          waiting-user  12m   {ask1}\n\
          \x20   {ask2}\n\
          \x20   {ask3}\n\
          \x20   scribe        blocked       10m   {block1}\n\
          \x20   {block2}\n\
-         \x20   {block3}\n",
+         \x20   {block3}\n\
+         \x20 topics:\n\
+         \x20   decision    25m   human         {decision}\n\
+         \x20   parking     1h    human         {parking}\n\
+         \x20 agents:\n\
+         \x20   lead          cl            waiting-user  12m   \"{ask}\"\n\
+         \x20   scribe        cx            blocked       10m   \"{block}\"\n\
+         \x20   colead        cx            working       5m    \"reviewing the S0 tests against the plan\"\n",
         header = long_header("brf21"),
         goal = clipped(&long.goal, 92),
         decision = clipped(&long.decision, 64),

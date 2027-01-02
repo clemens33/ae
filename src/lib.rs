@@ -5030,7 +5030,9 @@ fn brief_cards(
     if let Some(card) = cards.first_mut() {
         card.unread_relays = relay_line.map(str::to_owned);
     }
-    brief::render(&brief::ordered(cards))
+    // `--since` already chose the topics, so the card keeps each of them.
+    let most = args.since_secs.map_or(brief::MAX_TOPICS, |_| usize::MAX);
+    brief::render_topics(&brief::ordered(cards), most)
 }
 
 /// `ae brief <session> --seat <agent>` — ONE seat's seed pack, on stdout.
