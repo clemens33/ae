@@ -371,6 +371,7 @@ const ANSWERED: &str = include_str!("../fixtures/dialogseat/agy-1.6.7-answered.t
 fn agyquestion216_the_picker_names_the_question_and_the_keys_even_while_selection_changes() {
     for frame in [
         PICKER.to_owned(),
+        PICKER.replace("esc to cancel                                                auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents", "esc to cancel                                                                               auto · Gemini Hydrogen · low"),
         PICKER.replace("(Recommended) Red", "✓ (Recommended) Red"),
         PICKER.replace("> 1.", "  1.").replace("  2.", "> 2."),
     ] {
@@ -401,8 +402,23 @@ fn agyquestion216_history_quotes_and_partial_pickers_ask_nothing() {
         PICKER.replace('─', " "),
         PICKER.replace("> 1.", "  1."),
         PICKER.replace(" · esc skip", ""),
+        PICKER.replace("esc skip", "tab complete"),
         PICKER.replace("esc to cancel", "a quoted footer"),
     ] {
         assert_eq!(human_prompt_class(&text, "agy"), None, "{text}");
+    }
+}
+
+/// Synthetic wraps of the recorded text. Only a single question was measured.
+#[test]
+fn agyquestion216_a_continuation_of_the_question_or_an_option_still_waits() {
+    for frame in [
+        PICKER.replace("red or blue?", "red or\nblue?"),
+        PICKER.replace("(Recommended) Red", "(Recommended)\n     Red"),
+    ] {
+        let prompt = named("agy question continuation", &frame, "agy");
+        assert_eq!(prompt.kind, DialogKind::ModelQuestion);
+        assert!(prompt.question.starts_with("Do you prefer red or"));
+        assert_eq!(prompt.keys, "↑/↓ navigate · enter select · esc skip");
     }
 }

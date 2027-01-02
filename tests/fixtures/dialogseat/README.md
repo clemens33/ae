@@ -52,3 +52,7 @@ The two agy 1.6.7 frames are the bottom of the same private 120×40 pane, from r
 The 2 January 2027 recording of `ask_question` shows the picker and then the answer in
 history with a live input box (frames 128 and 130, counting from zero). The request and
 earlier history above it are omitted. Only the single question and Enter were measured.
+
+The other status row comes from frame 127. The slash menu in frame 214 uses
+`tab complete` in place of `esc skip`. The line breaks in the question and
+option and the move to the second option in the tests are synthetic.
