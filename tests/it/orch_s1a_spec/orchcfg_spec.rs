@@ -595,7 +595,22 @@ impl<'a> InstructionsFixture<'a> {
     }
 
     fn assert_facts(&self, fact: &str, expected: &[&str]) {
-        for text in self.views() {
+        let [list, brief] = self.views();
+        // `ae list` says only the two words of a seat that is not proved.
+        let (bare, full) = if fact == UNPROVED {
+            (Some(list), vec![brief])
+        } else {
+            (None, vec![list, brief])
+        };
+        if let Some(text) = bare {
+            let lines: Vec<_> = text.lines().filter(|line| line.contains(fact)).collect();
+            assert_eq!(lines.len(), expected.len(), "short facts: {text}");
+            for (line, seat) in lines.iter().zip(expected) {
+                assert!(line.trim_start().starts_with(seat), "{seat}: {text}");
+                assert!(line.ends_with(UNPROVED), "no age and no command: {line}");
+            }
+        }
+        for text in full {
             let lines: Vec<_> = text.lines().filter(|line| line.contains(fact)).collect();
             for seat in expected {
                 let recovery = format!("ae refresh {SESSION} {seat}");

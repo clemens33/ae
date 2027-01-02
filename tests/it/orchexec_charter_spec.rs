@@ -711,12 +711,22 @@ die "forward real tmux: $!";
         drop(steps);
         fixture.age_overview_spacing();
         let due = fixture.leaf.dir.join("policy_due.main");
-        let debt = |since| {
+        let classed = |since, class| {
             format!(
-                "version=1\nsession_id={}\nseat=worker\nsince={since}\nclass=unproved\n",
+                "version=1\nsession_id={}\nseat=worker\nsince={since}\nclass={class}\n",
                 uuid_of(PEER)
             )
         };
+        let debt = |since| classed(since, "stale");
+        // A seat that is only not proved makes no line and no turn, however old the debt is.
+        fs::write(&due, classed(fixture.now - 1801, "unproved")).expect("a debt without a proof");
+        let (watchdog, mut steps) = fixture.start("policy-debt-unproved");
+        steps.step();
+        assert_eq!(fixture.receipt(), baseline);
+        assert_eq!(fixture.checkpoint().get("overview_hash"), Some(&hash));
+        drop(watchdog);
+        drop(steps);
+        fixture.age_overview_spacing();
         fs::write(&due, debt(fixture.now - 1801)).expect("an observed, aged debt");
         let (watchdog, steps) = fixture.start("policy-debt-added");
         let posted = fixture.receipt();

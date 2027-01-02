@@ -965,7 +965,8 @@ impl StaleInstructions {
         }
     }
 
-    /// The `ae list` atom for an agent line, with its leading separator.
+    /// The `ae list` atom for an agent line, with its leading separator. A seat
+    /// that is only not proved gets the bare words: `ae brief` tells the rest.
     #[must_use]
     pub(crate) fn atom(&self) -> String {
         let version = crate::shape::VERSION;
@@ -979,6 +980,10 @@ impl StaleInstructions {
             Self::Unavailable { why, recover } => {
                 format!(" · instructions unverified: {why} · fix that first, then: {recover}")
             }
+            Self::Owed {
+                verdict: crate::policy::Verdict::NotProved,
+                ..
+            } => " · instructions not proved".to_owned(),
             Self::Owed {
                 verdict,
                 age,
@@ -2040,6 +2045,13 @@ mod tests {
             " · instructions unknown (no context channel) · age unknown (no watchdog)"
         );
         assert_eq!(silent.told(), None);
+        let unproved = owed(Verdict::NotProved, Age::Seen(691_200), true, Some("R"));
+        assert_eq!(unproved.atom(), " · instructions not proved");
+        assert_eq!(
+            unproved.brief_line("lead"),
+            "  instructions not proved: lead · for >7d · update sent, not proved adopted · recover: R"
+        );
+        assert_eq!(unproved.told(), Some((Class::Unproved, Some("R"))));
         assert_eq!(StaleInstructions::Pointer.atom(), "");
         assert_eq!(
             StaleInstructions::Pointer.brief_line("scout"),

@@ -920,7 +920,8 @@ hashed render holds no core version, no version directory and no clock. A fresh 
 A normal resume carries the original proof because the tool keeps the instructions it read.
 A slim Codex resume keeps the original proof. A slim Claude resume replaces the prompt and records the new proof. The check compares the proof with the render the
 running core would hand the seat now. One atom of the form
-` · instructions <state> · <age> · recover: <way>` goes to the agent line:
+` · instructions <state> · <age> · recover: <way>` goes to the agent line. For `not proved`,
+`ae list` shows only ` · instructions not proved`, and `ae brief` shows the whole line:
 
 | `<state>` | Meaning |
 |---|---|
@@ -3916,7 +3917,7 @@ included, except the orchestrator's own seat. `policy_due.<slot>` keeps the time
 first saw a seat whose instructions ae could not show to be current. The time stays while the
 state changes from one such state to another. The file goes away when the seat is proved current or leaves the
 roster. A debt of 30 minutes or longer enters `ae brief` and the orchestrator's overview as one
-line per session. A change to the named seats or their states counts as a routine overview
+line per session. A seat that is only `not proved` stays out of the overview. A change to the named seats or their states counts as a routine overview
 change. Age alone never triggers an overview. This step types nothing into any pane. A session
 without a watchdog has no such file and no such line.
 

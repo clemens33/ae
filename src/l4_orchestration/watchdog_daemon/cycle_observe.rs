@@ -1554,6 +1554,8 @@ fn told_debts(
     };
     crate::policy::files::told_debts(dir, &meta, now)
         .into_iter()
+        // Nobody acts on a seat that is only not proved: no line, no turn.
+        .filter(|(_, _, class)| *class != crate::policy::Class::Unproved)
         .filter_map(|(slot, name, class)| {
             let seat = entry
                 .agents
@@ -1786,6 +1788,12 @@ mod tests {
             let recover = told[0].recover.as_deref().expect("a way back");
             assert!(recover.contains(way), "{session}: {recover}");
         }
+        let due = Due::seen(None, id, "lead", Class::Unproved, 1).render();
+        std::fs::write(files::due_path(&dir, "main"), due).expect("an old debt");
+        let mut entry = SessionEntry::new("work", Status::Running);
+        entry.agents.clone_from(&agents);
+        let told = super::told_debts(&entry, &dir, 10_000);
+        assert!(told.is_empty(), "not proved makes no sweep line: {told:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

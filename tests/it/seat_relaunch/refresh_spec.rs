@@ -431,9 +431,18 @@ impl RefreshRig {
         status
     }
 
-    /// The way back that `ae brief` and `ae list` show for the seat, in the same words.
+    /// The way back that `ae brief` and `ae list` show for the seat, in the same words. For a seat
+    /// that is only not proved, `ae list` says just that and `ae brief` alone names the way.
     fn way_back(&self) -> String {
-        let [brief, list] = [self.status(), self.success(&["list"])].map(|view| {
+        let views = [self.status(), self.success(&["list"])];
+        let bare = views[0].contains("instructions not proved");
+        if bare {
+            let list = &views[1];
+            assert_eq!(list.matches("instructions not proved").count(), 1, "{list}");
+            assert!(!list.contains(" · recover: "), "{list}");
+        }
+        let views = if bare { &views[..1] } else { &views[..] };
+        let mut ways = views.iter().map(|view| {
             let ways: Vec<&str> = view
                 .lines()
                 .filter_map(|line| line.split_once(" · recover: "))
@@ -442,7 +451,8 @@ impl RefreshRig {
             assert_eq!(ways.len(), 1, "one seat owes: {view}");
             ways[0].to_owned()
         });
-        assert_eq!(brief, list, "both views say the same");
+        let brief = ways.next().expect("the way of the brief");
+        assert!(ways.all(|list| list == brief), "both views say the same");
         brief
     }
 
