@@ -158,3 +158,6 @@ fn lostmail210_codex_a_journal_that_is_in_use_hides_no_loss() {
         .any(|row| row.contains("\"action\":\"retire-request\"") && row.contains(id));
     assert!(closed, "nobody waits for an answer");
 }
+
+#[path = "mentionlost218_codex_spec.rs"]
+mod mentionlost218_codex_spec;

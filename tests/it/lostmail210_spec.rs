@@ -606,3 +606,6 @@ fn lostmail210_done_says_nothing_about_a_request_that_no_person_waits_for() {
     seat.row(7_260, "console:local", "ask", own, &[]);
     seat.declares(&["done", "one person waits"], &[(own, "2h")]);
 }
+
+#[path = "mentionlost218_spec.rs"]
+mod mentionlost218_spec;
