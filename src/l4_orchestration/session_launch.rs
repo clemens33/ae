@@ -956,7 +956,7 @@ pub(crate) fn ensure_config(
     ) {
         return Ok(ControlFlow::Continue(()));
     }
-    if !interactive || !crate::both_terminal() {
+    if !interactive || !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         writeln!(err, "No config yet. Run: ae init")?;
         writeln!(
             err,
