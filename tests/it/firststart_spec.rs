@@ -129,7 +129,7 @@ impl First {
     #[track_caller]
     fn starts_in_the_project(&self, name: &str) {
         let origin = PathBuf::from(self.rig.meta(name, "origin"));
-        assert!(origin.is_absolute(), "{origin:?}");
+        assert!(origin.is_absolute(), "{}", origin.display());
         let folder = std::fs::canonicalize(&origin).expect("the recorded folder is there");
         assert_eq!(folder, self.rig.canonical_project(), "{name}");
     }
