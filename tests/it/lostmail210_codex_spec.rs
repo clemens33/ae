@@ -17,6 +17,9 @@ use crate::session_launch::claude_direct_spec::CLAUDE;
 use crate::session_launch::claude_direct_spec::lostmail210_spec::{notices, ran, says_send_again};
 
 const KID: &str = "kid";
+/// Another writer of the journal: it has the lock when this command ends, and two seconds longer.
+const WRITER: &str = "open(my $lock, '>>', $ARGV[0]) or die $!; flock($lock, LOCK_EX) or die $!; \
+    exit 0 if fork() // die $!; close($_) for (*STDIN, *STDOUT, *STDERR); sleep 2;";
 
 /// A bench with one more worker, which sends the messages.
 fn with_kid(session: &'static str) -> Bench {
@@ -114,4 +117,43 @@ fn lostmail210_codex_a_relaunch_tells_the_sender_too() {
         "{notice}"
     );
     assert!(!bench.typed("delta words"), "never typed after an add");
+}
+
+/// Another process writes to the journal at the moment in which ae takes the row back. ae cannot take
+/// it back a second time, so a loss that it does not record then is lost for everybody.
+///
+/// Kills: a row that is deleted while its loss is dropped because the lock of the journal was held.
+#[test]
+fn lostmail210_codex_a_journal_that_is_in_use_hides_no_loss() {
+    if skip() {
+        return;
+    }
+    let bench = with_kid("lostlock");
+    let asked = bench.run("ask", &[PEER, "epsilon words"], KID);
+    let id = asked.out.lines().next().unwrap_or_default().trim();
+    assert!(ae::tracked::is_request_id(id), "SETUP: an id: {asked:?}");
+    assert_eq!(bench.queue().len(), 1, "SETUP: it waits");
+    let journal = bench.rig.dir(bench.session).join("events.jsonl");
+    let lock = ae::store::lock_path(&journal).display().to_string();
+    let words = ["/usr/bin/perl", "-MFcntl=:flock", "-e", WRITER, &lock];
+    bench.mark("on-delete", &words.join("\n"));
+    bench.end_tool();
+    let session = format!("@{}", bench.session);
+    let said = Said::of(&mut bench.outside(ae(), &[&session, "relaunch", PEER]));
+    assert_eq!(said.code, Some(0), "the worker is back: {said:?}");
+    bench.until("its second start", || bench.log("starts").len() == 2);
+    assert!(bench.queue().is_empty(), "SETUP: ae took the row back");
+    let hook = bench.home.join("on-delete");
+    assert!(!hook.exists(), "SETUP: the journal was in use");
+    let _watchdog = bench.watch();
+    let notice = told_once(&bench, "epsilon words");
+    assert!(
+        notice.contains(id) && notice.contains("closed") && notice.contains("ask again"),
+        "{notice}"
+    );
+    let closed = bench
+        .journal()
+        .lines()
+        .any(|row| row.contains("\"action\":\"retire-request\"") && row.contains(id));
+    assert!(closed, "nobody waits for an answer");
 }

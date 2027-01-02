@@ -232,6 +232,7 @@ const SERVER: &str = r#"
                 my $text = defined $file ? (q_cells($file))[3] : '';
                 if ($text =~ /STUCK/) { $bad->(-32603, 'the store is closed'); next; }
                 q_take($file) if $text =~ /RACED/;
+                q_change("on-delete");
                 $good->('{"deleted":' . (defined $file && unlink($file) ? 'true' : 'false') . '}');
             }
         }

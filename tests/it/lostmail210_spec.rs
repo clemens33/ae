@@ -320,6 +320,49 @@ fn lostmail210_a_sender_in_another_session_hears_it_also_under_a_new_name() {
     assert!(wrong.is_empty(), "the lead here sent nothing: {wrong:?}");
 }
 
+/// The sender moves to another profile after ae found the loss and before it could be told.
+///
+/// Kills: a notice that the move of the same seat drops, as if another seat had taken its slot.
+#[test]
+fn lostmail210_a_sender_that_moves_before_the_notice_still_hears_it() {
+    if skip() {
+        return;
+    }
+    let mut bench = Bench::new("lostmove");
+    let far = "lostmover";
+    let config = fs::read_to_string(&bench.rig.config).unwrap_or_default();
+    let more = config.replacen(
+        "[profiles]\n",
+        "[profiles]\nagain = \"claude --model fable\"\n",
+        1,
+    );
+    assert_ne!(more, config, "SETUP: a second profile");
+    assert!(fs::write(&bench.rig.config, more).is_ok(), "SETUP: config");
+    bench.through("the working way");
+    bench.start(far);
+    bench.busy();
+    let to = format!("@{}:{PEER}", bench.session);
+    let sent = ["--cross-session", &to, "WAITS: tau words"];
+    Said::of(bench.helper_in(far, "send", &sent, "lead").output()).outcome("queued");
+    let id = bench.files("held").pop().unwrap_or_default();
+    assert!(!id.is_empty(), "SETUP: the client holds it");
+    bench.say("drop");
+    // The watchdog here finds the loss. None runs there, so the sender cannot hear it yet.
+    let mut own = Watch::start(&bench);
+    own.cycles(3);
+    let found = bench.endings(far, &id);
+    assert_eq!(found.len(), 1, "SETUP: the loss is found: {found:?}");
+    let words = ["reseat", far, "lead", "--using", "again", "--stop-unknown"];
+    let moved = Said::of(bench.outside(ae(), &words).output());
+    assert_eq!(moved.code, Some(0), "SETUP: the sender moves: {moved:?}");
+    let mut other = bench.watch_of(far);
+    let notice = bench.told_once(&mut [&mut own, &mut other], far, LEAD, "tau words");
+    assert!(
+        notice.contains(PEER) && says_send_again(&notice),
+        "{notice}"
+    );
+}
+
 /// Two senders are gone: a worker that was retired, and a session that has ended. A new worker came
 /// after the first one, and ae can give it the same slot.
 ///
