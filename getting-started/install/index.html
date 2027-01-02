@@ -242,7 +242,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../app/" class="md-tabs__link">
+        <a href="../../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -654,6 +654,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../config/" class="md-nav__link">
         
   
@@ -732,6 +759,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -1682,9 +1790,11 @@ once installed), and <code>~/.local/bin/ae</code> is pointed straight at that ve
 <code>ae-core</code> — a plain symlink, and the only pointer: there is no separate
 <code>core/current</code> or <code>~/.ae/current</code> to keep in sync. Switching versions later is
 one atomic rename of that symlink. Make sure <code>~/.local/bin</code> is on your <code>PATH</code>.
-Set <code>AE_VERSION=2026.8.2</code> to pin a release.</p>
+To install a specific release, put the version on the right of the pipe.</p>
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://raw.githubusercontent.com/clemens33/ae/main/install<span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="nv">AE_VERSION</span><span class="o">=</span><span class="m">2026</span>.8.2<span class="w"> </span>bash
+</code></pre></div>
 <p>Discover installed agent harnesses and write the starting config:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>ae<span class="w"> </span>init
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>ae<span class="w"> </span>init
 </code></pre></div>
 <p>The command resolves only the six supported client executables and the legacy Gemini CLI executable, superseded by agy (<code>claude</code>, <code>codex</code>, <code>grok</code>,
 <code>agy</code>, <code>opencode</code>, <code>gemini</code>, <code>muse</code>) on <code>PATH</code>; it exits 1 when none is found. It does not run a
@@ -1700,14 +1810,14 @@ Use <code>--lead-*</code>, <code>--colead-*</code>, <code>--orchestrator</code> 
 <p>By default ae answers the folder-trust question of Claude Code, Codex and agy for you. If a client asks for something else on first launch, run <code>ae my-app --tmux</code> and answer in its pane.</p>
 <h2 id="build-from-source">Build from source<a class="headerlink" href="#build-from-source" title="Permanent link">&para;</a></h2>
 <p>Prerequisites: <a href="https://rustup.rs/">rustup</a> and <a href="https://github.com/casey/just">just</a> installed; then run <code>just rust-setup</code> once to provision the pinned toolchain.</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/clemens33/ae.git<span class="w"> </span>~/.local/share/ae
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">cd</span><span class="w"> </span>~/.local/share/ae
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>just<span class="w"> </span>install
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>git<span class="w"> </span>clone<span class="w"> </span>https://github.com/clemens33/ae.git<span class="w"> </span>~/.local/share/ae
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nb">cd</span><span class="w"> </span>~/.local/share/ae
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>just<span class="w"> </span>install
 </code></pre></div>
 <p><code>just install</code> builds and installs on any supported machine, a MacBook included.</p>
 <p>This runs the same canonical installer from a checkout, publishing a versioned immutable artifact under <code>~/.ae/versions</code> and atomically pointing <code>~/.local/bin/ae</code> at that version's <code>ae-core</code>. It compiles a native binary for this machine; the Linux release bundle is a static musl build.</p>
 <h2 id="verify">Verify<a class="headerlink" href="#verify" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>ae<span class="w"> </span>doctor
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>ae<span class="w"> </span>doctor
 </code></pre></div>
 <p>Walks a fixed checklist: tmux/git on <code>PATH</code>, config file, registered agent executables, sessions directory, and so on. The bash-version row went with ae's last bash; what doctor checks about the core itself is that a PUBLISHED one is not writable. Prints <code>OK / WARN / FAIL</code> per line and exits non-zero if anything failed.</p>
 <h2 id="start-sessions-at-mac-login">Start sessions at Mac login<a class="headerlink" href="#start-sessions-at-mac-login" title="Permanent link">&para;</a></h2>
@@ -1717,7 +1827,7 @@ It starts at your next login. After a restart with FileVault on, somebody must u
 <p>Use <a href="../../reference/commands/#ae-login-start"><code>ae login-start status</code></a> to check the last run.
 Run <code>ae login-start off</code> to remove the login item before you uninstall ae. Running sessions continue.</p>
 <h2 id="upgrading">Upgrading<a class="headerlink" href="#upgrading" title="Permanent link">&para;</a></h2>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>ae<span class="w"> </span>upgrade
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>ae<span class="w"> </span>upgrade
 </code></pre></div>
 <p><code>ae upgrade</code> downloads the latest release (or an <code>AE_VERSION</code> pin), verifies checksums before extraction, publishes a new immutable version read-only under <code>~/.ae/versions/&lt;V&gt;/</code>, then atomically repoints <code>~/.local/bin/ae</code> directly at that version's <code>ae-core</code>. The whole of that is the core's own code — it needs nothing on the machine but <code>tar</code>, and works on an installed generation that is otherwise too broken to run.</p>
 <p>Sessions, running or stopped, are migrated and relinked in the same publish (see <a href="../../upgrade/">upgrade</a>): their helper links re-render, and the watchdog and Telegram bridge restart on the new core. A stopped session the migration chain cannot place is reported and skipped untouched. Agent panes are never touched.</p>
@@ -1726,15 +1836,15 @@ Run <code>ae login-start off</code> to remove the login item before you uninstal
 <p>Stop any active bridges with <code>ae telegram stop</code> or <code>ae teams stop</code>.
 Stop <code>ae web</code> with Ctrl+C in its terminal. If you started it from the app, <a href="../../web/#started-by-the-app">attach to its session</a> first.</p>
 <p>Wait for your agents to finish. From a terminal outside ae, stop all sessions and confirm with <code>y</code>:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>ae<span class="w"> </span>stop<span class="w"> </span>all
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>ae<span class="w"> </span>list
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>ae<span class="w"> </span>stop<span class="w"> </span>all
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>ae<span class="w"> </span>list
 </code></pre></div>
 <p>Continue only when <code>ae list</code> confirms that no sessions are running. Remove the command:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>rm<span class="w"> </span>~/.local/bin/ae
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>rm<span class="w"> </span>~/.local/bin/ae
 </code></pre></div>
 <p>To free the disk space too, give yourself write permission on the read-only versions and remove them:</p>
-<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>chmod<span class="w"> </span>-R<span class="w"> </span>u+w<span class="w"> </span>~/.ae/versions
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>rm<span class="w"> </span>-r<span class="w"> </span>~/.ae/versions
+<div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>chmod<span class="w"> </span>-R<span class="w"> </span>u+w<span class="w"> </span>~/.ae/versions
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>rm<span class="w"> </span>-r<span class="w"> </span>~/.ae/versions
 </code></pre></div>
 <p>Your config, session history and shared memory stay in <code>~/.ae/</code>.</p>
 

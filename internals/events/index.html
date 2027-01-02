@@ -240,7 +240,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../app/" class="md-tabs__link">
+        <a href="../../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -525,6 +525,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../getting-started/after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../getting-started/config/" class="md-nav__link">
         
   
@@ -603,6 +630,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -2132,7 +2240,7 @@ The <code>outcome</code> field holds the generated client message id. The <code>
 and gives no proof of acceptance or delivery.</p>
 <p>Before the same conversation resumes, ae matches the listed client ids to these rows.
 Only a positive delete can close a pending request through <code>retire-request</code>.
-A <code>direct-cleanup</code> row tells the lead which message ae removed or which one can still arrive.
+A <code>direct-cleanup</code> row records which message ae removed or which one can still arrive.
 A row missing from the queue can already have reached the conversation.</p>
 <p>For Claude Code, ae writes <code>direct-pending</code> before it publishes a message in the recipient inbox.
 <code>outcome</code> holds <code>&lt;start uuid&gt;:&lt;message id&gt;:&lt;transcript byte offset&gt;:&lt;absolute account directory&gt;</code>.
@@ -2141,11 +2249,15 @@ ae check the original transcript even after the seat changes accounts or tools.
 A matching plugin record proves delivery. A refusal or an unclaimed file after restart proves
 loss. Only a proved loss closes the request. If the client claimed the message and proof is
 missing at restart, the result is <code>uncertain</code>. The request stays open.
-Claude Code cleanup writes one <code>direct-cleanup</code> row in the sender session for a loss or
-an uncertain result. It addresses the sending seat or the lead if that seat has retired.
-The recorded session id follows the sender through a rename. If a complete search proves
-the sender has ended, ae skips the notice. A proved loss still closes the recipient's copy
-of the request. An incomplete search defers cleanup to the next cycle.</p>
+Both clients record the sending session id and slot and a screened, shortened notice in
+<code>direct-pending.reason</code>. A proved late loss copies the notice to <code>direct-cleanup.reason</code> in the
+sender session. The sender’s watchdog uses the message id in <code>outcome</code> to settle the notice once.
+Uncertain results and cleanups for a retired sender carry no notice. The session id follows
+a rename. If a complete search proves the sender session ended, ae records the loss in the
+recipient journal and closes its copy of the request. An incomplete search defers Claude cleanup.
+After a Codex delete, ae keeps the client id in the recipient journal to prevent a later
+drain from treating the removal as uncertain. If ae cannot write to the sender journal, it
+still records the deletion and closes the local request using the recipient journal.</p>
 <h2 id="actions">Actions<a class="headerlink" href="#actions" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2156,6 +2268,11 @@ of the request. An incomplete search defers cleanup to the next cycle.</p>
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>direct-loss-notice</code></td>
+<td>watchdog</td>
+<td>The sender learned of a confirmed queue loss. The reference is <code>lost-&lt;message id&gt;</code>.</td>
+</tr>
 <tr>
 <td><code>send</code></td>
 <td><code>send</code> helper</td>

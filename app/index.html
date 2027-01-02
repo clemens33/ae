@@ -17,7 +17,7 @@
       
       
       
-        <link rel="prev" href="../getting-started/config/">
+        <link rel="prev" href="../features/your-models/">
       
       
         <link rel="next" href="../chat/">
@@ -242,7 +242,7 @@
     
     
       <li class="md-tabs__item md-tabs__item--active">
-        <a href="././" class="md-tabs__link">
+        <a href="../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -525,6 +525,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../getting-started/after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../getting-started/config/" class="md-nav__link">
         
   
@@ -608,6 +635,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -2323,9 +2431,8 @@ recorded config first.</p>
   The JSON <code>state</code> keeps the seat’s declaration.
   An empty box tells you that the harness accepts input. The seat can still have work. A dim row
   under each seat carries its newest declaration's own reason and the age of the
-  declaration (<code>colimafix result · 12m</code>); <code>no reason given</code> when it left none,
-  <code>reason unavailable</code> when the journal could not be read, never a reason ae
-  made up. A seat that is idle and still owes an answer to an ask from before the session's last
+  declaration (<code>colimafix result · 12m</code>). The app omits the row when the agent gave no reason.
+  If ae cannot read the journal, the row says <code>reason unavailable</code>. A seat that is idle and still owes an answer to an ask from before the session's last
   start gets one more dim row, <code>open ask from &lt;name&gt;</code>. A seat at its usage limit whose reset
   the watchdog recorded has a row <code>resets 16:45</code> directly under its name. The tmux picker and pane border omit the reason and age. The picker
   says <code>waiting on an agent</code>. The border names the target when the seat declared
@@ -4466,7 +4573,7 @@ upgrade. The selected session's uuid binds the selection to that incarnation.</p
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../getting-started/config/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Configuration">
+          <a href="../features/your-models/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Your models">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
@@ -4476,7 +4583,7 @@ upgrade. The selected session's uuid binds the selection to that incarnation.</p
                 Previous
               </span>
               <div class="md-ellipsis">
-                Configuration
+                Your models
               </div>
             </div>
           </a>

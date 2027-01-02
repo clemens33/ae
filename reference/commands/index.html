@@ -240,7 +240,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../app/" class="md-tabs__link">
+        <a href="../../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -525,6 +525,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../getting-started/after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../getting-started/config/" class="md-nav__link">
         
   
@@ -603,6 +630,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -3567,126 +3675,131 @@
 <a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>ae login-start on|off|status
 <a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>                       Restore eligible sessions at Mac login (off by default)
 <a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>ae upgrade             Install the latest tagged immutable release; no extra arguments;
-<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>                       unpinned exits already-current when latest is not newer
-<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>ae next [--attach]     Name the top running session needing attention (read-only;
-<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>                       alias: ae jump). --attach jumps to it. Non-zero when none.
-<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>ae brief [name] [--all] [--since &lt;dur&gt;] [--full] [--seat &lt;agent&gt;]
-<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>                       Card a session: goal, the latest note per memo topic, each agent's
-<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>                       declared state, and who is waiting on you. Read-only.
-<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>                       --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
-<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>                       --seat prints ONE seat's seed pack instead of the cards
-<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>ae fleet run --items FILE --using SEATS --out DIR
-<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>                       Run one job per non-empty line in the foreground
-<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>ae fleet status DIR    Show counts and unfinished items
-<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>ae setups [--dir PATH] [--session NAME] [--json]
-<a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>                       Preview setup seats and reasons without starting a session
-<a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
-<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>                       [--pair ROLE [--strong] | --against SEAT]
-<a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>                       The profiles your [admission] policy admits for a role, in your
-<a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>                       [roles] order, judged over the stored quota readings, and why it
-<a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>                       excludes the others. Advice only, read-only
-<a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>ae profiles picture [--for ROLE]
-<a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>                       Every global profile with its model, effort, client, the catalog's
-<a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>                       list price and limits, and your [profile_notes]. Advice only, offline
-<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>ae profiles refresh [models.dev]
-<a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>                       Ask the sources [workspace] profile_sources names for their
-<a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>                       measurements, 24 h after a 200 or a valid 304 and 6 h after a
-<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>                       failure at the earliest, for the picture to show
-<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>ae features [name on|off]  List or change global feature switches
-<a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>ae quota [--json]      Show bounded local quota snapshots for every configured account;
-<a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>                       --json prints the same rows as one JSON document
-<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>ae quota clear STEM [-y]
-<a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>                       The human ends one scope's vendor block, the only way a block ends;
-<a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>                       asks first, and an agent seat is refused
-<a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>ae usage [name…] [--hourly] [--json]
-<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>                       Show offline API-equivalent usage for all live sessions, or
-<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>                       only the named live sessions
-<a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>ae board [session…] [--since &lt;ts&gt;] [--json] [--follow] [--lines &lt;n&gt;] [--assistant]
-<a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>                       The filtered cross-fleet record: genuine human turns from
-<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>                       every seat's harness transcript (Claude Code, Codex, Grok,
-<a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>                       Muse, Antigravity and OpenCode)
-<a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>                       --assistant adds the model's replies (text only; off by default)
-<a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>                       --follow keeps printing new rows and coverage changes every 5 s
-<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>                       --lines clips each text body to its first &lt;n&gt; lines, with a
-<a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>                       marker for the dropped remainder (refused with --json)
-<a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>ae chat [session] [--follow] [--all]
-<a id="__codelineno-0-79" name="__codelineno-0-79" href="#__codelineno-0-79"></a>                       The human lane of one session: lead-pair pane turns,
-<a id="__codelineno-0-80" name="__codelineno-0-80" href="#__codelineno-0-80"></a>                       chat asks and replies, live decision cards, and every
-<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>                       seat that needs you; /open &lt;seat&gt; selects its pane
-<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>ae app [session] [--new]
-<a id="__codelineno-0-83" name="__codelineno-0-83" href="#__codelineno-0-83"></a>                       The fleet as a terminal UI: sessions in a sidebar, the selected
-<a id="__codelineno-0-84" name="__codelineno-0-84" href="#__codelineno-0-84"></a>                       one's Agents, and its chat; typing asks at home; /open &lt;seat&gt;
-<a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>                       opens a seat's pane, outside tmux by handing this terminal
-<a id="__codelineno-0-86" name="__codelineno-0-86" href="#__codelineno-0-86"></a>                       to it. Plain ae opens it; a hand-typed ae app prints a
-<a id="__codelineno-0-87" name="__codelineno-0-87" href="#__codelineno-0-87"></a>                       one-line hint saying so. One app runs per ae home: a second
-<a id="__codelineno-0-88" name="__codelineno-0-88" href="#__codelineno-0-88"></a>                       one focuses it in the same tmux server and takes over from
-<a id="__codelineno-0-89" name="__codelineno-0-89" href="#__codelineno-0-89"></a>                       anywhere else. --new starts another app that holds no record
-<a id="__codelineno-0-90" name="__codelineno-0-90" href="#__codelineno-0-90"></a>ae web [--port N] [--sign-out]
-<a id="__codelineno-0-91" name="__codelineno-0-91" href="#__codelineno-0-91"></a>                       The orchestrator chat in a browser tab on this machine: a
-<a id="__codelineno-0-92" name="__codelineno-0-92" href="#__codelineno-0-92"></a>                       foreground listener on 127.0.0.1 (default port 7480) that
-<a id="__codelineno-0-93" name="__codelineno-0-93" href="#__codelineno-0-93"></a>                       prints a one-time link; Ctrl-C stops it. Open tabs stay signed
-<a id="__codelineno-0-94" name="__codelineno-0-94" href="#__codelineno-0-94"></a>                       in across a restart; --sign-out ends every kept session first
-<a id="__codelineno-0-95" name="__codelineno-0-95" href="#__codelineno-0-95"></a>ae orchestrator        Start or reattach the orchestrator seat: a local session named
-<a id="__codelineno-0-96" name="__codelineno-0-96" href="#__codelineno-0-96"></a>                       orchestrator, drawn as a `◆` button after the menu glyph
-<a id="__codelineno-0-97" name="__codelineno-0-97" href="#__codelineno-0-97"></a>ae orchestrator --popup
-<a id="__codelineno-0-98" name="__codelineno-0-98" href="#__codelineno-0-98"></a>                       Pick a live session in a tmux menu; its lead pane gets the
-<a id="__codelineno-0-99" name="__codelineno-0-99" href="#__codelineno-0-99"></a>                       client. Opened above the bottom-left status-bar ≡/= button,
-<a id="__codelineno-0-100" name="__codelineno-0-100" href="#__codelineno-0-100"></a>                       before the session list,
-<a id="__codelineno-0-101" name="__codelineno-0-101" href="#__codelineno-0-101"></a>                       or +N overflow count. Needs tmux &gt;= 3.4
-<a id="__codelineno-0-102" name="__codelineno-0-102" href="#__codelineno-0-102"></a>ae orchestrator --settings
-<a id="__codelineno-0-103" name="__codelineno-0-103" href="#__codelineno-0-103"></a>                       Internal status-button route for the bottom-right,
-<a id="__codelineno-0-104" name="__codelineno-0-104" href="#__codelineno-0-104"></a>                       exact-client settings menu. Installed bindings supply --client
-<a id="__codelineno-0-105" name="__codelineno-0-105" href="#__codelineno-0-105"></a>ae doctor              Check local environment and ae config
-<a id="__codelineno-0-106" name="__codelineno-0-106" href="#__codelineno-0-106"></a>ae doctor --refresh [name|all]
-<a id="__codelineno-0-107" name="__codelineno-0-107" href="#__codelineno-0-107"></a>                       Regenerate helper scripts and workspace.md in existing sessions
-<a id="__codelineno-0-108" name="__codelineno-0-108" href="#__codelineno-0-108"></a>ae init [--yes] [--ask-first] [--lead &lt;profile&gt;|--lead-harness &lt;h&gt; --lead-model &lt;m&gt; --lead-effort &lt;e&gt;]
-<a id="__codelineno-0-109" name="__codelineno-0-109" href="#__codelineno-0-109"></a>        [--colead &lt;profile&gt;|--colead-harness &lt;h&gt; --colead-model &lt;m&gt; --colead-effort &lt;e&gt;|--solo]
-<a id="__codelineno-0-110" name="__codelineno-0-110" href="#__codelineno-0-110"></a>        [--orchestrator &lt;profile&gt;|--no-orchestrator] [--palette &lt;p&gt;] [--force]
-<a id="__codelineno-0-111" name="__codelineno-0-111" href="#__codelineno-0-111"></a>                       Discover harnesses and propose or write the global config
-<a id="__codelineno-0-112" name="__codelineno-0-112" href="#__codelineno-0-112"></a>ae rename [old] &lt;new&gt;  Rename a running session; its watchdog tells each running seat the
-<a id="__codelineno-0-113" name="__codelineno-0-113" href="#__codelineno-0-113"></a>                       new name, helper paths and goal (`⟦ae:ctx⟧`), or the output says NOT told
-<a id="__codelineno-0-114" name="__codelineno-0-114" href="#__codelineno-0-114"></a>ae rename &lt;old&gt; &lt;new&gt; --expect-uuid &lt;uuid&gt;
-<a id="__codelineno-0-115" name="__codelineno-0-115" href="#__codelineno-0-115"></a>                       Bound rename: rename only if the old name is the session with this
-<a id="__codelineno-0-116" name="__codelineno-0-116" href="#__codelineno-0-116"></a>                       uuid and no seat declares working, waiting-agent or blocked
-<a id="__codelineno-0-117" name="__codelineno-0-117" href="#__codelineno-0-117"></a>ae watchdog &lt;start|stop|status&gt; [name]
-<a id="__codelineno-0-118" name="__codelineno-0-118" href="#__codelineno-0-118"></a>                       Toggle the stale-agent watchdog (per-session, persists across resume)
-<a id="__codelineno-0-119" name="__codelineno-0-119" href="#__codelineno-0-119"></a>ae telegram &lt;start|stop|status&gt;
-<a id="__codelineno-0-120" name="__codelineno-0-120" href="#__codelineno-0-120"></a>                       Machine-global Telegram bridge — see Telegram bridge reference
-<a id="__codelineno-0-121" name="__codelineno-0-121" href="#__codelineno-0-121"></a>ae teams &lt;start|stop|status|resolve&gt;
-<a id="__codelineno-0-122" name="__codelineno-0-122" href="#__codelineno-0-122"></a>                       Teams bridge, one daemon per state root, off by default — see ae teams
-<a id="__codelineno-0-123" name="__codelineno-0-123" href="#__codelineno-0-123"></a>ae stop [name] [--reason &lt;text&gt;]
-<a id="__codelineno-0-124" name="__codelineno-0-124" href="#__codelineno-0-124"></a>                       Pause session, keep ae + agent conversation state for resume;
-<a id="__codelineno-0-125" name="__codelineno-0-125" href="#__codelineno-0-125"></a>                       the reason (one line, at most 200 characters) shows in the
-<a id="__codelineno-0-126" name="__codelineno-0-126" href="#__codelineno-0-126"></a>                       orchestrator chat's fleet feed and in the session's stop rows
-<a id="__codelineno-0-127" name="__codelineno-0-127" href="#__codelineno-0-127"></a>ae stop &lt;name&gt; --expect-uuid &lt;uuid&gt; [--reason &lt;text&gt;]
-<a id="__codelineno-0-128" name="__codelineno-0-128" href="#__codelineno-0-128"></a>                       Bound stop: stop only if the name is the session with this uuid
-<a id="__codelineno-0-129" name="__codelineno-0-129" href="#__codelineno-0-129"></a>                       and no seat declares working, waiting-agent or blocked
-<a id="__codelineno-0-130" name="__codelineno-0-130" href="#__codelineno-0-130"></a>ae archive preview [name]
-<a id="__codelineno-0-131" name="__codelineno-0-131" href="#__codelineno-0-131"></a>                       Print the digest an end would archive. Read-only: writes nothing,
-<a id="__codelineno-0-132" name="__codelineno-0-132" href="#__codelineno-0-132"></a>                       emits no event, does not stop the session
-<a id="__codelineno-0-133" name="__codelineno-0-133" href="#__codelineno-0-133"></a>ae &lt;name&gt; --from &lt;archive-uuid&gt;
-<a id="__codelineno-0-134" name="__codelineno-0-134" href="#__codelineno-0-134"></a>                       Start a NEW session that explicitly continues an archived one
-<a id="__codelineno-0-135" name="__codelineno-0-135" href="#__codelineno-0-135"></a>ae compact [name]
-<a id="__codelineno-0-136" name="__codelineno-0-136" href="#__codelineno-0-136"></a>                       Compact every fixed seat of a session in place: checkpoint
-<a id="__codelineno-0-137" name="__codelineno-0-137" href="#__codelineno-0-137"></a>                       each seat's durable state, then paste its compaction command
-<a id="__codelineno-0-138" name="__codelineno-0-138" href="#__codelineno-0-138"></a>ae refresh &lt;session&gt; [agent] [--expect-uuid &lt;uuid&gt;]
-<a id="__codelineno-0-139" name="__codelineno-0-139" href="#__codelineno-0-139"></a>                       Give one idle Claude or Codex seat its current instructions and
-<a id="__codelineno-0-140" name="__codelineno-0-140" href="#__codelineno-0-140"></a>                       keep its conversation: exact resume, checkpoint, compaction
-<a id="__codelineno-0-141" name="__codelineno-0-141" href="#__codelineno-0-141"></a>ae reboot [-f] [--digest-only] [--keep-history] [name]
-<a id="__codelineno-0-142" name="__codelineno-0-142" href="#__codelineno-0-142"></a>                       Archive the session and start a fresh one under the SAME name,
-<a id="__codelineno-0-143" name="__codelineno-0-143" href="#__codelineno-0-143"></a>                       continuing from that archive. Local mode only in v1.
-<a id="__codelineno-0-144" name="__codelineno-0-144" href="#__codelineno-0-144"></a>ae end|rm [-f] [--purge-history|--keep-history] [name]
-<a id="__codelineno-0-145" name="__codelineno-0-145" href="#__codelineno-0-145"></a>                       End session. With --copy or --worktree, commit new work and
-<a id="__codelineno-0-146" name="__codelineno-0-146" href="#__codelineno-0-146"></a>                       push to ae/&lt;name&gt; if origin exists. ARCHIVE the session's memory
-<a id="__codelineno-0-147" name="__codelineno-0-147" href="#__codelineno-0-147"></a>                       to ~/.ae/archive/&lt;session-uuid&gt;/, then remove ae state. KEEPS the
-<a id="__codelineno-0-148" name="__codelineno-0-148" href="#__codelineno-0-148"></a>                       per-session claude/codex conversation files by default (token history);
-<a id="__codelineno-0-149" name="__codelineno-0-149" href="#__codelineno-0-149"></a>                       --purge-history deletes them AND writes no archive.
-<a id="__codelineno-0-150" name="__codelineno-0-150" href="#__codelineno-0-150"></a>ae end &lt;name&gt; --keep-history --expect-uuid &lt;uuid&gt;
-<a id="__codelineno-0-151" name="__codelineno-0-151" href="#__codelineno-0-151"></a>                       Bound end: keep the history and end only the session with this uuid;
-<a id="__codelineno-0-152" name="__codelineno-0-152" href="#__codelineno-0-152"></a>                       the one end the orchestrator seat may run
-<a id="__codelineno-0-153" name="__codelineno-0-153" href="#__codelineno-0-153"></a>ae licenses            Print the licenses and notices for this platform offline
-<a id="__codelineno-0-154" name="__codelineno-0-154" href="#__codelineno-0-154"></a>ae version             Show version, tmux floor, auto-upgrade policy, and last check
-<a id="__codelineno-0-155" name="__codelineno-0-155" href="#__codelineno-0-155"></a>ae help                Show short help
+<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>                       unpinned exits already-current when latest is not newer.
+<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>                       Also moves every session it can place to the new version and
+<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>                       restarts the companion daemons
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>ae next [--attach]     Name the top running session needing attention (read-only;
+<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a>                       alias: ae jump). --attach jumps to it. Non-zero when none.
+<a id="__codelineno-0-41" name="__codelineno-0-41" href="#__codelineno-0-41"></a>ae brief [name] [--all] [--since &lt;dur&gt;] [--full] [--seat &lt;agent&gt;]
+<a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>                       Card a session: goal, the latest note per memo topic, each agent's
+<a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>                       declared state, and who is waiting on you. Read-only.
+<a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>                       --full cuts nothing and adds a uuid line and each waiting seat's declaration view token.
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>                       --seat prints ONE seat's seed pack instead of the cards
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>ae fleet run --items FILE --using SEATS --out DIR
+<a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>                       Run one job per non-empty line in the foreground
+<a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>ae fleet status DIR    Show counts and unfinished items
+<a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>ae setups [--dir PATH] [--session NAME] [--json]
+<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>                       Preview setup seats and reasons without starting a session
+<a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>ae profiles --for ROLE [--class bounded|ordinary|reserved] [--session NAME] [--burn]
+<a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>                       [--pair ROLE [--strong] | --against SEAT]
+<a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>                       The profiles your [admission] policy admits for a role, in your
+<a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>                       [roles] order, judged over the stored quota readings, and why it
+<a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>                       excludes the others. Advice only, read-only
+<a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>ae profiles picture [--for ROLE]
+<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>                       Every global profile with its model, effort, client, the catalog's
+<a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>                       list price and limits, and your [profile_notes]. Advice only, offline
+<a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>ae profiles refresh [models.dev]
+<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>                       Ask the sources [workspace] profile_sources names for their
+<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>                       measurements, 24 h after a 200 or a valid 304 and 6 h after a
+<a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>                       failure at the earliest, for the picture to show
+<a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>ae features [name on|off]  List or change global feature switches
+<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>ae quota [--json]      Show bounded local quota snapshots for every configured account;
+<a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>                       --json prints the same rows as one JSON document
+<a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>ae quota clear STEM [-y]
+<a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>                       The human ends one scope's vendor block, the only way a block ends;
+<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>                       asks first, and an agent seat is refused
+<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>ae usage [name…] [--hourly] [--json]
+<a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>                       Show offline API-equivalent usage for all live sessions, or
+<a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>                       only the named live sessions
+<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>ae board [session…] [--since &lt;ts&gt;] [--json] [--follow] [--lines &lt;n&gt;] [--assistant]
+<a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>                       The filtered cross-fleet record: genuine human turns from
+<a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>                       every seat's harness transcript (Claude Code, Codex, Grok,
+<a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>                       Muse, Antigravity and OpenCode)
+<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>                       --assistant adds the model's replies (text only; off by default)
+<a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>                       --follow keeps printing new rows and coverage changes every 5 s
+<a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>                       --lines clips each text body to its first &lt;n&gt; lines, with a
+<a id="__codelineno-0-79" name="__codelineno-0-79" href="#__codelineno-0-79"></a>                       marker for the dropped remainder (refused with --json)
+<a id="__codelineno-0-80" name="__codelineno-0-80" href="#__codelineno-0-80"></a>ae chat [session] [--follow] [--all]
+<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>                       The human lane of one session: lead-pair pane turns,
+<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>                       chat asks and replies, live decision cards, and every
+<a id="__codelineno-0-83" name="__codelineno-0-83" href="#__codelineno-0-83"></a>                       seat that needs you; /open &lt;seat&gt; selects its pane
+<a id="__codelineno-0-84" name="__codelineno-0-84" href="#__codelineno-0-84"></a>ae app [session] [--new]
+<a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>                       The fleet as a terminal UI: sessions in a sidebar, the selected
+<a id="__codelineno-0-86" name="__codelineno-0-86" href="#__codelineno-0-86"></a>                       one's Agents, and its chat; typing asks at home; /open &lt;seat&gt;
+<a id="__codelineno-0-87" name="__codelineno-0-87" href="#__codelineno-0-87"></a>                       opens a seat's pane, outside tmux by handing this terminal
+<a id="__codelineno-0-88" name="__codelineno-0-88" href="#__codelineno-0-88"></a>                       to it. Plain ae opens it; a hand-typed ae app prints a
+<a id="__codelineno-0-89" name="__codelineno-0-89" href="#__codelineno-0-89"></a>                       one-line hint saying so. One app runs per ae home: a second
+<a id="__codelineno-0-90" name="__codelineno-0-90" href="#__codelineno-0-90"></a>                       one focuses it in the same tmux server and takes over from
+<a id="__codelineno-0-91" name="__codelineno-0-91" href="#__codelineno-0-91"></a>                       anywhere else. --new starts another app that holds no record
+<a id="__codelineno-0-92" name="__codelineno-0-92" href="#__codelineno-0-92"></a>ae web [--port N] [--sign-out]
+<a id="__codelineno-0-93" name="__codelineno-0-93" href="#__codelineno-0-93"></a>                       The orchestrator chat in a browser tab on this machine: a
+<a id="__codelineno-0-94" name="__codelineno-0-94" href="#__codelineno-0-94"></a>                       foreground listener on 127.0.0.1 (default port 7480) that
+<a id="__codelineno-0-95" name="__codelineno-0-95" href="#__codelineno-0-95"></a>                       prints a one-time link; Ctrl-C stops it. Open tabs stay signed
+<a id="__codelineno-0-96" name="__codelineno-0-96" href="#__codelineno-0-96"></a>                       in across a restart; --sign-out ends every kept session first
+<a id="__codelineno-0-97" name="__codelineno-0-97" href="#__codelineno-0-97"></a>ae orchestrator        Start or reattach the orchestrator seat: a local session named
+<a id="__codelineno-0-98" name="__codelineno-0-98" href="#__codelineno-0-98"></a>                       orchestrator, drawn as a `◆` button after the menu glyph
+<a id="__codelineno-0-99" name="__codelineno-0-99" href="#__codelineno-0-99"></a>ae orchestrator --popup
+<a id="__codelineno-0-100" name="__codelineno-0-100" href="#__codelineno-0-100"></a>                       Pick a live session in a tmux menu; its lead pane gets the
+<a id="__codelineno-0-101" name="__codelineno-0-101" href="#__codelineno-0-101"></a>                       client. Opened above the bottom-left status-bar ≡/= button,
+<a id="__codelineno-0-102" name="__codelineno-0-102" href="#__codelineno-0-102"></a>                       before the session list,
+<a id="__codelineno-0-103" name="__codelineno-0-103" href="#__codelineno-0-103"></a>                       or +N overflow count. Needs tmux &gt;= 3.4
+<a id="__codelineno-0-104" name="__codelineno-0-104" href="#__codelineno-0-104"></a>ae orchestrator --settings
+<a id="__codelineno-0-105" name="__codelineno-0-105" href="#__codelineno-0-105"></a>                       Internal status-button route for the bottom-right,
+<a id="__codelineno-0-106" name="__codelineno-0-106" href="#__codelineno-0-106"></a>                       exact-client settings menu. Installed bindings supply --client
+<a id="__codelineno-0-107" name="__codelineno-0-107" href="#__codelineno-0-107"></a>ae doctor              Check local environment and ae config
+<a id="__codelineno-0-108" name="__codelineno-0-108" href="#__codelineno-0-108"></a>ae doctor --refresh [name|all]
+<a id="__codelineno-0-109" name="__codelineno-0-109" href="#__codelineno-0-109"></a>                       Regenerate helper scripts and workspace.md in existing sessions
+<a id="__codelineno-0-110" name="__codelineno-0-110" href="#__codelineno-0-110"></a>ae init [--yes] [--ask-first] [--lead &lt;profile&gt;|--lead-harness &lt;h&gt; --lead-model &lt;m&gt; --lead-effort &lt;e&gt;]
+<a id="__codelineno-0-111" name="__codelineno-0-111" href="#__codelineno-0-111"></a>        [--colead &lt;profile&gt;|--colead-harness &lt;h&gt; --colead-model &lt;m&gt; --colead-effort &lt;e&gt;|--solo]
+<a id="__codelineno-0-112" name="__codelineno-0-112" href="#__codelineno-0-112"></a>        [--orchestrator &lt;profile&gt;|--no-orchestrator] [--palette &lt;p&gt;] [--force]
+<a id="__codelineno-0-113" name="__codelineno-0-113" href="#__codelineno-0-113"></a>                       Discover harnesses and propose or write the global config
+<a id="__codelineno-0-114" name="__codelineno-0-114" href="#__codelineno-0-114"></a>ae rename [old] &lt;new&gt;  Rename a running session; its watchdog tells each running seat the
+<a id="__codelineno-0-115" name="__codelineno-0-115" href="#__codelineno-0-115"></a>                       new name, helper paths and goal (`⟦ae:ctx⟧`), or the output says NOT told
+<a id="__codelineno-0-116" name="__codelineno-0-116" href="#__codelineno-0-116"></a>ae rename &lt;old&gt; &lt;new&gt; --expect-uuid &lt;uuid&gt;
+<a id="__codelineno-0-117" name="__codelineno-0-117" href="#__codelineno-0-117"></a>                       Bound rename: rename only if the old name is the session with this
+<a id="__codelineno-0-118" name="__codelineno-0-118" href="#__codelineno-0-118"></a>                       uuid and no seat declares working, waiting-agent or blocked
+<a id="__codelineno-0-119" name="__codelineno-0-119" href="#__codelineno-0-119"></a>ae watchdog &lt;start|stop|status&gt; [name]
+<a id="__codelineno-0-120" name="__codelineno-0-120" href="#__codelineno-0-120"></a>                       Toggle the stale-agent watchdog (per-session, persists across resume)
+<a id="__codelineno-0-121" name="__codelineno-0-121" href="#__codelineno-0-121"></a>ae telegram &lt;start|stop|status&gt;
+<a id="__codelineno-0-122" name="__codelineno-0-122" href="#__codelineno-0-122"></a>                       Machine-global Telegram bridge — see Telegram bridge reference
+<a id="__codelineno-0-123" name="__codelineno-0-123" href="#__codelineno-0-123"></a>ae teams &lt;start|stop|status|resolve&gt;
+<a id="__codelineno-0-124" name="__codelineno-0-124" href="#__codelineno-0-124"></a>                       Teams bridge, one daemon per state root, off by default — see ae teams
+<a id="__codelineno-0-125" name="__codelineno-0-125" href="#__codelineno-0-125"></a>ae stop [name] [--reason &lt;text&gt;]
+<a id="__codelineno-0-126" name="__codelineno-0-126" href="#__codelineno-0-126"></a>                       Pause session, keep ae + agent conversation state for resume;
+<a id="__codelineno-0-127" name="__codelineno-0-127" href="#__codelineno-0-127"></a>                       the reason (one line, at most 200 characters) shows in the
+<a id="__codelineno-0-128" name="__codelineno-0-128" href="#__codelineno-0-128"></a>                       orchestrator chat's fleet feed and in the session's stop rows
+<a id="__codelineno-0-129" name="__codelineno-0-129" href="#__codelineno-0-129"></a>ae stop &lt;name&gt; --expect-uuid &lt;uuid&gt; [--reason &lt;text&gt;]
+<a id="__codelineno-0-130" name="__codelineno-0-130" href="#__codelineno-0-130"></a>                       Bound stop: stop only if the name is the session with this uuid
+<a id="__codelineno-0-131" name="__codelineno-0-131" href="#__codelineno-0-131"></a>                       and no seat declares working, waiting-agent or blocked
+<a id="__codelineno-0-132" name="__codelineno-0-132" href="#__codelineno-0-132"></a>ae archive preview [name]
+<a id="__codelineno-0-133" name="__codelineno-0-133" href="#__codelineno-0-133"></a>                       Print the digest an end would archive. Read-only: writes nothing,
+<a id="__codelineno-0-134" name="__codelineno-0-134" href="#__codelineno-0-134"></a>                       emits no event, does not stop the session
+<a id="__codelineno-0-135" name="__codelineno-0-135" href="#__codelineno-0-135"></a>ae &lt;name&gt; --from &lt;archive-uuid&gt;
+<a id="__codelineno-0-136" name="__codelineno-0-136" href="#__codelineno-0-136"></a>                       Start a NEW session that explicitly continues an archived one
+<a id="__codelineno-0-137" name="__codelineno-0-137" href="#__codelineno-0-137"></a>ae compact [name]
+<a id="__codelineno-0-138" name="__codelineno-0-138" href="#__codelineno-0-138"></a>                       Compact every fixed seat of a session in place: checkpoint
+<a id="__codelineno-0-139" name="__codelineno-0-139" href="#__codelineno-0-139"></a>                       each seat's durable state, then paste its compaction command
+<a id="__codelineno-0-140" name="__codelineno-0-140" href="#__codelineno-0-140"></a>ae refresh &lt;session&gt; [agent] [--expect-uuid &lt;uuid&gt;]
+<a id="__codelineno-0-141" name="__codelineno-0-141" href="#__codelineno-0-141"></a>                       Give one idle Claude or Codex seat its current instructions and
+<a id="__codelineno-0-142" name="__codelineno-0-142" href="#__codelineno-0-142"></a>                       keep its conversation: exact resume, checkpoint, compaction
+<a id="__codelineno-0-143" name="__codelineno-0-143" href="#__codelineno-0-143"></a>ae reboot [-f] [--digest-only] [--keep-history] [name]
+<a id="__codelineno-0-144" name="__codelineno-0-144" href="#__codelineno-0-144"></a>                       Archive the session and start a fresh one under the SAME name,
+<a id="__codelineno-0-145" name="__codelineno-0-145" href="#__codelineno-0-145"></a>                       continuing from that archive. Local mode only in v1.
+<a id="__codelineno-0-146" name="__codelineno-0-146" href="#__codelineno-0-146"></a>ae end|rm [-f] [--purge-history|--keep-history] [name]
+<a id="__codelineno-0-147" name="__codelineno-0-147" href="#__codelineno-0-147"></a>                       End session. With --copy or --worktree, commit new work and
+<a id="__codelineno-0-148" name="__codelineno-0-148" href="#__codelineno-0-148"></a>                       push it to ae/&lt;name&gt;, unless a remote branch already holds it
+<a id="__codelineno-0-149" name="__codelineno-0-149" href="#__codelineno-0-149"></a>                       or there is no origin. ARCHIVE the session's memory
+<a id="__codelineno-0-150" name="__codelineno-0-150" href="#__codelineno-0-150"></a>                       to ~/.ae/archive/&lt;session-uuid&gt;/, then remove ae state and the
+<a id="__codelineno-0-151" name="__codelineno-0-151" href="#__codelineno-0-151"></a>                       session's own copy or worktree, if ae proves that a remote holds
+<a id="__codelineno-0-152" name="__codelineno-0-152" href="#__codelineno-0-152"></a>                       its commit and that nothing in it would be lost. KEEPS the
+<a id="__codelineno-0-153" name="__codelineno-0-153" href="#__codelineno-0-153"></a>                       per-session claude/codex conversation files by default (token history);
+<a id="__codelineno-0-154" name="__codelineno-0-154" href="#__codelineno-0-154"></a>                       --purge-history deletes them AND writes no archive.
+<a id="__codelineno-0-155" name="__codelineno-0-155" href="#__codelineno-0-155"></a>ae end &lt;name&gt; --keep-history --expect-uuid &lt;uuid&gt;
+<a id="__codelineno-0-156" name="__codelineno-0-156" href="#__codelineno-0-156"></a>                       Bound end: keep the history and end only the session with this uuid;
+<a id="__codelineno-0-157" name="__codelineno-0-157" href="#__codelineno-0-157"></a>                       the one end the orchestrator seat may run
+<a id="__codelineno-0-158" name="__codelineno-0-158" href="#__codelineno-0-158"></a>ae licenses            Print the licenses and notices for this platform offline
+<a id="__codelineno-0-159" name="__codelineno-0-159" href="#__codelineno-0-159"></a>ae version             Show version, tmux floor, auto-upgrade policy, and last check
+<a id="__codelineno-0-160" name="__codelineno-0-160" href="#__codelineno-0-160"></a>ae help                Show short help
 </code></pre></div>
 <p>For command help, use <code>ae stop --help</code> or <code>ae stop -h</code>. The help flag must come last.
 If an earlier word after the command starts with <code>-</code>, the command parses the arguments as usual.
@@ -3829,6 +3942,12 @@ a stopped session named <code>web</code> refuses. <code>webs</code> becomes a ne
 <code>webs</code> is refused with the hint <code>Did you mean: ae web?</code>, and a directory called <code>webs</code> derives
 <code>webs-1</code>.</p>
 <h2 id="ae-init"><code>ae init</code><a class="headerlink" href="#ae-init" title="Permanent link">&para;</a></h2>
+<p>If a launch needs a missing global config, ae asks these questions before it starts a session.
+Both input and output must be terminals. A script can run <code>ae init --yes --ask-first</code> first.
+Attaching to a running session skips setup.</p>
+<p>For a new name such as <code>lsit</code>, ae checks for a command with two adjacent letters swapped.
+It also checks for <code>start</code>, <code>new</code>, <code>attach</code>, <code>quit</code>, <code>exit</code>, <code>kill</code> and <code>restart</code>.
+If you meant to create that session, answer yes or use <code>ae lsit --local</code>.</p>
 <p><code>ae init</code> resolves <code>claude</code>, <code>codex</code>, <code>grok</code>, <code>agy</code>, <code>opencode</code>, <code>gemini</code>, and <code>muse</code> through the same
 PATH resolver as <code>ae doctor</code>. It runs no child process, performs no network or authentication
 check, and reports those limits, with the tool's sign-in command, beside each found executable.
@@ -3951,13 +4070,14 @@ non-terminal run adds none. Init reads names and file types only, never a file's
 the provider-diversity note; OpenCode and Gemini proposals keep provider status unverified.
 With Claude or Codex alone plus a fallback harness, the standing pair remains the same-provider
 default and init names the available reviewer profile.</p>
-<p>On a terminal, Enter accepts each bracketed default. EOF, Ctrl-C, an invalid answer, or an
-overlong answer writes nothing. Without a terminal the proposal is printed but writing requires
+<p>On a terminal, Enter accepts each bracketed default. After a wrong answer, ae lists the choices
+and repeats that question. Three wrong answers to one question, EOF, Ctrl-C or
+an overlong answer end init without writing a file. Without a terminal the proposal is printed but writing requires
 <code>--yes</code>. <code>--solo</code> keeps the lead-only default explicit and refuses <code>--colead-*</code>;
 <code>--no-orchestrator</code> removes that roster row.</p>
 <p>Before the first question, ae tells you what happens to an existing config. It explains each
-role before asking about it. After writing the config, ae lists your choices and shows how
-to start a session in your project folder with <code>ae &lt;name&gt;</code>.</p>
+role before asking about it. After writing the config, ae lists your choices. A first launch continues
+with the session you requested. Standalone <code>ae init</code> shows how to start a session in your project folder.</p>
 <p>An absent config is created exclusively. When a regular config already exists, init leaves it
 byte-identical, creates <code>&lt;config&gt;.proposed</code> exclusively, and prints a pure-Rust unified diff.
 <code>--force</code> first creates <code>&lt;config&gt;.&lt;epoch&gt;.bak</code> exclusively, then atomically replaces the config;
@@ -4428,7 +4548,8 @@ hashed render holds no core version, no version directory and no clock. A fresh 
 A normal resume carries the original proof because the tool keeps the instructions it read.
 A slim Codex resume keeps the original proof. A slim Claude resume replaces the prompt and records the new proof. The check compares the proof with the render the
 running core would hand the seat now. One atom of the form
-<code>· instructions &lt;state&gt; · &lt;age&gt; · recover: &lt;way&gt;</code> goes to the agent line:</p>
+<code>· instructions &lt;state&gt; · &lt;age&gt; · recover: &lt;way&gt;</code> goes to the agent line. For <code>not proved</code>,
+<code>ae list</code> shows only <code>· instructions not proved</code>, and <code>ae brief</code> shows the whole line:</p>
 <table>
 <thead>
 <tr>
@@ -4705,16 +4826,16 @@ sessions it shows. This includes <code>--full</code> and <code>--seat</code>. Ru
 <p>One card per session, plain text, no colour:</p>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>my-app · running · attn:waiting-user · ae 2026.9.5 · created 2d ago · started 1h ago · active 14s ago · s1-brief* · ~/projects/my-app
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>  goal: ship S1 of #113
-<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>  topics:
-<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    decision    12m   lead          gate once per merge, release after both land
-<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    parking     2h    brief         resume here: the renderer is half written
-<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>  agents:
-<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>    lead          waiting-user  12m   "which layout do you want"
-<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    brief         blocked       8m    "awaiting lead direction"
-<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    colead        blocked       4m    "gate needs a second provider"
-<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>  needs you:
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    lead          waiting-user  12m   which layout do you want
-<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>    colead        blocked       4m    gate needs a second provider
+<a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>  needs you:
+<a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>    lead          waiting-user  12m   which layout do you want
+<a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>    colead        blocked       4m    gate needs a second provider
+<a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>  topics:
+<a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>    decision    12m   lead          gate once per merge, release after both land
+<a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    parking     2h    brief         resume here: the renderer is half written
+<a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>  agents:
+<a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    lead          waiting-user  12m   "which layout do you want"
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    brief         blocked       8m    "awaiting lead direction"
+<a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>    colead        blocked       4m    "gate needs a second provider"
 </code></pre></div>
 <table>
 <thead>
@@ -4733,20 +4854,20 @@ sessions it shows. This includes <code>--full</code> and <code>--seat</code>. Ru
 <td>the session's <a href="../helpers/"><code>goal</code></a>, in full, or <code>none</code></td>
 </tr>
 <tr>
-<td><code>topics:</code></td>
-<td>the <strong>latest</strong> record per <code>memo</code> topic, newest topic first — see the topic convention below</td>
-</tr>
-<tr>
-<td><code>agents:</code></td>
-<td>one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one <code>instructions &lt;state&gt;: &lt;agent&gt; · &lt;age&gt; · recover: &lt;way&gt;</code> line per running seat whose instructions <a href="#ae-list"><code>ae list</code></a> marks, then one line that names every seat marked for 30 minutes or longer: <code>2 seats hold instructions that are not proved current: lead, colead</code></td>
-</tr>
-<tr>
 <td><code>needs you:</code></td>
 <td>one row per roster agent — main, colead, workers and spawned seats alike — whose attention reason needs you (<code>waiting-user</code>, <code>blocked</code> with an escalated <code>waiting-agent</code>, <code>limit</code>, <code>throttled</code>, <code>dead</code>): the agent, the reason, its age and the question on screen or the declared reason (or <code>no reason given</code>), each full reason wrapped across as many bounded lines as needed. <code>stale</code> and unanswered asks/reviews stay out; the header carries the <code>unanswered:&lt;n&gt;</code> count. An empty section reads <code>none recorded</code></td>
 </tr>
 <tr>
 <td><code>needs the orchestrator:</code></td>
 <td>one row per agent whose current declaration is <code>waiting-agent --on @orchestrator</code>: the agent, its age and the whole question. It is left out when there is none. A fresh one is not in <code>needs you:</code>; past its <code>waiting-agent</code> ceiling the agent is there too, as <code>blocked</code></td>
+</tr>
+<tr>
+<td><code>topics:</code></td>
+<td>the <strong>latest</strong> record per <code>memo</code> topic, newest topic first — see the topic convention below. The default card shows the newest 10. When it holds more, its last line counts the rest and names the command that shows them: <code>and 242 older topics: ae brief my-app --full</code>. With <code>--since</code> the card shows every topic of that time</td>
+</tr>
+<tr>
+<td><code>agents:</code></td>
+<td>one line per roster agent: its declared state, how long ago it declared, and the reason it gave. After them, one <code>instructions &lt;state&gt;: &lt;agent&gt; · &lt;age&gt; · recover: &lt;way&gt;</code> line per running seat whose instructions <a href="#ae-list"><code>ae list</code></a> marks, then one line that names every seat marked for 30 minutes or longer: <code>2 seats hold instructions that are not proved current: lead, colead</code></td>
 </tr>
 <tr>
 <td><code>reports to the orchestrator:</code></td>
@@ -4765,8 +4886,7 @@ nothing cut:</p>
 <li><strong>Whole.</strong> The goal, each topic record, each agent reason and each <code>needs you:</code> reason print
   whole, each on ONE line. Nothing is clipped, wrapped or ended with an ellipsis. Every dynamic
   string, the header included, is cleaned the way the card cleans a need: each control character
-  and each run of whitespace becomes one space. The default card is byte-identical to what it
-  was.</li>
+  and each run of whitespace becomes one space. Every topic prints, not only the newest 10.</li>
 <li><strong>A <code>uuid:</code> line</strong>, second in the card: <code>uuid: &lt;session uuid&gt;</code>. It is the session's own
   identity, the meta's one <code>session_id</code>, lower-case, taken from the same read of the session
   that supplied the header, the goal and the roster. It prints on every <code>--full</code> card, whether
@@ -4796,7 +4916,7 @@ nothing cut:</p>
 <li><strong><code>--seat</code> refuses it</strong>, in either order: a seed pack is not a card.</li>
 </ul>
 <h4 id="declarations"><code>declarations:</code><a class="headerlink" href="#declarations" title="Permanent link">&para;</a></h4>
-<p>After <code>needs you:</code> and any <code>needs the orchestrator:</code> rows, one row per roster seat whose <strong>latest</strong> declaration is <code>waiting-user</code> or
+<p>At the end of the card, one row per roster seat whose <strong>latest</strong> declaration is <code>waiting-user</code> or
 <code>blocked</code>: the owner, the state and the declaration's <strong>view token</strong>. The state is the one the
 <code>agents:</code> line shows, and the declaration is the one whose reason that line shows. A seat that
 has declared anything else has no row. When the world read the event journal only in part, the
@@ -5134,8 +5254,7 @@ overlay rather than the command's working directory. Rows keep <code>ae quota</c
 scope order. Client labels that resolve to one source share one scope section,
 distinct config homes remain distinct, and several Codex rollout owners under one
 source share one section. That is why the dialog can show fewer sections than
-<code>ae quota</code>, whose full table may repeat a scope to preserve each rollout owner's
-provenance.</p>
+<code>ae quota</code>, whose table names the seat that holds each reading and may repeat a scope.</p>
 <p>The dialog is one table, laid out by the same pure formatter <code>ae app</code>'s Settings &gt; Quota
 tab uses (<code>src/l3_services/quota/view.rs</code>). A dim column header (<code>WINDOW</code>, an 8-cell bar, <code>USED</code>,
 <code>COUNTS</code>, <code>NOTE</code>, <code>RESETS</code>, <code>SEEN</code>) sits above each scope: a head row naming the client
@@ -6284,8 +6403,14 @@ conversation ids recorded across the local ae fleet:</p>
 <div class="language-bash highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>ae<span class="w"> </span>quota
 <a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a>~/.ae/sessions/my-feature/quota
 </code></pre></div>
-<p>Rows preserve canonical tool, config home, rollout, vendor bucket, and actual window even when
-their display labels wrap. Scopes are keyed by tool and canonical vendor source path, so client
+<p>Rows preserve canonical tool, config home, vendor bucket, actual window and reset time even when
+their display labels wrap. Several Codex rollouts of one home often tell the same window. The table
+shows one row for it: the newest trusted reading of the rollouts it shows, its age and the seat that
+holds it. A clock-skewed reading is the row only when no trusted one tells the window. Of two equally
+trusted readings at the same moment the higher percentage wins. Another home, another reset time or a missing reset time stays its own row.
+What any of those rollouts says about credits or a spend cap counts for the row. <code>--json</code> keeps each
+single reading, and so does every choice that ae makes from quota.
+Scopes are keyed by tool and canonical vendor source path, so client
 labels whose quota files resolve through the same symlink are grouped together while distinct
 Claude caches stay separate even when their conversation stores coincide. A client-selected scope
 lists its distinct client labels; a raw profile keeps the shortened home label.</p>
@@ -6373,7 +6498,7 @@ means one of: the row is not trusted (<code>unknown</code>, expired or clock-ske
 hour old IS trusted), no reusable local history (agy) or no quota (opencode, muse, gemini, or a
 grok whose log holds no usable window), the account
 is unlimited or spend-capped, or the window runs on a credit balance, another row of the same window is newer or higher (the cell sits
-only beside the USED it was computed from; identical rollouts draw one), or that newest row is in
+only beside the USED it was computed from), or that newest row is in
 a rollout the table does not show.</p>
 <p>Both ends of the span are judged under the CURRENT policy, so <code>manual_resets = n</code> spreads the
 usage over <code>1 + n</code> windows exactly as <code>EFFECTIVE</code> does and the ETA is the time to exhaust ALL
@@ -6398,7 +6523,8 @@ to 60 seconds; quota decisions and current row trust do not use that cache.</p>
 line counts hidden rollouts and reports the oldest known record observation among parsed hidden
 rows. Hidden unreadable rollouts are counted and make the summary <code>read-error</code>; if discovery or
 reads exhaust the invocation budget, the summary instead carries <code>truncated</code> and reports rollouts
-that could not be read.</p>
+that could not be read. A hidden rollout can hold a newer reading of one window than the row, when
+the shown rollouts are newer in another window only.</p>
 <p><code>fresh</code> means the vendor observation is at most 15 minutes old. Older unexpired observations are
 <code>stale</code>; expired, missing, or clock-skewed observations are <code>unknown</code>. Unexpected file kinds,
 oversized files, and malformed complete records are <code>read-error</code>. An invocation stops with
@@ -6516,9 +6642,11 @@ flag may appear once; a repeat or any other word exits 2. The session helper <co
 <p>Numbers are numbers and an absent fact is <code>null</code>; nothing is a display string where a number
 exists. Fields are only ever added, under <code>version</code>. A new field is absent until its phase ships.</p>
 <ul>
-<li><code>scopes</code>: the table's groups in its order. <code>scope</code> is the table's scope name (tool and identity,
+<li><code>scopes</code>: one entry per client scope, and one per Codex rollout that ae shows (at most three per
+  home), in the table's order. The table folds their equal windows into one row; the document does
+  not. <code>scope</code> is the table's scope name (tool and identity,
   without the plan words the table appends), <code>tool</code> the client tool, <code>rollout_owner</code> the Codex
-  rollout's <code>&lt;session&gt;:&lt;seat&gt;</code> when the table shows one.</li>
+  rollout's <code>&lt;session&gt;:&lt;seat&gt;</code>.</li>
 <li><code>plan</code> is <code>null</code> unless the client reports a plan for the scope's own account, else
   <code>{"label":"claude max 20x","reported_at":…}</code>: the words the table's scope cell shows after <code>plan:</code>
   and the epoch it was reported, where <code>reported_at</code> is <code>null</code> exactly when the table says only
@@ -6535,13 +6663,14 @@ exists. Fields are only ever added, under <code>version</code>. A new field is a
 <li><code>summary</code> is non-<code>null</code> on the entry that stands for the table's <code>+N rollouts not shown</code> line:
   <code>hidden_rollouts</code>, <code>unreadable_rollouts</code>, <code>oldest_observed_at</code>, <code>not_read</code> and <code>status</code>. That
   entry has no <code>windows</code>.</li>
-<li>Each window mirrors one table row. <code>window_minutes</code>, <code>used_percent</code>, <code>effective_percent</code> and
+<li>Each window is one reading. <code>window_minutes</code>, <code>used_percent</code>, <code>effective_percent</code> and
   <code>resets_at</code> are <code>null</code> exactly where the table prints <code>-</code> for an untrustworthy row (anything
   but <code>fresh</code> or <code>stale</code>); <code>bucket</code> is <code>null</code> on a placeholder row. <code>observed_at</code> is <code>null</code> when
   the stamp is in the future.</li>
 <li><code>effective_percent</code> is the percentage ae judges by whenever the window states a usage figure,
-  unrounded: the table's EFFECTIVE cell rounds it to one decimal, so a window at 89.96 reads
-  <code>90%</code> there and <code>89.96</code> here, which is the figure a threshold classifies. On a scope with
+  unrounded. It reads the credits and the spend cap of its own rollout alone, where the table's row
+  reads those of every shown rollout of the home, so the two can differ. The table's EFFECTIVE cell
+  rounds to one decimal, so a window at 89.96 reads <code>90%</code> there and <code>89.96</code> here, which is the figure a threshold classifies. On a scope with
   nothing declared or reported it equals <code>used_percent</code> and <code>derivation</code> is <code>null</code>, where the
   cell shows <code>-</code>; otherwise <code>derivation</code> is <code>"xN"</code> (N declared resets), <code>"unlimited"</code>,
   <code>"credits"</code> (a usable balance carries the window) or <code>"spend-cap"</code>.</li>
@@ -7217,7 +7346,7 @@ included, except the orchestrator's own seat. <code>policy_due.&lt;slot&gt;</cod
 first saw a seat whose instructions ae could not show to be current. The time stays while the
 state changes from one such state to another. The file goes away when the seat is proved current or leaves the
 roster. A debt of 30 minutes or longer enters <code>ae brief</code> and the orchestrator's overview as one
-line per session. A change to the named seats or their states counts as a routine overview
+line per session. A seat that is only <code>not proved</code> stays out of the overview. A change to the named seats or their states counts as a routine overview
 change. Age alone never triggers an overview. This step types nothing into any pane. A session
 without a watchdog has no such file and no such line.</p>
 <h3 id="meta-agent-orchestrator-overview-spacing">Meta-agent (orchestrator) overview spacing<a class="headerlink" href="#meta-agent-orchestrator-overview-spacing" title="Permanent link">&para;</a></h3>
@@ -7245,13 +7374,17 @@ Workers/spawned agents in the same session keep the normal watchdog.</p>
 the last overview. A longer sweep setting wins. This applies when the change
 block is empty or only shows seats entering or leaving <code>done</code>. A main seat
 or a lead-pair colead entering <code>done</code> keeps the usual spacing. So does a
-report. The next due overview includes any changes still pending. If a change
+report. When the change block only shows workers that left <code>done</code>, no overview
+is sent for it, however long it waits. A main seat or a lead-pair colead that
+leaves <code>done</code> still makes one due, and so does a worker while the overview
+tells a suspected expired login or old instructions. The next due overview includes any changes still pending. If a change
 reverts before then, the orchestrator never sees it. For a promised check,
 schedule an explicit <a href="#owner-configured-wake-turns">wake row</a>.</p>
 <p>With only routine changes and the default sweep, the first alert for a stuck
 idle orchestrator can take about 41 minutes from the last delivery, up from
 about 16 minutes. An outstanding overview or a failed delivery keeps the
-usual acknowledgement and retry clocks.</p>
+usual acknowledgement and retry clocks. While only workers that left <code>done</code>
+wait to be told, no overview is sent, so none can show that it is stuck.</p>
 <p>Sweep nudges are <strong>delivery-checked</strong>. A nudge can fail to land — the target's shell
 is dead (refused), or it stayed busy / a human was typing in it (abandoned after
 <code>AE_SEND_DEFER_SEC</code>). A failed nudge is logged as <code>sweep nudge FAILED</code> with the
@@ -8516,9 +8649,7 @@ valid only for a session that does not yet exist in any form (no running tmux se
 session state, no worktree); onto an existing session it refuses rather than attaching,
 because "resume this AND inherit that" has two meanings and no safe default.</p>
 <p>The parent is proved before anything is created: a refusal leaves no tmux session, no
-session state and no worktree. (On a machine with no <code>~/.ae/config</code> yet, ae still writes
-its default config — that bootstrap happens on <em>every</em> invocation, <code>ae help</code> included,
-and its notice goes to stderr.) The id and the handover/pending counts come back from
+session state and no worktree. The id and the handover/pending counts come back from
 that one proof and are recorded as they were proved, rather than re-read afterwards from
 a file another process may be deleting; an archive that is mid-publication or mid-purge
 is refused outright.</p>

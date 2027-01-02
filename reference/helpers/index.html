@@ -240,7 +240,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../app/" class="md-tabs__link">
+        <a href="../../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -525,6 +525,33 @@
   
   
     <li class="md-nav__item">
+      <a href="../../getting-started/after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
       <a href="../../getting-started/config/" class="md-nav__link">
         
   
@@ -603,6 +630,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -1059,6 +1167,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Slot identity
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#when-a-queued-message-is-lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When a queued message is lost
       </span>
     </span>
   </a>
@@ -1818,6 +1937,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#when-a-queued-message-is-lost" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        When a queued message is lost
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2351,7 +2481,17 @@ A Codex service wait (<code>codex service wait</code>) can block the notice. Onl
 Other known agents can receive the notice without a box check. Their submission stays unconfirmed. ae refuses an unknown tool or a plain shell.</p>
 <h3 id="slot-identity">Slot identity<a class="headerlink" href="#slot-identity" title="Permanent link">&para;</a></h3>
 <p>Every agent pane carries a stable <strong>slot</strong> — <code>main</code>, <code>worker.&lt;n&gt;</code>, or <code>spawned.&lt;n&gt;</code> — stamped as the <code>@ae_slot</code> tmux pane option and recorded in the session meta. The slot is the <strong>routing key</strong>: requests and replies are addressed and verified by slot + session, so a reply reaches the right agent even after its display name (<code>@ae_agent</code>) changes. The name is display only. <code>reply</code> checks the live slot and session against the request. <code>--as</code> cannot change the route or the <a href="#cross-session">verified cross-session sender</a>. Live sessions that predate slot stamping get their <code>@ae_slot</code> filled in on the next <code>ae doctor --refresh</code> or resume.</p>
+<h3 id="when-a-queued-message-is-lost">When a queued message is lost<a class="headerlink" href="#when-a-queued-message-is-lost" title="Permanent link">&para;</a></h3>
+<p>If Claude Code drops the message before it runs or ae removes it from the Codex queue,
+the sender’s watchdog tells the sending seat once. The notice gives the recipient,
+the UTC time and the first words. Send the message again if it still matters.
+For an ask or review, ae closes the request as <code>not delivered</code>. Ask again with a new request.
+If the sender has gone, ae records the loss in the journal. ae never resends the original message.
+Only a verified agent pane can use these queues. Chat and Telegram questions follow the human reply route.</p>
 <h2 id="state">State<a class="headerlink" href="#state" title="Permanent link">&para;</a></h2>
+<p>When you declare <code>state done</code>, ae records the state and prints one line for each human question
+you still owe. The line gives the age and a reply command with the request id.
+An accepted question stays open until it closes, even after you restart the seat.</p>
 <table>
 <thead>
 <tr>

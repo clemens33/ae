@@ -17,10 +17,10 @@
       
       
       
-        <link rel="prev" href="../quick-start/">
+        <link rel="prev" href="../after-quick-start/">
       
       
-        <link rel="next" href="../../app/">
+        <link rel="next" href="../../features/one-screen/">
       
       
         
@@ -242,7 +242,7 @@
     
     
       <li class="md-tabs__item">
-        <a href="../../app/" class="md-tabs__link">
+        <a href="../../features/one-screen/" class="md-tabs__link">
           
   
   Use
@@ -511,6 +511,33 @@
     
   
   Quick start
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../after-quick-start/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  After the quick start
 
     
   </span>
@@ -987,6 +1014,87 @@
 
             </label>
             <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/one-screen/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  One screen
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/a-team/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  A team
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../features/your-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Your models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
               
                 
                   
@@ -2169,9 +2277,9 @@
 
 <h1 id="configuration">Configuration<a class="headerlink" href="#configuration" title="Permanent link">&para;</a></h1>
 <p>Run <code>ae init</code> to discover supported harness executables on <code>PATH</code> and propose <code>~/.ae/config</code>, with a harness, model and effort picked for the lead and orchestrator (and for a colead, when you opt in with <code>--colead &lt;profile&gt;</code>), plus a palette and, on a terminal, any further account homes you confirm.
-It never runs a harness or checks login/model access. A first session launch still auto-creates
-the broad default when the file is absent. Its orchestrator profile is <code>sol62orch</code> (GPT-6.2 Sol
-at medium effort). With Codex available, <code>ae init</code> defaults to <code>astra63-medium-orch</code> (GPT-6.3
+It never runs a harness or checks login/model access. If a session needs a global config and the file is absent, ae asks the same questions on a terminal.
+In a script, run <code>ae init --yes --ask-first</code> before the first launch.
+With Codex available, <code>ae init</code> defaults to <code>astra63-medium-orch</code> (GPT-6.3
 Astra at medium effort). Per-project overrides go in <code>.ae/config</code> inside your project directory
 (the project file shadows the global file key by key).</p>
 <h2 id="example">Example<a class="headerlink" href="#example" title="Permanent link">&para;</a></h2>
@@ -2215,7 +2323,7 @@ Astra at medium effort). Per-project overrides go in <code>.ae/config</code> ins
 <a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a><span class="k">[prompt]</span>
 <a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="n">instructions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"Always write tests. Prefer TypeScript."</span>
 </code></pre></div>
-<p>This example runs a lead pair. The seeded config and <code>ae init</code> start a lead alone: they leave out the
+<p>This example runs a lead pair. The sample config and <code>ae init</code> start a lead alone: they leave out the
 <code>colead</code> roster row, <code>workers = colead</code> and <code>layout = lead-pair</code>. Add those three lines, or run
 <code>ae init --colead &lt;profile&gt;</code>, to opt in. A user config that names a colead keeps it. The fallback for an omitted <code>layout</code> is <code>vertical</code>.</p>
 <h2 id="clients"><code>[clients]</code><a class="headerlink" href="#clients" title="Permanent link">&para;</a></h2>
@@ -2707,12 +2815,12 @@ The threshold and floor grant no peer authority.</p>
 </tr>
 <tr>
 <td><code>workers</code></td>
-<td>Comma-separated <code>[roster]</code> names launched at startup. Under <code>lead-pair</code> the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). The first-run template leaves it unset: a lead alone, with builders/reviewers spawned on demand per slice and retired when done. Opt in to a pair with <code>workers = colead</code> and <code>layout = lead-pair</code></td>
+<td>Comma-separated <code>[roster]</code> names launched at startup. Under <code>lead-pair</code> the FIRST worker is the colead seat — an equal leadership peer of the lead (interchangeable, same level). The sample config leaves it unset: a lead alone, with builders/reviewers spawned on demand per slice and retired when done. Opt in to a pair with <code>workers = colead</code> and <code>layout = lead-pair</code></td>
 <td>unset</td>
 </tr>
 <tr>
 <td><code>layout</code></td>
-<td><code>lead-pair</code> (lead and colead each get 50% of the leads' window, other workers share the next one), <code>lead-solo</code> (lead alone in its window, workers in the next one), <code>vertical</code> (side-by-side splits), <code>horizontal</code> (stacked splits). The first-run template writes <code>layout = lead-solo</code></td>
+<td><code>lead-pair</code> (lead and colead each get 50% of the leads' window, other workers share the next one), <code>lead-solo</code> (lead alone in its window, workers in the next one), <code>vertical</code> (side-by-side splits), <code>horizontal</code> (stacked splits). The sample config uses <code>layout = lead-solo</code></td>
 <td><code>vertical</code></td>
 </tr>
 <tr>
@@ -3579,7 +3687,7 @@ install-time defaults, not a statement of which models are current.</p>
 <li><strong>CHORES/tests/simple slices:</strong> a chore-tier profile.</li>
 <li><strong>Orchestrator seat:</strong> a strong model at medium effort when it decides and
   coordinates for you (recommended); a chore-tier profile only when it merely
-  shows status and passes messages on. The first-run config binds a
+  shows status and passes messages on. The sample config binds a
   cheaper profile; <code>ae init</code> proposes a strong one at medium effort.</li>
 <li><strong>REVIEWER:</strong> a profile from a different provider than the builder (rule 11) when usage allows.</li>
 </ul>
@@ -3640,7 +3748,7 @@ chore-tier profile; simple work never takes a judgment-tier profile.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../quick-start/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Quick start">
+          <a href="../after-quick-start/" class="md-footer__link md-footer__link--prev" aria-label="Previous: After the quick start">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
@@ -3650,20 +3758,20 @@ chore-tier profile; simple work never takes a judgment-tier profile.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Quick start
+                After the quick start
               </div>
             </div>
           </a>
         
         
           
-          <a href="../../app/" class="md-footer__link md-footer__link--next" aria-label="Next: The app">
+          <a href="../../features/one-screen/" class="md-footer__link md-footer__link--next" aria-label="Next: One screen">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                The app
+                One screen
               </div>
             </div>
             <div class="md-footer__button md-icon">
