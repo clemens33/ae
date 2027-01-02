@@ -106,8 +106,9 @@ impl Bench {
     #[track_caller]
     fn busy(&self) {
         screen(self, SPIN, "Enchanting");
-        for (pane, _, name) in self.rig.panes(self.session) {
-            if name == PEER || name.is_empty() {
+        for (pane, slot, name) in self.rig.panes(self.session) {
+            // A pane without a slot is no client: the one of the events runs a shell.
+            if name == PEER || slot.is_empty() {
                 continue;
             }
             let format = ["display-message", "-p", "-t", &pane, "#{pane_width}"];
