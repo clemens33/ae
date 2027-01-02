@@ -33,6 +33,9 @@ use super::parity::{
 };
 use super::phase2::run_tmux;
 
+#[path = "firststart_spec.rs"]
+mod firststart_spec;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// The mark that follows the session the app was opened on.

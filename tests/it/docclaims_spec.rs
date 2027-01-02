@@ -6,6 +6,7 @@
 //! names the slot and the pane of each seat. The old sentence goes, and one sentence says the
 //! truth. Only its key words are agreed, the rest of the words is free.
 
+const INSTALL: &str = include_str!("../../docs/getting-started/install.md");
 const COMMANDS: &str = include_str!("../../docs/reference/commands.md");
 const ARCHITECTURE: &str = include_str!("../../docs/internals/architecture.md");
 const BRIDGE: &str = include_str!("../../docs/internals/bridge-protocol.md");
@@ -322,4 +323,16 @@ fn the_first_pages_say_what_the_program_does() {
         says(INSTALL, &["client", "ask", "first", "pane"]),
         "install.md: a client can ask at its first start"
     );
+}
+
+/// firstrun212, F4. `AE_VERSION=… curl … | bash` pins nothing, because the shell behind the pipe
+/// never sees the variable. The page shows the form that works.
+#[test]
+fn the_install_page_shows_where_the_version_goes() {
+    let pinned = INSTALL.lines().any(|line| {
+        line.starts_with("curl ")
+            && line.ends_with(" bash")
+            && line.contains("/main/install | AE_VERSION=")
+    });
+    assert!(pinned, "no one-line install of a chosen release");
 }

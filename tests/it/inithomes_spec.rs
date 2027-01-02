@@ -364,12 +364,16 @@ fn a_forced_replacement_starts_the_lead_picked_at_the_terminal() {
 }
 
 #[test]
-fn an_answer_that_is_neither_yes_nor_no_writes_nothing() {
+fn three_answers_that_are_neither_yes_nor_no_write_nothing() {
     let rig = Rig::new("homes-unclear", &["claude", "codex"]);
     home_with(&rig, ".claude-a", "history.jsonl");
     start_init(&rig, &ROLES_DECIDED);
     agree(&rig);
     answer(&rig, "claude-a", "maybe");
+    for word in ["perhaps", "later"] {
+        // The terminal keeps what is typed until ae asks again.
+        answer(&rig, "[y/N]:", word);
+    }
     wait_prompt(&rig, "config was not written");
     assert!(!rig.config.exists());
 }

@@ -413,11 +413,13 @@ fn honestwords_missing_reason_is_explicit_without_fabricated_age() {
         } else {
             "idle"
         };
-        for text in [
-            ae::listing::table_at(&[&entry], now()),
-            app_sidebar(&entry, state, true),
-        ] {
-            assert!(text.contains("no reason given"), "{text}");
+        let list = ae::listing::table_at(&[&entry], now());
+        assert!(list.contains("no reason given"), "{list}");
+        // firstrun212, F7: under each agent of the app the words say nothing, so the app omits them.
+        let app = app_sidebar(&entry, state, true);
+        assert!(!app.contains("no reason given"), "{app}");
+        assert!(app.contains("lead"), "{app}");
+        for text in [list, app] {
             if state == "idle" {
                 assert!(
                     !text.contains("12m"),

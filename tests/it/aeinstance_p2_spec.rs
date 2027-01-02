@@ -482,12 +482,16 @@ fn no_instances_keeps_default_publish_bytes_and_dot_entries_allow_pruning() {
         installed(&rig, &default, "");
         assert!(!present(&orphan), "safe prune suppressed: {out}");
         assert_eq!(err, "");
-        assert_eq!(
-            out,
-            format!(
-                "ae: migrated 1 session(s) from meta_version=3 to 4\nae: removed the unreferenced version {OLD}\nae: removed the unreferenced version {ORPHAN}\nae: installed {NEW} under {}\nae {NEW} installed: ~/.local/bin/ae — if `ae` is not found, open a new shell or add ~/.local/bin to PATH\n",
-                rig.versions().join(NEW).display()
-            )
+        let expected = format!(
+            "ae: migrated 1 session(s) from meta_version=3 to 4\nae: removed the unreferenced version {OLD}\nae: removed the unreferenced version {ORPHAN}\nae: installed {NEW} under {}\nae {NEW} installed: ~/.local/bin/ae\n",
+            rig.versions().join(NEW).display()
+        );
+        // firstrun212, F4: the words after it end with a line to copy and the next command.
+        let reach = out.strip_prefix(&expected);
+        assert!(
+            reach.is_some_and(|words| words
+                .ends_with("\nexport PATH=\"$HOME/.local/bin:$PATH\"\nNext: ae init\n")),
+            "{out}"
         );
     }
 }

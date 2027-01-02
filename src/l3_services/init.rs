@@ -1435,6 +1435,10 @@ mod initrender_spec;
 mod initaskfirst_spec;
 
 #[cfg(test)]
+#[path = "../../tests/it/initretry_spec.rs"]
+mod initretry_spec;
+
+#[cfg(test)]
 mod tests {
     #![allow(
         clippy::disallowed_methods,

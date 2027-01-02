@@ -79,7 +79,7 @@ fn a_new_launch_reserves_actor_names_before_any_state_write() {
 }
 
 #[test]
-fn a_reserved_local_seat_refuses_before_the_first_global_config_seed() {
+fn a_reserved_local_seat_without_a_global_config_refuses_and_writes_nothing() {
     if skip() {
         return;
     }
@@ -94,13 +94,17 @@ fn a_reserved_local_seat_refuses_before_the_first_global_config_seed() {
         .is_ok()
     );
     let before = super::cli::byte_tree(&rig.project);
+    // Two reasons to refuse, and either may come first (firstrun212, F1).
     let (code, stdout, stderr) = rig.run_on(Some(&rig.sock), &["first", "--no-attach"]);
-    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(code.is_some_and(|code| code != 0), "{stdout}{stderr}");
     assert!(
-        stderr.contains("watchdog") && stderr.contains("pick another name"),
+        stderr.contains("pick another name") || stderr.contains("No config yet"),
         "{stderr}"
     );
-    assert!(!rig.home.exists(), "a refusal seeded global config/state");
+    assert!(
+        !rig.home.exists(),
+        "a refusal wrote a global config or state"
+    );
     assert_eq!(super::cli::byte_tree(&rig.project), before);
     assert!(!rig.tmux(&["has-session", "-t", "=first"]).0);
 }
@@ -581,10 +585,10 @@ fn the_home_and_config_doors_are_honoured_by_a_checkout_build() {
     if skip() {
         return;
     }
-    // CONFIG_FILE, through the surface that reads it: a first launch SEEDS the
-    // global config, and it seeds the file this door names rather than the
-    // default beside the home.
+    // CONFIG_FILE, through the surface that reads it: a launch takes the file
+    // this door names, and never makes the default beside the home.
     let elsewhere = rig.scratch.join("elsewhere.config");
+    assert!(std::fs::write(&elsewhere, IDLE_CONFIG).is_ok(), "a config");
     let sock = rig.sock.clone();
     let mut command = ae();
     command
@@ -601,9 +605,11 @@ fn the_home_and_config_doors_are_honoured_by_a_checkout_build() {
         .args(["--local", "cfgdoor"])
         .output()
         .unwrap_or_else(|why| panic!("the ae binary should run: {why}"));
+    let meta = rig.sessions().join("cfgdoor").join("meta");
+    let meta = std::fs::read_to_string(meta).unwrap_or_default();
     assert!(
-        elsewhere.exists(),
-        "the launch seeded the config CONFIG_FILE named: {}",
+        meta.contains(&format!("config={}\n", elsewhere.display())),
+        "the launch took the config CONFIG_FILE named: {meta}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(
@@ -1946,29 +1952,31 @@ fn a_plain_local_orchestrator_name_keeps_the_project_roster() {
     assert!(!stderr.contains("ignoring [roster]/[profiles]"), "{stderr}");
 }
 
-/// A fresh home seeds the global roster first, then the seat overlay, before
-/// building the one named orchestrator seat.
+/// The first start of the orchestrator seeds its seat overlay beside the global
+/// config that is there, before it builds the one named orchestrator seat.
+/// Without a global config it starts nothing (`firststart_spec`).
 #[test]
-fn a_fresh_orchestrator_seeds_global_then_seat_and_builds_without_attach() {
+fn a_fresh_orchestrator_seeds_its_seat_and_builds_without_attach() {
     if skip() {
         return;
     }
     let rig = Rig::new("orch-fresh");
+    assert!(std::fs::create_dir_all(&rig.home).is_ok(), "an ae home");
+    let global = ae::entry::DEFAULT_CONFIG;
+    assert!(std::fs::write(rig.config(), global).is_ok(), "a config");
     let (bin, marker) = rig.fake_profiles();
     let (code, stdout, stderr) =
         rig.run_on_with_path(Some(&rig.sock), &bin, &["orchestrator", "--no-attach"]);
     assert_eq!(code, Some(0), "{stdout}{stderr}");
-    let global_at = stderr
-        .find("Created default config at")
-        .unwrap_or_else(|| panic!("global seed missing: {stderr}"));
-    let seat_at = stderr
-        .find("Created orchestrator config at")
-        .unwrap_or_else(|| panic!("seat seed missing: {stderr}"));
     assert!(
-        global_at < seat_at,
-        "global seed must precede seat seed: {stderr}"
+        stderr.contains("Created orchestrator config at"),
+        "seat seed missing: {stderr}"
     );
-    assert!(rig.config().exists(), "global config missing");
+    assert_eq!(
+        std::fs::read_to_string(rig.config()).unwrap_or_default(),
+        global,
+        "the global config is the person's own"
+    );
     let seat = rig.home.join("orchestrator.config");
     let seeded = std::fs::read_to_string(&seat).unwrap_or_default();
     assert!(!seeded.contains("\n[profiles]\n"), "{seeded}");
@@ -2132,10 +2140,11 @@ fn list_help_is_the_ratified_filter_text_on_stderr() {
 // (5) the default config
 // ---------------------------------------------------------------------------
 
-/// THE ORDER IS THE CONTRACT: the config is the first write of the run, and it
-/// happens only after the dependency gate has passed.
+/// THE ORDER IS THE CONTRACT: the dependency gate speaks first. Without a
+/// config and without a terminal the run then ends, and writes nothing
+/// (firstrun212, F1).
 #[test]
-fn the_first_run_seeds_the_config_only_after_the_dependency_check() {
+fn the_first_run_names_init_only_after_the_dependency_check() {
     let scratch = {
         let rig = Rig::new("seed");
         // A machine with NO TMUX.
@@ -2152,56 +2161,28 @@ fn the_first_run_seeds_the_config_only_after_the_dependency_check() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{stderr}");
         assert!(stderr.contains("tmux"), "{stderr}");
-        assert!(
-            !rig.config().exists(),
-            "the config was seeded before the gate refused"
-        );
+        assert!(!stderr.contains("No config yet"), "{stderr}");
+        assert!(!rig.home.exists(), "the gate refused and ae wrote");
 
-        // The same launch with a PATH the gate accepts writes it, and says so on
-        // STDERR — the launch's stdout belongs to the session it is about to become.
-        // Fake command names keep this assertion hermetic: no installed coding
-        // agent can be reached while the public template is seeded byte-for-byte.
-        #[cfg(unix)]
+        // The same launch with a PATH the gate accepts. Fake command names keep
+        // it hermetic: no installed coding agent can be reached.
         let (fake_bin, marker) = rig.fake_profiles();
-        #[cfg(unix)]
-        let (_, stdout, stderr) = rig.run_on_with_path(Some(&rig.sock), &fake_bin, &["seedme"]);
-        assert!(rig.config().exists(), "{stderr}");
+        let (code, stdout, stderr) = rig.run_on_with_path(Some(&rig.sock), &fake_bin, &["seedme"]);
+        assert!(code.is_some_and(|code| code != 0), "{stdout}{stderr}");
         assert!(
-            stderr.contains(&format!(
-                "Created default config at {}",
-                rig.config().display()
-            )),
+            stderr
+                .lines()
+                .any(|line| line == "No config yet. Run: ae init"),
             "{stderr}"
         );
-        assert!(!stdout.contains("Created default config"), "{stdout}");
-
-        #[cfg(unix)]
-        assert_agent_launched(&marker, "the seeded profile reached a fake executable");
-
-        let written = std::fs::read_to_string(rig.config()).unwrap_or_default();
-        assert_eq!(written, ae::entry::DEFAULT_CONFIG);
-        for section in ["[profiles]", "[roster]", "[workspace]", "[prompt]"] {
-            assert!(written.contains(section), "the template lost {section}");
-        }
-        // No temp file is left beside it.
-        let leftovers: Vec<PathBuf> = std::fs::read_dir(&rig.home)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.to_string_lossy().contains(".tmp."))
-            .collect();
-        assert!(
-            leftovers.is_empty(),
-            "temp files left behind: {leftovers:?}"
-        );
+        assert!(!rig.home.exists(), "a refusal wrote state: {stderr}");
+        assert!(!marker.exists(), "an agent was started: {stderr}");
         rig.scratch.path().to_owned()
     };
     assert_no_tmux_processes(&scratch);
 }
 
-/// A config that is already there is never rewritten — the seeding is a first
-/// run's, not every run's.
+/// A config that is already there is never rewritten.
 #[test]
 fn an_existing_config_is_left_exactly_as_it_was() {
     let rig = Rig::new("keepconfig");

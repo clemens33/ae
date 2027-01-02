@@ -617,17 +617,16 @@ fn settings_launch_preserves_floor_then_locks_before_authoritative_proof_and_eff
     let census = launch
         .find("prove_absent_start")
         .expect("raw-role census and absence proof");
-    let seeded = launch
-        .find("seed_default_config")
-        .expect("first-run config seed");
+    // firstrun212: the questions of `ae init` may wait for a person, so they come before the lock.
+    let configured = launch.find("ensure_config").expect("first-run config");
     let built = launch.find("build(").expect("existing launch build");
     assert!(
-        floor < locked
+        floor < configured
+            && configured < locked
             && locked < meta_present
             && meta_present < clicker
             && clicker < census
-            && census < seeded
-            && seeded < built,
+            && census < built,
         "{launch}"
     );
 

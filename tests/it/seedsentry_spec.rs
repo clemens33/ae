@@ -1,6 +1,5 @@
 //! Acceptance, issue 369 phase A: the first start never touches a config that exists.
-//! The seeding of a missing config is pinned by
-//! `the_first_run_seeds_the_config_only_after_the_dependency_check`.
+//! What happens without a config is pinned by `firststart_spec`.
 
 use super::{IDLE_CONFIG, Rig, skip};
 

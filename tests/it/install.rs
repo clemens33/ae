@@ -238,12 +238,19 @@ fn a_verified_bundle_publishes_the_layout_and_the_modes_that_make_it_immutable()
     let rig = Rig::new("layout");
     let (code, stdout, stderr) = rig.install(&rig.bundle("2026.8.1"));
     assert_eq!(code, Some(0), "install failed: {stdout}{stderr}");
-    assert!(
-        stdout.lines().any(|line| {
-            line == "ae 2026.8.1 installed: ~/.local/bin/ae — if `ae` is not found, open a new shell or add ~/.local/bin to PATH"
-        }),
-        "the successful install did not explain how to reach ae: {stdout}"
-    );
+    // firstrun212, F4: where ae is, a line to copy when the shell does not find it, and what
+    // comes next. Each stands alone on its line, in this order.
+    let at = |words: &str| {
+        let place = stdout.lines().position(|line| line == words);
+        place.unwrap_or_else(|| panic!("no line {words:?}: {stdout}"))
+    };
+    let places = [
+        "ae 2026.8.1 installed: ~/.local/bin/ae",
+        "export PATH=\"$HOME/.local/bin:$PATH\"",
+        "Next: ae init",
+    ]
+    .map(at);
+    assert!(places.is_sorted(), "{stdout}");
 
     let dir = rig.version_dir("2026.8.1");
     assert_eq!(mode(&dir.join("ae-core")), 0o555, "the core is immutable");

@@ -1014,6 +1014,9 @@ mod mac {
         let rig = Install::new("doctor");
         let report = rig.doctor();
         assert_eq!(doctor_state(&report), "off", "{report}");
+        // firstrun212, F7: nothing starts at the next login while it is off.
+        assert!(!state_line(&report).contains("starts at"), "{report}");
+        assert!(!report.contains(HONEST), "{report}");
         succeeds(&rig.login_start("on"));
         let report = rig.doctor();
         assert_eq!(doctor_state(&report), "on", "{report}");
