@@ -111,7 +111,13 @@ impl Bench {
                 continue;
             }
             let format = ["display-message", "-p", "-t", &pane, "#{pane_width}"];
-            let width = self.rig.tmux(&format).1.trim().parse().unwrap_or(0);
+            let width = self
+                .rig
+                .tmux(&format)
+                .1
+                .trim()
+                .parse::<usize>()
+                .unwrap_or(0);
             assert!(width > 0, "SETUP: the width of {name}");
             let key = ["send-keys", "-t", &pane, "Escape"];
             assert!(self.rig.tmux(&key).0, "SETUP: {name} draws again");
