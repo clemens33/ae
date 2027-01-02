@@ -207,7 +207,7 @@ function keepSeen(book, rows, active, write) {
       }
     }
   }
-  if (!write) {
+  if (!write || document.hidden) {
     return;
   }
   if (!active && book.atEnd()) {
@@ -653,6 +653,7 @@ function topicChat(rows, tag, turns) {
 function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   // Keep the boundary of this visit even after the topic's badge clears.
   const boundary = useRef();
+  const marked = useRef(null);
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
@@ -725,7 +726,9 @@ function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
   if (!seen.current) {
     seen.current = mark();
   }
-  if (boundary.current === undefined && chat.rows.length) {
+  const back = pinned.current && first && book.returned && book.returned !== marked.current;
+  if (back || (boundary.current === undefined && chat.rows.length)) {
+    marked.current = book.returned;
     boundary.current = first;
   }
   if (!tag && !book.atEnd() && !boundary.current) {
@@ -3947,7 +3950,9 @@ function App() {
   // Find the first unread turn before opening the topic clears its count.
   const { counts, first } = state ? unreadCounts(book.current, state.chat.rows, active) : { counts: new Map() };
   if (active) {
-    book.current.opened.set(active, book.current.round);
+    if (!document.hidden) {
+      book.current.opened.set(active, book.current.round);
+    }
     counts.delete(active);
   }
   // Stored after a change here; a store event of another tab is only read.
@@ -4168,6 +4173,8 @@ function App() {
       clearTimeout(timer);
       timer = setTimeout(poll, ms);
     };
+    // One token for all the background reads and the first poll on return.
+    let away = document.hidden ? {} : null;
     const poll = async () => {
       if (stopped || halted) {
         return;
@@ -4202,6 +4209,7 @@ function App() {
           }
         } else if (answer.status === 200) {
           const next = await answer.json();
+          book.current.returned = away;
           tag.current = answer.headers.get("ETag") || "";
           missed = 0;
           setState(next);
@@ -4216,6 +4224,9 @@ function App() {
           }
         } else {
           failed("ae web answered " + answer.status);
+        }
+        if (!document.hidden && !again && (answer.status === 200 || answer.status === 304)) {
+          away = null;
         }
         clearTimeout(expiry);
         setFresh(answer.status === 200 || answer.status === 304);
@@ -4287,7 +4298,9 @@ function App() {
       }
     };
     const wake = () => {
-      if (ready && !document.hidden) {
+      if (document.hidden) {
+        away = {};
+      } else if (ready) {
         keepRead.current(true);
         poll();
       }

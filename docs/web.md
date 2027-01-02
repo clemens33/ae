@@ -405,8 +405,10 @@ shows **ae**
   one you saw in its topic, by the second, loses its mark; an old turn that got its tag later can
   count; and past 200 topics the one whose last seen turn is the oldest can show its number again.
   The folded group shows no total. A **New messages** line marks the first unread reply when you
-  open a topic or **ae**, or when a reply arrives while you scroll back. The line stays until
-  you leave that chat. **ae** remembers its own place only when you can see the newest turn.
+  open a topic or **ae**, or when a reply arrives while you scroll back. If you switch tabs or
+  your phone sleeps, the line marks the first reply you missed when you return to the page.
+  The line stays until you leave the chat or return to the page with more unread replies.
+  **ae** remembers its own place only when you can see the newest turn.
   If you reload while scrolled up or while Topics covers **ae**, the line marks the first reply
   since you last saw the bottom. Opening a topic clears its number even if you scroll back.
 - **Scrolling.** The panel scrolls by touch, with a trackpad or with the mouse wheel. The row you
