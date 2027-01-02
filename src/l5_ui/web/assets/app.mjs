@@ -29,7 +29,7 @@ const PINS_KEY = "ae-web-pins";
 const PINS_MAX = 32;
 // A colour choice the browser may hold. The page offers none, reads none and removes it.
 const SCHEME_KEY = "ae-web-scheme";
-// What was read: a base time and, per topic, its newest turn seen. Times of the host, no text.
+// What was read: a base time and the newest turn seen in All and per topic. Host times, no text.
 const SEEN_KEY = "ae-web-seen";
 const SEEN_MAX = 200;
 // The widths of the two side columns the owner has set by hand: a decimal number of px each.
@@ -174,10 +174,11 @@ try {
 const isMicros = (value) => Number.isSafeInteger(value) && value > 0;
 function readSeen() {
   try {
-    const { base, topics } = JSON.parse(localStorage.getItem(SEEN_KEY));
+    const { base, all, topics } = JSON.parse(localStorage.getItem(SEEN_KEY));
     const known = Object.entries(topics);
     const whole = typeof topics === "object" && !Array.isArray(topics) && known.every(([slug, at]) => slugOk(slug, 48) && isMicros(at));
-    return whole && isMicros(base) ? { base, topics: new Map(known) } : null;
+    return whole && known.length <= SEEN_MAX && isMicros(base) && (all === undefined || isMicros(all))
+      ? { base, all, topics: new Map(known) } : null;
   } catch (_) {
     return null;
   }
@@ -194,6 +195,7 @@ function keepSeen(book, rows, active, write) {
   const { seen } = book;
   const told = readSeen();
   seen.base = Math.max(seen.base, told?.base || 0);
+  seen.all = Math.max(seen.all || 0, told?.all || 0);
   for (const [slug, at] of told?.topics || []) {
     if (at > seenOf(seen, slug)) {
       seen.topics.set(slug, at);
@@ -205,14 +207,16 @@ function keepSeen(book, rows, active, write) {
       }
     }
   }
-  if (!write) {
+  if (!write || book.paused) {
     return;
   }
-  if (newestOf(rows, active) > seenOf(seen, active)) {
+  if (!active) {
+    seen.all = Math.max(seen.all, book.high);
+  } else if (newestOf(rows, active) > seenOf(seen, active)) {
     seen.topics.set(active, newestOf(rows, active));
   }
   const kept = [...seen.topics].sort().sort((one, other) => other[1] - one[1]).slice(0, SEEN_MAX);
-  const text = JSON.stringify({ base: seen.base, topics: Object.fromEntries(kept) });
+  const text = JSON.stringify({ base: seen.base, all: seen.all || undefined, topics: Object.fromEntries(kept) });
   try {
     if (localStorage.getItem(SEEN_KEY) !== text) {
       localStorage.setItem(SEEN_KEY, text);
@@ -281,21 +285,28 @@ function admit(book, state) {
 // How many turns of each tag arrived since its topic was last open, here, in another tab or
 // before a reload. The owner's own lines never count, and neither does a tag a turn got after
 // it arrived.
-function unreadCounts(book, rows) {
+function unreadCounts(book, rows, active) {
   const counts = new Map();
+  let first = null;
   book.shown.forEach((copy, at) => {
     const row = rows[at];
     if (row.voice === "you") {
       return;
     }
+    if (!active && book.seen.all && copy.micros > book.seen.all) {
+      first ??= row.key;
+    }
     for (const tag of row.tags || []) {
       const before = copy.first && !book.opened.has(tag) && copy.micros > seenOf(book.seen, tag);
       if (copy.tags.includes(tag) && copy.micros > (book.ahead.get(tag) || 0) && (before || copy.at > (book.opened.get(tag) || 0))) {
         counts.set(tag, (counts.get(tag) || 0) + 1);
+        if (tag === active) {
+          first ??= row.key;
+        }
       }
     }
   });
-  return counts;
+  return { counts, first };
 }
 
 function stored() {
@@ -637,7 +648,9 @@ function topicChat(rows, tag, turns) {
 // them as one `↓ N new` button (see Composer). Pressing it goes to the newest
 // turn, and a scroll to the bottom ends the count as well. Only a turn of the
 // state can be new: a topic's card brings older ones.
-function Stream({ chat, tag, turns, report, absent }) {
+function Stream({ chat, tag, turns, report, absent, first, book, keepRead }) {
+  // Keep the boundary of this visit even after the topic's badge clears.
+  const boundary = useRef();
   const box = useRef(null);
   const end = useRef(null);
   const pinned = useRef(true);
@@ -649,6 +662,10 @@ function Stream({ chat, tag, turns, report, absent }) {
   const [unseen, setUnseen] = useState(0);
   const mark = () => new Set(shownRows.current.map((row) => row.key));
   const caught = () => {
+    if (book.paused) {
+      book.paused = false;
+      keepRead.current(true);
+    }
     seen.current = mark();
     setUnseen(0);
   };
@@ -668,6 +685,8 @@ function Stream({ chat, tag, turns, report, absent }) {
     pinned.current = box.scrollHeight - box.scrollTop - box.clientHeight < 48;
     if (pinned.current) {
       caught();
+    } else {
+      book.paused = true;
     }
   }, []);
   useEffect(() => {
@@ -700,8 +719,17 @@ function Stream({ chat, tag, turns, report, absent }) {
   liveRows.current = live;
   shownRows.current = rows;
   if (!seen.current) {
+    book.paused = false;
     seen.current = mark();
   }
+  if (boundary.current === undefined && chat.rows.length) {
+    boundary.current = first;
+  }
+  if (!pinned.current && !boundary.current) {
+    boundary.current = live.find((row) => row.voice !== "you" && !seen.current.has(row.key))?.key || null;
+  }
+  // Two copies can share a key. Only the first gets the line.
+  const divideAt = boundary.current && rows.find((row) => row.key === boundary.current);
   const items = [];
   let shown = "";
   for (const row of rows) {
@@ -709,6 +737,9 @@ function Stream({ chat, tag, turns, report, absent }) {
     if (date !== shown) {
       shown = date;
       items.push(html`<div class="day" key=${"d" + date}>${date}</div>`);
+    }
+    if (row === divideAt) {
+      items.push(html`<div class="new-turns" role="separator" aria-label="New messages">New messages</div>`);
     }
     items.push(html`<${Row} key=${row.key} row=${row} tag=${tag} />`);
   }
@@ -3908,11 +3939,12 @@ function App() {
   if (state && book.current.state !== state) {
     admit(book.current, state);
   }
-  // The selected topic has shown every turn there is.
+  // Find the first unread turn before opening the topic clears its count.
+  const { counts, first } = state ? unreadCounts(book.current, state.chat.rows, active) : { counts: new Map() };
   if (active) {
     book.current.opened.set(active, book.current.round);
+    counts.delete(active);
   }
-  const unread = state ? unreadCounts(book.current, state.chat.rows) : new Map();
   // Stored after a change here; a store event of another tab is only read.
   const [, reread] = useState(0);
   const keepRead = useRef(null);
@@ -4306,7 +4338,7 @@ function App() {
       <div class="left">
         <${SidePanel}
           lists=${lists}
-          unread=${unread}
+          unread=${counts}
           active=${active}
           select=${selectTab}
           dead=${dead}
@@ -4328,6 +4360,9 @@ function App() {
               chat=${state.chat}
               absent=${state.orchestrator?.state === "absent"}
               tag=${active}
+              first=${first}
+              book=${book.current}
+              keepRead=${keepRead}
               turns=${(shown && shown.turns) || null}
               report=${setNews}
             />`

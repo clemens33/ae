@@ -294,11 +294,13 @@ input::placeholder, textarea::placeholder { color: var(--mute); opacity: 1; }
    it, and its text starts where the draft's does. Only your own turn and a decision have a tone
    behind them. */
 .stream { flex: 1; overflow: auto; padding: 20px 18px; }
-.day {
+.day, .new-turns {
   display: flex; align-items: center; gap: 12px; text-align: center; color: var(--mute); font-size: var(--small);
   margin: 20px 13px 16px;
 }
-.day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+:is(.day, .new-turns)::before, :is(.day, .new-turns)::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.new-turns { color: var(--strong); font-weight: 600; }
+.new-turns::before, .new-turns::after { background: currentColor; }
 .gap { color: var(--mute); font-size: var(--small); margin: 0 13px 12px; }
 /* New turns below while you read further up: one raised control at the bottom of the chat, out of
    the flow so nothing moves. It is the composer's first child and the chat is its containing
