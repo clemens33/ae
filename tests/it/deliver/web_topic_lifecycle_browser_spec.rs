@@ -406,15 +406,6 @@ fn unread(tab: &mut Tab, rig: &Rig, path: &Path) -> Checked {
 
 fn new_turns(tab: &mut Tab, path: &Path) -> Checked {
     const CHECK: &str = "t2-new-turns";
-    const BOUNDARY: &str = r"
-const lines = [...document.querySelectorAll('.stream [role=separator]')];
-const next = lines[0]?.nextElementSibling;
-const rect = lines[0]?.getBoundingClientRect();
-const saw = {count: lines.length, next: next?.textContent, width: rect?.width, height: rect?.height};
-return {ok: want ? lines.length === 1 && rect.width > 0 && rect.height > 0 &&
-  next?.matches('article.msg') && next.querySelector('.bub')?.textContent.includes(want)
-  : !lines.length, saw};
-";
     // As in the pin case, first read the topic that acquired its tag late.
     select(tab, CHECK, "t2-future")?;
     select(tab, CHECK, "t2-01")?;
@@ -427,11 +418,12 @@ return {ok: want ? lines.length === 1 && rect.width > 0 && rect.height > 0 &&
         ..NARROW
     };
     tab.view(phone);
-    script(tab, CHECK, "window.__aeStale = 1")?;
-    tab.call("Page.reload", Value::Obj(Vec::new()));
-    wait(tab, CHECK, READY, "")?;
+    reload_chat(tab, CHECK)?;
     wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 fifth"]"#)?;
     wait(tab, CHECK, BOUNDARY, "T2 fifth")?;
+    turn(path, 6, "T2 query", "T2 untagged sixth");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 untagged sixth"]"#)?;
+    tab.holds(CHECK, BOUNDARY, "T2 fifth")?;
     tab.click_selector(CHECK, TOPICS_VIEW)?;
     select(tab, CHECK, "t2-01")?;
     wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 fifth"]"#)?;
@@ -440,19 +432,93 @@ return {ok: want ? lines.length === 1 && rect.width > 0 && rect.height > 0 &&
     select(tab, CHECK, "")?;
     tab.holds(CHECK, BOUNDARY, "")?;
     // Two new turns after the reload share one divider in this topic.
-    turn(path, 6, "#t2-01 T2 request", "#t2-01 T2 sixth");
-    turn(path, 7, "T2 request", "#t2-01 T2 seventh");
+    turn(path, 7, "#t2-01 T2 request", "#t2-01 T2 seventh");
+    turn(path, 8, "T2 request", "#t2-01 T2 eighth");
     wait(
         tab,
         CHECK,
         BADGES,
-        r#"[{"t2-01":"2","t2-02":"3"},"T2 seventh"]"#,
+        r#"[{"t2-01":"2","t2-02":"3"},"T2 eighth"]"#,
     )?;
+    tab.holds(CHECK, BOUNDARY, "")?;
     tab.click_selector(CHECK, TOPICS_VIEW)?;
     select(tab, CHECK, "t2-01")?;
-    wait(tab, CHECK, BOUNDARY, "T2 sixth")?;
+    wait(tab, CHECK, BOUNDARY, "T2 seventh")?;
+    scrolled_reload(tab, path, phone)?;
     tab.view(WIDE);
+    select(tab, CHECK, "t2-01")?;
     ok(CHECK, phone);
+    Ok(())
+}
+
+const BOUNDARY: &str = r"
+const lines = [...document.querySelectorAll('.stream [role=separator]')];
+const next = lines[0]?.nextElementSibling;
+const rect = lines[0]?.getBoundingClientRect();
+const saw = {count: lines.length, next: next?.textContent, width: rect?.width, height: rect?.height};
+return {ok: want ? lines.length === 1 && rect.width > 0 && rect.height > 0 &&
+  next?.matches('article.msg') && next.querySelector('.bub')?.textContent.includes(want)
+  : !lines.length, saw};
+";
+
+fn reload_chat(tab: &mut Tab, check: &'static str) -> Checked {
+    script(tab, check, "window.__aeStale = 1")?;
+    tab.call("Page.reload", Value::Obj(Vec::new()));
+    wait(tab, check, READY, "")
+}
+
+fn scrolled_reload(tab: &mut Tab, path: &Path, phone: Cell) -> Checked {
+    const CHECK: &str = "t2-scrolled-reload";
+    turn(path, 9, "T2 plain", "T2 plain ninth");
+    turn(path, 10, "T2 next", "#t2-01 T2 tenth");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 tenth"]"#)?;
+    reload_chat(tab, CHECK)?;
+    wait(tab, CHECK, BOUNDARY, "T2 plain ninth")?;
+    tab.holds(CHECK, BADGES, r#"[{"t2-02":"3"},"T2 tenth"]"#)?;
+    tab.holds(
+        CHECK,
+        r"
+const stream = document.querySelector('.stream');
+stream.scrollTop = 0;
+await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+const saw = {top: stream.scrollTop, extra: stream.scrollHeight - stream.clientHeight};
+return {ok: saw.top === 0 && saw.extra > 48, saw};",
+        "",
+    )?;
+    turn(path, 11, "T2 last prompt", "T2 below the fold");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 below the fold"]"#)?;
+    let jump = "return {ok: !!document.querySelector('[data-role=jump-new]')}";
+    wait(tab, CHECK, jump, "")?;
+    reload_chat(tab, CHECK)?;
+    wait(tab, CHECK, BOUNDARY, "T2 below the fold")?;
+    ok(CHECK, phone);
+    Ok(())
+}
+
+fn stored_marks(tab: &mut Tab) -> Checked {
+    const CHECK: &str = "t2-stored-marks";
+    // Keep only the earlier version's fields. The topic count survives.
+    script(
+        tab,
+        CHECK,
+        r"
+const key = 'ae-web-seen';
+const {base, topics} = JSON.parse(localStorage.getItem(key));
+localStorage.setItem(key, JSON.stringify({base, topics}));",
+    )?;
+    reload_chat(tab, CHECK)?;
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 tenth"]"#)?;
+    tab.holds(CHECK, BOUNDARY, "")?;
+    for action in [
+        "localStorage.removeItem('ae-web-seen')",
+        "localStorage.setItem('ae-web-seen', '{broken')",
+    ] {
+        script(tab, CHECK, action)?;
+        reload_chat(tab, CHECK)?;
+        wait(tab, CHECK, BADGES, r#"[{},"T2 tenth"]"#)?;
+        tab.holds(CHECK, BOUNDARY, "")?;
+    }
+    ok(CHECK, WIDE);
     Ok(())
 }
 
@@ -583,6 +649,7 @@ pub(super) fn check_t2(tab: &mut Tab) -> Checked {
             board(&rig, true);
             unread(tab, &rig, &path)?;
             pins_and_close(tab, &rig)?;
+            stored_marks(tab)?;
             pin_input(tab)
         })()
     };
