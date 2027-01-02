@@ -532,6 +532,7 @@ fn two_replies(tab: &mut Tab, path: &Path, second: u8, tag: &str) -> Checked {
     let first = format!("T2 away {second}");
     let next = format!("T2 returned {second}");
     // The background poll brings the first reply. The wake poll brings the second.
+    wait(tab, CHECK, FRESH_READ, "")?;
     script(tab, CHECK, HIDE)?;
     turn(path, second, "T2 away", &format!("{tag}{first}"));
     let shown = |text: &str| format!(r#"[{{"t2-02":"3"}},"{text}"]"#);
