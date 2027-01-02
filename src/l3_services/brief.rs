@@ -3423,7 +3423,8 @@ mod tests {
         let at = rows.iter().position(|row| *row == line).expect("the line");
         let agents = rows.iter().position(|row| row.starts_with("  agents:"));
         let needs = rows.iter().position(|row| row.starts_with("  needs you:"));
-        assert!(agents < Some(at) && Some(at) < needs, "{rendered}");
+        assert!(needs.is_some() && needs < agents, "{rendered}");
+        assert!(agents < Some(at), "{rendered}");
 
         let mut whole = full("alpha", UUID, Declarations::Seats(Vec::new()));
         whole.card.pending_briefs = vec![line.clone()];

@@ -124,6 +124,16 @@ impl First {
         }
     }
 
+    /// The record of `name` names the project folder. It keeps the spelling of the typed shell, and
+    /// on a Mac `/tmp` is a link, so both sides are resolved.
+    #[track_caller]
+    fn starts_in_the_project(&self, name: &str) {
+        let origin = PathBuf::from(self.rig.meta(name, "origin"));
+        assert!(origin.is_absolute(), "{origin:?}");
+        let folder = std::fs::canonicalize(&origin).expect("the recorded folder is there");
+        assert_eq!(folder, self.rig.canonical_project(), "{name}");
+    }
+
     fn keys(&self, pane: &Pane, keys: &[&str]) {
         let (ok, why) = self
             .rig
@@ -263,10 +273,7 @@ fn firststart_a_terminal_answers_init_once_and_gets_what_it_typed() {
         let config = std::fs::read_to_string(first.config()).expect("the answers");
         assert!(config.starts_with("# written by ae init on "), "{config}");
         assert_eq!(first.rig.recorded(), [name]);
-        assert_eq!(
-            first.rig.meta(name, "origin"),
-            first.rig.canonical_project().display().to_string()
-        );
+        first.starts_in_the_project(name);
         evidence("the lead of the answers", || {
             let starts = first.starts();
             if starts.starts_with("claude ") {
@@ -611,10 +618,7 @@ fn firststart_a_mistyped_command_at_a_terminal_asks_first() {
         });
     assert_eq!(first.rig.quit(&pane), "0");
     assert_eq!(first.rig.recorded(), ["lsit"]);
-    assert_eq!(
-        first.rig.meta("lsit", "origin"),
-        first.rig.canonical_project().display().to_string()
-    );
+    first.starts_in_the_project("lsit");
 }
 
 /// CONTROL: the owner types new names every day and wants no question there.
