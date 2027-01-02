@@ -401,6 +401,58 @@ fn unread(tab: &mut Tab, rig: &Rig, path: &Path) -> Checked {
     tab.holds(CHECK, BADGES, r#"[{"t2-02":"3"},"T2 next"]"#)?;
     select(tab, CHECK, "t2-01")?;
     ok(CHECK, WIDE);
+    new_turns(tab, &next)
+}
+
+fn new_turns(tab: &mut Tab, path: &Path) -> Checked {
+    const CHECK: &str = "t2-new-turns";
+    const BOUNDARY: &str = r"
+const lines = [...document.querySelectorAll('.stream [role=separator]')];
+const next = lines[0]?.nextElementSibling;
+const rect = lines[0]?.getBoundingClientRect();
+const saw = {count: lines.length, next: next?.textContent, width: rect?.width, height: rect?.height};
+return {ok: want ? lines.length === 1 && rect.width > 0 && rect.height > 0 &&
+  next?.matches('article.msg') && next.querySelector('.bub')?.textContent.includes(want)
+  : !lines.length, saw};
+";
+    // As in the pin case, first read the topic that acquired its tag late.
+    select(tab, CHECK, "t2-future")?;
+    select(tab, CHECK, "t2-01")?;
+    // The open topic reads the reply. All is still at the preceding turn.
+    turn(path, 5, "#t2-01 T2 question", "#t2-01 T2 fifth");
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 fifth"]"#)?;
+    let phone = Cell {
+        width: 390,
+        height: 844,
+        ..NARROW
+    };
+    tab.view(phone);
+    script(tab, CHECK, "window.__aeStale = 1")?;
+    tab.call("Page.reload", Value::Obj(Vec::new()));
+    wait(tab, CHECK, READY, "")?;
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 fifth"]"#)?;
+    wait(tab, CHECK, BOUNDARY, "T2 fifth")?;
+    tab.click_selector(CHECK, TOPICS_VIEW)?;
+    select(tab, CHECK, "t2-01")?;
+    wait(tab, CHECK, BADGES, r#"[{"t2-02":"3"},"T2 fifth"]"#)?;
+    tab.holds(CHECK, BOUNDARY, "")?;
+    tab.click_selector(CHECK, TOPICS_VIEW)?;
+    select(tab, CHECK, "")?;
+    tab.holds(CHECK, BOUNDARY, "")?;
+    // Two new turns after the reload share one divider in this topic.
+    turn(path, 6, "#t2-01 T2 request", "#t2-01 T2 sixth");
+    turn(path, 7, "T2 request", "#t2-01 T2 seventh");
+    wait(
+        tab,
+        CHECK,
+        BADGES,
+        r#"[{"t2-01":"2","t2-02":"3"},"T2 seventh"]"#,
+    )?;
+    tab.click_selector(CHECK, TOPICS_VIEW)?;
+    select(tab, CHECK, "t2-01")?;
+    wait(tab, CHECK, BOUNDARY, "T2 sixth")?;
+    tab.view(WIDE);
+    ok(CHECK, phone);
     Ok(())
 }
 
