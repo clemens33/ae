@@ -709,9 +709,9 @@ zero in either setting confirms at once and shows plain `finished`. The cell doe
 
 ## Unchanged proofs (#225)
 
-A challenge whose answer is already known costs a turn and adds nothing: over the aedev journal
-60 % of wait challenges came with no record since the seat's last declaration, and 28 % with
-information only. The watchdog therefore usually asks only when something CHANGED since the seat's
+A challenge whose answer is already known costs a turn and adds nothing. Many wait challenges came
+with no record since the seat's last declaration, or with information only.
+The watchdog therefore usually asks only when something CHANGED since the seat's
 last proof (its newest own declaration of the tracked state, credited or proactive), and every skip
 still leaves a journal record. A wait gets its question once
 `(OWN_WORK_AGE_CAP − 1)` cadences have passed since its proof, unless its target still qualifies

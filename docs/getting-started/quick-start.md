@@ -41,6 +41,8 @@ On its first launch, a client may ask you a question. Run `ae my-app --tmux` and
 
 To leave the app, press **Esc**, then `qq`. In the tmux view, press `Ctrl+b`, then `d`. The agents keep running.
 
+<a id="reattach"></a>
+
 ## Come back
 
 ```bash
@@ -89,5 +91,8 @@ Outside a session, a helper needs a session name. If no session has the name `st
 
 You have a session, a second agent and an answer. Next:
 
-- [After the quick start](after-quick-start.md): check on agents, end a session, continue it later.
+- <a id="check-on-agents-without-attaching"></a>[Check on agents without attaching](after-quick-start.md#check-on-agents-without-attaching)
+- <a id="finish-up"></a>[End a session and continue it later](after-quick-start.md#finish-up)
+- <a id="watch-the-event-stream"></a>[Watch the event stream](after-quick-start.md#watch-the-event-stream)
+- <a id="multi-agent-at-start"></a>[Start with several agents](after-quick-start.md#multi-agent-at-start)
 - Short pages: [one screen](../features/one-screen.md), [a team](../features/a-team.md), [your models](../features/your-models.md).

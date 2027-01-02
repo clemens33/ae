@@ -445,7 +445,7 @@ shows **ae**
 - Two more optional fields show how far a topic is and what runs for it now. `progress: 42` or
   `progress: 42%` is a whole number from 0 to 100 with at most one `%` after it; any other value
   (a sign, a space, a fraction, a number above 100, words) is no progress, and it never breaks the
-  rest of the line. `running: webprogress (aedev); release train (aedev)` is a list of items
+  rest of the line. `running: login page (my-app); release (my-app)` is a list of items
   separated by `;`, each trimmed, empty ones dropped. The card keeps the first 6 items and counts
   the rest. A value that is no value is treated as not written: a newer checkpoint with it leaves
   the older value in place.

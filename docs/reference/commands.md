@@ -1396,7 +1396,7 @@ system prompt as rule 6.
 A topic checkpoint of the orchestrator (the record under `topic-<slug>` that `ae web` and
 `ae app` show as a topic card, fields in [Web](../web.md#topic-side-panel)) may also carry two
 optional fields: `progress: 42` (a whole number from 0 to 100, one trailing `%` allowed) and
-`running: webprogress (aedev); release train (aedev)` (what runs now, items separated by `;`,
+`running: login page (my-app); release (my-app)` (what runs now, items separated by `;`,
 at most 6 shown and the rest counted). The card keeps each value from the newest record that
 carries it, with that record's own time as its age, so a newer checkpoint without the field
 leaves the older value in place and the age says how old it is. Any other `progress` value is
@@ -2509,7 +2509,7 @@ for the session of the calling pane when you name no `--session`, and with `--ag
 `ps`, for the pane of that seat.
 
 ```
-Profile advice: role=build class=ordinary session=aedev data=private
+Profile advice: role=build class=ordinary session=my-app data=private
 ae profiles gives advice. Only automatic spawn uses that advice to choose. An explicit --using keeps its current checks.
 Quota not applied (ae quota shows it). A claimed or declared lab never gates rule 11.
 Order: [roles] build, then other admitted profiles in [profiles] order.
@@ -4269,7 +4269,7 @@ plain messages with no `/use` selection are asked in its chat by default — see
 ## Send a Telegram report
 
 ```bash
-ae @aedev say --topic "#ae-research" --file report.html "Here is the research report."
+ae @my-app say --topic "#ae-research" --file report.html "Here is the research report."
 ```
 
 In the session, the lead or colead can also use its `say` helper with the same arguments.
