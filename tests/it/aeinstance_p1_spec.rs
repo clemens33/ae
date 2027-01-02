@@ -114,7 +114,7 @@ const NEEDLES: [&str; 6] = [
     "run_autoupgrade_detached",
     "spawn_detached(",
 ];
-const CENSUS: [(&str, [usize; 6]); 33] = [
+const CENSUS: [(&str, [usize; 6]); 34] = [
     ("src/l2_model/archive/retained.rs", [0, 1, 0, 0, 0, 0]),
     // Reviewed (jroot): agent_command writes pane instructions only. An install
     // uses ae. A checkout quotes its own core so the pane's AE_HOME selects the root.
@@ -129,6 +129,12 @@ const CENSUS: [(&str, [usize; 6]); 33] = [
         [1, 0, 0, 0, 0, 0],
     ),
     ("src/l3_services/autoupgrade.rs", [0, 0, 2, 0, 2, 0]),
+    // Reviewed (census217): a test starts its own test binary again, for one test with
+    // the autostart switch set. No ae core starts, and that test makes its own state root.
+    (
+        "src/l3_services/cards/cardsalone_spec.rs",
+        [1, 0, 0, 0, 0, 0],
+    ),
     ("src/l3_services/cards/observer.rs", [1, 0, 0, 0, 0, 0]),
     ("src/l5_ui/console/toggle.rs", [1, 0, 0, 0, 0, 0]),
     ("src/l5_ui/doctor.rs", [3, 0, 0, 0, 0, 0]),

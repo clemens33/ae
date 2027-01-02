@@ -48,7 +48,7 @@ const PHRASES: [&str; 6] = [
 
 /// Texts that name an end without the flag: the text, and why it may stay.
 /// Rows go by text, never by line, so moved code does not touch them.
-const REVIEWED: [(&str, &str); 15] = [
+const REVIEWED: [(&str, &str); 14] = [
     (
         "ae end|rm [-f] [--purge-history|--keep-history] [name]",
         "the usage text: it lists both history flags",
@@ -56,10 +56,6 @@ const REVIEWED: [(&str, &str); 15] = [
     (
         "'ae end all')",
         "the usage text: it lists the form beside both history flags",
-    ),
-    (
-        "the memory, end it, and relaunch",
-        "the help of a restart: it says what the command does, no way out",
     ),
     (
         "--assume-stopped is an 'ae end' acknowledgement",
