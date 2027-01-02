@@ -56,7 +56,7 @@ fn launch_of(bench: &Bench) -> String {
 }
 
 /// A new chat of the person in the work folder of the worker, shown by the title.
-fn switched(bench: &Bench, tail: &str) -> String {
+pub(super) fn switched(bench: &Bench, tail: &str) -> String {
     let thread = id_at(now_ms(), tail);
     let folder = resolved(&bench.rig.project);
     write_chat(bench, &thread, &folder, &launch_of(bench));

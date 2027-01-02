@@ -43,7 +43,7 @@ const SLOT: &str = "spawned.0";
 const CLEANUP: &str = "\"action\":\"direct-cleanup\"";
 const BODY: &str = "line one\nline \"two\" $HOME `x` 'q' \\n\n\n  indented ü 🙂";
 
-const CLAUDE: &str = r#"#!/usr/bin/perl
+pub(super) const CLAUDE: &str = r#"#!/usr/bin/perl
 use strict;
 use warnings;
 use Cwd ();
@@ -1852,3 +1852,6 @@ fn direct_probes_the_client_and_passes_the_plugin_after_the_profiles_env() {
 
 #[path = "claude_direct_end_spec.rs"]
 mod claude_direct_end_spec;
+
+#[path = "lostmail210_spec.rs"]
+pub(super) mod lostmail210_spec;

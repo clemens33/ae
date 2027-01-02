@@ -42,6 +42,9 @@ mod codexchild171_spec;
 #[path = "codexfollow171_spec.rs"]
 mod codexfollow171_spec;
 
+#[path = "lostmail210_codex_spec.rs"]
+mod lostmail210_codex_spec;
+
 const PEER: &str = "peer";
 const SLOT: &str = "spawned.0";
 const LIST: &str = "thread/queue/list";
