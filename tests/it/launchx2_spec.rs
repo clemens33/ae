@@ -268,7 +268,7 @@ fn launchx2_reserved_main_and_worker_actors_refuse_before_session_state() {
 /// roster or at a profile flag. This order is safe, because ae writes nothing and leaves the foreign
 /// session alone. With a config, the two tests above and the test of a fresh home hold the refusals.
 #[test]
-fn launchx2_a_missing_config_is_named_before_any_other_refusal() {
+fn launchx2_without_config_ae_names_init_before_foreign_session_roster_and_profile_checks() {
     require_tmux();
     for case in ["foreign name", "reserved actor", "unknown profile"] {
         let rig = Rig::idle("lx2-noconfig");
