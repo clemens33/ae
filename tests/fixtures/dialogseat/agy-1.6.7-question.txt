@@ -1,0 +1,13 @@
+? Do you prefer red or blue?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Do you prefer red or blue?
+
+> 1. (Recommended) Red
+  2. Blue
+  3. Write-in...
+
+  ↑/↓ navigate · enter select · esc skip
+esc to cancel                                                auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

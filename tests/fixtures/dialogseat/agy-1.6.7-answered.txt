@@ -1,0 +1,8 @@
+? Do you prefer red or blue?
+> (Recommended) Red
+⡿ Working...
+└ Tip: Use @ to mention files and give the model more context.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+esc to cancel                                                auto · Gemini Hydrogen · low · ⚑ 1 needs you · alt+[ agents

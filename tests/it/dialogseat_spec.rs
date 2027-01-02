@@ -363,3 +363,46 @@ fn dialogseat_kind_names_and_the_one_human_action() {
         );
     }
 }
+
+const PICKER: &str = include_str!("../fixtures/dialogseat/agy-1.6.7-question.txt");
+const ANSWERED: &str = include_str!("../fixtures/dialogseat/agy-1.6.7-answered.txt");
+
+#[test]
+fn agyquestion216_the_picker_names_the_question_and_the_keys_even_while_selection_changes() {
+    for frame in [
+        PICKER.to_owned(),
+        PICKER.replace("(Recommended) Red", "✓ (Recommended) Red"),
+        PICKER.replace("> 1.", "  1.").replace("  2.", "> 2."),
+    ] {
+        let prompt = named("agy 1.6.7 picker", &frame, "agy");
+        assert_eq!(prompt.kind, DialogKind::ModelQuestion);
+        assert_eq!(prompt.question, "Do you prefer red or blue?");
+        assert_eq!(prompt.keys, "↑/↓ navigate · enter select · esc skip");
+        assert!(prompt.trust.is_none() && !prompt.dismiss);
+    }
+    let changed = PICKER.replace("Do you prefer red or blue?", "Choose a colour");
+    assert_eq!(
+        named("changed text", &changed, "agy").question,
+        "Choose a colour"
+    );
+}
+
+#[test]
+fn agyquestion216_history_quotes_and_partial_pickers_ask_nothing() {
+    assert_eq!(human_prompt_class(ANSWERED, "agy"), None);
+    for other in BINS.into_iter().filter(|bin| *bin != "agy") {
+        assert_eq!(human_prompt_class(PICKER, other), None, "{other}");
+    }
+    for text in [
+        format!("{PICKER}\n{ANSWERED}"),
+        format!("Here is what I saw:\n{PICKER}\nThanks."),
+        PICKER.replace("Question 1/1: ", ""),
+        PICKER.replace("Question\n─", "A transcript\n─"),
+        PICKER.replace('─', " "),
+        PICKER.replace("> 1.", "  1."),
+        PICKER.replace(" · esc skip", ""),
+        PICKER.replace("esc to cancel", "a quoted footer"),
+    ] {
+        assert_eq!(human_prompt_class(&text, "agy"), None, "{text}");
+    }
+}

@@ -1192,3 +1192,42 @@ fn dialogseat_a_launch_and_a_resume_report_a_seat_held_at_the_settings_dialog() 
         "{events:?}"
     );
 }
+
+/// The recorded picker sits in a private pane with auto_trust on. Both the watchdog and
+/// a real direct delivery see it. The sender can still read the complete refused text.
+#[test]
+fn agyquestion216_the_picker_needs_a_person_keeps_the_message_and_receives_no_key() {
+    let frame = include_str!("../fixtures/dialogseat/agy-1.6.7-question.txt");
+    let mut seat = Seat::on("agy", "agq216", (120, 40), frame);
+    seat.watchdog();
+    seat.looks(2);
+    assert!(seat.needs_you(), "the overview marks the seat");
+    let said = seat.said("human-prompt");
+    assert_eq!(said.len(), 1, "{said:?}");
+    let question = "Do you prefer red or blue?";
+    assert!(said[0].contains(question), "{said:?}");
+    assert!(
+        said[0].contains("↑/↓ navigate · enter select · esc skip"),
+        "{said:?}"
+    );
+
+    let why = seat.refuses_a_send();
+    assert!(why.contains(question), "{why}");
+    let saved = why
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| "'\"`().,;:".contains(c)))
+        .find(|word| word.contains("/messages/"))
+        .unwrap_or_else(|| panic!("missing recovery path: {why}"));
+    assert!(
+        text(saved).contains("acceptance: must never reach the pane"),
+        "{why}"
+    );
+    seat.redraw(include_str!(
+        "../fixtures/dialogseat/agy-1.6.7-answered.txt"
+    ));
+    seat.looks(2);
+    assert!(!seat.needs_you(), "the answer cleared the question");
+    seat.stop_watchdog();
+    assert!(wire(&seat.root).is_empty(), "the picker received a key");
+    no_auto_answer(&seat.events());
+}

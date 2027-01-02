@@ -47,3 +47,8 @@ Not measured, so not promised: a Claude login past its theme picker, the
 Gemini CLI (absent on the capture host), and any Claude settings modal taller
 than the history read (at 30x12 the full warning set loses its title even
 with `-S -40`).
+
+The two agy 1.6.7 frames are the bottom of the same private 120×40 pane, from row 23.
+The 2 January 2027 recording of `ask_question` shows the picker and then the answer in
+history with a live input box (frames 128 and 130, counting from zero). The request and
+earlier history above it are omitted. Only the single question and Enter were measured.
